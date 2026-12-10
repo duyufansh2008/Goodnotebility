@@ -1,6 +1,8 @@
 <script lang="ts">
   let {name}:{name:string}=$props();
   const paths:Record<string,string>={
+    select:'m5 3 14 10-7 1.2L9 21 5 3Z',plus:'M5 12h14M12 5v14',minus:'M5 12h14',
+    trash:'M4 7h16m-13 0 1 14h8l1-14M9 7V4h6v3M10 10v7m4-7v7',
     search:'M16.5 16.5 21 21M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
     assist:'m12 3 2.1 6.9L21 12l-6.9 2.1L12 21l-2.1-6.9L3 12l6.9-2.1Z',
     photo:'M3 4h18v16H3zM4 17l5-5 4 4 3-3 5 4M15.5 8.5h.01',file:'M8 3h7l5 5v13H5V3h3zm6 0v6h6M9 14h7m-7 3h5',text:'M3 5h13M9.5 5v15M6.5 20h6M15 10h7m-3.5 0v10',back:'m14 5-7 7 7 7',palette:'M12 3a9 9 0 1 0 0 18h1.2a2.4 2.4 0 0 0 1.4-4.3c-.8-.6-.5-2 .6-2h2A4 4 0 0 0 21 11c0-4.4-4.2-8-9-8ZM7 10h.1m3-3h.1m4 0h.1m3 3h.1',

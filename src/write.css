@@ -41,6 +41,7 @@ aside>*{pointer-events:auto}
 @media(prefers-reduced-motion:reduce){.icon{transition:none}}
 
 .nib-cursor[data-device=mouse] .barrel-shadow{display:none}
+.paper.selecting{cursor:default}.paper.selecting:focus{outline:none}
 .paper.typing{cursor:text}
 .type-reveal{position:absolute;inset:0;background:inherit;pointer-events:none;will-change:clip-path}
 .palette{position:absolute;right:calc(50% + 38px);top:clamp(0px,calc(var(--slot)*48px - 18px),145px);width:min(216px,calc(100vw - 126px));border-radius:24px;padding:6px 10px;transform-origin:right center;animation:unfold .22s cubic-bezier(.2,.85,.28,1)}
@@ -137,3 +138,9 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 
 .invite-form input{border:0;outline:0;background:transparent;color:inherit;font:inherit}
 .invite-form input:focus-visible{outline:0}.invite-form [data-slot="field"]:focus-within [data-glass-host]{outline:2px solid #447db2;outline-offset:3px}
+
+@media(max-height:440px){
+  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/8),48px)}
+  .tools.personal .tool{height:var(--tool-step)}
+  .tools.personal .selection{height:var(--tool-step);transform:translateY(calc(var(--slot)*var(--tool-step)))}
+}
