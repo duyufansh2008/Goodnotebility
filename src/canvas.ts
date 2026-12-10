@@ -1,4 +1,7 @@
-import { bounds, composite, inkPath, inkPoints, newId, nib, pigment, predictedTip, union } from './ink';
+import { paperPainted } from './glass';
+import { adjustShape, fitShape } from './shapes';
+import type { Shape } from './shapes';
+import { bounds, composite, drawStroke, inkPath, inkPoints, newId, nib, pigment, predictedTip, strokeBounds, union } from './ink';
 import type { Box, Camera, Point, Stroke, Tool } from './ink';
 import { Scene, surface } from './scene';
 
@@ -17,6 +20,20 @@ export class Drawing {
   private penTouch?: number;
   private pointerSampleTime = -Infinity;
   private lastEnd = -Infinity;
+  private holdTimer?: ReturnType<typeof setTimeout>;
+  private holdAnchor?: Point;
+  private heldShape?: { shape:Shape; anchor:Point };
+  private nativeHands=false;
+  private ignoredHands=new Set<number>();
+  private shadow:HTMLElement;
+  private tipElement:HTMLElement;
+  private positionTime=-Infinity;
+  private lastPosition?:XY;
+  private lastVector?:XY;
+  private settlePosition=0;
+
+  private realPose?: {angle:number;t:number};
+  private settlePose=0;
   private shadowAngle = -Math.PI/3;
   private hideTimer?: ReturnType<typeof setTimeout>;
   private rendered = 0;
@@ -29,7 +46,7 @@ export class Drawing {
   private scratch = surface();
   private touches = new Map<number,XY>();
   private gesture?: {pos:XY; distance:number; camera:Camera; moving:boolean};
-  private ignoreHandsUntil = 0;
+
   private full = true;
   private quality = 1;
   private sizeDirty = true;
@@ -46,26 +63,28 @@ export class Drawing {
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
     private settings: ()=>Settings, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void) {
     this.rect=canvas.getBoundingClientRect();
+    this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
     canvas.addEventListener('pointerdown',this.down,opts); canvas.addEventListener('pointermove',this.move,opts);
     // Capture may be rejected or lost on rapid Pencil lifts. Terminals can target another element.
     window.addEventListener('pointerup',this.up,{...opts,capture:true});
     window.addEventListener('pointercancel',this.cancel,{...opts,capture:true});
     canvas.addEventListener('pointerenter',e=>{if (!this.active && this.canHover(e)) this.pointerPreview(e,false);},opts);
-    if ('onpointerrawupdate' in canvas) canvas.addEventListener('pointerrawupdate',event=>{
+    canvas.addEventListener('pointerrawupdate',event=>{
       const e=event as PointerEvent;
-      if(e.pointerType==='pen') this.pointerPreview(e,!!this.active);
+      if(e.pointerType==='pen' && !this.gesture) this.pointerPreview(e,!!this.active);
     },opts);
     canvas.addEventListener('pointerleave',e=>{if(this.canHover(e) && !this.active)this.hide();},opts);
     for (const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
       canvas.addEventListener(type,this.stylusTouch,{...opts,passive:false});
+    canvas.addEventListener('gesturestart',e=>e.preventDefault(),{...opts,passive:false});
     canvas.addEventListener('wheel',this.wheel,{...opts,passive:false});
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     this.schedule();
   }
-  dispose() { clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
@@ -88,7 +107,7 @@ export class Drawing {
     const area=this.scene.set(stroke,visible);
     if(area){this.pendingInk=union(this.pendingInk,area);this.schedule();}
   }
-  hide() { clearTimeout(this.hideTimer); this.cursor.hidden = true; }
+  hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private schedule() {
     if(this.frame)return;
     const requested=performance.now();
@@ -103,7 +122,8 @@ export class Drawing {
       const start=performance.now();
       if(resized){this.resize();this.sizeDirty=false;}
       if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
-      this.paint();
+      const area=this.paint();
+      if(area)paperPainted(this.canvas,this.camera,area,this.ratio);
       if(this.predicted.length)this.schedule();
       const cost=performance.now()-start;
       const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
@@ -137,33 +157,69 @@ export class Drawing {
       p:clamp(lastPressure ?? e.pressure,0,1),
       alt:clamp(alt,0,Math.PI/2), az, roll:clamp(e.twist || 0,0,359)*Math.PI/180 };
   }
-  private preview(p:Point, pos:XY, contact:boolean) {
-    if(p.t<this.poseTime)return;
-    this.poseTime=p.t;
+  private placeCursor(pos:XY,time:number) {
+    if(time<this.positionTime)return;
+    const prev=this.lastPosition, dt=time-this.positionTime, v=this.lastVector;
+    if(dt===0 && prev?.x===pos.x && prev.y===pos.y)return;
+    this.positionTime=time;this.lastPosition=pos;
+    const draw=(x:number,y:number)=>{this.cursor.style.transform='translate3d('+x+'px,'+y+'px,0)';};
+    cancelAnimationFrame(this.settlePosition);
+    if(prev){
+      const dx=pos.x-prev.x,dy=pos.y-prev.y,d=Math.hypot(dx,dy);
+      this.lastVector={x:dx,y:dy};
+      // Compensate only steady travel; turns, pauses and contact boundaries return to measured coordinates.
+      if(v && d>.2 && dt>=2 && dt<=24 && dx*v.x+dy*v.y>.9*d*Math.hypot(v.x,v.y)){
+        const lead=Math.min(4/d,Math.min(5,this.cadence/2)/dt);
+        draw(pos.x+dx*lead,pos.y+dy*lead);
+        this.settlePosition=requestAnimationFrame(()=>{this.settlePosition=requestAnimationFrame(()=>draw(pos.x,pos.y));});
+        return;
+      }
+    }
+    draw(pos.x,pos.y);
+  }
+  private preview(p:Point, pos:XY, contact:boolean, positionTime=p.t, reliablePose=true) {
+    if(this.gesture || (positionTime<this.positionTime && p.t<=this.poseTime))return;
     clearTimeout(this.hideTimer);
-    const s=this.settings(), n=nib(p,s), style=this.cursor.style;
-    if (p.alt<Math.PI/2 || p.az!==0) this.shadowAngle=p.az;
     this.cursor.hidden=false;
-    this.cursor.dataset.tool=s.tool;
-    this.cursor.dataset.contact=String(contact);
-    style.transform='translate3d('+pos.x+'px,'+pos.y+'px,0)';
-    style.setProperty('--tip-w',Math.max(3,n.a*2*this.camera.zoom)+'px');
-    style.setProperty('--tip-h',Math.max(3,n.b*2*this.camera.zoom)+'px');
-    style.setProperty('--tip-angle',n.angle+'rad');
-    style.setProperty('--barrel-angle',this.shadowAngle+'rad');
-    style.setProperty('--barrel-length',(36+72*Math.cos(p.alt))+'px');
+    const s=this.settings();
+    if(this.cursor.dataset.tool!==s.tool)this.cursor.dataset.tool=s.tool;
+    const state=String(contact);
+    if(this.cursor.dataset.contact!==state)this.cursor.dataset.contact=state;
+    this.placeCursor(pos,positionTime);
+    if(p.t<this.poseTime || !reliablePose)return;
+    this.poseTime=p.t;
+    const n=nib(p,s);
+    this.tipElement.style.transform='translate(-50%,-50%) rotate('+n.angle+'rad) scale('+Math.max(3,n.a*2*this.camera.zoom)+','+Math.max(3,n.b*2*this.camera.zoom)+')';
+    if(p.alt<Math.PI/2 || p.az!==0)this.shadowAngle=p.az;
+    const angle=this.shadowAngle, scale=(36+72*Math.cos(p.alt))/100;
+    const draw=(az:number)=>{this.shadow.style.transform='rotate('+az+'rad) scaleX('+scale+')';};
+    const prev=this.realPose;
+    this.realPose={angle,t:p.t};
+    cancelAnimationFrame(this.settlePose);
+    const dt=prev ? p.t-prev.t : 0;
+    if(prev && dt>=2 && dt<=24){
+      const delta=Math.atan2(Math.sin(angle-prev.angle),Math.cos(angle-prev.angle));
+      const lead=clamp(delta/dt*Math.min(6,this.cadence/2),-.12,.12);
+      if(Math.abs(delta)<.5 && Math.abs(lead)>.003){
+        draw(angle+lead);
+        this.settlePose=requestAnimationFrame(()=>{this.settlePose=requestAnimationFrame(()=>draw(angle));});return;
+      }
+    }
+    draw(angle);
   }
   private canHover(e:PointerEvent) {
     // Some iPad hover packets have mouse semantics, even with a Pencil nearby.
     return e.pointerType==='pen' || (e.pointerType==='mouse' && !e.buttons && navigator.maxTouchPoints>0);
   }
   private pointerPreview(e:PointerEvent,contact:boolean,samples=e.getCoalescedEvents?.() ?? []) {
-    const last=samples.at(-1);
-    const neutral=!e.tiltX && !e.tiltY && !e.azimuthAngle && (e.altitudeAngle===undefined || e.altitudeAngle===Math.PI/2);
-    const pose=last && (last.timeStamp>e.timeStamp || neutral) ? last : e;
-    const pos=this.local(e), p=this.sample(pose,pos,contact ? undefined : 0.5);
-    p.t=Math.max(e.timeStamp,pose.timeStamp);
-    this.preview(p,pos,contact);
+    const neutral=(v:PointerEvent)=>!v.tiltX && !v.tiltY && !v.azimuthAngle && (v.altitudeAngle===undefined || v.altitudeAngle===Math.PI/2);
+    let newest=e, pose:PointerEvent|undefined=neutral(e)?undefined:e;
+    for(const sample of samples){
+      if(sample.timeStamp>=newest.timeStamp)newest=sample;
+      if(!neutral(sample) && (!pose || sample.timeStamp>=pose.timeStamp))pose=sample;
+    }
+    const pos=this.local(newest), p=this.sample(pose ?? newest,pos,contact ? undefined : 0.5);
+    this.preview(p,pos,contact,newest.timeStamp,!!pose || !this.realPose || newest.pointerType==='pen' && newest.altitudeAngle===Math.PI/2 && newest.pressure>0);
   }
   private capture(id:number) {
     try {this.canvas.setPointerCapture(id);}
@@ -171,12 +227,13 @@ export class Drawing {
   }
   private begin(p:Point, pos:XY, pointer?:number) {
     this.finish();
+    if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
     this.touches.clear(); this.gesture=undefined;
-    this.pointer=pointer; this.poseTime=-Infinity;
+    this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
     this.active={...this.settings(),id:newId(),points:[p]};
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
-    this.preview(p,pos,true); this.schedule();
+    this.holdAnchor=p; this.preview(p,pos,true); this.schedule();
   }
   private sameStart(p:Point) {
     const first=this.active?.points[0];
@@ -185,7 +242,7 @@ export class Drawing {
   }
   private down = (e:PointerEvent) => {
     if (e.pointerType==='touch') {
-      if (this.active || this.touches.size>=2 || this.palm(e)) return;
+      if (this.active || this.nativeHands || this.touches.size>=2 || this.palm(e.width,e.height)) return;
       this.touches.set(e.pointerId,this.local(e)); this.capture(e.pointerId); this.startGesture(); return;
     }
     if (e.pointerType!=='pen' || (e.button!==0 && e.button!==-1)) return;
@@ -214,15 +271,58 @@ export class Drawing {
           // A fresh native pose can arrive between two Pointer Events with identical coordinates.
           if(Number.isFinite(touch.azimuthAngle))this.preview(p,pos,true);
           if(this.pointer!==undefined && p.t-this.pointerSampleTime<32)continue;
-          this.active.points.push(p);this.predicted=[];this.schedule();
+          this.active.points.push(p);this.trackHold(p);this.predicted=[];this.schedule();
         } else {
           if(event.type==='touchend' && last && (p.x!==last.x || p.y!==last.y))
             this.active.points.push({...p,p:p.p || last.p});
+          if(event.type==='touchend')this.adjustHeld(p);
           this.lastEnd=p.t;this.finish();
         }
       }
     }
+    if(event.targetTouches)this.fingers(event);
   };
+  private fingers(event:TouchEvent) {
+    const direct=(t:Touch)=>(t as Touch & {touchType?:string}).touchType!=='stylus';
+    const hands=Array.from(event.targetTouches).filter(direct);
+    if(!hands.length && !this.nativeHands)return;
+    if(event.cancelable)event.preventDefault();
+    if(!this.nativeHands){this.touches.clear();this.gesture=undefined;}
+    this.nativeHands=hands.length>0;
+    const down=new Set(hands.map(t=>t.identifier));
+    for(const id of this.ignoredHands)if(!down.has(id))this.ignoredHands.delete(id);
+    const contacts=new Map<number,XY>();
+    for(const t of hands){
+      if(this.active || this.palm(2*t.radiusX,2*t.radiusY))this.ignoredHands.add(t.identifier);
+      if(contacts.size<2 && !this.ignoredHands.has(t.identifier))contacts.set(t.identifier,this.local(t));
+    }
+    const changed=contacts.size!==this.touches.size || [...contacts.keys()].some(id=>!this.touches.has(id));
+    this.touches=contacts;
+    if(changed || !this.gesture){if(contacts.size || this.gesture)this.startGesture();}
+    else this.updateGesture();
+  }
+  private adjustHeld(p:Point) {
+    const held=this.heldShape,s=this.active;
+    if(!held || !s)return;
+    const near=Math.hypot(held.anchor.x-p.x,held.anchor.y-p.y)*this.camera.zoom<=3;
+    s.shape=near ? held.shape : adjustShape(held.shape,held.anchor,p);
+  }
+  private trackHold(p:Point) {
+    const s=this.active, a=this.holdAnchor;
+    if(!s || !a || s.tool==='eraser')return;
+    if(this.heldShape){this.adjustHeld(p);return;}
+    if(Math.hypot(p.x-a.x,p.y-a.y)*this.camera.zoom<3)return;
+    this.holdAnchor=p;
+    clearTimeout(this.holdTimer);
+    this.holdTimer=setTimeout(()=>{
+      if(this.active!==s)return;
+      const shape=fitShape(s.points,this.camera.zoom);
+      if(!shape)return;
+      this.pendingInk=union(this.pendingInk,bounds(s.points,s.size));
+      this.heldShape={shape,anchor:s.points.at(-1)!};s.shape=shape;
+      this.predicted=[];this.schedule();
+    },450);
+  }
   private append(e:PointerEvent, ending=false, real=e.getCoalescedEvents?.() ?? []) {
     const stroke=this.active!;
     // Some engines include the parent as the final sample. Never draw it twice.
@@ -233,17 +333,17 @@ export class Drawing {
       const p=this.sample(sample,at(sample),ending && sample.pressure===0 ? prev.p : undefined);
       if (p.t<prev.t || (p.x===prev.x && p.y===prev.y && p.p===prev.p && p.az===prev.az && p.alt===prev.alt && p.roll===prev.roll)) continue;
       stroke.points.push(p);
+      if(ending)this.adjustHeld(p);else this.trackHold(p);
     }
-    const future=ending ? [] : (e.getPredictedEvents?.() ?? []).map(p=>this.sample(p,at(p)));
+    const future=ending || stroke.shape ? [] : (e.getPredictedEvents?.() ?? []).map(p=>this.sample(p,at(p)));
     this.predicted=predictedTip(stroke.points,future,this.cadence,this.camera.zoom);
     // Give the short forecast one presentation opportunity, even when its distance was clipped.
     if(this.predicted.length) this.predictionExpiry=e.timeStamp+2*this.cadence;
   }
   private move = (e:PointerEvent) => {
     if (e.pointerType==='touch') {
-      if (this.touches.has(e.pointerId)) {
-        if(this.palm(e)){this.touches.delete(e.pointerId);this.startGesture();}
-        else {this.touches.set(e.pointerId,this.local(e));this.updateGesture();}
+      if (!this.nativeHands && this.touches.has(e.pointerId)) {
+        this.touches.set(e.pointerId,this.local(e));this.updateGesture();
       }
       return;
     }
@@ -263,26 +363,31 @@ export class Drawing {
     } else if (!this.active) this.pointerPreview(e,false);
   };
   private up = (e:PointerEvent) => {
-    if (e.pointerType==='touch') { if(this.touches.delete(e.pointerId))this.startGesture(); return; }
+    if (e.pointerType==='touch') { if(!this.nativeHands && this.touches.delete(e.pointerId))this.startGesture(); return; }
     if (e.pointerType!=='pen' || e.pointerId!==this.pointer || !this.active || e.timeStamp<this.active.points[0].t) return;
     this.append(e,true); this.lastEnd=e.timeStamp; this.finish();
   };
   private cancel = (e:PointerEvent) => {
-    if (this.touches.delete(e.pointerId)) this.startGesture();
+    if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if (e.pointerType==='pen' && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.finish(); this.touches.clear(); this.gesture=undefined; this.hide(); }
+  private interrupt() { this.finish();this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide(); }
   private finish() {
     if (!this.active) return;
+    clearTimeout(this.holdTimer);this.holdAnchor=undefined;this.heldShape=undefined;
+    // Re-anchor the shadow on the same lift that commits the ink.
+    this.lastPosition=this.lastVector=undefined;
+    const end=this.active.points.at(-1)!;
+    this.placeCursor({x:(end.x-this.camera.x)*this.camera.zoom,y:(end.y-this.camera.y)*this.camera.zoom},Math.max(end.t,this.positionTime));
     if(this.lastPreview)this.pendingInk=union(this.pendingInk,this.lastPreview);
     const s=this.active; this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
-    this.ignoreHandsUntil=performance.now()+220;
+
     this.commit(s); this.schedule();
     this.hideTimer=setTimeout(()=>this.hide(),140);
   }
-  private palm(e:PointerEvent) {
-    const major=Math.max(e.width,e.height), minor=Math.min(e.width,e.height);
-    return major>=44 || minor>=32 || (performance.now()<this.ignoreHandsUntil && major>=24);
+  private palm(width:number,height:number) {
+    // A normal iPad finger can cover 44 CSS px. Pen contact already suppresses every hand.
+    return Math.max(width,height)>105 || Math.min(width,height)>70;
   }
   private pair() {
     const [a,b]=this.touches.values();
@@ -328,9 +433,18 @@ export class Drawing {
     if (!s) {
       if(!full && dirty){
         const area=this.pixels(dirty);
-        if(area.right>area.x && area.bottom>area.y)this.scene.paint(ctx,this.camera,this.ratio,area);
+        if(area.right>area.x && area.bottom>area.y){this.scene.paint(ctx,this.camera,this.ratio,area);return area;}
       }
-      return;
+      return full ? screen : undefined;
+    }
+    if(s.shape){
+      const box=strokeBounds(s);
+      dirty=union(dirty,box);
+      if(this.lastPreview)dirty=union(dirty,this.lastPreview);
+      this.lastPreview=box;
+      if(!full)this.scene.paint(ctx,this.camera,this.ratio,this.pixels(dirty));
+      ctx.save();ctx.setTransform(k,0,0,k,-x*k,-y*k);drawStroke(ctx,s);ctx.restore();
+      return full ? screen : this.pixels(dirty);
     }
     const mask=this.mask.getContext('2d')!;
     if(this.rendered===0 && this.maskPixels){
@@ -375,6 +489,6 @@ export class Drawing {
         ctx.fill(inkPath(s,tip));
       }
     }
-    ctx.restore();
+    ctx.restore();return full ? screen : area;
   }
 }

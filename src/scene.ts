@@ -1,4 +1,5 @@
-import { bounds, composite, inkPath, overlap, pigment } from './ink';
+import { shapePath } from './shapes';
+import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
 import type { Box, Camera, Stroke } from './ink';
 
 const tileSize = 512, cellSize = 512;
@@ -23,7 +24,7 @@ export class Scene {
   set(stroke: Stroke, visible: boolean) {
     const old = this.entries.get(stroke.id);
     if (visible === !!old) return;
-    const entry = old ?? {stroke,box:bounds(stroke.points,stroke.size)};
+    const entry = old ?? {stroke,box:strokeBounds(stroke)};
     const keys = cells(entry.box);
     if (visible) {
       this.entries.set(stroke.id,entry);
@@ -49,8 +50,8 @@ export class Scene {
     return entry.box;
   }
   private drawEntry(ctx: CanvasRenderingContext2D, entry: Entry) {
-    composite(ctx,entry.stroke.tool); ctx.fillStyle=pigment(ctx,entry.stroke.tool);
-    ctx.fill(entry.path ??= inkPath(entry.stroke));
+    const s=entry.stroke;
+    drawStroke(ctx,s,entry.path ??= s.shape ? shapePath(s.shape) : inkPath(s));
   }
   private dropTile(key: string) {
     // Release the backing store promptly on iPad under canvas memory pressure.

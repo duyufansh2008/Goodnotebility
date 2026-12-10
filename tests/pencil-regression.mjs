@@ -4,18 +4,18 @@ export async function checkPencil(page, rows) {
   const initial=(await rows()).length;
   const shadow=page.locator('.barrel-shadow');
   await page.evaluate(()=>{
-    document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerenter',{
+    document.querySelector('canvas.paper').dispatchEvent(new PointerEvent('pointerenter',{
       pointerId:700,pointerType:'pen',clientX:450,clientY:350,buttons:0,tiltX:35
     }));
   });
   assert.ok(await shadow.isVisible(),'a hovering pen must project a visible barrel');
   const firstAngle=await shadow.evaluate(el=>getComputedStyle(el).transform);
-  await page.evaluate(()=>document.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove',{
+  await page.evaluate(()=>document.querySelector('canvas.paper').dispatchEvent(new PointerEvent('pointermove',{
     bubbles:true,pointerId:700,pointerType:'pen',clientX:450,clientY:350,tiltY:45
   })));
   assert.notEqual(await shadow.evaluate(el=>getComputedStyle(el).transform),firstAngle);
   await page.evaluate(()=>{
-    const c=document.querySelector('canvas');
+    const c=document.querySelector('canvas.paper');
     const dispatch=(type,x,y,extra={},target=c)=>{
       const e=new PointerEvent(type,{bubbles:true,button:0,buttons:type==='pointerup'?0:1,pointerId:811,
         pointerType:'pen',clientX:x,clientY:y,pressure:type==='pointerup'?0:.45,...extra});target.dispatchEvent(e);
@@ -43,7 +43,7 @@ export async function checkPencil(page, rows) {
   }
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   await page.evaluate(()=>{
-    const c=document.querySelector('canvas');
+    const c=document.querySelector('canvas.paper');
     const touch=(type,id,x,clientY=615)=>{
       const e=new Event(type,{bubbles:true,cancelable:true});
       Object.defineProperty(e,'changedTouches',{value:[{identifier:id,touchType:'stylus',clientX:x,clientY,
@@ -61,7 +61,7 @@ export async function checkPencil(page, rows) {
   const touchRows=(await rows()).filter(s=>s.points[0].y===615);
   assert.equal(touchRows.length,3,'one stroke for Touch alone and each mixed event order');
   assert.deepEqual(touchRows.map(s=>s.points.at(-1).x),[96,165,245]);
-  const dots=await page.locator('canvas').evaluate(c=>{
+  const dots=await page.locator('canvas.paper').evaluate(c=>{
     const d=c.getContext('2d'),r=c.width/c.clientWidth;
     return Array.from({length:64},(_,i)=>d.getImageData((60+i%16*35)*r,(420+Math.floor(i/16)*38)*r,1,1).data[3]);
   });

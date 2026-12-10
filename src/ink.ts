@@ -1,6 +1,8 @@
+import { shapeBox, shapePath, validShape } from './shapes.ts';
+import type { Shape } from './shapes.ts';
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
-export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number };
+export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number; shape?: Shape };
 export type Box = { x: number; y: number; right: number; bottom: number };
 export type Camera = { x: number; y: number; zoom: number };
 export const limits = { pencil: [0.6, 18], eraser: [4, 80], marker: [3, 48] } as const;
@@ -17,6 +19,9 @@ export function bounds(points: Point[], size: number): Box {
   }
   const pad = size * 2 + 2;
   return { x: x-pad, y: y-pad, right: right+pad, bottom: bottom+pad };
+}
+export function strokeBounds(s:Stroke) {
+  return s.shape ? shapeBox(s.shape,s.size*2+2) : bounds(s.points,s.size);
 }
 export function union(a: Box | undefined, b: Box): Box {
   if (!a) return b;
@@ -122,6 +127,15 @@ export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stro
   }
   return path;
 }
+export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s)) {
+  composite(ctx,s.tool);
+  const color=pigment(ctx,s.tool);
+  if(s.shape){
+    const contact=nib(s.points[Math.floor(s.points.length/2)],s);
+    ctx.strokeStyle=color;ctx.lineWidth=2*Math.sqrt(contact.a*contact.b);
+    ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(path);
+  }else{ctx.fillStyle=color;ctx.fill(path);}
+}
 export function composite(ctx: CanvasRenderingContext2D, tool: Tool) {
   ctx.globalAlpha = tool === 'marker' ? 0.46 : 1;
   ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : tool === 'marker' ? 'multiply' : 'source-over';
@@ -154,6 +168,7 @@ export function validateBackup(value: unknown): Stroke[] {
   for (const s of v.strokes) {
     if (!s || typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) || typeof s.id !== 'string' || !/^[\w-]{1,96}$/.test(s.id) ||
         !within(s.size, limits[s.tool][0], limits[s.tool][1]) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
+        (s.shape!==undefined && (s.tool==='eraser' || !validShape(s.shape))) ||
         (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||
         !Array.isArray(s.points) || !s.points.length || (count += s.points.length) > 1500000) throw Error('笔划数据无效');
     for (const p of s.points) if (!p || !within(p.x,-1e10,1e10) || !within(p.y,-1e10,1e10) ||

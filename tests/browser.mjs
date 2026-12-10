@@ -15,14 +15,14 @@ async function test(name) {
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const btn=label=>page.getByRole('button',{name:label,exact:true});
   const idle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const px=(x,y)=>page.locator('canvas').evaluate((c,[x,y])=>[...c.getContext('2d').getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
+  const px=(x,y)=>page.locator('canvas.paper').evaluate((c,[x,y])=>[...c.getContext('2d').getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
   const waitSaved=()=>page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
   const rows=()=>page.evaluate(async()=> {
     const db=await new Promise(r=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>r(q.result);});
     try{return await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});}finally{db.close();}
   });
   const penEvent=async(type,props,coalesced=[],predicted=[])=>page.evaluate(({type,props,coalesced,predicted})=>{
-    const c=document.querySelector('canvas');
+    const c=document.querySelector('canvas.paper');
     // Synthetic pointers lack a native capture target. Use the same synthetic pen ID across a contact.
     if(!c.dataset.synthetic){const native=c.setPointerCapture.bind(c);c.setPointerCapture=id=>{if(id<100)native(id);};c.dataset.synthetic='1';}
     const make=(type,p,dt=0)=>{const e=new PointerEvent(type,{bubbles:true,pointerId:101,pointerType:'pen',pressure:.6,buttons:1,...p});
@@ -57,7 +57,7 @@ async function test(name) {
     await penEvent('pointerdown',{pointerType:'touch',pointerId:221,clientX:310,clientY:440});
     await penEvent('pointerdown',{pointerType:'touch',pointerId:222,clientX:450,clientY:440});
     await penEvent('pointermove',{pointerType:'touch',pointerId:222,clientX:660,clientY:440});
-    assert.equal(await btn('恢复原始比例').innerText(),'100%','palm must not move paper during ink');
+    assert.equal(await btn('恢复原始比例').getAttribute('data-zoom'),'1','palm must not move paper during ink');
     await penEvent('pointerup',{pointerType:'touch',pointerId:221,clientX:310,clientY:440});
     await penEvent('pointerup',{pointerType:'touch',pointerId:222,clientX:660,clientY:440});
     await penEvent('pointermove',{clientX:470,clientY:320,pressure:.9,altitudeAngle:.3,azimuthAngle:.8,twist:40},
@@ -78,10 +78,10 @@ async function test(name) {
     await page.waitForTimeout(250);
     await touch('pointerdown',201,310,420);await touch('pointermove',201,340,440);
     await touch('pointerdown',202,450,420);await touch('pointermove',202,570,420);
-    assert.notEqual(await btn('恢复原始比例').innerText(),'100%');
+    assert.notEqual(await btn('恢复原始比例').getAttribute('data-zoom'),'1');
     await touch('pointerup',201,340,440);await touch('pointerup',202,570,420);
     assert.equal((await rows()).length,before);
-    await btn('画布选项').click();const downloaded=page.waitForEvent('download');await btn('导出画布备份 ↗').click();
+    await btn('画布选项').click();const downloaded=page.waitForEvent('download');await btn('导出画布备份').click();
     const backup=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.strokes.length,before);
     const unique={...backup.strokes[0],id:'999999999999999-import-test'};
     await page.locator('input[type=file]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});

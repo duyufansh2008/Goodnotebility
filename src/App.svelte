@@ -4,6 +4,8 @@
   import { limits, validateBackup } from './ink';
   import type { Camera, Stroke, Tool } from './ink';
   import { openNotebook, readNotebook, saveChange } from './storage';
+  import { glass } from './glass';
+  import Icon from './Icon.svelte';
   import './write.css';
 
   const tools: {id:Tool; name:string}[]=[{id:'pencil',name:'铅笔'},{id:'eraser',name:'橡皮'},{id:'marker',name:'荧光笔'}];
@@ -121,37 +123,46 @@
 </script>
 
 <main aria-label="无限手写画布" style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
-  <canvas bind:this={canvas} class:ready={loaded} aria-label="无限画布，仅用笔书写，单指平移，双指缩放。">无限手写画布</canvas>
-  <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
-  <header><span class="page-icon" aria-hidden="true"></span><div><h1>手写画布</h1><span class="saved" class:warning={status.includes('导出')}>{status}</span></div></header>
+  <canvas class="paper" bind:this={canvas} class:ready={loaded} aria-label="无限画布，仅用笔书写，单指平移，双指缩放。"></canvas>
+  <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><svg class="tip-outline" viewBox="0 0 1 1" overflow="visible"><ellipse cx=".5" cy=".5" rx=".5" ry=".5" vector-effect="non-scaling-stroke"/></svg></div>
   <aside aria-label="绘图工具">
-    <div class="tools">
+    <div class="tools material" use:glass>
+      <span aria-hidden="true" class="selection material" style:--slot={tools.findIndex(t=>t.id===tool)} use:glass={tools.findIndex(t=>t.id===tool)*48}></span>
       {#each tools as item}
-        <button class="tool" class:chosen={tool===item.id} aria-pressed={tool===item.id} aria-label={item.name} title={item.name} onclick={()=>select(item.id)}>
-          <span aria-hidden="true" class={'illustration '+item.id}><i></i></span><span>{item.name}</span>
-        </button>
+        <button class="tool" class:chosen={tool===item.id} aria-pressed={tool===item.id} aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
       {/each}
     </div>
-    <div class="width"><label for="brush-size">粗细</label><output for="brush-size">{Number(sizes[tool].toFixed(1))}</output>
+    <div class="width material" use:glass>
+      <span class="width-dot" aria-hidden="true" style:--dot={Math.min(13,3+Math.sqrt(sizes[tool]))+'px'}></span>
+      <div class="track">
+        <span class="thumb material" aria-hidden="true" style:left={100*(sizes[tool]-limits[tool][0])/(limits[tool][1]-limits[tool][0])+'%'} use:glass={sizes[tool]}></span>
+      </div>
       <input id="brush-size" type="range" min={limits[tool][0]} max={limits[tool][1]} step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} oninput={remember} aria-label={tools.find(t=>t.id===tool)?.name+'粗细'} />
     </div>
-    <div class="edits"><button aria-label="撤销" title="撤销" disabled={!historyCount} onclick={undo}>↶</button><button aria-label="重做" title="重做" disabled={!redoCount} onclick={redo}>↷</button></div>
-    <button class="more" bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" title="画布选项" onclick={()=>menu=!menu}>•••</button>
+    <div class="edits material" use:glass>
+      <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
+      <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
+    </div>
+    <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" onclick={()=>menu=!menu}><Icon name="more"/></button>
   </aside>
   {#if menu}
-    <div class="menu" id="options">
-      <button class="close" onclick={closeMenu} aria-label="关闭选项">×</button>
-      <h2>画布选项</h2>
-      {#if tool==='marker'}<label class="angle">笔尖角度 <output>{angle}°</output><input aria-label="荧光笔角度" type="range" min="0" max="180" bind:value={angle} oninput={remember}></label>{/if}
-      <button disabled={!loaded} onclick={exportFile}>导出画布备份 <span>↗</span></button>
-      <button disabled={!loaded} onclick={()=>{closeMenu();file.click();}}>导入画布备份 <span>↙</span></button>
-      <a href="./changes.html">更新记录 <span>↗</span></a>
-      <p>仅用笔书写，单指平移，双指缩放。笔记保存在此浏览器中。</p>
+    <div class="menu material" use:glass id="options">
+      {#if tool==='marker'}
+        <div class="angle"><Icon name="angle"/><div class="angle-track"><div class="track"><span class="thumb material" aria-hidden="true" style:left={angle/1.8+'%'} use:glass={angle}></span></div>
+        <input aria-label="荧光笔角度" type="range" min="0" max="180" bind:value={angle} oninput={remember}></div></div>
+      {/if}
+      <button aria-label="导出画布备份" disabled={!loaded} onclick={exportFile}><Icon name="download"/></button>
+      <button aria-label="导入画布备份" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/></button>
+      <a aria-label="更新记录" href="./changes.html"><Icon name="history"/></a>
+      <button aria-label="关闭选项" onclick={closeMenu}><Icon name="close"/></button>
     </div>
   {/if}
   <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
-  <div class="zoom" aria-label="画布缩放"><button aria-label="缩小" disabled={camera.zoom<=0.125} onclick={()=>engine.zoom(camera.zoom/1.25)}>−</button>
-    <button class="percent" aria-label="恢复原始比例" onclick={()=>engine.zoom(1)}>{Math.round(camera.zoom*100)}%</button>
-    <button aria-label="放大" disabled={camera.zoom>=8} onclick={()=>engine.zoom(camera.zoom*1.25)}>+</button></div>
-  <div class="announce" role="status">{note || (status.includes('导出') ? status : '')}</div>
+  <div class="zoom material" use:glass aria-label="画布缩放">
+    <button aria-label="缩小" disabled={camera.zoom<=0.125} onclick={()=>engine.zoom(camera.zoom/1.25)}><Icon name="minus"/></button>
+    <button aria-label="恢复原始比例" data-zoom={camera.zoom} onclick={()=>engine.zoom(1)}><Icon name="fit"/></button>
+    <button aria-label="放大" disabled={camera.zoom>=8} onclick={()=>engine.zoom(camera.zoom*1.25)}><Icon name="plus"/></button>
+  </div>
+  <span class="saved sr">{status}</span><span class="sr" role="status">{note || (status.includes('导出') ? status : '')}</span>
+  {#if note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true"><Icon name={note.includes('导入') && !note.includes('失败') ? 'check' : 'info'}/></div>{/if}
 </main>

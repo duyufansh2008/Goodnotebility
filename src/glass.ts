@@ -1,0 +1,75 @@
+import type { Box, Camera } from './ink';
+import type { GlassView } from './vendor/liquid-glass/engine';
+
+let paper:HTMLCanvasElement|undefined, camera:Camera={x:0,y:0,zoom:1};
+const surfaces=new Set<(area?:Box)=>void>();
+export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number) {
+  paper=canvas;camera=view;
+  const css={x:area.x/ratio,y:area.y/ratio,right:area.right/ratio,bottom:area.bottom/ratio};
+  for(const refresh of surfaces)refresh(css);
+}
+
+// Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
+export function glass(host:HTMLElement,offset=0) {
+  let disposed=false, stop=()=>{}, move=()=>{};
+  void import('./vendor/liquid-glass/engine').then(({getGlassEngine,stepSpring})=>{
+    if(disposed)return;
+    const engine=getGlassEngine();
+    if(!engine)return;
+    const canvas=document.createElement('canvas');
+    const ctx=canvas.getContext('2d');
+    if(!ctx)return;
+    canvas.className='glass-surface';canvas.setAttribute('aria-hidden','true');host.prepend(canvas);
+    const selectable=host.classList.contains('selection'),thumb=host.classList.contains('thumb');
+    const spring={x:offset,v:0},pad=8;
+    let box=host.getBoundingClientRect();
+    const refresh=(area?:Box)=>{
+      if(area && (area.right<box.left-pad || area.x>box.right+pad || area.bottom<box.top-pad || area.y>box.bottom+pad))return;
+      view.repaint=true;view.dirty=true;engine.wake();
+    };
+    const view:GlassView={
+      canvas,ctx,dirty:true,visible:true,button:host.tagName==='BUTTON',
+      step(dt,still){
+        if(!selectable)return false;
+        const moving=still?false:stepSpring(spring,offset,{omega:27,zeta:.77},dt);
+        if(still)spring.x=offset;
+        host.style.transform='translateY('+spring.x+'px)';
+        return moving;
+      },
+      lens(){
+        box=host.getBoundingClientRect();
+        const {width:w,height:h}=box;
+        if(!w || !h)return null;
+        const short=Math.min(w,h),rx=w/2,ry=h/2,r=Math.min(short/2,26);
+        return {left:-pad-host.clientLeft,top:-pad-host.clientTop,width:w+2*pad,height:h+2*pad,
+          unit:short/120,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:50.4,
+          shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1,edgeClear:.2,cursorLight:true,
+          screenX:box.x+rx,screenY:box.y+ry,surface:[.965,.97,.975],color:selectable?[.70,.83,1]:[1,1,1],
+          refraction:{refract:44,magnify:thumb ? .12 : 0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
+            frost:selectable ? .53 : thumb ? .35 : .20,paint(back){
+              const ox=box.left-pad,oy=box.top-pad,W=w+2*pad,H=h+2*pad;
+              back.fillStyle='#f6f7f9';back.fillRect(0,0,W,H);
+              const grid=24*camera.zoom;
+              const start=(x:number)=>((x%grid)+grid)%grid;
+              back.fillStyle='#c9cdd3';back.beginPath();
+              for(let y=start(grid/2-camera.y*camera.zoom-oy);y<H;y+=grid)
+                for(let x=start(grid/2-camera.x*camera.zoom-ox);x<W;x+=grid){back.moveTo(x+.7,y);back.arc(x,y,.7,0,Math.PI*2);}
+              back.fill();
+              if(paper && paper.clientWidth){
+                const sx=paper.width/paper.clientWidth,sy=paper.height/paper.clientHeight;
+                back.drawImage(paper,ox*sx,oy*sy,W*sx,H*sy,0,0,W,H);
+              }
+              if(thumb){back.fillStyle='#6688b1';back.fillRect(0,ry+pad-1,W,2);}
+            }}
+        };
+      },
+      drawn(){host.dataset.glassReady='';},
+      lost(){delete host.dataset.glassReady;}
+    };
+    move=()=>{refresh();};
+    const observer=new ResizeObserver(()=>refresh());observer.observe(host);
+    surfaces.add(refresh);engine.add(view);
+    stop=()=>{observer.disconnect();surfaces.delete(refresh);engine.remove(view);canvas.remove();};
+  }).catch(()=>{/* The CSS material stays available if the GPU module cannot load. */});
+  return {update(value:number){offset=value;move();},destroy(){disposed=true;stop();}};
+}
