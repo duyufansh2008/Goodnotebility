@@ -5,6 +5,11 @@
   import GlassMenu from './GlassMenu.svelte';
   import Icon from './Icon.svelte';
   let {docs,busy,choose,paste,save,saveBoard,visit,trigger,close,open,selected=$bindable()}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(item:DocumentItem)=>void;saveBoard:()=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string;open:boolean}=$props();
+  let exportError=$state('');
+  async function exportSheet(doc:DocumentItem){
+    try{exportError='';await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
+    catch{exportError='Excel 下载失败，请重试';}
+  }
   const pdfs=$derived(docs.filter(d=>d.kind==='pdf'));
   const pdf=$derived(pdfs.find(d=>d.id===selected) ?? pdfs.at(-1));
   let nativePaste=$state(false),reading=$state(false),slot=$state<HTMLDivElement>();
@@ -30,12 +35,14 @@
   }
 </script>
 <GlassMenu id="file-panel" {trigger} {close} {open}>
+  {#if exportError}<p role="alert">{exportError}</p>{/if}
   {#if docs.length}
     <div class="file-library" role="group" aria-label="已导入的文档">
       {#each docs as d (d.id)}
         <button class="file-action" role="menuitem" onclick={()=>visit(d)} title={d.name}>
           <Icon name={d.kind==='image'?'photo':'file'}/><span class="doc-name">{d.name}</span>
         </button>
+        {#if d.kind==='sheet'}<button class="file-action" role="menuitem" onclick={()=>exportSheet(d)} aria-label={'下载 '+d.name}><Icon name="download"/>下载 Excel</button>{/if}
       {/each}
     </div>
   {/if}

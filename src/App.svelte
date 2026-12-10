@@ -1,10 +1,10 @@
 <script lang="ts">
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
-  import { newId, nib, validateBackup } from './ink';
+  import { newId, nib, union, validateBackup } from './ink';
   import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
-  import { openNotebook, readNotebook, saveChange } from './storage';
+  import { openNotebook, readNotebook, saveChange, titleDocument } from './storage';
   import { fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
   import { releasePrefix } from './releases';
   import { deferGlassDuringIntro, glass } from './glass';
@@ -25,7 +25,8 @@
   import type { Stroke } from './ink';
   import './write.css';
 
-  let {role,logout,board,boards,initialDoc,selectBoard,createBoard}:{role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
+  import {genericName,previewPages} from './assistant-media';
+  let {titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{titles:Record<number,string>;renameBoard:(id:number,title:string,replace:boolean)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
     selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>}=$props();
   let controls=$state.raw<ReturnType<typeof boardControls>>();
   let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
@@ -39,7 +40,7 @@
   }
   let placement=$state.raw<{doc:DocumentItem;previousView:Camera;previousPdf:string}|null>(null);
   let switching=$state(false),arriving=$state(''),arrivalTimer:ReturnType<typeof setTimeout>;
-  $effect(()=>controls?.render({board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
+  $effect(()=>controls?.render({titles:log?{}:{...titles},board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
   // The workspace keys this editor by board; each instance owns one notebook.
   const log=$derived(board===0);
   const readonly=$derived(log && role!=='admin');
@@ -58,6 +59,7 @@
   const activeSlot=$derived(filesOpen ? tools.length : tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>;auto:boolean}|null>(null);
+  function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
   function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke){
     if(!loaded || assistant || busy || placement || switching)return;
     finishText();closePanels();engine.hide();cue=null;
@@ -67,14 +69,117 @@
       else history.push({before:[mark],after:[]});
       future=[];counts();apply([mark],[]);
     }
-    const capture=snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);
+    const capture=captureBoard();
     void capture.catch(()=>{}); // The panel handles capture errors after its module loads.
     assistant={anchor,auto,capture};
+  }
+  async function insertOutput(output:string|DocumentItem){
+    const {placeOutput}=await import('./assistant-output');
+    if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
+    const item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
+    if(item.tool==='text' && item.text.length>16000){
+      const items:TextItem[]=[];
+      let rest=item.text,y=item.y;
+      while(rest.length){
+        const end=rest.length<=16000?rest.length:rest.lastIndexOf('\n',15999)+1 || 15999;
+        const block:TextItem={...item,id:newId(),y,text:rest.slice(0,end)};
+        items.push(block);rest=rest.slice(end);y=layoutText(block).box.bottom+8;
+      }
+      add(items);
+    }else add([item]);
+    if(item.tool==='document')goToPage(item,0,true);
+    else if(item.tool==='text'){
+      engine.camera={x:item.x-24/camera.zoom,y:item.y-60/camera.zoom,zoom:camera.zoom};engine.changed();
+    }
   }
   function openFromToolbar(){
     const r=assistButton.getBoundingClientRect();openAssistant({x:r.left+r.width/2,y:r.top+r.height/2},false);
   }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
+  let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
+  const attempted=new Set<string>();
+  function scheduleNames(){
+    if(!loaded || log || disposed || role==='offline' || !navigator.onLine)return;
+    clearTimeout(nameTimer);
+    nameTimer=setTimeout(()=>{void autoName();},2600);
+  }
+  function unnamedFile(doc:DocumentItem){return (doc.kind==='image' || doc.kind==='pdf') && genericName(doc.name);}
+  function currentDocument(){
+    const {x,y,zoom}=engine.camera,right=x+canvas.clientWidth/zoom,bottom=y+canvas.clientHeight/zoom;
+    let nearest:DocumentItem|undefined,distance=Infinity;
+    for(const doc of documents)for(const {box} of pageFrames(doc)){
+      if(box.right<x || box.x>right || box.bottom<y || box.y>bottom)continue;
+      const cx=(x+right)/2,cy=(y+bottom)/2;
+      const d=Math.hypot(Math.max(box.x-cx,0,cx-box.right),Math.max(box.y-cy,0,cy-box.bottom));
+      if(d<=distance){distance=d;nearest=doc;}
+    }
+    return nearest ?? (engine.scene.entries.size?undefined:documents.at(-1));
+  }
+  async function summary(doc:DocumentItem|undefined,signal:AbortSignal){
+    const notes:string[]=[];
+    let remaining=1600;
+    for(const {stroke} of engine.scene.entries.values())if(stroke.tool==='text' && remaining>0){
+      const part=stroke.text.slice(0,remaining);notes.push(part);remaining-=part.length;
+    }
+    const files=documents.filter(d=>!genericName(d.name)).map(d=>d.name).join('、').slice(0,500);
+    const context=[files && '画板资料：'+files,...notes,doc && '本次资料：'+doc.name].filter(Boolean).join('\n').slice(0,2400);
+    let pages:string[]=[];
+    if(doc)pages=await previewPages(doc.pages);
+    else if(!notes.length){
+      let bounds:import('./ink').Box|undefined;
+      for(const {stroke,box} of engine.scene.entries.values())if(stroke.tool!=='eraser')bounds=union(bounds,box);
+      if(!bounds)throw Error('画板上还没有可总结的内容');
+      const zoom=Math.max(.125,Math.min(2,960/Math.max(1,bounds.right-bounds.x),680/Math.max(1,bounds.bottom-bounds.y)));
+      pages=[await snapshot(engine.scene,{x:bounds.x-24/zoom,y:bounds.y-24/zoom,zoom},1008,728)];
+    }
+    const response=await fetch('./api/name',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({context,pages})});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error || '命名暂时不可用');
+    return data as {board:string;file:string;summary:string};
+  }
+  async function nameFromContent(doc:DocumentItem|undefined,signal:AbortSignal,manual:boolean){
+    const revisionAtStart=revision;
+    const result=await summary(doc,signal);
+    if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return '';
+    if(!doc && revision!==revisionAtStart){attempted.delete('board');scheduleNames();return '';}
+    if(doc && db && result.file && unnamedFile(doc)){
+      await flush();
+      const current=engine.scene.documents.get(doc.id);
+      if(current?.name===doc.name && !dirty.has(doc.id)){
+        const ext=(doc.name || '').match(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i)?.[0] || (doc.kind==='pdf'?'.pdf':'');
+        const name=result.file.replace(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i,'')+ext;
+        if(await titleDocument(db,board,doc,name) && !disposed && engine.scene.documents.get(doc.id)?.name===doc.name){
+          const renamed={...current,name};
+          engine.scene.set(renamed,true);
+          renameInHistory(renamed);
+          revision++;refreshDocuments();channel?.postMessage('changed');
+        }
+      }
+    }
+    const title=result.board || (documents.length===1 && doc?result.file:'');
+    if(!signal.aborted && !disposed && title && (manual || !titles[board]))await renameBoard(board,title,manual);
+    return result.summary || result.board;
+  }
+  async function autoName(){
+    if(naming || disposed || log || !db || !navigator.onLine)return;
+    if(engine.active || editing || placement || switching || busy){scheduleNames();return;}
+    const doc=documents.find(d=>unnamedFile(d) && !attempted.has(d.id));
+    const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
+    if(!doc && !needsBoard)return;
+    const target=doc ?? currentDocument();
+    if(doc)attempted.add(doc.id);
+    if(needsBoard)attempted.add('board');
+    const controller=new AbortController();naming=controller;
+    try{await nameFromContent(target,controller.signal,false);}
+    catch{/* Offline or unavailable naming never blocks editing. The dialog also offers a manual retry. */}
+    finally{naming=undefined;if(doc)scheduleNames();}
+  }
+  async function summarize(signal:AbortSignal){
+    if(log || disposed || (!documents.length && !engine.scene.entries.size))throw Error('画板上还没有可总结的内容');
+    naming?.abort();clearTimeout(nameTimer);
+    const target=currentDocument();
+    return (await nameFromContent(target,signal,true)) || '资料不足以命名画板';
+  }
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state('正在打开'), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
@@ -130,7 +235,7 @@
     const id=editing.id;editing=null;previous=null;
     if(after)engine.setStroke(after,true);
     if(!cancel && before?.text!==after?.text){
-      history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;
+      history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;scheduleNames();
     }
     if(draft!==(before?.text ?? '') || dirty.has(id)){dirty.set(id,after);void flush();}
     else if(remotePending)void sync().catch(()=>{});
@@ -147,7 +252,7 @@
     for(const s of remove){engine.setStroke(s,false);dirty.set(s.id,null);}
     for(const s of put){engine.setStroke(s,true);dirty.set(s.id,s);}
     if(remove.some(s=>s.tool==='document') || put.some(s=>s.tool==='document'))refreshDocuments();
-    void flush();
+    void flush();scheduleNames();
   }
   function flush() {
     if(writing || !dirty.size)return writing;
@@ -170,6 +275,13 @@
   function add(items:Item[]){if(items.length){history.push({before:[],after:items});future=[];counts();apply([],items);}}
   function undo(){if(engine?.active)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
   function redo(){if(engine?.active)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
+  function renameInHistory(doc:DocumentItem){
+    for(const change of [...history,...future]){
+      for(const list of [change.before,change.after])for(const [i,item] of list.entries()){
+        if(item.tool==='document' && item.id===doc.id)list[i]={...item,name:doc.name};
+      }
+    }
+  }
   async function sync() {
     if((!db && !journal) || !loaded || editing || dirty.size || engine.active) {remotePending=true; return;}
     remotePending=false;
@@ -181,6 +293,7 @@
     for(const old of engine.scene.all())if(!ids.has(old.id)){engine.scene.set(old,false);changed.add(old.id);}
     for(const s of rows){
       const old=engine.scene.get(s.id);
+      if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
       if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.scene.set(old,false);changed.add(s.id);}
       else if(!old)changed.add(s.id);
       engine.scene.set(s,true);
@@ -363,6 +476,8 @@
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const dismiss=()=>closePanels();
     canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
+    const online=()=>{attempted.clear();scheduleNames();};
+    if(!log)window.addEventListener('online',online);
     window.addEventListener('pagehide',saveEditor);
     function saveEditor(){finishText();saveView();}
     try {
@@ -399,14 +514,14 @@
       if(gone)return;
       for(const s of rows)engine.scene.set(s,true);
       reopenHistory(rows);
-      refreshDocuments();loaded=true;engine.changed();
+      refreshDocuments();loaded=true;engine.changed();scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
-    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
@@ -423,7 +538,7 @@
       <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>
   {/if}
-  <div class="board-controls" use:mountBoards></div>
+  <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
   <button class="session-action" onclick={leave}>退出登录</button>
   {#if log}<span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>{/if}
   {#if !readonly}
@@ -435,7 +550,7 @@
       {/each}
       <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label="文档" aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
       {#if !log}
-        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="询问画布助教" title="询问画布助教" onclick={openFromToolbar}><Icon name="assist"/></button>
+        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="搜索 · 询问画布助教" title="搜索 · 询问画布助教" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="search"/></button>
         <button class="tool" disabled={!loaded} aria-label="更新日志" title="更新日志" onclick={()=>switchTo(0)}><Icon name="history"/></button>
       {/if}
     </div>
@@ -475,7 +590,7 @@
   {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
   {#if assistant}
-    {#await loadAssistant() then module}<module.default {...assistant} closed={()=>{assistant=null;assistButton?.focus({preventScroll:true});}}/>
+    {#await loadAssistant() then module}<module.default {...assistant} {captureBoard} {insertOutput} {summarize} closed={()=>{assistant=null;assistButton?.focus({preventScroll:true});}}/>
     {:catch}<button class="notice material" style:pointer-events="auto" onclick={()=>{assistant=null;}}>助教未能载入，点此返回画布</button>{/await}
   {/if}
 </main>

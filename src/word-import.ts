@@ -1,7 +1,7 @@
 import type { DocumentPage } from './documents';
 
 // This renderer receives one local file over a private port. Even linked Word images cannot access the network.
-export async function wordPages(file:File,progress:(value:string)=>void):Promise<DocumentPage[]> {
+export async function wordPages(file:File,progress:(value:string)=>void,preview=false):Promise<DocumentPage[]> {
   const frame=document.createElement('iframe');
   frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
   frame.className='word-frame';frame.src='./word.html';
@@ -16,7 +16,7 @@ export async function wordPages(file:File,progress:(value:string)=>void):Promise
       };
       frame.onload=()=>{
         frame.onload=null;
-        frame.contentWindow!.postMessage(file,location.origin,[ports.port2]);
+        frame.contentWindow!.postMessage(preview?{file,preview}:file,location.origin,[ports.port2]);
       };
       document.body.append(frame);
     });

@@ -26,6 +26,14 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 ## 画布助教
 
-用铅笔或鼠标在画布上绕一个小团，停在笔尾，或抬笔后立即用笔尖或手指在团上按住。出现 OpenAI 图标时松开会保留笔迹。继续按到花朵展开，就会把此刻可见的画布截图交给 totokens.cc 的 `gpt-6.2-sol`，自动讲解或回答画布上的问题。也可用「工具栏 → 询问画布助教」先预览再提问。提问时显示上传、思考和回答状态，正文随模型输出追加。问题和回答支持行内和独立 LaTeX 公式。底部输入栏可针对同一画面追问。截图包含可见文档页、图片、手写和文字；对话仅保留在当前面板中。离线书写与导出仍在本机处理。
+用铅笔或鼠标在画布上绕一个小团，停在笔尾，或抬笔后立即用笔尖或手指在团上按住。出现 OpenAI 图标时松开会保留笔迹。继续按到花朵展开，就会把此刻可见的画布截图交给 totokens.cc 的 `gpt-6.2-sol`，自动讲解或回答画布上的问题。也可点右侧的放大镜「搜索 · 询问画布助教」打开对话。提问时显示上传、思考和回答状态，正文随模型输出追加。问题和回答支持行内和独立 LaTeX 公式。底部输入栏可针对同一画面追问。截图包含可见文档页、图片、手写和文字；对话仅保留在当前面板中。离线书写与导出仍在本机处理。
 
-同源 POST 接口为 `/write/api/ask`。`Accept: text/event-stream` 请求返回 thinking、delta、done 或 failure 事件，旧页面仍可读取 JSON 答案。将 `server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant.mjs`。
+同源 POST 接口为 `/write/api/ask`。`Accept: text/event-stream` 请求返回 thinking、delta、done 或 failure 事件，旧页面仍可读取 JSON 答案。将构建好的 `dist-server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant.mjs`。
+
+### 2026-12-10 · 助教可以把回答放进个人画板
+
+- 对话框的上传按钮支持 PDF、Word、TXT 和图片。附件供本次对话使用，可以移除。PDF 在本机最多渲染前两页供助教阅读。
+- 助教回答后可以点「加入画板」，也可以直接说「把这段总结写到画板上」。文字会匹配视野内邻近文字的字号和颜色，另起位置自动换行，仍可编辑和撤销。
+- 可以让助教画带坐标轴的函数图、流程图或示意图，也可以生成 Excel。点「下载 Excel」可得到包含文字和数值单元格的 .xlsx 文件。把表格加入画板后，右侧「文档」仍能下载。图和表会随画板保存、导出和恢复。
+- 有内容的个人画板会根据资料自动取名。对话里的「总结并命名画板」可以重新概括当前内容。PDF 和图片只有缺少名称或使用相机、扫描仪等生成的名称时才按内容改名。命名最多发送两张缩小的页图和有限的文字，原文件保存在本机。命名接口通过 systemd 的独立凭据 `name-key` 调用 totokens.cc 的 `gpt-6.2-sol`。问答使用原有的 `ai-key`。
+- 新功能的浏览器回归使用 `node tests/assistant-objects.mjs`，支持 Chromium 和 WebKit。

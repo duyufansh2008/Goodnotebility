@@ -49,22 +49,22 @@ function textPages(text:string) {
     save();return pages;
   } finally {c.width=c.height=1;}
 }
-export async function importDocument(file:File, progress:(value:string)=>void):Promise<DocumentItem>{
+export async function importDocument(file:File, progress:(value:string)=>void,preview=false):Promise<DocumentItem>{
   if(!file.size || file.size>40*1024*1024)throw Error('请选择 40 MB 以内的非空文件');
   const name=file.name.slice(0,255),ext=name.split('.').pop()?.toLowerCase();
-  const item:DocumentItem={id:newId(),tool:'document',kind:'image',name,x:0,y:0,pages:[]};
+  const item:DocumentItem={id:newId(),tool:'document',kind:'image',name:name || (file.type==='application/pdf'?'未命名.pdf':'未命名'),x:0,y:0,pages:[]};
   if(ext==='pdf' || file.type==='application/pdf'){
     item.kind='pdf';
     const {pdfPages}=await import('./pdf-import');
-    item.pages=await pdfPages(file,progress);
-    item.original=await readData(new Blob([file],{type:'application/pdf'}));
+    item.pages=await pdfPages(file,progress,preview);
+    if(!preview)item.original=await readData(new Blob([file],{type:'application/pdf'}));
   } else if(ext==='docx'){
     item.kind='word';
     const {wordPages}=await import('./word-import');
-    item.pages=await wordPages(file,progress);
+    item.pages=await wordPages(file,progress,preview);
   } else if(ext==='txt' || file.type==='text/plain'){
     if(file.size>1200000)throw Error('文本过长，请分开导入');
-    item.kind='text';item.pages=textPages(await file.text());
+    item.kind='text';item.pages=textPages(preview?(await file.text()).slice(0,5000):await file.text());
   } else if(/^(png|jpe?g|webp|avif|gif|heic|heif|bmp)$/.test(ext || '') || /^image\/(jpeg|png|webp|avif|gif|heic|heif|bmp)$/.test(file.type)){
     let image:HTMLImageElement;
     try{image=await imageOf(await readData(file));}catch{throw Error('浏览器无法解码此照片，请转存为 JPEG 或 PNG');}

@@ -16,7 +16,7 @@ class StandardFonts {
     return (await import('./pdf-resources')).resource('standard_fonts',filename);
   }
 }
-export async function pdfPages(file:File, progress:(value:string)=>void) {
+export async function pdfPages(file:File, progress:(value:string)=>void,preview=false) {
   const task=getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,useWasm:false,
     enableXfa:false,enableHWA:false,stopAtErrors:true,useWorkerFetch:false,
     CMapReaderFactory:CharacterMaps,StandardFontDataFactory:StandardFonts,wasmUrl:assets+'wasm/'});
@@ -24,8 +24,8 @@ export async function pdfPages(file:File, progress:(value:string)=>void) {
   let bytes=0;
   try {
     const pdf=await task.promise;
-    if(pdf.numPages>pageLimit)throw Error('PDF 超过 '+pageLimit+' 页，请拆分后导入');
-    for(let i=1;i<=pdf.numPages;i++){
+    if(!preview && pdf.numPages>pageLimit)throw Error('PDF 超过 '+pageLimit+' 页，请拆分后导入');
+    for(let i=1;i<=(preview?Math.min(2,pdf.numPages):pdf.numPages);i++){
       progress('正在打开 PDF · '+i+' / '+pdf.numPages);
       const page=await pdf.getPage(i),view=page.getViewport({scale:1}),{width,height}=view;
       if(Math.min(width,height)<.01 || Math.max(width,height)>32768)throw Error('PDF 页面尺寸超出范围');

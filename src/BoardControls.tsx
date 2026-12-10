@@ -5,13 +5,13 @@ import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialog
 import './board-glass.css';
 
 type Props = {
-  board:number; boards:number[]; disabled:boolean; choose:(board:number|'new')=>void;
+  titles:Record<number,string>; board:number; boards:number[]; disabled:boolean; choose:(board:number|'new')=>void;
 };
 export function boardControls(host:HTMLElement) {
   const root=createRoot(host);
   const destination=createAlertDialogController();
-  function render({board,boards,disabled,choose}:Props){
-    const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':'画板 '+id}));
+  function render({titles,board,boards,disabled,choose}:Props){
+    const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
     options.push({value:'new',label:'+新画板'});
     root.render(<>
       <GlassSelect label={<span className="sr">切换画板</span>} options={options}

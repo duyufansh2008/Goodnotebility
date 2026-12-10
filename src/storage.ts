@@ -11,10 +11,38 @@ export function openBoards():Promise<IDBDatabase>{
     req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
   });
 }
-export function listBoards(db:IDBDatabase):Promise<number[]>{
+export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<number,string>}>{
   return new Promise((resolve,reject)=>{
-    const req=db.transaction('boards').objectStore('boards').getAllKeys();
-    req.onsuccess=()=>resolve(req.result as number[]);req.onerror=()=>reject(req.error);
+    const tx=db.transaction('boards'),store=tx.objectStore('boards');
+    const keys=store.getAllKeys(),values=store.getAll();
+    tx.oncomplete=()=>{
+      const ids=keys.result as number[],titles:Record<number,string>={};
+      ids.forEach((id,i)=>{if(typeof values.result[i]==='string')titles[id]=values.result[i];});
+      resolve({ids,titles});
+    };
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+export function titleBoard(db:IDBDatabase,id:number,title:string,replace:boolean):Promise<void>{
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('boards','readwrite'),store=tx.objectStore('boards'),req=store.get(id);
+    req.onsuccess=()=>{if(req.result!==undefined && (replace || req.result===true))store.put(title,id);};
+    tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+  });
+}
+// Match the stored version so a delayed naming response cannot restore a deleted or renamed file.
+export function titleDocument(db:IDBDatabase,board:number,doc:DocumentItem,name:string):Promise<boolean>{
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('strokes','readwrite'),store=tx.objectStore('strokes'),key=board>1?[board,doc.id]:doc.id;
+    const req=store.get(key);let changed=false;
+    req.onsuccess=()=>{
+      const value=req.result;
+      if(value?.tool!=='document' || value.name!==doc.name)return;
+      value.name=name;
+      if(board>1)store.put(value,key);else store.put(value);
+      changed=true;
+    };
+    tx.oncomplete=()=>resolve(changed);tx.onabort=()=>reject(tx.error);
   });
 }
 export function createBoard(db:IDBDatabase,doc?:DocumentItem):Promise<number>{

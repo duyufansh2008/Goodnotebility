@@ -98,6 +98,9 @@ aside{z-index:2}
 
 .board-controls{position:absolute;z-index:2;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left))}
 .board-controls .board-select{width:clamp(112px,20vw,148px);gap:0}
+.board-controls.named .board-select{width:clamp(150px,42vw,300px)}
+.board-controls.named [role=combobox]{overflow:hidden;white-space:nowrap}
+.board-controls.named [role=combobox]>span{overflow:hidden;text-overflow:ellipsis}
 .board-select>label{position:absolute}
 .board-select button{border-style:solid}
 .board-controls~.notice{top:max(74px,calc(env(safe-area-inset-top) + 60px))}

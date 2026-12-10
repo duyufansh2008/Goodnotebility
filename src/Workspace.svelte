@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import App from './App.svelte';
-  import { createBoard, listBoards, openBoards } from './storage';
+  import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
 
   import type { Role } from './access';
@@ -9,9 +9,14 @@
   const directJournal=location.pathname.endsWith('/changes.html');
   const activeKey='miles-write-active-board';
   let board=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
+  let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   async function refresh(){
-    if(catalog)boards=await listBoards(catalog);
+    if(catalog){const list=await listBoards(catalog);boards=list.ids;titles=list.titles;}
+  }
+  async function renameBoard(id:number,title:string,replace:boolean){
+    if(!catalog || id<=0)return;
+    await titleBoard(catalog,id,title,replace);await refresh();channel?.postMessage('renamed');
   }
   function select(id:number,doc=''){
     initialDoc=doc;board=id;
@@ -50,5 +55,5 @@
   });
 </script>
 {#if ready}
-  {#key board}<App {role} {logout} {board} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+  {#key board}<App {titles} {renameBoard} {role} {logout} {board} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
 {/if}

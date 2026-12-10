@@ -13,7 +13,7 @@ async function receive(event:MessageEvent){
   document.head.append(policy);
   const port=event.ports[0];
   try{
-    const file=event.data as File;
+    const {file,preview}=event.data instanceof File?{file:event.data,preview:false}:event.data as {file:File;preview:boolean};
     const zip=await JSZip.loadAsync(file);
     let total=0;
     for(const entry of Object.values(zip.files)){
@@ -29,7 +29,7 @@ async function receive(event:MessageEvent){
     await Promise.all([...host.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
     const pages:DocumentPage[]=[];
     let totalBytes=0;
-    for(const [i,section] of sections.entries()){
+    sectionsLoop: for(const [i,section] of sections.entries()){
       port.postMessage({progress:'正在排版 Word · '+(i+1)+' / '+sections.length});
       const rect=section.getBoundingClientRect(), width=Math.ceil(rect.width),height=Math.ceil(rect.height);
       if(width<1 || height<1 || width>8192 || height>180000)throw Error('Word 排版超出范围，请转存为 PDF');
@@ -37,6 +37,7 @@ async function receive(event:MessageEvent){
       // Word files can omit cached page breaks. Split long flowing sections into paper-sized slices.
       const slice=Math.max(1,Math.round(nominal));
       for(let y=0;y<height;y+=slice){
+        if(preview && pages.length>=2)break sectionsLoop;
         if(pages.length>=pageLimit)throw Error('文档超过 '+pageLimit+' 页');
         const h=Math.min(height-y,slice);
         const c=await html2canvas(section,{x:0,y,width,height:h,scale:Math.min(1.75,2400/Math.max(width,h)),

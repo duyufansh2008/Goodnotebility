@@ -1,3 +1,4 @@
+import {validRows,type Rows} from './assistant-artifacts.ts';
 import type { Box } from './ink';
 
 export type DocumentPage = {
@@ -6,7 +7,7 @@ export type DocumentPage = {
   pdfMatrix?: [number,number,number,number,number,number];
 };
 export type DocumentItem = {
-  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'text';
+  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'text'|'sheet'; rows?:Rows;
   x:number; y:number; pages:DocumentPage[]; original?:string;
 };
 export const pageLimit=120, previewLimit=72*1024*1024;
@@ -20,8 +21,9 @@ export function pageFrames(item:DocumentItem) {
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
 export function validDocument(d:DocumentItem) {
-  if(!['pdf','image','word','text'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
+  if(!['pdf','image','word','text','sheet'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>pageLimit)return false;
+  if(d.kind==='sheet' && !validRows(d.rows))return false;
   if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=64*1024*1024 && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   let length=0;
   return d.pages.every(p=>p && inRange(p.width,0.01,32768) && inRange(p.height,0.01,32768) &&
