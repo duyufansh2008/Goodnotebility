@@ -1,0 +1,31 @@
+import { overlap, type Camera } from './ink';
+import { pageFrames } from './documents';
+import { Scene, surface } from './scene';
+
+// Freeze the visible document frames and committed ink before the dialog or on-screen keyboard can resize the view.
+export async function snapshot(scene:Scene,camera:Camera,width:number,height:number) {
+  const scale=Math.min(2,2048/Math.max(width,height));
+  const ink=surface(),out=surface();
+  out.width=ink.width=Math.max(1,Math.round(width*scale));
+  out.height=ink.height=Math.max(1,Math.round(height*scale));
+  const box={x:camera.x,y:camera.y,right:camera.x+width/camera.zoom,bottom:camera.y+height/camera.zoom};
+  const frames=[...scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id))
+    .flatMap(pageFrames).filter(f=>overlap(f.box,box));
+  try{
+    scene.paint(ink.getContext('2d')!,camera,scale,{x:0,y:0,right:out.width,bottom:out.height});
+    const ctx=out.getContext('2d')!;
+    ctx.fillStyle='#f6f7f9';ctx.fillRect(0,0,out.width,out.height);
+    const k=camera.zoom*scale;
+    ctx.setTransform(k,0,0,k,-camera.x*k,-camera.y*k);
+    ctx.fillStyle='#c9cdd3';ctx.beginPath();
+    for(let y=Math.floor(box.y/24)*24+12;y<box.bottom;y+=24)
+      for(let x=Math.floor(box.x/24)*24+12;x<box.right;x+=24){ctx.moveTo(x+.7/camera.zoom,y);ctx.arc(x,y,.7/camera.zoom,0,Math.PI*2);}
+    ctx.fill();
+    for(const {page,box:b} of frames){
+      const img=new Image();img.src=page.image;await img.decode();
+      ctx.drawImage(img,b.x,b.y,page.width,page.height);
+    }
+    ctx.resetTransform();ctx.drawImage(ink,0,0);
+    return out.toDataURL('image/jpeg',.86);
+  }finally{out.width=out.height=ink.width=ink.height=1;}
+}

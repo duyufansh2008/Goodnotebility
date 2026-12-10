@@ -14,6 +14,11 @@
   import { transferPdf } from './pdf-clipboard';
   import { download, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
+  import AssistantCue from './AssistantCue.svelte';
+  const loadAssistant=()=>import('./AssistantPanel.svelte');
+  import { snapshot } from './ai-snapshot';
+  import type { Anchor, InkCue } from './ai-gesture';
+  import type { Stroke } from './ink';
   import './write.css';
 
   const log=location.pathname.endsWith('/changes.html');
@@ -29,6 +34,24 @@
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment:HTMLInputElement;
   let filePanel=$state.raw<ReturnType<typeof FilePanel>>();
   const activeSlot=$derived(filesOpen ? tools.length : tools.findIndex(t=>t.id===tool));
+  let cue=$state.raw<InkCue|null>(null);
+  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>;auto:boolean}|null>(null);
+  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke){
+    if(!loaded || assistant)return;
+    finishText();closePanels();engine.hide();cue=null;
+    if(mark && engine.scene.get(mark.id)){
+      const last=history.at(-1);
+      if(last && !last.before.length && last.after.length===1 && last.after[0].id===mark.id)history.pop();
+      else history.push({before:[mark],after:[]});
+      future=[];counts();apply([mark],[]);
+    }
+    const capture=snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);
+    void capture.catch(()=>{}); // The panel handles capture errors after its module loads.
+    assistant={anchor,auto,capture};
+  }
+  function openFromMenu(){
+    const r=more.getBoundingClientRect();openAssistant({x:r.left+r.width/2,y:r.top+r.height/2},false);
+  }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), menu=$state(false), status=$state('正在打开'), note=$state('');
@@ -149,7 +172,7 @@
     } catch(err) {message(err instanceof SyntaxError?'无法识别这个画布文件':String((err as Error).message));}
   }
   async function pastePdf(e:ClipboardEvent) {
-    if(!loaded || e.defaultPrevented || !e.clipboardData)return;
+    if(assistant || !loaded || e.defaultPrevented || !e.clipboardData)return;
     const target=e.target,slot=target instanceof HTMLElement && !!target.closest('[data-pdf-paste]');
     if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
     const file=transferPdf(e.clipboardData);
@@ -212,7 +235,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(e.isComposing || e.keyCode===229)return;
+    if(assistant || e.isComposing || e.keyCode===229)return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
       return;
@@ -236,7 +259,8 @@
   }
   onMount(()=>{
     let gone=false;
-    engine=new Drawing(canvas,cursor,()=>tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt);
+    engine=new Drawing(canvas,cursor,()=>tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt,
+      log?undefined:{cue:v=>{cue=v;if(v)void loadAssistant().catch(()=>{});},open:(v,mark)=>openAssistant(v,true,mark)});
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const dismiss=()=>closePanels();
     canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
@@ -314,16 +338,4 @@
   <FilePanel open={filesOpen} bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
     visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>
   <GlassMenu open={menu} id="options" trigger={more} close={()=>menu=false}>
-      <button role="menuitem" class="file-action" disabled={!loaded} onclick={exportFile}><Icon name="download"/>导出画布备份</button>
-      <button role="menuitem" class="file-action" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/>导入画布备份</button>
-      {#if log}<a role="menuitem" class="file-action" href="./"><Icon name="back"/>返回手写画布</a>{:else}<a role="menuitem" class="file-action" href="./changes.html"><Icon name="history"/>更新记录</a>{/if}
-  </GlassMenu>
-  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
-  <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
-  <div class="edits material" use:glass role="group" aria-label="编辑历史">
-    <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
-    <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
-  </div>
-  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
-  {#if busy || note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
-</main>
+      {#if !log}<button role="menuitem" class="file-action" disabled={!loaded} onclick={openFromMenu}><Icon name="assist"/>询问画布助教</button>{/if}

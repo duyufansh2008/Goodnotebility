@@ -1,0 +1,17 @@
+[Unit]
+Description=Miles Write canvas assistant
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/node /usr/local/lib/milesbar-write/assistant.mjs
+LoadCredential=ai-key:/etc/milesbar-write/ai-key
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target
