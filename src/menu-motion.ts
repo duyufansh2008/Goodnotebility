@@ -1,7 +1,7 @@
 // GlassMenu's grow path from Liquid Glass UI (MIT, public/liquid-glass-LICENSE.txt).
 import { MENU, clamp, getGlassEngine, lerp, smooth, stepSpring } from './vendor/liquid-glass/engine';
 
-export function menuMotion(surface:HTMLElement,list:HTMLElement,skin:HTMLElement,trigger:HTMLButtonElement,park:()=>void) {
+export function menuMotion(surface:HTMLElement,list:HTMLElement,skin:HTMLElement,trigger:HTMLElement,park:()=>void) {
   const engine=getGlassEngine();
   const spring={x:0,v:0}, reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let from=trigger.getBoundingClientRect(),to=surface.getBoundingClientRect();

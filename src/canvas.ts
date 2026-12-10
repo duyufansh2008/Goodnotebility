@@ -1,3 +1,4 @@
+import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import { paperPainted } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -25,6 +26,12 @@ export class Drawing {
   private holdTimer?: ReturnType<typeof setTimeout>;
   private holdAnchor?: Point;
   private heldShape?: { shape:Shape; anchor:Point };
+  private aiTimer?: ReturnType<typeof setTimeout>;
+  private aiDue=0;
+  private aiCue?:InkCue;
+  private consumed=false;
+  private recent?:{stroke:Stroke;at:number};
+  private pressedMark?:Stroke;
   private nativeHands=false;
   private ignoredHands=new Set<number>();
   private shadow:HTMLElement;
@@ -63,7 +70,8 @@ export class Drawing {
   private observer: ResizeObserver;
   private events = new AbortController();
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
-    private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void) {
+    private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void,
+    private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void}) {
     this.rect=canvas.getBoundingClientRect();
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
@@ -86,7 +94,7 @@ export class Drawing {
     this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     this.schedule();
   }
-  dispose() { clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
@@ -180,7 +188,7 @@ export class Drawing {
     draw(pos.x,pos.y);
   }
   private preview(p:Point, pos:XY, contact:boolean, positionTime=p.t, reliablePose=true) {
-    if(this.gesture || (positionTime<this.positionTime && p.t<=this.poseTime))return;
+    if(this.aiCue || this.consumed || this.gesture || (positionTime<this.positionTime && p.t<=this.poseTime))return;
     const s=this.settings();if(!s){this.hide();return;}
     clearTimeout(this.hideTimer);
     this.cursor.hidden=false;
@@ -230,15 +238,27 @@ export class Drawing {
     try {this.canvas.setPointerCapture(id);}
     catch(error) {if(!(error instanceof DOMException && error.name==='NotFoundError'))throw error;}
   }
+  private recentAt(p:XY){
+    const r=this.recent;
+    if(!r || performance.now()-r.at>=8000 || !this.scene.get(r.stroke.id))return;
+    const k=inkKnot(r.stroke,this.camera.zoom);
+    if(k && Math.hypot(k.x-p.x,k.y-p.y)<=k.radius+6/this.camera.zoom)return r.stroke;
+  }
   private begin(p:Point, pos:XY, pointer?:number) {
     const settings=this.settings();if(!settings)return;
-    this.finish();
+    this.finish();this.cancelCue();this.consumed=false;
     if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
     this.touches.clear(); this.gesture=undefined;
     this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
     this.active={...settings,id:newId(),points:[p]};
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
+    this.pressedMark=undefined;
+    if(this.assist && settings.tool!=='eraser'){
+      this.pressedMark=this.recentAt(p);
+      if(this.pressedMark)this.armAssistant(p.p);
+    }
+    this.recent=undefined;
     this.holdAnchor=p; this.preview(p,pos,true); this.schedule();
   }
   private sameStart(p:Point) {
@@ -324,11 +344,44 @@ export class Drawing {
     const near=Math.hypot(held.anchor.x-p.x,held.anchor.y-p.y)*this.camera.zoom<=3;
     s.shape=near ? held.shape : adjustShape(held.shape,held.anchor,p);
   }
+  private cancelCue() {
+    clearTimeout(this.aiTimer);this.aiDue=0;
+    if(this.aiCue){
+      this.aiCue=undefined;this.assist?.cue(null);
+      this.rendered=0;this.full=true;this.schedule();
+    }
+  }
+  private armAssistant(pressure:number,delay=pressure>=.68?500:720){
+    const active=this.active,assist=this.assist;
+    const source=this.pressedMark ?? active;
+    if(!source || !assist || source.tool==='eraser')return;
+    clearTimeout(this.aiTimer);
+    this.aiDue=performance.now()+delay;
+    this.aiTimer=setTimeout(()=>{
+      if(this.active!==active)return;
+      const knot=inkKnot(source,this.camera.zoom);
+      if(!knot)return;
+      const cue=cueAt(source,knot,this.camera);
+      this.aiCue=cue;this.full=true;this.predicted=[];this.hide();this.schedule();assist.cue(cue);
+      this.aiTimer=setTimeout(()=>{
+        if(this.active!==active || this.aiCue!==cue)return;
+        this.consumed=true;this.aiCue=undefined;
+        assist.open(cue,this.pressedMark);this.recent=undefined;
+      },1150);
+    },delay);
+  }
   private trackHold(p:Point) {
     const s=this.active, a=this.holdAnchor;
     if(!s || !a || s.tool==='eraser')return;
-    if(this.heldShape){this.adjustHeld(p);return;}
-    if(Math.hypot(p.x-a.x,p.y-a.y)*this.camera.zoom<3)return;
+    if(this.consumed)return;
+    if(Math.hypot(p.x-a.x,p.y-a.y)*this.camera.zoom<3){
+      if(!this.aiCue && p.p>=.68 && this.aiDue>performance.now()+240)this.armAssistant(p.p,240);
+      if(this.heldShape)this.adjustHeld(p);
+      return;
+    }
+    this.cancelCue();this.pressedMark=undefined;
+    this.armAssistant(p.p);
+    if(this.heldShape){this.holdAnchor=p;this.adjustHeld(p);return;}
     this.holdAnchor=p;
     clearTimeout(this.holdTimer);
     this.holdTimer=setTimeout(()=>{
@@ -398,9 +451,11 @@ export class Drawing {
     if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide(); }
+  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide(); }
   private finish() {
     if (!this.active) return;
+    const consumed=this.consumed || !!(this.aiCue && this.pressedMark);
+    this.consumed=false;this.cancelCue();this.pressedMark=undefined;
     clearTimeout(this.holdTimer);this.holdAnchor=undefined;this.heldShape=undefined;
     // Re-anchor the shadow on the same lift that commits the ink.
     this.lastPosition=this.lastVector=undefined;
@@ -409,7 +464,11 @@ export class Drawing {
     if(this.lastPreview)this.pendingInk=union(this.pendingInk,this.lastPreview);
     const s=this.active; this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
 
-    this.commit(s); this.schedule();
+    if(!consumed){
+      this.commit(s);
+      if(this.assist && s.tool!=='eraser')this.recent={stroke:s,at:performance.now()};
+    }
+    this.schedule();
     this.hideTimer=setTimeout(()=>this.hide(),140);
   }
   private palm(width:number,height:number) {
@@ -422,12 +481,20 @@ export class Drawing {
   }
   private startGesture() {
     const pair=this.pair();
+    if(!this.active){
+      this.cancelCue();this.consumed=false;this.pressedMark=undefined;
+      if(pair && !pair.distance && this.panMouse===undefined && this.assist && this.recent){
+        this.pressedMark=this.recentAt({x:this.camera.x+pair.pos.x/this.camera.zoom,y:this.camera.y+pair.pos.y/this.camera.zoom});
+        if(this.pressedMark)this.armAssistant(.5);
+      }
+    }
     this.gesture=pair ? {...pair,camera:{...this.camera},moving:false} : undefined; this.hide();
   }
   private updateGesture() {
     const pair=this.pair(), g=this.gesture;
-    if (!g || !pair) return;
+    if (!g || !pair || this.consumed) return;
     if(!g.distance && !g.moving && Math.hypot(pair.pos.x-g.pos.x,pair.pos.y-g.pos.y)<4)return;
+    if(this.pressedMark){this.cancelCue();this.pressedMark=undefined;}
     g.moving=true;
     const z=g.distance ? clamp(g.camera.zoom*pair.distance/g.distance,0.125,8) : g.camera.zoom;
     this.camera={x:g.camera.x+g.pos.x/g.camera.zoom-pair.pos.x/z,y:g.camera.y+g.pos.y/g.camera.zoom-pair.pos.y/z,zoom:z};
@@ -451,7 +518,7 @@ export class Drawing {
       right:Math.min(this.canvas.width,Math.ceil((box.right-x)*k)+2),bottom:Math.min(this.canvas.height,Math.ceil((box.bottom-y)*k)+2)};
   }
   private paint() {
-    const ctx=this.canvas.getContext('2d')!, {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.active;
+    const ctx=this.canvas.getContext('2d')!, {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.aiCue || this.consumed ? undefined : this.active;
     const screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
     const full=this.full;
     let dirty=this.pendingInk;
