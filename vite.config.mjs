@@ -13,7 +13,13 @@ export default defineConfig({
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
       const template=readFileSync('src/worker.js','utf8');
-      writeFileSync('dist/sw.js',template.replace('__VERSION__',hash.digest('hex').slice(0,16)).replace('/*FILES*/[]',JSON.stringify(files)));
+      const version=hash.update(template).digest('hex').slice(0,16);
+      const html=readFileSync('dist/index.html','utf8').replace('</head>',
+        '<meta name="write-worker" content="./sw.js?rev='+version+'"></head>');
+      writeFileSync('dist/index.html',html);
+      // Older installed workers only recognize the original shell URL.
+      writeFileSync('dist/open.html',html);
+      writeFileSync('dist/sw.js',template.replace('__VERSION__',version).replace('/*FILES*/[]',JSON.stringify(files)));
     }
   }]
 });

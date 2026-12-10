@@ -3,6 +3,7 @@ import App from './App.svelte';
 mount(App, { target: document.getElementById('app')! });
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    const worker=document.querySelector<HTMLMetaElement>('meta[name="write-worker"]');
+    if(worker) navigator.serviceWorker.register(worker.content, { scope: './', updateViaCache: 'none' }).catch(() => {});
   });
 }

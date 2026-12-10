@@ -17,6 +17,17 @@ self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;
   const url=new URL(event.request.url);
   url.search='';url.hash='';
+  if(event.request.mode==='navigate' && [root,shell,new URL('open.html',root).href].includes(url.href)){
+    event.respondWith((async()=>{
+      try {
+        const fresh=await fetch(event.request);
+        if(fresh.ok)return fresh;
+      } catch {}
+      const saved=await (await caches.open(cacheName)).match(shell);
+      return saved || Response.error();
+    })());
+    return;
+  }
   const key=url.href===root?shell:url.href;
   if(!urls.includes(key))return;
   event.respondWith(caches.open(cacheName).then(async cache=>(await cache.match(key)) || fetch(event.request)));
