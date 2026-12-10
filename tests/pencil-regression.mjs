@@ -41,7 +41,7 @@ export async function checkPencil(page, rows) {
     const x=60+(i%16)*35,y=420+Math.floor(i/16)*38;
     assert.ok(burst.some(s=>s.points[0].x===x && s.points[0].y===y && s.points.length>1),'missing stroke '+i);
   }
-  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await page.evaluate(()=>window.paperSettled());
   await page.evaluate(()=>{
     const c=document.querySelector('canvas.paper');
     const touch=(type,id,x,clientY=615)=>{
@@ -61,6 +61,7 @@ export async function checkPencil(page, rows) {
   const touchRows=(await rows()).filter(s=>s.points[0].y===615);
   assert.equal(touchRows.length,3,'one stroke for Touch alone and each mixed event order');
   assert.deepEqual(touchRows.map(s=>s.points.at(-1).x),[96,165,245]);
+  await page.evaluate(()=>window.paperSettled());
   const dots=await page.locator('canvas.paper').evaluate(c=>{
     const d=window.paperPixels(c),r=c.width/c.clientWidth;
     return Array.from({length:64},(_,i)=>d.getImageData((60+i%16*35)*r,(420+Math.floor(i/16)*38)*r,1,1).data[3]);

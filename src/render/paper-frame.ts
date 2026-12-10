@@ -3,5 +3,5 @@ export type PaperFrame = {
   camera:Camera; dpr:number; w:number; h:number; dirty?:Box; damage:Box; reset:boolean;
   edits:[string,InkItem|null][]; stroke?:Stroke; predicted:Point[]; offset:number;
 };
-export type PaperRequest={init:OffscreenCanvas}|{frame:PaperFrame};
-export type PaperReply='ready'|'drawn'|'failed';
+export type PaperRequest='init'|{frame:PaperFrame};
+export type PaperReply='ready'|ImageBitmap|'failed';

@@ -34,7 +34,7 @@ export async function installPaperReader(page){
           post(message,...args);
         };
         const drop=()=>{pending-=outstanding;outstanding=0;};
-        this.addEventListener('message',e=>{if(e.data==='drawn' && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
+        this.addEventListener('message',e=>{if(typeof e.data==='object' && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
         this.addEventListener('error',drop);
         const terminate=this.terminate.bind(this);
         this.terminate=()=>{drop();terminate();};
@@ -58,4 +58,9 @@ export async function enter(page,url,role='user'){
   const res=await page.request.post(new URL('api/session',url).href,{headers:{Origin:new URL(url).origin},data:{code:codes[role]}});
   assert.equal(res.status(),200);
   await page.goto(url);
+  await page.waitForFunction(()=>{
+    const c=document.querySelector('canvas.paper.ready');
+    return c && c.dataset.renderer!=='initializing';
+  });
+  await page.evaluate(()=>window.paperSettled());
 }

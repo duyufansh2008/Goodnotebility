@@ -8,7 +8,7 @@
 
 ## 本地验证
 
-使用 Bun 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对两条路径上的笔迹和玻璃像素，并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 测量 300 笔画板上同样的 64 次平移和连续书写，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
+使用 Bun 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对笔迹和玻璃像素（设置 `WRITE_BASE_DIST` 可直接使用上一版发行包作参照），并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 在同一份 300 笔画板上各测 64 次平移和连续书写，逐次等候目标墨迹像素出现，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
 
 ## 数据和发布
 

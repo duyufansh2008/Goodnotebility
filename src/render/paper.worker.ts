@@ -5,11 +5,12 @@ import type { PaperReply, PaperRequest } from './paper-frame';
 
 const scene=new Scene();scene.cpuTiles=true;
 let renderer:Awaited<ReturnType<typeof renderPaper>>,active:Stroke|undefined;
-const reply=(value:PaperReply)=>self.postMessage(value);
+const output=new OffscreenCanvas(1,1);
+const reply=(value:PaperReply)=>self.postMessage(value,{transfer:value instanceof ImageBitmap?[value]:[]});
 self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
   try{
-    if('init' in data){
-      renderer=await renderPaper(data.init,()=>reply('failed'));reply('ready');return;
+    if(data==='init'){
+      renderer=await renderPaper(output,()=>reply('failed'));reply('ready');return;
     }
     const f=data.frame;
     for(const [id,item] of f.edits){
@@ -24,6 +25,6 @@ self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
       active.shape=f.stroke.shape;
     }
     renderer.draw(scene,f.camera,f.dpr,f.w,f.h,f.dirty,f.damage,active,f.predicted,f.reset);
-    reply('drawn');
+    reply(output.transferToImageBitmap());
   }catch{reply('failed');}
 };

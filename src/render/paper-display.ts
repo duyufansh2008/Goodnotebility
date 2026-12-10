@@ -8,12 +8,13 @@ type Display={canvas:HTMLCanvasElement;name:'webgpu'|'webgpu-worker';busy:boolea
 function workerPaper(scene:Scene,lost:()=>void,drawn:()=>void):Promise<Display>{
   return new Promise((resolve,reject)=>{
     const canvas=document.createElement('canvas');
-    const surface=canvas.transferControlToOffscreen();
+    const destination=canvas.getContext('bitmaprenderer');
+    if(!destination)throw Error('Bitmap presentation unavailable');
     const worker=new Worker(new URL('./paper.worker.ts',import.meta.url),{type:'module',name:'write-paper'});
     const edits=new Map<string,InkItem|null>();
     let ready=false,closed=false,previous:Stroke|undefined,offset=0;
     const changed=(id:string,item:InkItem|null)=>{edits.set(id,item);};
-    const post=(data:PaperRequest,transfer:Transferable[]=[])=>worker.postMessage(data,transfer);
+    const post=(data:PaperRequest)=>worker.postMessage(data);
     const close=()=>{
       if(closed)return;
       closed=true;clearTimeout(timer);worker.terminate();canvas.remove();edits.clear();
@@ -38,13 +39,20 @@ function workerPaper(scene:Scene,lost:()=>void,drawn:()=>void):Promise<Display>{
       if(data==='ready'){
         for(const [id,entry] of scene.entries)changed(id,entry.stroke);
         scene.onEdit=changed;ready=true;resolve(display);
-      }else{display.busy=false;drawn();}
+      }else{
+        try{
+          if(canvas.width!==data.width)canvas.width=data.width;
+          if(canvas.height!==data.height)canvas.height=data.height;
+          destination.transferFromImageBitmap(data);
+          display.busy=false;drawn();
+        }catch{fail();}finally{data.close();}
+      }
     };
-    try{post({init:surface},[surface]);}catch{fail();}
+    try{post('init');}catch{fail();}
   });
 }
 export async function openPaper(scene:Scene,lost:()=>void,drawn:()=>void):Promise<Display>{
-  if(typeof Worker!=='undefined' && typeof HTMLCanvasElement.prototype.transferControlToOffscreen==='function'){
+  if(typeof Worker!=='undefined' && typeof OffscreenCanvas!=='undefined'){
     try{return await workerPaper(scene,lost,drawn);}catch{/* Try this window's adapter. */}
   }
   const {renderPaper}=await import('./paper');

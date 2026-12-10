@@ -97,7 +97,7 @@ export class Drawing {
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
-    canvas.dataset.renderer='canvas2d';
+    canvas.dataset.renderer=navigator.gpu?'initializing':'canvas2d';
     if(navigator.gpu){
       this.scene.cpuTiles=true;
       let lost=false;
@@ -120,7 +120,7 @@ export class Drawing {
         this.mask.width=this.mask.height=1;this.maskPixels=undefined;
         gpu.canvas.className='gpu-paper';gpu.canvas.setAttribute('aria-hidden','true');canvas.before(gpu.canvas);
         this.full=true;this.rendered=0;this.schedule();
-      }).catch(()=>{this.scene.cpuTiles=false;});
+      }).catch(()=>{this.scene.cpuTiles=false;canvas.dataset.renderer='canvas2d';});
     }
     this.schedule();
   }
@@ -150,17 +150,21 @@ export class Drawing {
   changed() {
     this.full=true;
     this.rendered=0;
-    this.moved({...this.camera}); this.schedule();
+    this.moved({...this.camera}); this.schedule(true);
   }
   setStroke(stroke:Item,visible:boolean) {
     const area=this.scene.set(stroke,visible);
     if(area){this.pendingInk=union(this.pendingInk,area);this.schedule();}
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
-  private schedule() {
+  private schedule(input=false) {
     if(this.gpu?.busy){this.waiting=true;return;}
-    if(this.frame)return;
     const requested=performance.now();
+    // Submit input before the next window animation frame when the worker is free.
+    if(input && this.gpu?.name==='webgpu-worker' && requested>=this.nextPaint && !document.hidden){
+      cancelAnimationFrame(this.frame);this.frame=0;this.renderQueued(requested);return;
+    }
+    if(this.frame)return;
     const render=(now:number)=>{
       if(now+0.5<this.nextPaint){this.frame=requestAnimationFrame(render);return;}
       this.frame=0;
@@ -308,7 +312,7 @@ export class Drawing {
       if(this.pressedMark)this.armAssistant(p.p);
     }
     this.recent=undefined;
-    this.holdAnchor=p; this.preview(p,pos,true); this.schedule();
+    this.holdAnchor=p; this.preview(p,pos,true); this.schedule(true);
   }
   private sameStart(p:Point) {
     const first=this.active?.points[0];
@@ -356,7 +360,7 @@ export class Drawing {
           // A fresh native pose can arrive between two Pointer Events with identical coordinates.
           if(Number.isFinite(touch.azimuthAngle))this.preview(p,pos,true);
           if(this.pointer!==undefined && p.t-this.pointerSampleTime<32)continue;
-          this.active.points.push(p);this.trackHold(p);this.predicted=[];this.schedule();
+          this.active.points.push(p);this.trackHold(p);this.predicted=[];this.schedule(true);
         } else {
           if(event.type==='touchend' && last && (p.x!==last.x || p.y!==last.y))
             this.active.points.push({...p,p:p.p || last.p});
@@ -480,7 +484,7 @@ export class Drawing {
       if(!contact){this.lastEnd=p.t;this.finish();this.pointerPreview(e,false);return;}
       const samples=e.getCoalescedEvents?.() ?? [];
       this.pointerPreview(e,true,samples);
-      this.pointerSampleTime=p.t;this.append(e,false,samples);this.schedule();
+      this.pointerSampleTime=p.t;this.append(e,false,samples);this.schedule(true);
     } else if (!this.active) this.pointerPreview(e,false);
   };
   private up = (e:PointerEvent) => {

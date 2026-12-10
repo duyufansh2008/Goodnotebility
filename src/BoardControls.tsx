@@ -10,13 +10,22 @@ type Props = {
 export function boardControls(host:HTMLElement) {
   const root=createRoot(host);
   const destination=createAlertDialogController();
+  let finishClose:(()=>void)|undefined;
+  function closed(){finishClose?.();finishClose=undefined;}
+  async function ask(){
+    // Release the outgoing modal's input capture before mounting the placement dialog.
+    const hidden=new Promise<void>(resolve=>{finishClose=resolve;});
+    const result=await destination.open();
+    if(result.returnValue==='current')await hidden;
+    return result;
+  }
   function render({titles,board,boards,disabled,choose}:Props){
     const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
     options.push({value:'new',label:'+新画板'});
     root.render(<>
       <GlassSelect label={<span className="sr">切换画板</span>} options={options}
         className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />
-      <GlassDialog alert controller={destination}>
+      <GlassDialog alert controller={destination} onOpenChangeComplete={open=>{if(!open)closed();}}>
         <GlassDialogContent>
           <GlassDialogTitle>将资料添加到哪里？</GlassDialogTitle>
           <GlassDialogDescription>在当前画板可以先拖动调整位置。</GlassDialogDescription>
@@ -29,5 +38,5 @@ export function boardControls(host:HTMLElement) {
       </GlassDialog>
     </>);
   }
-  return { render, ask:()=>destination.open(), destroy:()=>root.unmount() };
+  return {render,ask,destroy(){closed();root.unmount();}};
 }

@@ -54,7 +54,7 @@ async function exercise(engine,name){
       fingers('touchstart',[[8,200,250],[9,400,250]]);fingers('touchmove',[[8,100,250],[9,500,250]]);fingers('touchend',[]);
     });
     assert.equal(await grid(),'24px');
-    await page.waitForTimeout(550);
+    await page.waitForTimeout(550);await page.evaluate(()=>window.paperSettled());
     assert.ok(await page.locator('.paper').evaluate(c=>{
       const r=c.width/c.clientWidth;return window.paperPixels(c).getImageData(360*r,200*r,1,1).data[3]>0;
     }),'shape already straight before lift');

@@ -3,7 +3,8 @@ import {chromium} from 'playwright';
 import {enter,preview} from './invites.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
-const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
+const baseline=process.env.WRITE_BASE_DIST && await preview({build:{outDir:process.env.WRITE_BASE_DIST},preview:{host:'127.0.0.1',port:0}});
+const address=server=>'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 // Enable a working Vulkan swap chain for Chromium's software WebGPU on headless Linux.
 const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader',
   '--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
@@ -31,10 +32,12 @@ try{
         return device;
       };
     },mode);
-    await enter(page,url);
+    const original=baseline && mode==='legacy';
+    await enter(page,address(original?baseline:server));
     const paper=page.locator('.paper.ready');
     await paper.waitFor();
-    await page.waitForFunction(mode=>document.querySelector('.paper')?.dataset.renderer===(mode==='legacy'?'canvas2d':mode)
+    if(original)await page.locator('.tools[data-glass-ready]').waitFor();
+    else await page.waitForFunction(mode=>document.querySelector('.paper')?.dataset.renderer===(mode==='legacy'?'canvas2d':mode)
       && document.documentElement.dataset.glassRenderer===(mode==='legacy'?'webgl2':'webgpu-worker'),mode);
     const capture=async(name,selector)=>{
       const pixels=await page.locator(selector).first().evaluate((c,isPaper)=>{
@@ -56,14 +59,15 @@ try{
       assert(total/bytes.length<2 && over/bytes.length<.025,name+' drifted');
     };
     const button=name=>page.getByRole('button',{name,exact:true});
-    const still=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r)))));
+    const still=()=>page.evaluate(()=>window.paperSettled());
     const pen=async(type,x,y)=>paper.evaluate((c,[type,x,y])=>{
       c.setPointerCapture=()=>{};
       c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'pen',pointerId:301,
         button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:y,pressure:.65,altitudeAngle:.65,azimuthAngle:.4,twist:22}));
     },[type,x,y]);
     const line=async(y,dy=0)=>{await pen('pointerdown',92,y);await pen('pointermove',250,y+dy);await pen('pointerup',250,y+dy);await still();};
-    await line(140,6);
+    await pen('pointerdown',92,140);await pen('pointermove',250,146);await still();
+    await capture('active graphite','.paper');await pen('pointerup',250,146);await still();
     await button('荧光笔').click();await line(138,20);
     await pen('pointerdown',205,136);await pen('pointermove',130,155);await still();
     await capture('active marker','.paper');await pen('pointerup',130,155);await still();
@@ -71,7 +75,7 @@ try{
     await capture('committed ink and eraser','.paper');await button('撤销').click();await still();
     await capture('undo','.paper');
     await button('铅笔').click();await page.locator('.glass-slider.ready').first().waitFor();
-    await page.waitForFunction(mode=>document.documentElement.dataset.sliderRenderer===(mode==='legacy'?'webgl2':'webgpu'),mode);
+    if(!original)await page.waitForFunction(mode=>document.documentElement.dataset.sliderRenderer===(mode==='legacy'?'webgl2':'webgpu'),mode);
     await page.mouse.move(45,460);await page.waitForTimeout(550);await still();
     await capture('slider','.glass-slider.ready canvas');
     await capture('toolbar','[data-glass-ready] > canvas.glass-surface');
@@ -85,4 +89,4 @@ try{
     }
     assert.deepEqual(errors,[]);await page.close();
   }
-}finally{await browser.close();await server.close();}
+}finally{await browser.close();await server.close();if(baseline)await baseline.close();}
