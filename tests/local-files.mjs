@@ -148,6 +148,17 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await centered('local.pdf · 2');
     assert.equal((await badge.innerText()).replace(/\s/g,''),'2/2');
     await badge.click();const rail=page.getByRole('slider',{name:'选择 PDF 页码'});
+    const capsule=page.locator('.page-rail');
+    const surfaces=[rail,capsule];
+    if(await badge.evaluate(el=>el.hasAttribute('data-glass-ready'))){
+      surfaces.push(page.locator('.page-rail[data-glass-ready] > .glass-surface'));
+    }
+    const badgeBox=await badge.boundingBox();
+    for(const surface of surfaces){
+      await surface.waitFor({state:'visible'});
+      const box=await surface.boundingBox();
+      assert(Math.abs(box.x+box.width/2-(badgeBox.x+badgeBox.width/2))<=1,'PDF slider, glass and badge share a centerline');
+    }
     await rail.focus();await rail.press('Home');await centered('local.pdf · 1');
     await page.mouse.move(450,330);await page.mouse.wheel(0,2300);
     await badge.waitFor({state:'hidden'});

@@ -77,10 +77,10 @@ aside{z-index:2}
 @media(hover:hover){.file-action:hover{background:#27344914}}
 .file-library{max-height:min(40dvh,300px);overflow:auto;overscroll-behavior:contain;border-bottom:1px solid #7889a42b;padding-bottom:4px;margin-bottom:4px}
 .doc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.page-control{position:absolute;z-index:2;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;justify-items:end;gap:7px}
+.page-control{position:absolute;z-index:2;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;justify-items:center;gap:7px}
 .page-badge{display:flex;gap:5px;padding:0 14px;border-radius:24px;font-size:14px;font-variant-numeric:tabular-nums;font-weight:600;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ns-resize}
 @media(max-height:430px){.page-control{right:calc(max(16px,env(safe-area-inset-right)) + 62px)}}
-.page-badge span{opacity:.48}.page-rail{width:44px;height:min(36dvh,210px);display:grid;place-items:center}
+.page-badge span{opacity:.48}.page-rail{position:relative;width:44px;height:min(36dvh,210px);display:grid;place-items:center}
 .page-rail input{writing-mode:vertical-lr;direction:ltr;margin:0;width:38px;height:calc(100% - 24px);accent-color:#4479be;touch-action:none}
 .paste-slot{min-height:44px}
 [data-pdf-paste]{flex:1;min-width:0;line-height:40px;white-space:nowrap;border-radius:8px;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
