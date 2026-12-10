@@ -339,3 +339,21 @@
     visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>
   <GlassMenu open={menu} id="options" trigger={more} close={()=>menu=false}>
       {#if !log}<button role="menuitem" class="file-action" disabled={!loaded} onclick={openFromMenu}><Icon name="assist"/>询问画布助教</button>{/if}
+      <button role="menuitem" class="file-action" disabled={!loaded} onclick={exportFile}><Icon name="download"/>导出画布备份</button>
+      <button role="menuitem" class="file-action" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/>导入画布备份</button>
+      {#if log}<a role="menuitem" class="file-action" href="./"><Icon name="back"/>返回手写画布</a>{:else}<a role="menuitem" class="file-action" href="./changes.html"><Icon name="history"/>更新记录</a>{/if}
+  </GlassMenu>
+  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
+  <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
+  <div class="edits material" use:glass role="group" aria-label="编辑历史">
+    <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
+    <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
+  </div>
+  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
+  {#if busy || note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
+  {#if cue}<AssistantCue {cue}/>{/if}
+  {#if assistant}
+    {#await loadAssistant() then module}<module.default {...assistant} closed={()=>{assistant=null;more?.focus({preventScroll:true});}}/>
+    {:catch}<button class="notice material" onclick={()=>{assistant=null;}}>助教未能载入，点此返回画布</button>{/await}
+  {/if}
+</main>
