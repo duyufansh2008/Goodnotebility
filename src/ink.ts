@@ -1,8 +1,11 @@
+import { validColor } from './text.ts';
+import type { TextItem } from './text.ts';
 import { shapeBox, shapePath, validShape } from './shapes.ts';
 import type { Shape } from './shapes.ts';
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
-export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number; shape?: Shape };
+export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number; shape?: Shape; color?: string };
+export type Item = Stroke | TextItem;
 export type Box = { x: number; y: number; right: number; bottom: number };
 export type Camera = { x: number; y: number; zoom: number };
 export const limits = { pencil: [0.6, 18], eraser: [4, 80], marker: [3, 48] } as const;
@@ -129,7 +132,7 @@ export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stro
 }
 export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s)) {
   composite(ctx,s.tool);
-  const color=pigment(ctx,s.tool);
+  const color=pigment(ctx,s.tool,s.color);
   if(s.shape){
     const contact=nib(s.points[Math.floor(s.points.length/2)],s);
     ctx.strokeStyle=color;ctx.lineWidth=2*Math.sqrt(contact.a*contact.b);
@@ -140,11 +143,14 @@ export function composite(ctx: CanvasRenderingContext2D, tool: Tool) {
   ctx.globalAlpha = tool === 'marker' ? 0.46 : 1;
   ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : tool === 'marker' ? 'multiply' : 'source-over';
 }
-let graphite: CanvasPattern | undefined;
-export function pigment(ctx: CanvasRenderingContext2D, tool: Tool) {
-  if (tool === 'marker') return '#f1d53c';
+const graphite=new Map<string,CanvasPattern>();
+export function pigment(ctx: CanvasRenderingContext2D, tool: Tool, color?:string) {
+  if (tool === 'marker') return color ?? '#f1d53c';
   if (tool === 'eraser') return '#000';
-  if (!graphite) {
+  const hex=color?.toLowerCase() ?? '#282828';
+  let pattern=graphite.get(hex);
+  if (!pattern) {
+    const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
     const tile = document.createElement('canvas');
     tile.width = tile.height = 32;
     const painter = tile.getContext('2d')!;
@@ -152,21 +158,29 @@ export function pigment(ctx: CanvasRenderingContext2D, tool: Tool) {
     let seed = 42;
     for (let i=0; i<img.data.length; i+=4) {
       seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
-      const tone = 29 + (seed >>> 24) % 42;
-      img.data.set([tone,tone,tone,255],i);
+      const grain = (seed >>> 24) % 42-11;
+      img.data.set([rgb[0]+grain,rgb[1]+grain,rgb[2]+grain,255],i);
     }
     painter.putImageData(img,0,0);
-    graphite = ctx.createPattern(tile,'repeat')!;
+    pattern=ctx.createPattern(tile,'repeat')!;
+    if(graphite.size>=16)graphite.delete(graphite.keys().next().value!);
+    graphite.set(hex,pattern);
   }
-  return graphite;
+  return pattern;
 }
-export function validateBackup(value: unknown): Stroke[] {
-  const v = value as { format?: string; version?: number; strokes?: Stroke[] } | null;
-  if (v?.format !== 'miles-write' || v.version !== 1 || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error('文件格式不受支持');
+export function validateBackup(value: unknown): Item[] {
+  const v = value as { format?: string; version?: number; strokes?: Item[] } | null;
+  if (v?.format !== 'miles-write' || (v.version !== 1 && v.version !== 2) || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error('文件格式不受支持');
   const within = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
   let count = 0;
   for (const s of v.strokes) {
-    if (!s || typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) || typeof s.id !== 'string' || !/^[\w-]{1,96}$/.test(s.id) ||
+    if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id) || (s.color!==undefined && !validColor(s.color)))throw Error('画布对象无效');
+    if(s.tool==='text'){
+      if(!within(s.x,-1e10,1e10) || !within(s.y,-1e10,1e10) || !within(s.size,8,96) || !within(s.width,32,4096) ||
+         !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error('文本数据无效');
+      continue;
+    }
+    if (typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) ||
         !within(s.size, limits[s.tool][0], limits[s.tool][1]) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
         (s.shape!==undefined && (s.tool==='eraser' || !validShape(s.shape))) ||
         (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||

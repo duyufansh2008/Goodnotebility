@@ -17,7 +17,7 @@ self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;
   const url=new URL(event.request.url);
   url.search='';url.hash='';
-  if(event.request.mode==='navigate' && [root,shell,new URL('open.html',root).href].includes(url.href)){
+  if(event.request.mode==='navigate' && [root,shell,new URL('open.html',root).href,new URL('changes.html',root).href].includes(url.href)){
     event.respondWith((async()=>{
       try {
         const fresh=await fetch(event.request);

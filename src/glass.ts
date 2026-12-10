@@ -2,6 +2,12 @@ import type { Box, Camera } from './ink';
 import type { GlassView } from './vendor/liquid-glass/engine';
 
 let paper:HTMLCanvasElement|undefined, camera:Camera={x:0,y:0,zoom:1};
+let intro:Promise<void>|undefined;
+export function deferGlassDuringIntro(){
+  let resume!:()=>void;
+  intro=new Promise(resolve=>{resume=resolve;});
+  return ()=>{intro=undefined;resume();};
+}
 const surfaces=new Set<(area?:Box)=>void>();
 export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number) {
   paper=canvas;camera=view;
@@ -12,7 +18,8 @@ export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio
 // Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
 export function glass(host:HTMLElement,offset=0) {
   let disposed=false, stop=()=>{}, move=()=>{};
-  void import('./vendor/liquid-glass/engine').then(({getGlassEngine,stepSpring})=>{
+  const load=()=>import('./vendor/liquid-glass/engine');
+  void (intro?intro.then(load):load()).then(({getGlassEngine,stepSpring})=>{
     if(disposed)return;
     const engine=getGlassEngine();
     if(!engine)return;
@@ -42,7 +49,8 @@ export function glass(host:HTMLElement,offset=0) {
         if(!w || !h)return null;
         const short=Math.min(w,h),rx=w/2,ry=h/2,r=Math.min(short/2,26);
         return {left:-pad-host.clientLeft,top:-pad-host.clientTop,width:w+2*pad,height:h+2*pad,
-          unit:short/120,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:50.4,
+          unit:short/120,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:Math.min(50.4,r/(short/120)*1.2),
+          band:r<short/2 ? 17.64 : undefined,
           shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1,edgeClear:.2,cursorLight:true,
           screenX:box.x+rx,screenY:box.y+ry,surface:[.965,.97,.975],color:selectable?[.70,.83,1]:[1,1,1],
           refraction:{refract:44,magnify:thumb ? .12 : 0,dispersion:.12,blurCenter:.35,blurEdge:2.2,

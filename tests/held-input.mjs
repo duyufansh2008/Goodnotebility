@@ -73,8 +73,7 @@ async function exercise(engine,name){
     await page.getByRole('button',{name:'重做'}).click();await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');
     assert.equal((await read()).length,1);await page.reload();await page.locator('.paper.ready').waitFor();
     assert.deepEqual((await read())[0].shape,rows[0].shape);
-    await page.getByRole('button',{name:'荧光笔',exact:true}).click();await page.getByRole('button',{name:'画布选项'}).click();
-    assert.equal(await page.getByRole('slider',{name:'荧光笔角度'}).count(),1);
+    await page.getByRole('button',{name:'荧光笔',exact:true}).click();assert.equal(await page.getByRole('slider',{name:'荧光笔角度'}).count(),1);
     const gpu=await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2'));
     if(gpu)await page.waitForSelector('.tools[data-glass-ready] .glass-surface');
     await page.keyboard.press('Escape');

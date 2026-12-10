@@ -1,9 +1,10 @@
+import { layoutText, paintText } from './text';
 import { shapePath } from './shapes';
 import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
-import type { Box, Camera, Stroke } from './ink';
+import type { Box, Camera, Item } from './ink';
 
 const tileSize = 512, cellSize = 512;
-type Entry = { stroke: Stroke; box: Box; path?: Path2D };
+type Entry = { stroke: Item; box: Box; path?: Path2D };
 type Tile = { canvas: HTMLCanvasElement; box: Box };
 function cells(box: Box): string[] | null {
   const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
@@ -21,10 +22,10 @@ export class Scene {
   wide = new Set<Entry>();
   tiles = new Map<string,Tile>();
   all() { return [...this.entries.values()].map(e=>e.stroke).sort((a,b)=>a.id.localeCompare(b.id)); }
-  set(stroke: Stroke, visible: boolean) {
+  set(stroke: Item, visible: boolean) {
     const old = this.entries.get(stroke.id);
     if (visible === !!old) return;
-    const entry = old ?? {stroke,box:strokeBounds(stroke)};
+    const entry = old ?? {stroke,box:stroke.tool==='text'?layoutText(stroke).box:strokeBounds(stroke)};
     const keys = cells(entry.box);
     if (visible) {
       this.entries.set(stroke.id,entry);
@@ -51,6 +52,7 @@ export class Scene {
   }
   private drawEntry(ctx: CanvasRenderingContext2D, entry: Entry) {
     const s=entry.stroke;
+    if(s.tool==='text'){paintText(ctx,s);return;}
     drawStroke(ctx,s,entry.path ??= s.shape ? shapePath(s.shape) : inkPath(s));
   }
   private dropTile(key: string) {

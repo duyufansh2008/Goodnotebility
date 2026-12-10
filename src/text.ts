@@ -1,0 +1,69 @@
+import type { Box, Camera } from './ink';
+
+export type TextItem = {id:string; tool:'text'; x:number; y:number; width:number; size:number; color:string; text:string};
+export const fontFamily='-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
+export const validColor=(v:unknown):v is string=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
+const layouts=new WeakMap<TextItem,{lines:string[];box:Box}>();
+let measure:CanvasRenderingContext2D;
+export function layoutText(s:TextItem) {
+  const cached=layouts.get(s);
+  if(cached)return cached;
+  measure??=document.createElement('canvas').getContext('2d')!;
+  measure.font=s.size+'px '+fontFamily;
+  const lines:string[]=[];
+  let max=0;
+  for(const paragraph of s.text.split('\n')){
+    let row='',width=0;
+    for(const ch of paragraph){
+      const w=measure.measureText(ch).width;
+      if(row && width+w>s.width){lines.push(row);max=Math.max(max,width);row='';width=0;}
+      row+=ch;width+=w;
+    }
+    lines.push(row);max=Math.max(max,width);
+  }
+  const box={x:s.x-2,y:s.y-2,right:s.x+Math.max(8,max)+3,bottom:s.y+lines.length*s.size*1.5+2};
+  const layout={lines,box};layouts.set(s,layout);return layout;
+}
+export function paintText(ctx:CanvasRenderingContext2D,s:TextItem) {
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle=s.color;
+  ctx.font=s.size+'px '+fontFamily;ctx.textBaseline='middle';
+  const line=s.size*1.5;
+  layoutText(s).lines.forEach((row,i)=>ctx.fillText(row,s.x,s.y+(i+.5)*line));
+}
+
+// Reveal the already composited ink and text. A separate paper cover leaves ink, hit testing and cached tiles alone.
+export function revealNotes(canvas:HTMLCanvasElement,notes:TextItem[],camera:Camera,done:()=>void) {
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){done();return ()=>{};}
+  const rows:{top:number;bottom:number;stops:number[]}[]=[];
+  const {zoom}=camera, height=canvas.clientHeight;
+  for(const s of notes){
+    const lines=layoutText(s).lines;measure.font=s.size+'px '+fontFamily;
+    lines.forEach((line,i)=>{
+      const top=(s.y+i*s.size*1.5-camera.y)*zoom,bottom=top+s.size*1.5*zoom;
+      if(!line || bottom<0 || top>height)return;
+      let x=(s.x-camera.x)*zoom;
+      const stops=Array.from(line,ch=>x+=measure.measureText(ch).width*zoom);
+      rows.push({top,bottom,stops});
+    });
+  }
+  rows.sort((a,b)=>a.top-b.top);
+  const total=rows.reduce((sum,row)=>sum+row.stops.length,0);
+  if(!total){done();return ()=>{};}
+  let frame=0,start:number|undefined;
+  const cover=document.createElement('div');cover.className='type-reveal';cover.setAttribute('aria-hidden','true');canvas.after(cover);
+  const finish=()=>{cancelAnimationFrame(frame);cover.remove();done();};
+  const tick=(time:number)=>{
+    start??=time;
+    let n=Math.floor((time-start)*total/1000);
+    for(const row of rows){
+      if(n<row.stops.length){
+        const x=n ? row.stops[n-1]+1 : 0;
+        cover.style.clipPath='polygon('+x+'px '+row.top+'px,100% '+row.top+'px,100% 100%,0 100%,0 '+row.bottom+'px,'+x+'px '+row.bottom+'px)';
+        frame=requestAnimationFrame(tick);return;
+      }
+      n-=row.stops.length;
+    }
+    finish();
+  };
+  frame=requestAnimationFrame(tick);return finish;
+}
