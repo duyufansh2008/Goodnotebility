@@ -63,31 +63,34 @@ export class Scene {
     if (tile) { this.tiles.delete(key); this.tiles.set(key,tile); return tile.canvas; }
     const span = tileSize/scale;
     const box = { x:x*span, y:y*span, right:(x+1)*span, bottom:(y+1)*span };
-    const canvas = surface(); canvas.width = canvas.height = tileSize;
-    const ctx = canvas.getContext('2d')!;
-    ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
     const keys = cells(box);
     const found = keys ? new Set(this.wide) : new Set(this.entries.values());
     for (const k of keys ?? []) for (const e of this.grid.get(k) ?? []) found.add(e);
-    for (const e of [...found].filter(e=>overlap(box,e.box)).sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
+    const visible=[...found].filter(e=>overlap(box,e.box));
+    if(!visible.length)return;
+    const canvas = surface(); canvas.width = canvas.height = tileSize;
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
+    for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
       this.drawEntry(ctx,e);
     }
     this.tiles.set(key,{canvas,box});
-    if (this.tiles.size > 40) this.dropTile(this.tiles.keys().next().value!);
+    if (this.tiles.size > 64) this.dropTile(this.tiles.keys().next().value!);
     return canvas;
   }
   paint(ctx: CanvasRenderingContext2D, camera: Camera, dpr: number, area: Box) {
-    const k = camera.zoom*dpr, scale = 2**(Math.round(Math.log2(k)*2)/2), span = tileSize/scale;
+    const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);
     const right = Math.ceil((area.right/dpr/camera.zoom+camera.x)/span);
     const bottom = Math.ceil((area.bottom/dpr/camera.zoom+camera.y)/span);
-    ctx.save(); ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
+    ctx.save(); ctx.imageSmoothingQuality='high'; ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
     ctx.clearRect(area.x,area.y,area.right-area.x,area.bottom-area.y);
     for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
       const dx = Math.round((x*span-camera.x)*k), dy = Math.round((y*span-camera.y)*k);
       const w = Math.round(((x+1)*span-camera.x)*k)-dx, h = Math.round(((y+1)*span-camera.y)*k)-dy;
-      ctx.drawImage(this.tile(x,y,scale),dx,dy,w,h);
+      const tile=this.tile(x,y,scale);
+      if(tile)ctx.drawImage(tile,dx,dy,w,h);
     }
     ctx.restore();
   }

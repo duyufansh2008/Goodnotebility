@@ -1,6 +1,6 @@
 # Miles 手写画布
 
-独立静态子站，入口为 `/write/`。Svelte 5 管理工具栏，TypeScript 和 Canvas 2D 处理笔输入。首选 Apple Pencil，桌面可用鼠标书写、滚轮平移，Ctrl 或 Command 加滚轮缩放。
+独立静态子站，入口为 `/write/`。Svelte 5 管理工具栏，TypeScript 和 Canvas 2D 处理笔输入。仅触控笔可书写或擦除，单指拖动平移，双指缩放。桌面可用滚轮平移，Ctrl 或 Command 加滚轮缩放。画布根据绘制耗时调整分辨率，交互停止后恢复高清，按屏幕刷新调度，目标最高 120 Hz。
 
 ## 本地验证
 
