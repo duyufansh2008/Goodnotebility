@@ -4,7 +4,7 @@
   import { PRESS, pressedLens, saturate, sliderOptics, stepSpring } from './vendor/liquid-glass/controls/glass/physics';
   import type { GlassViewHandle, GlassViewSpec } from './vendor/liquid-glass/controls/glass/runtime';
 
-  let {label,min,max,step=1,value=$bindable(),onchange}:{label:string;min:number;max:number;step?:number;value:number;onchange:()=>void}=$props();
+  let {label,min,max,step=1,value=$bindable(),onchange,oncommit}:{label:string;min:number;max:number;step?:number;value:number;onchange:()=>void;oncommit:()=>void}=$props();
   let canvas:HTMLCanvasElement, width=$state(0), pressed=$state(false), ready=$state(false);
   let handle:GlassViewHandle|undefined;
   const fraction=$derived((value-min)/(max-min));
@@ -18,15 +18,23 @@
     const x=Math.min(length-inset,Math.max(inset,position.x*length-22*pc));
     return {lens,x};
   }
-  let drag:{id:number;x:number;start:number;width:number}|undefined;
+  let pointer:number|undefined;
+  let drag:{x:number;start:number;width:number}|undefined;
   function setFraction(f:number){
     const raw=min+saturate(f)*(max-min);
     const next=Number(Math.min(max,Math.max(min,min+Math.round((raw-min)/step)*step)).toFixed(6));
     if(next!==value){value=next;onchange();}
   }
+  function inputValue(input:HTMLInputElement){
+    // Touch browsers can also move the native thumb during a glass drag.
+    if(drag){input.value=String(value);return;}
+    value=input.valueAsNumber;onchange();
+  }
   function down(e:PointerEvent){
-    if(e.button!==0 || drag)return;
+    if(e.button!==0 || pointer!==undefined)return;
     const input=e.currentTarget as HTMLInputElement;
+    pointer=e.pointerId;
+    input.setPointerCapture(pointer);
     // The CSS fallback uses the browser's own thumb and native drag.
     if(!ready)return;
     const box=input.getBoundingClientRect();
@@ -35,16 +43,20 @@
     const local=e.clientX-box.left;
     let start=fraction;
     if(Math.abs(local/unit-x)>lens.hx+8){start=local/box.width;setFraction(start);}
-    drag={id:e.pointerId,x:e.clientX,start,width:box.width};
-    pressed=true;input.focus({preventScroll:true});input.setPointerCapture(e.pointerId);e.preventDefault();
+    drag={x:e.clientX,start,width:box.width};
+    pressed=true;input.focus({preventScroll:true});e.preventDefault();
   }
   function move(e:PointerEvent){
-    if(drag && drag.id===e.pointerId)setFraction(drag.start+(e.clientX-drag.x)/drag.width);
+    if(drag && pointer===e.pointerId)setFraction(drag.start+(e.clientX-drag.x)/drag.width);
   }
   function end(e:PointerEvent){
-    if(drag?.id!==e.pointerId)return;
+    if(pointer!==e.pointerId)return;
     if(e.type==='pointerup')move(e);
-    drag=undefined;pressed=false;
+    pointer=undefined;drag=undefined;pressed=false;
+    oncommit();
+  }
+  function key(e:KeyboardEvent){
+    if(e.key==='Enter'){e.preventDefault();oncommit();}
   }
   function spec():GlassViewSpec {
     return {width:width+2*margin*unit,height:300*unit,unit,cursorLight:true,
@@ -82,6 +94,6 @@
 </script>
 <div class="glass-slider" class:ready bind:clientWidth={width}>
   <canvas bind:this={canvas} aria-hidden="true"></canvas>
-  <input type="range" aria-label={label} {min} {max} {step} bind:value oninput={onchange}
-    onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}/>
+  <input type="range" aria-label={label} {min} {max} {step} {value} oninput={e=>inputValue(e.currentTarget)}
+    onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end} onkeydown={key}/>
 </div>

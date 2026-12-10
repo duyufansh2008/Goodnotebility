@@ -31,20 +31,44 @@ try{
         sizes.push(size);
       }
       assert(sizes[0]<sizes[1] && sizes[1]<sizes[2],'continuous drag '+sizes);
+      async function watchRelease(){
+        await slider.evaluate(input=>{
+          window.releaseFrame=null;
+          input.addEventListener('pointerup',()=>requestAnimationFrame(()=>{
+            window.releaseFrame={value:Number(input.value),closed:!document.querySelector('#tool-options,.nib-sample')};
+          }),{once:true});
+        });
+      }
+      const releaseFrame=async()=>(await page.waitForFunction(()=>window.releaseFrame)).jsonValue();
+      await watchRelease();
       await page.mouse.move(x+width+30,cy);await page.mouse.up();
-      assert.equal(await slider.inputValue(),'18');
-      await page.mouse.click(x+width*.15,cy);
-      const thin=Number(await slider.inputValue());assert(thin<6 && thin>1);
-      await page.mouse.move(130,300);await page.mouse.down();await page.mouse.move(280,300,{steps:5});await page.mouse.up();
+      assert.deepEqual(await releaseFrame(),{value:18,closed:true},'release outside the track');
+      await button('铅笔').tap();
+      await page.locator('#tool-options').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+      await watchRelease();
+      const startX=Math.round(x+width*.15),startY=Math.round(cy);
+      await page.touchscreen.tap(startX,startY);
+      const {value:thin,closed}=await releaseFrame();
+      assert(closed && thin<6 && thin>1,'touch release closes the whole palette on its first frame');
+      await page.mouse.move(startX,startY);await page.mouse.down();await page.mouse.move(startX-80,startY,{steps:5});await page.mouse.up();
       await page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
       const stored=await page.evaluate(async()=>{
         const db=await new Promise(resolve=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>resolve(q.result);});
-        try{return await new Promise(resolve=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>resolve(q.result.at(-1).size);});}finally{db.close();}
+        try{return await new Promise(resolve=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>resolve(q.result);});}finally{db.close();}
       });
-      assert.equal(stored,thin);
+      assert.equal(stored.length,1);
+      assert.equal(stored[0].size,thin);
+      assert.equal(stored[0].points[0].x,startX);
+      assert.equal(stored[0].points[0].y,startY);
       await button('荧光笔').click();
       await button('红色').click();
+      assert.equal(await sample.count(),0);
+      await button('荧光笔').click();
       assert.equal(await sample.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(200, 69, 73)');
+      await page.getByRole('slider',{name:'荧光笔角度'}).press('End');
+      await page.keyboard.press('Enter');
+      assert.equal(await sample.count(),0);
+      assert(await button('荧光笔').evaluate(el=>el===document.activeElement));
       await button('橡皮').click();
       const eraser=page.getByRole('slider',{name:'橡皮粗细'});
       await eraser.press('End');

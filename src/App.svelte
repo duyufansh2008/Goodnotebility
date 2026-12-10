@@ -100,6 +100,10 @@
     finishText();stopReveal();panel=tool!==t || !panel;tool=t;filesOpen=false;engine?.hide();remember();
   }
   function closePanels(){panel=false;filesOpen=false;stopReveal();}
+  function finishSettings(){
+    document.querySelector<HTMLButtonElement>('.tool[aria-controls="tool-options"][aria-expanded="true"]')?.focus({preventScroll:true});
+    closePanels();
+  }
   function chooseColor(color:string){if(tool!=='eraser' && validColor(color)){colors[tool]=color;remember();}}
   function editAt(pos:{x:number;y:number}){
     if(readonly)return;
@@ -332,7 +336,8 @@
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
       return;
     }
-    if(e.key==='Escape' && (panel || filesOpen)){closePanels();return;}
+    if(e.key==='Escape' && panel){finishSettings();return;}
+    if(e.key==='Escape' && filesOpen){closePanels();return;}
     if(!loaded || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, select'))))return;
     if((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='v'){
       if(!busy){
@@ -441,16 +446,16 @@
           <div class="nib-sample" data-tool={tool} aria-hidden="true" style:--diameter={diameter+'px'} style:color={tool==='eraser'?undefined:colors[tool]}><i></i></div>
         {/if}
         <GlassSlider label={tools.find(t=>t.id===tool)!.name+(tool==='text'?'字号':'粗细')} min={ranges[tool][0]} max={ranges[tool][1]}
-          step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember}/>
+          step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember} oncommit={finishSettings}/>
         {#if tool!=='eraser'}
           <div class="swatches">
             {#each palette as [label,c]}
-              <button aria-label={label+'色'} aria-pressed={colors[tool]===c} style:--swatch={c} onclick={()=>chooseColor(c)}><i></i></button>
+              <button aria-label={label+'色'} aria-pressed={colors[tool]===c} style:--swatch={c} onclick={()=>{chooseColor(c);finishSettings();}}><i></i></button>
             {/each}
-            <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)}/></label>
+            <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)} onchange={e=>{chooseColor(e.currentTarget.value);finishSettings();}}/></label>
           </div>
         {/if}
-        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember}/></div>{/if}
+        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember} oncommit={finishSettings}/></div>{/if}
       </div>
     {/if}
   </aside>
