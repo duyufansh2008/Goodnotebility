@@ -3,7 +3,14 @@ import { chromium, webkit } from 'playwright';
 import { preview } from 'vite';
 import { PDFDocument, rgb } from 'pdf-lib';
 
-const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
+const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';
+let reply;
+const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0},plugins:[{
+  name:'controlled-assistant-stream',
+  configurePreviewServer(vite){vite.middlewares.use('/write/api/ask',(req,res)=>{
+    req.resume();req.once('end',()=>{reply=res;res.setHeader('Content-Type','text/event-stream');});
+  });}
+}]});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 const pdf=await PDFDocument.create(),first=pdf.addPage([640,820]);
 first.drawRectangle({x:0,y:0,width:640,height:820,color:rgb(.9,.25,.18)});
@@ -17,7 +24,8 @@ async function exercise(name){
     page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
     await page.route('**/write/api/ask',async r=>{
       requests.push(r.request().postDataJSON());
-      await r.fulfill({json:{answer:'这是一张带手写批注的页面。'}});
+      assert.equal(r.request().headers().accept,'text/event-stream');
+      await r.fulfill({contentType:'text/event-stream',body:frame('thinking',null)+frame('delta','这是一张带手写批注的页面。')+frame('done',null)});
     });
     await page.goto(url);await page.locator('.paper.ready').waitFor();
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:data});
@@ -104,7 +112,33 @@ async function exercise(name){
     await page.locator('.hold-label').waitFor();await page.getByRole('dialog').waitFor();
     await page.evaluate(()=>window.dispatchEvent(new PointerEvent('pointerup',{pointerId:402,pointerType:'touch'})));
     await page.getByText('这是一张带手写批注的页面。').waitFor();assert.equal(requests.length,5);
-    assert.deepEqual(errors,[]);console.log(name,'cancel, re-press, uninterrupted hold, annotated PDF and image, follow-up and menu passed');
+    assert.equal(await page.locator('dialog h2, dialog .mark, .claw').count(),0);
+    assert.doesNotMatch(await page.getByRole('dialog').innerText(),/OpenClaw|gpt-6\.2-sol|totokens/);
+    if(server){
+      await page.unroute('**/write/api/ask');reply=undefined;
+      const input=page.getByRole('textbox',{name:'向画布助教提问'});
+      await input.fill(String.raw`请解释 \(x^2\)`);await input.press('Enter');
+      await page.getByText('上传中',{exact:true}).waitFor();assert.equal(await input.inputValue(),'');
+      for(let i=0;!reply && i<100;i++)await new Promise(r=>setTimeout(r,20));
+      assert.ok(reply);reply.write(frame('thinking',null));
+      await page.getByText('思考中',{exact:true}).waitFor();
+      const prefix=Buffer.from(frame('delta',String.raw`先看 \(\frac{1}{2}\)。`));
+      const split=prefix.indexOf(Buffer.from('看'))+1;
+      reply.write(prefix.subarray(0,split));reply.write(prefix.subarray(split));
+      await page.getByText('回答中',{exact:true}).waitFor();
+      await page.locator('.answer .katex mfrac').waitFor({state:'attached'});
+      await page.locator('.question .katex msup').waitFor({state:'attached'});
+      reply.write(frame('delta',String.raw`再看 $$\sqrt{9}=3$$`));
+      await page.locator('.answer .katex-display msqrt').waitFor({state:'attached'});
+      // Nothing has closed the response yet. Both formulae are already on screen.
+      assert.equal(await page.locator('.answer .katex').count(),2);
+      reply.end(frame('done',null));await page.waitForFunction(()=>!document.querySelector('header [role=status]').textContent);
+      reply=undefined;await input.fill('再问');await input.press('Enter');
+      for(let i=0;!reply && i<100;i++)await new Promise(r=>setTimeout(r,20));
+      reply.end(frame('thinking',null)+frame('delta','部分回答'));
+      await page.getByRole('alert').waitFor();await page.getByText('部分回答',{exact:true}).waitFor();await page.getByRole('button',{name:'重试'}).waitFor();
+    }
+    assert.deepEqual(errors,[]);console.log(name,'cancel, re-press, uninterrupted hold, annotated PDF and image, follow-up, streaming and LaTeX passed');
   }finally{await browser.close();}
 }
 try{for(const n of (process.env.WRITE_ENGINES || 'chromium,webkit').split(','))await exercise(n);}

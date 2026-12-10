@@ -22,6 +22,6 @@ IndexedDB 按笔保存，备份可从右侧画布选项导出和导入。荧光�
 
 ## 画布助教
 
-用铅笔或鼠标在画布上绕一个小团，停在笔尾，或抬笔后立即用笔尖或手指在团上按住。出现 OpenClaw 时松开会保留笔迹。继续按到花朵展开，就会把此刻可见的画布截图交给 totokens.cc 的 `gpt-6.2-sol`，自动讲解或回答画布上的问题。也可用「画布选项 → 询问画布助教」先预览再提问。底部输入栏可针对同一画面追问。截图包含可见文档页、图片、手写和文字；对话仅保留在当前面板中。离线书写与导出仍在本机处理。
+用铅笔或鼠标在画布上绕一个小团，停在笔尾，或抬笔后立即用笔尖或手指在团上按住。出现 OpenAI 图标时松开会保留笔迹。继续按到花朵展开，就会把此刻可见的画布截图交给 totokens.cc 的 `gpt-6.2-sol`，自动讲解或回答画布上的问题。也可用「画布选项 → 询问画布助教」先预览再提问。提问时显示上传、思考和回答状态，正文随模型输出追加。问题和回答支持行内和独立 LaTeX 公式。底部输入栏可针对同一画面追问。截图包含可见文档页、图片、手写和文字；对话仅保留在当前面板中。离线书写与导出仍在本机处理。
 
-同源 POST 接口为 `/write/api/ask`。将 `server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant.mjs`。
+同源 POST 接口为 `/write/api/ask`。`Accept: text/event-stream` 请求返回 thinking、delta、done 或 failure 事件，旧页面仍可读取 JSON 答案。将 `server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant.mjs`。

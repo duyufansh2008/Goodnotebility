@@ -1,24 +1,24 @@
 <script lang="ts">
-  let {flower=false,scatter=false}:{flower?:boolean;scatter?:boolean}=$props();
+  let {scatter=false}:{scatter?:boolean}=$props();
+  const id=$props.id();
 </script>
-{#if flower}
-  <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" class:scatter>
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+  <defs>
+    <!-- OpenAI mark from Simple Icons (CC0). -->
+    <path id={id+'-mark'} d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/>
+    <clipPath id={id+'-slice'}><path d="M12 12 3 -4h18Z"/></clipPath>
+  </defs>
+  {#if scatter}
     {#each [0,60,120,180,240,300] as angle}
-      <g transform={'rotate('+angle+' 24 24)'}><path class="petal" d="M24 19.6 29.8 16.3V10.9C25.5 6.4 18.4 7.3 15.6 12c-1.6 2.8-1.7 5.7-.3 8.6l8.7 5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <g transform={'rotate('+angle+' 12 12)'}><g class="petal"><g clip-path={'url(#'+id+'-slice)'}>
+        <use href={'#'+id+'-mark'} transform={'rotate('+(-angle)+' 12 12)'}/>
+      </g></g></g>
     {/each}
-  </svg>
-{:else}
-  <svg aria-hidden="true" viewBox="0 0 48 48" fill="none">
-    <path d="M16 17 12 12m20 5 4-5" stroke="#bd4134" stroke-width="2.8" stroke-linecap="round"/>
-    <path d="M14 29c-6 .4-9-4.4-9.6-8.5l5 1.7-.5-5.1c4 .8 7 4.2 7.3 7.4m17.8 4.5c6 .4 9-4.4 9.6-8.5l-5 1.7.5-5.1c-4 .8-7 4.2-7.3 7.4" fill="#e46650"/>
-    <path d="M13 28c0-7.5 3.7-13 11-13s11 5.5 11 13c0 5.6-3.8 9-11 9s-11-3.4-11-9Z" fill="#db5746"/>
-    <path d="m20.5 36-2 3m9-3 2 3" stroke="#bd4134" stroke-width="3.6" stroke-linecap="round"/>
-    <g fill="#382d2d"><circle cx="19.7" cy="24.2" r="1.65"/><circle cx="28.3" cy="24.2" r="1.65"/></g>
-  </svg>
-{/if}
+  {:else}<use href={'#'+id+'-mark'}/>{/if}
+</svg>
 <style>
   svg{display:block;width:100%;height:100%;overflow:visible}
-  .scatter .petal{animation:unfold .52s cubic-bezier(.22,.7,.25,1) both}
-  @keyframes unfold{0%{opacity:1;transform:translateY(0)}65%{opacity:.85}100%{opacity:0;transform:translateY(-19px) rotate(-9deg);transform-origin:24px 24px}}
-  @media(prefers-reduced-motion:reduce){.scatter .petal{animation:none;opacity:0}}
+  .petal{transform-origin:12px 12px;animation:unfold .52s cubic-bezier(.22,.7,.25,1) both}
+  @keyframes unfold{0%{opacity:1}65%{opacity:.85}100%{opacity:0;transform:translateY(-9px) rotate(-9deg)}}
+  @media(prefers-reduced-motion:reduce){.petal{animation:none;opacity:0}}
 </style>
