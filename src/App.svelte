@@ -122,7 +122,7 @@
 
 <main aria-label="无限手写画布" style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <canvas bind:this={canvas} class:ready={loaded} aria-label="无限画布，使用笔书写，双指平移或缩放。">无限手写画布</canvas>
-  <div bind:this={cursor} class="nib-cursor" hidden></div>
+  <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   <header><span class="page-icon" aria-hidden="true"></span><div><h1>手写画布</h1><span class="saved" class:warning={status.includes('导出')}>{status}</span></div></header>
   <aside aria-label="绘图工具">
     <div class="tools">

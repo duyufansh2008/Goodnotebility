@@ -14,6 +14,7 @@ function cells(box: Box): string[] | null {
 }
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
+  private latestId = '';
   entries = new Map<string,Entry>();
   grid = new Map<string,Set<Entry>>();
   wide = new Set<Entry>();
@@ -39,7 +40,16 @@ export class Scene {
         if (!bucket?.size) this.grid.delete(key);
       }
     }
-    for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) this.dropTile(key);
+    const append = visible && stroke.id.localeCompare(this.latestId)>0;
+    if (append) this.latestId=stroke.id;
+    for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
+      if (append) this.drawEntry(tile.canvas.getContext('2d')!,entry);
+      else this.dropTile(key);
+    }
+  }
+  private drawEntry(ctx: CanvasRenderingContext2D, entry: Entry) {
+    composite(ctx,entry.stroke.tool); ctx.fillStyle=pigment(ctx,entry.stroke.tool);
+    ctx.fill(entry.path ??= inkPath(entry.stroke));
   }
   private dropTile(key: string) {
     // Release the backing store promptly on iPad under canvas memory pressure.
@@ -60,8 +70,7 @@ export class Scene {
     const found = keys ? new Set(this.wide) : new Set(this.entries.values());
     for (const k of keys ?? []) for (const e of this.grid.get(k) ?? []) found.add(e);
     for (const e of [...found].filter(e=>overlap(box,e.box)).sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
-      composite(ctx,e.stroke.tool); ctx.fillStyle = pigment(ctx,e.stroke.tool);
-      ctx.fill(e.path ??= inkPath(e.stroke));
+      this.drawEntry(ctx,e);
     }
     this.tiles.set(key,{canvas,box});
     if (this.tiles.size > 40) this.dropTile(this.tiles.keys().next().value!);

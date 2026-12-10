@@ -1,3 +1,4 @@
+import { checkPencil } from './pencil-regression.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
@@ -50,7 +51,7 @@ async function test(name) {
     await btn('铅笔').click();const slider=page.getByRole('slider',{name:'铅笔粗细'});
     await slider.focus();await page.keyboard.press('End');assert.equal(await slider.inputValue(),'18');
     await penEvent('pointermove',{clientX:480,clientY:270,buttons:0,pressure:0});
-    assert.equal(await page.locator('.nib-cursor').isVisible(),true);
+    assert.equal(await page.locator('.tip-outline').isVisible(),true);
     await penEvent('pointerdown',{clientX:410,clientY:320,pressure:.08,altitudeAngle:.3,azimuthAngle:.8,twist:40});
     await penEvent('pointerdown',{pointerType:'touch',pointerId:221,clientX:310,clientY:440});
     await penEvent('pointerdown',{pointerType:'touch',pointerId:222,clientX:450,clientY:440});
@@ -67,6 +68,7 @@ async function test(name) {
     assert.ok(pen.points.some(p=>p.x===443));assert.ok(!pen.points.some(p=>p.x===510));
     assert.ok(pen.points.at(0).p<.1 && pen.points.some(p=>p.p>.8));
     assert.ok(Math.abs(pen.points[0].roll-40*Math.PI/180)<.001);
+    await checkPencil(page,rows);
     const touch=(type,id,x,y)=>penEvent(type,{pointerType:'touch',pointerId:id,clientX:x,clientY:y});
     const before=(await rows()).length;
     await page.waitForTimeout(250);
@@ -87,7 +89,7 @@ async function test(name) {
     await btn('铅笔').click();await draw(330,380,390,380);await waitSaved();assert.equal((await rows()).length,before+2);
     await ctx.setOffline(false);
     assert.deepEqual(errors,[]);
-    console.log(name,browser.version(),'PASS: tools, persistence, undo/redo, synthetic pressure/roll/hover, coalescing/prediction, touch navigation, backup import/export, offline reload and editing');
+    console.log(name,browser.version(),'PASS: tools, persistence, undo/redo, synthetic pressure/roll/hover, coalescing/prediction, barrel shadow, 64 rapid strokes, touch/pen deduplication, touch navigation, backup import/export, offline reload and editing');
   } finally {await browser.close();}
 }
 try {for(const name of engines)await test(name);} finally {if(server) await server.close();}

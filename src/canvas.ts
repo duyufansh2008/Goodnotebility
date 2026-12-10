@@ -12,6 +12,12 @@ export class Drawing {
   ratio = 1;
   active?: Stroke;
   private pointer?: number;
+  private inputType = '';
+  private penTouch?: number;
+  private pointerSampleTime = -Infinity;
+  private lastEnd = -Infinity;
+  private shadowAngle = -Math.PI/3;
+  private hideTimer?: ReturnType<typeof setTimeout>;
   private rendered = 0;
   private predicted: Point[] = [];
   private lastPreview?: Box;
@@ -27,27 +33,34 @@ export class Drawing {
     private settings: ()=>Settings, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void) {
     const opts = { signal:this.events.signal };
     canvas.addEventListener('pointerdown',this.down,opts); canvas.addEventListener('pointermove',this.move,opts);
-    canvas.addEventListener('pointerup',this.up,opts); canvas.addEventListener('pointercancel',this.cancel,opts);
-    canvas.addEventListener('lostpointercapture',this.cancel,opts);
-    canvas.addEventListener('pointerleave',()=>this.hide(),opts);
+    // Capture may be rejected or lost on rapid Pencil lifts. Terminals can target another element.
+    window.addEventListener('pointerup',this.up,{...opts,capture:true});
+    window.addEventListener('pointercancel',this.cancel,{...opts,capture:true});
+    canvas.addEventListener('pointerenter',e=>{if (!this.active && e.pointerType!=='touch') this.hover(e);},opts);
+    canvas.addEventListener('pointerleave',()=>{if(!this.active)this.hide();},opts);
+    for (const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
+      canvas.addEventListener(type,this.stylusTouch,{...opts,passive:false});
     canvas.addEventListener('wheel',this.wheel,{...opts,passive:false});
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>this.resize()); this.observer.observe(canvas);
     this.resize();
   }
-  dispose() { this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
-    if (this.active) this.finish();
-    this.ratio = Math.min(window.devicePixelRatio || 1,3);
-    this.canvas.width = this.mask.width = Math.max(1,Math.round(this.canvas.clientWidth*this.ratio));
-    this.canvas.height = this.mask.height = Math.max(1,Math.round(this.canvas.clientHeight*this.ratio));
+    const ratio = Math.min(window.devicePixelRatio || 1,3);
+    const w = Math.max(1,Math.round(this.canvas.clientWidth*ratio));
+    const h = Math.max(1,Math.round(this.canvas.clientHeight*ratio));
+    if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
+    this.ratio=ratio;
+    this.canvas.width=this.mask.width=w; this.canvas.height=this.mask.height=h;
+    this.rendered=0; this.lastPreview=undefined;
     this.changed();
   }
   changed() { this.full = true; this.moved({...this.camera}); this.schedule(); }
-  hide() { this.cursor.hidden = true; }
+  hide() { clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private schedule() { if (!this.frame) this.frame = requestAnimationFrame(()=>{ this.frame=0; this.paint(); }); }
-  private local(e: MouseEvent): XY {
+  private local(e: {clientX:number; clientY:number}): XY {
     const rect = this.canvas.getBoundingClientRect();
     return {x:e.clientX-rect.left,y:e.clientY-rect.top};
   }
@@ -61,27 +74,82 @@ export class Drawing {
       p:clamp(lastPressure ?? (e.pointerType==='mouse' ? 0.5 : e.pressure),0,1),
       alt:clamp(alt,0,Math.PI/2), az, roll:clamp(e.twist || 0,0,359)*Math.PI/180 };
   }
-  private hover(e:PointerEvent) {
-    if (e.pointerType==='touch') return;
-    const s=this.settings(), pos=this.local(e), p=this.sample(e,pos,0.5), n=nib(p,s);
+  private preview(p:Point, pos:XY, pen:boolean, contact:boolean) {
+    clearTimeout(this.hideTimer);
+    const s=this.settings(), n=nib(p,s), style=this.cursor.style;
+    if (p.alt<Math.PI/2-0.04) this.shadowAngle=p.az;
     this.cursor.hidden=false;
-    this.cursor.style.width=Math.max(3,n.a*2*this.camera.zoom)+'px';
-    this.cursor.style.height=Math.max(3,n.b*2*this.camera.zoom)+'px';
-    this.cursor.style.transform='translate('+pos.x+'px,'+pos.y+'px) translate(-50%,-50%) rotate('+n.angle+'rad)';
     this.cursor.dataset.tool=s.tool;
+    this.cursor.dataset.pen=String(pen);
+    this.cursor.dataset.contact=String(contact);
+    style.transform='translate3d('+pos.x+'px,'+pos.y+'px,0)';
+    style.setProperty('--tip-w',Math.max(3,n.a*2*this.camera.zoom)+'px');
+    style.setProperty('--tip-h',Math.max(3,n.b*2*this.camera.zoom)+'px');
+    style.setProperty('--tip-angle',n.angle+'rad');
+    style.setProperty('--barrel-angle',this.shadowAngle+'rad');
+    style.setProperty('--barrel-length',(36+72*Math.cos(p.alt))+'px');
+  }
+  private hover(e:PointerEvent) {
+    const pos=this.local(e);
+    const pen=e.pointerType==='pen' || (e.pointerType==='mouse' && navigator.maxTouchPoints>0);
+    this.preview(this.sample(e,pos,0.5),pos,pen,false);
+  }
+  private capture(id:number) {
+    try {this.canvas.setPointerCapture(id);}
+    catch(error) {if(!(error instanceof DOMException && error.name==='NotFoundError'))throw error;}
+  }
+  private begin(p:Point, pos:XY, type:string, pointer?:number) {
+    this.finish();
+    this.touches.clear(); this.gesture=undefined;
+    this.pointer=pointer; this.inputType=type;
+    this.active={...this.settings(),id:newId(),points:[p]};
+    this.rendered=0; this.lastPreview=undefined; this.predicted=[];
+    this.preview(p,pos,type==='pen',true); this.schedule();
+  }
+  private sameStart(p:Point) {
+    const first=this.active?.points[0];
+    return first && Math.abs(first.t-p.t)<50 &&
+      Math.hypot(first.x-p.x,first.y-p.y)*this.camera.zoom<7;
   }
   private down = (e:PointerEvent) => {
     if (e.pointerType==='touch') {
       if (this.active || performance.now()<this.ignoreHandsUntil) return;
-      this.touches.set(e.pointerId,this.local(e)); this.canvas.setPointerCapture(e.pointerId); this.startGesture(); return;
+      this.touches.set(e.pointerId,this.local(e)); this.capture(e.pointerId); this.startGesture(); return;
     }
-    if (this.active || e.button!==0) return;
-    this.touches.clear(); this.gesture=undefined; this.hide();
-    this.canvas.setPointerCapture(e.pointerId); this.pointer=e.pointerId;
-    this.active={...this.settings(),id:newId(),points:[this.sample(e,this.local(e))]};
-    this.rendered=0; this.lastPreview=undefined; this.predicted=[];
-    this.mask.getContext('2d')!.clearRect(0,0,this.mask.width,this.mask.height);
-    this.schedule();
+    const pen=e.pointerType==='pen';
+    if (e.button!==0 && !(pen && e.button===-1)) return;
+    if (!pen && this.active) return;
+    const pos=this.local(e), p=this.sample(e,pos);
+    if(pen && this.penTouch!==undefined && this.pointer===undefined && this.sameStart(p)) this.pointer=e.pointerId;
+    else this.begin(p,pos,e.pointerType,e.pointerId);
+    this.pointerSampleTime=e.timeStamp;
+    this.capture(e.pointerId);
+  };
+  // WebKit can supply a stylus Touch even when the corresponding Pointer sequence is incomplete.
+  private stylusTouch = (event:TouchEvent) => {
+    type PencilTouch = Touch & {touchType?:string; force?:number; altitudeAngle?:number; azimuthAngle?:number};
+    for(const touch of Array.from(event.changedTouches) as PencilTouch[]) {
+      if(touch.touchType!=='stylus')continue;
+      if(event.cancelable)event.preventDefault();
+      const pos=this.local(touch), last=this.active?.points.at(-1);
+      const p:Point={x:this.camera.x+pos.x/this.camera.zoom,y:this.camera.y+pos.y/this.camera.zoom,t:event.timeStamp,
+        p:clamp(touch.force ?? 0.5,0,1),alt:clamp(touch.altitudeAngle ?? Math.PI/2,0,Math.PI/2),
+        az:touch.azimuthAngle ?? 0,roll:last?.roll ?? 0};
+      if(event.type==='touchstart') {
+        const paired=this.inputType==='pen' && this.pointer!==undefined && this.penTouch===undefined && this.sameStart(p);
+        if(!paired) this.begin({...p,roll:0},pos,'pen');
+        this.penTouch=touch.identifier;
+      } else if(this.active && this.penTouch===touch.identifier && p.t>=this.active.points[0].t) {
+        if(event.type==='touchmove') {
+          if(this.pointer!==undefined && p.t-this.pointerSampleTime<32)continue;
+          this.active.points.push(p);this.predicted=[];this.preview(p,pos,true,true);this.schedule();
+        } else {
+          if(event.type==='touchend' && last && (p.x!==last.x || p.y!==last.y))
+            this.active.points.push({...p,p:p.p || last.p});
+          this.lastEnd=p.t;this.finish();
+        }
+      }
+    }
   };
   private append(e:PointerEvent, ending=false) {
     const stroke=this.active!;
@@ -104,24 +172,31 @@ export class Drawing {
       if (this.touches.has(e.pointerId)) { this.touches.set(e.pointerId,this.local(e)); this.updateGesture(); }
       return;
     }
-    if (e.pointerId===this.pointer && this.active) { this.append(e); this.schedule(); }
-    else if (!this.active) this.hover(e);
+    const contact=e.pointerType==='pen' && (!!(e.buttons&1) || e.pressure>0);
+    const pos=this.local(e), p=this.sample(e,pos);
+    if(contact && !this.active && p.t>=this.lastEnd) this.begin(p,pos,'pen',e.pointerId);
+    if(contact && this.active && this.pointer===undefined && this.penTouch!==undefined) this.pointer=e.pointerId;
+    if (e.pointerId===this.pointer && this.active && p.t>=this.active.points[0].t) {
+      if(e.pointerType==='pen' && !contact){this.lastEnd=p.t;this.finish();this.hover(e);return;}
+      this.pointerSampleTime=p.t;this.append(e);this.preview(p,pos,e.pointerType==='pen',true);this.schedule();
+    } else if (!this.active) this.hover(e);
   };
   private up = (e:PointerEvent) => {
-    if (e.pointerType==='touch') { this.touches.delete(e.pointerId); this.startGesture(); return; }
-    if (e.pointerId!==this.pointer || !this.active) return;
-    this.append(e,true); this.finish();
+    if (e.pointerType==='touch') { if(this.touches.delete(e.pointerId))this.startGesture(); return; }
+    if (e.pointerId!==this.pointer || !this.active || e.timeStamp<this.active.points[0].t) return;
+    this.append(e,true); this.lastEnd=e.timeStamp; this.finish();
   };
   private cancel = (e:PointerEvent) => {
     if (this.touches.delete(e.pointerId)) this.startGesture();
-    if (e.pointerId===this.pointer) this.finish();
+    if (e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
   private interrupt() { this.finish(); this.touches.clear(); this.gesture=undefined; this.hide(); }
   private finish() {
     if (!this.active) return;
-    const s=this.active; this.active=undefined; this.pointer=undefined; this.predicted=[]; this.lastPreview=undefined;
+    const s=this.active; this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
     this.ignoreHandsUntil=performance.now()+220;
     this.commit(s); this.full=true; this.schedule();
+    this.hideTimer=setTimeout(()=>this.hide(),140);
   }
   private pair() {
     const [a,b]=this.touches.values();
@@ -160,6 +235,7 @@ export class Drawing {
       dirty.right=Math.max(dirty.right,this.lastPreview.right); dirty.bottom=Math.max(dirty.bottom,this.lastPreview.bottom);}
     this.lastPreview=this.predicted.length ? bounds([s.points.at(-1)!,...this.predicted],s.size) : undefined;
     const mask=this.mask.getContext('2d')!;
+    if (this.rendered===0) mask.clearRect(0,0,this.mask.width,this.mask.height);
     if (s.points.length>this.rendered) {
       mask.save(); mask.setTransform(k,0,0,k,-x*k,-y*k); mask.fillStyle=pigment(mask,s.tool);
       mask.fill(inkPath(s,slice)); mask.restore(); this.rendered=s.points.length;
