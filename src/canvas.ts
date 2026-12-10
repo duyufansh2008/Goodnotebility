@@ -1,4 +1,4 @@
-import { bounds, composite, inkPath, newId, nib, pigment, predictedTip, union } from './ink';
+import { bounds, composite, inkPath, inkPoints, newId, nib, pigment, predictedTip, union } from './ink';
 import type { Box, Camera, Point, Stroke, Tool } from './ink';
 import { Scene, surface } from './scene';
 
@@ -174,6 +174,7 @@ export class Drawing {
     this.touches.clear(); this.gesture=undefined;
     this.pointer=pointer; this.poseTime=-Infinity;
     this.active={...this.settings(),id:newId(),points:[p]};
+    if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
     this.preview(p,pos,true); this.schedule();
   }
@@ -336,16 +337,20 @@ export class Drawing {
       const b=this.maskPixels;
       mask.clearRect(b.x,b.y,b.right-b.x,b.bottom-b.y); this.maskPixels=undefined;
     }
-    if (s.points.length>this.rendered) {
-      const slice=s.points.slice(Math.max(0,this.rendered-1));
+    // The latest real sample is visible immediately, but settles only when its neighbor arrives.
+    const stable=s.stabilizeZoom ? Math.max(1,s.points.length-1) : s.points.length;
+    if (stable>this.rendered) {
+      const slice=[...inkPoints(s,Math.max(0,this.rendered-1),stable)];
       const real=bounds(slice,s.size), pixels=this.pixels(real);
       dirty=union(dirty,real);
       if(pixels.right>pixels.x && pixels.bottom>pixels.y)this.maskPixels=union(this.maskPixels,pixels);
       mask.save(); mask.setTransform(k,0,0,k,-x*k,-y*k); mask.fillStyle=pigment(mask,s.tool);
-      mask.fill(inkPath(s,slice)); mask.restore(); this.rendered=s.points.length;
+      mask.fill(inkPath(s,slice)); mask.restore(); this.rendered=stable;
     }
     if(this.lastPreview)dirty=union(dirty,this.lastPreview);
-    this.lastPreview=this.predicted.length ? bounds([s.points[s.points.length-1],...this.predicted],s.size) : undefined;
+    const tip=stable<s.points.length || this.predicted.length
+      ? [...inkPoints(s,stable-1),...this.predicted] : [];
+    this.lastPreview=tip.length ? bounds(tip,s.size) : undefined;
     if(this.lastPreview)dirty=union(dirty,this.lastPreview);
     if(!dirty)return;
     const area=this.pixels(dirty);
@@ -353,7 +358,7 @@ export class Drawing {
     if (w<=0 || h<=0) return;
     if(!full)this.scene.paint(ctx,this.camera,this.ratio,area);
     ctx.save(); composite(ctx,s.tool);
-    if (this.predicted.length) {
+    if (tip.length && s.tool!=='pencil') {
       // Merge the temporary tip into opaque ink before applying marker opacity once.
       const scratch=this.scratch;
       if(scratch.width<w) scratch.width=w;
@@ -361,9 +366,15 @@ export class Drawing {
       const temp=scratch.getContext('2d')!;
       temp.clearRect(0,0,w,h); temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
       temp.save(); temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y); temp.fillStyle=pigment(temp,s.tool);
-      temp.fill(inkPath(s,[s.points.at(-1)!,...this.predicted])); temp.restore();
+      temp.fill(inkPath(s,tip)); temp.restore();
       ctx.drawImage(scratch,0,0,w,h,area.x,area.y,w,h);
-    } else ctx.drawImage(this.mask,area.x,area.y,w,h,area.x,area.y,w,h);
+    } else {
+      ctx.drawImage(this.mask,area.x,area.y,w,h,area.x,area.y,w,h);
+      if(tip.length) {
+        ctx.setTransform(k,0,0,k,-x*k,-y*k); ctx.fillStyle=pigment(ctx,s.tool);
+        ctx.fill(inkPath(s,tip));
+      }
+    }
     ctx.restore();
   }
 }

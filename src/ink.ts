@@ -1,6 +1,6 @@
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
-export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[] };
+export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number };
 export type Box = { x: number; y: number; right: number; bottom: number };
 export type Camera = { x: number; y: number; zoom: number };
 export const limits = { pencil: [0.6, 18], eraser: [4, 80], marker: [3, 48] } as const;
@@ -78,8 +78,31 @@ function support(n: Nib, nx: number, ny: number) {
   const a = n.a*n.a*u/d, b = n.b*n.b*v/d;
   return { x: c*a - s*b, y: s*a + c*b };
 }
+function steadyPoint(prev: Point, p: Point, next: Point, zoom: number): Point {
+  const dt1=p.t-prev.t, dt2=next.t-p.t;
+  if (dt1<=0 || dt2<=0 || dt1>40 || dt2>40) return p;
+  const ax=p.x-prev.x, ay=p.y-prev.y, bx=next.x-p.x, by=next.y-p.y;
+  const a=Math.hypot(ax,ay), b=Math.hypot(bx,by);
+  const speed=zoom*Math.max(a/dt1,b/dt2);
+  if (!a || !b || speed>=0.5) return p;
+  const cosine=(ax*bx+ay*by)/(a*b);
+  if (cosine<=0.5) return p;
+  // Correct only across the stroke, keeping along-stroke motion and pressure timing intact.
+  const dx=ax+bx, dy=ay+by, length=Math.hypot(dx,dy);
+  const offset=(ax*dy-ay*dx)/length;
+  const weight=(1-speed/0.5)*(cosine-0.5);
+  const shift=Math.sign(offset)*Math.min(Math.abs(offset)*weight,0.45/zoom);
+  return shift ? {...p,x:p.x-dy/length*shift,y:p.y+dx/length*shift} : p;
+}
+export function* inkPoints(stroke: Stroke, start=0, end=stroke.points.length) {
+  const {points,stabilizeZoom}=stroke;
+  for (let i=start;i<end;i++) {
+    yield stabilizeZoom && i>0 && i+1<points.length
+      ? steadyPoint(points[i-1],points[i],points[i+1],stabilizeZoom) : points[i];
+  }
+}
 // Join the actual angled contact ellipses so narrow corners survive sparse input.
-export function inkPath(stroke: Stroke, points: Point[] = stroke.points): Path2D {
+export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stroke)): Path2D {
   const path = new Path2D();
   let prev: Point | undefined, oldNib: Nib | undefined;
   for (const p of points) {
@@ -131,6 +154,7 @@ export function validateBackup(value: unknown): Stroke[] {
   for (const s of v.strokes) {
     if (!s || typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) || typeof s.id !== 'string' || !/^[\w-]{1,96}$/.test(s.id) ||
         !within(s.size, limits[s.tool][0], limits[s.tool][1]) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
+        (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||
         !Array.isArray(s.points) || !s.points.length || (count += s.points.length) > 1500000) throw Error('笔划数据无效');
     for (const p of s.points) if (!p || !within(p.x,-1e10,1e10) || !within(p.y,-1e10,1e10) ||
       !Number.isFinite(p.t) || !within(p.p,0,1) || !within(p.alt,0,Math.PI/2+0.00001) ||
