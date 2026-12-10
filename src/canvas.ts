@@ -452,7 +452,7 @@ export class Drawing {
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
   private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide(); }
-  private finish() {
+  finish() {
     if (!this.active) return;
     const consumed=this.consumed || !!(this.aiCue && this.pressedMark);
     this.consumed=false;this.cancelCue();this.pressedMark=undefined;

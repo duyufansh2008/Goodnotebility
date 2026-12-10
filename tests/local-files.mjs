@@ -4,7 +4,6 @@ import { chromium, webkit } from 'playwright';
 import { preview } from 'vite';
 import { PDFDocument, degrees, PDFName } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableCell, TableRow } from 'docx';
-import JSZip from 'jszip';
 
 const original=await PDFDocument.create();
 const first=original.addPage([440,540]);
@@ -44,7 +43,9 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       const event=page.waitForEvent('download');
       await item(label).click();
       const d=await event;
-      assert.equal(await d.failure(),null);return readFile(await d.path());
+      assert.equal(await d.failure(),null);
+      if(label==='导出整个画布')assert.match(d.suggestedFilename(),/\.mileswrite$/);
+      return readFile(await d.path());
     }
     async function pasteFile(name,type,bytes,selector) {
       const consumed=await page.evaluate(({name,type,bytes,selector})=>{
@@ -71,12 +72,9 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert(pdf.getPage(0).node.Resources().lookup(PDFName.of('Font')).keys().length);
     assert.equal(pdf.getPage(0).node.Resources().lookup(PDFName.of('XObject')).keys().length,1);
     assert(!pdf.getPage(1).node.Resources()?.get(PDFName.of('XObject')));
-    const canvasPdf=await PDFDocument.load(await readDownload('导出整个画布为 PDF'));
-    assert(canvasPdf.getPage(0).getSize().width>460*.75);
-    const canvasDoc=await JSZip.loadAsync(await readDownload('导出整个画布为 Word'));
-    assert((await canvasDoc.file('word/document.xml').async('string')).includes('<w:drawing>'));
-    assert(Object.keys(canvasDoc.files).some(n=>/^word\/media\/.+jpg$/.test(n)));
-    await button('文档').click();
+    assert.equal(await page.getByRole('menuitem',{name:/导出整个画布为/}).count(),0);
+    const firstBoard=JSON.parse(await readDownload('导出整个画布'));
+    assert.deepEqual(Buffer.from(firstBoard.strokes.find(s=>s.kind==='pdf').original.split(',')[1],'base64'),source);
     // Some Safari pasteboards expose files only through the native Paste action.
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:async()=>[]}}));
     await button('文档').click();
@@ -162,12 +160,51 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await rail.focus();await rail.press('Home');await centered('local.pdf · 1');
     await page.mouse.move(450,330);await page.mouse.wheel(0,2300);
     await badge.waitFor({state:'hidden'});
-    await button('画布选项').click();
-    const backup=JSON.parse(await readDownload('导出画布备份'));
+    await button('文字').click();await page.mouse.click(140,180);
+    const editor=page.getByRole('textbox',{name:'编辑画布文字'});
+    await editor.fill('可继续编辑的文字');await editor.press('Control+Enter');
+    await page.mouse.move(320,300);await page.keyboard.down('Control');await page.mouse.wheel(0,-30);await page.keyboard.up('Control');
+    await page.waitForFunction(()=>document.querySelector('main').style.getPropertyValue('--grid')!=='24px');
+    await button('文档').click();
+    const boardBytes=await readDownload('导出整个画布'),backup=JSON.parse(boardBytes);
     assert.equal(backup.version,3);
     assert.equal(backup.strokes.filter(s=>s.tool==='document').length,5);
+    assert(backup.strokes.some(s=>s.tool==='pencil') && backup.strokes.some(s=>s.text==='可继续编辑的文字'));
+    // A separate context has fresh IndexedDB, localStorage, Cache Storage and service workers.
+    const fresh=await browser.newContext({viewport:page.viewportSize(),acceptDownloads:true});
+    try{
+      const restored=await fresh.newPage();
+      restored.on('pageerror',err=>errors.push(err.message));
+      await restored.goto(url);await restored.locator('.paper.ready').waitFor();
+      const docButton=restored.getByRole('button',{name:'文档',exact:true});
+      const menuItem=label=>restored.getByRole('menuitem',{name:label,exact:true});
+      const exportBoard=async()=>{
+        await docButton.click();
+        const download=restored.waitForEvent('download');await menuItem('导出整个画布').click();
+        return JSON.parse(await readFile(await (await download).path()));
+      };
+      assert.equal((await exportBoard()).strokes.length,0);
+      await docButton.click();
+      const chooser=restored.waitForEvent('filechooser');await menuItem('导入本机文件').click();
+      await (await chooser).setFiles({name:'画板.mileswrite',mimeType:'application/json',buffer:boardBytes});
+      await restored.getByRole('status').filter({hasText:'已恢复画板'}).waitFor();
+      assert.deepEqual(await exportBoard(),backup);
+      await restored.reload();await restored.locator('.paper.ready').waitFor();
+      assert.deepEqual(await exportBoard(),backup);
+      const t=backup.strokes.find(s=>s.tool==='text'),cam=backup.view.camera;
+      await restored.mouse.click((t.x-cam.x)*cam.zoom+6,(t.y-cam.y)*cam.zoom+6);
+      const edit=restored.getByRole('textbox',{name:'编辑画布文字'});assert.equal(await edit.inputValue(),t.text);
+      await edit.fill('恢复后修改');await edit.press('Control+Enter');
+      assert((await exportBoard()).strokes.some(s=>s.id===t.id && s.text==='恢复后修改'));
+      await restored.getByRole('button',{name:'撤销',exact:true}).click();
+      assert.deepEqual(await exportBoard(),backup);
+      const bad={...backup,view:{...backup.view,camera:{x:0,y:0,zoom:0}}};
+      await restored.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'bad.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bad))});
+      await restored.getByRole('status').filter({hasText:'设置无效'}).waitFor();
+      assert.deepEqual(await exportBoard(),backup);
+    }finally{await fresh.close();}
     const copy={...backup.strokes.find(s=>s.tool==='document' && s.kind==='pdf'),id:'local-doc-restore'};
-    await page.locator('input[accept*=mileswrite]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[copy]}))});
+    await page.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:3,strokes:[copy]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();
     await button('文档').click();
     assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);

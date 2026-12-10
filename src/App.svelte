@@ -1,7 +1,8 @@
 <script lang="ts">
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
-  import { limits, newId, validateBackup } from './ink';
+  import { newId, validateBackup } from './ink';
+  import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
   import { openNotebook, publishNotes, readNotebook, saveChange } from './storage';
   import { fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
@@ -28,7 +29,6 @@
   const palette=[['石墨','#282828'],['蓝','#265ebb'],['红','#c84549'],['绿','#39805b'],['黄','#f1d53c'],['紫','#885abc']];
   const tools: {id:Mode; name:string}[]=[{id:'pencil',name:'铅笔'},{id:'eraser',name:'橡皮'},{id:'marker',name:'荧光笔'},{id:'text',name:'文字'}];
   let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
-  const ranges={...limits,text:[10,72]} as const;
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment:HTMLInputElement;
@@ -60,15 +60,19 @@
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
-  let writing=false, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
+  let writing:Promise<void>|undefined, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
   const settingsKey=log?'miles-write-release-view-v1':'miles-write-view-v1';
   function message(text:string) {note=text;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note='',4500);}
   function remember() {
     clearTimeout(viewTimer);
     viewTimer=setTimeout(saveView,200);
   }
+  function currentView():BoardView{return {camera:engine.camera,tool,sizes,angle,colors,selectedPdf};}
+  function restoreView(view:BoardView){
+    engine.camera=view.camera;tool=view.tool;sizes=view.sizes;angle=view.angle;colors=view.colors;selectedPdf=view.selectedPdf;
+  }
   function saveView(){
-    if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify({camera,tool,sizes,angle,colors}));}catch{}
+    if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify(currentView()));}catch{}
   }
   function select(t:Mode) {
     finishText();stopReveal();panel=tool!==t || !panel;tool=t;menu=false;filesOpen=false;engine?.hide();remember();
@@ -106,6 +110,10 @@
   }
   function moved(c:Camera) { camera=c; if(loaded) remember(); }
   function counts() { historyCount=history.length; redoCount=future.length; }
+  function reopenHistory(items:Item[]){
+    history=items.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));
+    future=[];counts();
+  }
   function closeMenu() { menu=false; more?.focus(); }
   function apply(remove:Item[],put:Item[]) {
     revision++;
@@ -114,10 +122,13 @@
     if(remove.some(s=>s.tool==='document') || put.some(s=>s.tool==='document'))refreshDocuments();
     void flush();
   }
-  async function flush() {
-    if(writing || !dirty.size)return;
+  function flush() {
+    if(writing || !dirty.size)return writing;
     if(!db){status='仅在内存 · 请导出';return;}
-    writing=true;status='保存中';
+    status='保存中';
+    writing=persist(db);return writing;
+  }
+  async function persist(db:IDBDatabase){
     try {
       while(dirty.size){
         const batch=[...dirty];
@@ -127,7 +138,7 @@
       }
       status='已存本机';
     }catch{status='保存失败 · 请导出';}
-    finally{writing=false;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
+    finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
   }
   function add(items:Item[]){if(items.length){history.push({before:[],after:items});future=[];counts();apply([],items);}}
   function undo(){if(engine?.active)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
@@ -151,25 +162,39 @@
     counts();refreshDocuments();engine.changed();
   }
   function exportFile() {
-    finishText();
-    const strokes=engine.scene.all();
-    const payload={format:'miles-write',version:documents.length?3:strokes.some(s=>s.tool==='text')?2:1,strokes};
-    download(new Blob([JSON.stringify(payload)],{type:'application/json'}),(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite');
-    closeMenu();
-  }
-  async function importFile(e:Event) {
-    const input=e.currentTarget as HTMLInputElement, f=input.files?.[0];input.value='';
-    if(!f)return;
+    if(!loaded || busy)return;
     try {
-      if(f.size>256*1024*1024)throw Error('备份超过 256 MB');
-      const items=validateBackup(JSON.parse(await f.text())).filter(s=>!engine.scene.get(s.id));
-      add(items);
-      if(items.length) {
-        const first=items[0], p='points' in first?first.points[0]:first, z=engine.camera.zoom;
-        engine.camera={x:p.x-canvas.clientWidth/(2*z),y:p.y-canvas.clientHeight/(2*z),zoom:z};engine.changed();
+      finishText();engine.finish();
+      const blob=boardFile(engine.scene.all(),currentView());
+      download(blob,(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite');
+      if(menu)closeMenu();else filesOpen=false;
+    } catch(err){message((err as Error).message || '无法导出画板文件');}
+  }
+  async function importBoard(f:File) {
+    if(!loaded || busy)return;
+    busy='正在导入画板文件';
+    try {
+      checkFileSize(f.size);
+      const data=JSON.parse(await f.text());
+      const all=validateBackup(data),view=data.view===undefined?undefined:readView(data.view);
+      finishText();engine.finish();
+      const empty=!engine.scene.entries.size && !engine.scene.documents.size;
+      const items=all.filter(s=>!engine.scene.get(s.id));
+      if(empty && view){
+        reopenHistory(items);apply([],items);restoreView(view);engine.changed();saveView();
+      } else {
+        add(items);
+        if(items.length){
+          const first=items[0],p=first.tool==='text' || first.tool==='document'?first:first.points[0],z=engine.camera.zoom;
+          engine.camera={x:p.x-canvas.clientWidth/(2*z),y:p.y-canvas.clientHeight/(2*z),zoom:z};engine.changed();
+        }
       }
-      message(items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
-    } catch(err) {message(err instanceof SyntaxError?'无法识别这个画布文件':String((err as Error).message));}
+      closePanels();
+      await flush();
+      if(dirty.size){message('画板仅在内存中，保存失败，请保留画板文件');return;}
+      message(empty && view?'已恢复画板 · '+items.length+' 个对象':items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
+    } catch(err){message(err instanceof SyntaxError?'无法识别这个画布文件':(err as Error).message || '无法导入画板文件');}
+    finally{busy='';}
   }
   async function pastePdf(e:ClipboardEvent) {
     if(assistant || !loaded || e.defaultPrevented || !e.clipboardData)return;
@@ -189,7 +214,9 @@
   }
   function attach(e:Event) {
     const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
-    if(f)void openFile(f);
+    if(!f)return;
+    if(/\.(mileswrite|json)$/i.test(f.name) || input===file)void importBoard(f);
+    else void openFile(f);
   }
   function goToPage(doc:DocumentItem,index:number,fit=false){
     const frame=pageFrames(doc)[index];
@@ -223,14 +250,12 @@
     }catch(err){message((err as Error).message || '无法导入文件');}
     finally{busy='';}
   }
-  async function saveDocument(type:'annotated'|'pdf'|'docx',d?:DocumentItem){
+  async function saveDocument(d:DocumentItem){
     if(busy)return;
     finishText();busy='正在准备导出';
     try{
-      const {exportCanvas,annotatedPdf}=await import('./export-documents');
-      const items=engine.scene.all(),progress=(text:string)=>busy=text;
-      if(type==='annotated' && d)download(await annotatedPdf(d,items,progress),d.name.replace(/\.pdf$/i,'')+'-批注.pdf');
-      else if(type!=='annotated')download(await exportCanvas(items,type,progress),'手写画布.'+type);
+      const {annotatedPdf}=await import('./export-documents');
+      download(await annotatedPdf(d,engine.scene.all(),text=>busy=text),d.name.replace(/\.pdf$/i,'')+'-批注.pdf');
     }catch(err){message((err as Error).message || '无法导出文件');}
     finally{busy='';}
   }
@@ -267,12 +292,8 @@
     window.addEventListener('pagehide',saveEditor);
     function saveEditor(){finishText();saveView();}
     try {
-      const cfg=JSON.parse(localStorage.getItem(settingsKey) || '{}');
-      if(cfg.camera && Number.isFinite(cfg.camera.x) && Number.isFinite(cfg.camera.y) && cfg.camera.zoom>=0.125 && cfg.camera.zoom<=8)engine.camera=cfg.camera;
-      if(tools.some(t=>t.id===cfg.tool)) tool=cfg.tool;
-      for(const {id} of tools) if(Number.isFinite(cfg.sizes?.[id]) && cfg.sizes[id]>=ranges[id][0] && cfg.sizes[id]<=ranges[id][1])sizes[id]=cfg.sizes[id];
-      for(const id of ['pencil','marker','text'] as const)if(validColor(cfg.colors?.[id]))colors[id]=cfg.colors[id];
-      if(Number.isFinite(cfg.angle) && cfg.angle>=0 && cfg.angle<=180)angle=cfg.angle;
+      const cfg=JSON.parse(localStorage.getItem(settingsKey) || '{}'),defaults=currentView();
+      restoreView(readView({...defaults,...cfg,sizes:{...defaults.sizes,...cfg.sizes},colors:{...defaults.colors,...cfg.colors}}));
     } catch {}
     engine.changed();
     const refresh=()=>{if(!document.hidden){void flush();void sync().catch(()=>{});}};
@@ -288,7 +309,7 @@
       } catch {status='仅在内存 · 请导出';}
       if(gone)return;
       for(const s of rows)engine.scene.set(s,true);
-      history=rows.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));counts();
+      reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
@@ -336,15 +357,15 @@
     <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-haspopup="menu" aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
   </aside>
   <FilePanel open={filesOpen} bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
-    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>
+    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument} saveBoard={exportFile}/>
   <GlassMenu open={menu} id="options" trigger={more} close={()=>menu=false}>
       {#if !log}<button role="menuitem" class="file-action" disabled={!loaded} onclick={openFromMenu}><Icon name="assist"/>询问画布助教</button>{/if}
       <button role="menuitem" class="file-action" disabled={!loaded} onclick={exportFile}><Icon name="download"/>导出画布备份</button>
       <button role="menuitem" class="file-action" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/>导入画布备份</button>
       {#if log}<a role="menuitem" class="file-action" href="./"><Icon name="back"/>返回手写画布</a>{:else}<a role="menuitem" class="file-action" href="./changes.html"><Icon name="history"/>更新记录</a>{/if}
   </GlassMenu>
-  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
-  <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
+  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.mileswrite,.json,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
+  <input class="file" type="file" accept=".mileswrite,.json,application/json" aria-label="导入画布备份" bind:this={file} onchange={attach}>
   <div class="edits material" use:glass role="group" aria-label="编辑历史">
     <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
     <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>

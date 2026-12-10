@@ -57,7 +57,6 @@ aside{z-index:2}
 
 .document-layer{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
 .document-page{position:absolute;background:white;box-shadow:0 1px 5px #202c421f}
-.format-buttons{display:flex;gap:4px}
 .menu-position{position:absolute;z-index:3;top:50%;right:calc(max(14px,env(safe-area-inset-right)) + 64px);transform:translateY(-50%);width:min(256px,calc(100vw - 96px))}
 .glass-menu{position:relative;isolation:isolate;border-radius:24px}
 .menu-skin{position:absolute;top:0;left:0;z-index:-1;pointer-events:none;opacity:0}
@@ -87,8 +86,7 @@ aside{z-index:2}
 [data-pdf-paste]:empty::before{content:attr(data-hint);pointer-events:none}
 [data-pdf-paste]:focus-visible{outline:2px solid #286fe1}
 .file-group{border-top:1px solid #7889a42b;padding:7px 2px 0;margin-top:5px}
-.filename,.file-label,.file-group select{display:block;margin:1px 8px;color:#445467;font:500 12px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filename,.file-group select{display:block;margin:1px 8px;color:#445467;font:500 12px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-group select{max-width:calc(100% - 16px);height:32px;border:0;background:transparent}
-.format-buttons button{flex:1;background:#e3ebf481;font-weight:600;border-radius:15px;margin-top:4px}
 .notice{z-index:4;max-width:calc(100% - 34px);overflow-wrap:anywhere;pointer-events:none}
 .word-frame{position:fixed;left:-4000px;top:0;width:1152px;height:1200px;border:0;pointer-events:none}
