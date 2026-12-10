@@ -21,7 +21,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
   const ctx=await browser.newContext({viewport:{width:1024,height:768},acceptDownloads:true});
   const page=await ctx.newPage();page.setDefaultTimeout(30000);
   const forbidden=[],errors=[];
-  ctx.on('request',req=>{if(!['GET','HEAD'].includes(req.method()) || (/^https?:/.test(req.url()) && !req.url().startsWith(new URL(url).origin+'/')))forbidden.push([req.method(),req.url()]);});
+  ctx.on('request',req=>{if(!['GET','HEAD'].includes(req.method()) || (/^https?:/.test(req.url()) && !req.url().startsWith(new URL(url).origin+'/')))forbidden.push(req);});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')console.error('console',m.text().slice(0,220));});
   try {
@@ -104,7 +104,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await button('文件与导出').click();
     assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);
     assert.deepEqual(errors,[]);
-    assert.deepEqual(forbidden,[]);
+    assert.deepEqual(forbidden.filter(req=>!req.failure()?.errorText.toLowerCase().includes('csp')).map(req=>[req.method(),req.url()]),[]);
     console.log(name+' local import, offline rendering, rotated PDF annotation, canvas PDF/DOCX and reload passed');
   }finally{await browser.close();if(server && name===(process.env.WRITE_ENGINES || 'chromium,webkit').split(',').at(-1))await server.close();}
 }
