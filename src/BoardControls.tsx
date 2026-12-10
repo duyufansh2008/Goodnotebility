@@ -5,15 +5,17 @@ import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialog
 import './board-glass.css';
 
 type Props = {
-  board:number; boards:number[]; disabled:boolean; choose:(board:number)=>void;
+  board:number; boards:number[]; disabled:boolean; choose:(board:number|'new')=>void;
 };
 export function boardControls(host:HTMLElement) {
   const root=createRoot(host);
   const destination=createAlertDialogController();
   function render({board,boards,disabled,choose}:Props){
+    const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':'画板 '+id}));
+    options.push({value:'new',label:'+新画板'});
     root.render(<>
-      <GlassSelect label={<span className="sr">切换画板</span>} options={boards.map(id=>({value:String(id),label:id===0?'更新日志':'画板 '+id}))}
-        className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(Number(v))}} />
+      <GlassSelect label={<span className="sr">切换画板</span>} options={options}
+        className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />
       <GlassDialog alert controller={destination}>
         <GlassDialogContent>
           <GlassDialogTitle>将资料添加到哪里？</GlassDialogTitle>

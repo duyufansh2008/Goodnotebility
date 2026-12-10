@@ -20,12 +20,12 @@
     url.pathname=url.pathname.replace(/[^/]*$/,'')+(id===0?'changes.html':'');
     history.replaceState(null,'',url);
   }
-  async function create(doc:DocumentItem){
+  async function create(doc?:DocumentItem){
     if(!catalog)throw Error('无法保存新画板，请检查浏览器存储空间');
     const id=await createBoard(catalog,doc);
     boards=[...new Set([...boards,id])].sort((a,b)=>a-b);
     channel?.postMessage('created');
-    select(id,doc.id);
+    select(id,doc?.id);
   }
   onMount(()=>{
 

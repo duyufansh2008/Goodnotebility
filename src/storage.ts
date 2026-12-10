@@ -17,11 +17,11 @@ export function listBoards(db:IDBDatabase):Promise<number[]>{
     req.onsuccess=()=>resolve(req.result as number[]);req.onerror=()=>reject(req.error);
   });
 }
-export function createBoard(db:IDBDatabase,doc:DocumentItem):Promise<number>{
+export function createBoard(db:IDBDatabase,doc?:DocumentItem):Promise<number>{
   return new Promise((resolve,reject)=>{
     const tx=db.transaction(['boards','strokes'],'readwrite');
     const key=tx.objectStore('boards').add(true);
-    key.onsuccess=()=>tx.objectStore('strokes').add(doc,[key.result,doc.id]);
+    if(doc)key.onsuccess=()=>tx.objectStore('strokes').add(doc,[key.result,doc.id]);
     tx.oncomplete=()=>resolve(Number(key.result));tx.onabort=()=>reject(tx.error || Error('新画板保存失败'));
   });
 }

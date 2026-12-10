@@ -26,7 +26,7 @@
   import './write.css';
 
   let {role,logout,board,boards,initialDoc,selectBoard,createBoard}:{role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
-    selectBoard:(id:number)=>void;createBoard:(doc:DocumentItem)=>Promise<void>}=$props();
+    selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>}=$props();
   let controls=$state.raw<ReturnType<typeof boardControls>>();
   let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
   function mountBoards(host:HTMLElement){
@@ -256,14 +256,15 @@
   function toggleFiles(){
     finishText();stopReveal();panel=false;filesOpen=!filesOpen;
   }
-  async function switchTo(target:number|DocumentItem){
-    if(switching || placement || (typeof target==='number' && (target===board || busy)))return;
+  async function switchTo(target:number|'new'|DocumentItem){
+    if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
     switching=true;
     try{
       finishText();engine.finish();await flush();
       if(dirty.size)throw Error('当前画板尚未保存，请先导出备份');
       closePanels();saveView();
-      if(typeof target==='number')selectBoard(target);else await createBoard(target);
+      if(typeof target==='number')selectBoard(target);
+      else await createBoard(target==='new'?undefined:target);
     }catch(err){message((err as Error).message || '无法打开画板');}
     finally{switching=false;}
   }
