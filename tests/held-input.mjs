@@ -56,7 +56,7 @@ async function exercise(engine,name){
     assert.equal(await grid(),'24px');
     await page.waitForTimeout(550);
     assert.ok(await page.locator('.paper').evaluate(c=>{
-      const r=c.width/c.clientWidth;return c.getContext('2d').getImageData(360*r,200*r,1,1).data[3]>0;
+      const r=c.width/c.clientWidth;return window.paperPixels(c).getImageData(360*r,200*r,1,1).data[3]>0;
     }),'shape already straight before lift');
     await page.evaluate(()=>{sendPen('pointermove',430,190);sendPen('pointerup',430,190);});
     await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');

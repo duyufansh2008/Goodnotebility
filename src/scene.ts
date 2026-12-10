@@ -6,7 +6,7 @@ import type { Box, Camera, InkItem, Item } from './ink';
 
 const tileSize = 512, cellSize = 512;
 type Entry = { stroke: InkItem; box: Box; path?: Path2D };
-type Tile = { canvas: HTMLCanvasElement; box: Box };
+export type Tile = { canvas: HTMLCanvasElement; box: Box; revision: number };
 function cells(box: Box): string[] | null {
   const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
   const y1 = Math.floor(box.y/cellSize), y2 = Math.floor(box.bottom/cellSize);
@@ -53,7 +53,7 @@ export class Scene {
     const append = visible && stroke.id.localeCompare(this.latestId)>0;
     if (append) this.latestId=stroke.id;
     for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
-      if (append) this.drawEntry(tile.canvas.getContext('2d')!,entry);
+      if (append) { this.drawEntry(tile.canvas.getContext('2d')!,entry); tile.revision++; }
       else this.dropTile(key);
     }
     return entry.box;
@@ -72,7 +72,7 @@ export class Scene {
   tile(x: number, y: number, scale: number) {
     const key = [scale,x,y].join('/');
     let tile = this.tiles.get(key);
-    if (tile) { this.tiles.delete(key); this.tiles.set(key,tile); return tile.canvas; }
+    if (tile) { this.tiles.delete(key); this.tiles.set(key,tile); return tile; }
     const span = tileSize/scale;
     const box = { x:x*span, y:y*span, right:(x+1)*span, bottom:(y+1)*span };
     const keys = cells(box);
@@ -86,24 +86,27 @@ export class Scene {
     for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
       this.drawEntry(ctx,e);
     }
-    this.tiles.set(key,{canvas,box});
+    tile={canvas,box,revision:0};
+    this.tiles.set(key,tile);
     if (this.tiles.size > 64) this.dropTile(this.tiles.keys().next().value!);
-    return canvas;
+    return tile;
   }
-  paint(ctx: CanvasRenderingContext2D, camera: Camera, dpr: number, area: Box) {
+  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void) {
     const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);
     const right = Math.ceil((area.right/dpr/camera.zoom+camera.x)/span);
     const bottom = Math.ceil((area.bottom/dpr/camera.zoom+camera.y)/span);
-    ctx.save(); ctx.imageSmoothingQuality='high'; ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
-    ctx.clearRect(area.x,area.y,area.right-area.x,area.bottom-area.y);
     for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
       const dx = Math.round((x*span-camera.x)*k), dy = Math.round((y*span-camera.y)*k);
       const w = Math.round(((x+1)*span-camera.x)*k)-dx, h = Math.round(((y+1)*span-camera.y)*k)-dy;
-      const tile=this.tile(x,y,scale);
-      if(tile)ctx.drawImage(tile,dx,dy,w,h);
+      visit(this.tile(x,y,scale),dx,dy,w,h);
     }
+  }
+  paint(ctx: CanvasRenderingContext2D, camera: Camera, dpr: number, area: Box) {
+    ctx.save(); ctx.imageSmoothingQuality='high'; ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
+    ctx.clearRect(area.x,area.y,area.right-area.x,area.bottom-area.y);
+    this.eachTile(camera,dpr,area,(tile,x,y,w,h)=>{if(tile)ctx.drawImage(tile.canvas,x,y,w,h);});
     ctx.restore();
   }
 }

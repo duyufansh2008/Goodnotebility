@@ -23,6 +23,7 @@
         "@tailwindcss/vite": "4.3.5",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
+        "naga-wasi-cli": "0.1.0",
         "playwright": "1.63.0",
         "svelte": "5.59.2",
         "svelte-check": "4.7.8",
@@ -258,6 +259,8 @@
     "magic-string": ["magic-string@0.30.21", "https://registry.npmmirror.com/magic-string/-/magic-string-0.30.21.tgz", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 
     "mri": ["mri@1.2.0", "https://registry.npmmirror.com/mri/-/mri-1.2.0.tgz", {}, "sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA=="],
+
+    "naga-wasi-cli": ["naga-wasi-cli@0.1.0", "https://registry.npmmirror.com/naga-wasi-cli/-/naga-wasi-cli-0.1.0.tgz", { "bin": { "naga-wasi-cli": "bin/naga.mjs", "naga": "bin/naga.mjs" } }, "sha512-MUqUe+Xu2eRbRf8UCgbXSHoGx3P8PF4rjuD2Q1EonNFfvT57iYcVnbZQi0pIlA2GxHA+K4X8Q9CKxjqBnFW7EA=="],
 
     "nanoid": ["nanoid@6.0.2", "https://registry.npmmirror.com/nanoid/-/nanoid-6.0.2.tgz", { "bin": { "nanoid": "bin/nanoid.js" } }, "sha512-hIvVOb9Qr1p/9CNNLOe0OlWvgx/ziTsVwKN/GDSsuArN2K0wDiafP3s0SWmsm7o2BdnyS8Z9Z64NFBUbn6ziBg=="],
 

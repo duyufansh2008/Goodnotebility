@@ -19,7 +19,17 @@ export function preview(config){
     });
   }}]});
 }
+export async function installPaperReader(page){
+  await page.addInitScript(()=>{
+    window.paperPixels=(paper)=>{
+      const source=paper.dataset.renderer==='webgpu' ? document.querySelector('.gpu-paper') : paper;
+      const copy=document.createElement('canvas');copy.width=source.width;copy.height=source.height;
+      const ctx=copy.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0);return ctx;
+    };
+  });
+}
 export async function enter(page,url,role='user'){
+  await installPaperReader(page);
   assert(!process.env.WRITE_URL || process.env[role==='admin'?'WRITE_ADMIN_INVITE':'WRITE_USER_INVITE'],'Set the test invitation for a remote URL');
   const res=await page.request.post(new URL('api/session',url).href,{headers:{Origin:new URL(url).origin},data:{code:codes[role]}});
   assert.equal(res.status(),200);

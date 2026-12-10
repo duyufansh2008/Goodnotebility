@@ -61,7 +61,7 @@ async function run(engine,name){
     const original=await rows();const title=original.find(s=>s.text==='画布更新记录');assert.ok(title);
     const titleAlpha=()=>p.locator('.paper').evaluate((c,t)=>{
       const r=c.width/c.clientWidth;
-      const data=c.getContext('2d').getImageData(t.x*r,t.y*r,140*r,48*r).data;
+      const data=window.paperPixels(c).getImageData(t.x*r,t.y*r,140*r,48*r).data;
       let total=0;for(let i=3;i<data.length;i+=4)total+=data[i];return total;
     },title);
     const visible=await titleAlpha();assert.ok(visible>1000);

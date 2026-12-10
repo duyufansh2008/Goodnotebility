@@ -15,7 +15,7 @@ async function test(name) {
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const btn=label=>page.getByRole('button',{name:label,exact:true});
   const idle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const px=(x,y)=>page.locator('canvas.paper').evaluate((c,[x,y])=>[...c.getContext('2d').getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
+  const px=(x,y)=>page.locator('canvas.paper').evaluate((c,[x,y])=>[...window.paperPixels(c).getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
   const waitSaved=()=>page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
   const rows=()=>page.evaluate(async()=> {
     const db=await new Promise(r=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>r(q.result);});

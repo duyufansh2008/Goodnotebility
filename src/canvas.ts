@@ -1,4 +1,5 @@
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
+import type { openPaper } from './render/paper';
 import { paperPainted } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -53,6 +54,7 @@ export class Drawing {
   private predictionExpiry = -Infinity;
   private mask = surface();
   private scratch = surface();
+  private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
   private gesture?: {pos:XY; distance:number; camera:Camera; moving:boolean};
 
@@ -93,9 +95,25 @@ export class Drawing {
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
+    canvas.dataset.renderer='canvas2d';
+    if(navigator.gpu && typeof OffscreenCanvas!=='undefined'){
+      let lost=false;
+      void import('./render/paper').then(({openPaper})=>openPaper(()=>{lost=true;this.fallback();})).then(gpu=>{
+        if(lost || this.events.signal.aborted){gpu.close();return;}
+        this.gpu=gpu;
+        canvas.before(gpu.canvas);
+        this.full=true;this.rendered=0;this.schedule();
+      }).catch(()=>{});
+    }
     this.schedule();
   }
-  dispose() { clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  private fallback() {
+    this.gpu?.close();this.gpu=undefined;
+    this.canvas.dataset.renderer='canvas2d';
+    this.full=true;this.rendered=0;
+    if(!this.events.signal.aborted)this.schedule();
+  }
+  dispose() { this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
@@ -133,8 +151,10 @@ export class Drawing {
       const start=performance.now();
       if(resized){this.resize();this.sizeDirty=false;}
       if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
-      const area=this.paint();
-      if(area)paperPainted(this.canvas,this.camera,area,this.ratio);
+      let area:Box|undefined;
+      try { area=this.paint(); }
+      catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
+      if(area)paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
       if(this.predicted.length)this.schedule();
       const cost=performance.now()-start;
       const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
@@ -519,27 +539,43 @@ export class Drawing {
       right:Math.min(this.canvas.width,Math.ceil((box.right-x)*k)+2),bottom:Math.min(this.canvas.height,Math.ceil((box.bottom-y)*k)+2)};
   }
   private paint() {
-    const ctx=this.canvas.getContext('2d')!, {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.aiCue || this.consumed ? undefined : this.active;
+    const {gpu}=this;
+    const ctx=gpu ? undefined : this.canvas.getContext('2d')!;
+    const {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.aiCue || this.consumed ? undefined : this.active;
     const screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
     const full=this.full;
     let dirty=this.pendingInk;
     this.full=false; this.pendingInk=undefined;
-    if(full)this.scene.paint(ctx,this.camera,this.ratio,screen);
+    const baseArea=full ? screen : dirty && this.pixels(dirty);
+    const present=(patch?:{source:HTMLCanvasElement;x:number;y:number;area:Box})=>{
+      gpu!.draw(this.scene,this.camera,this.ratio,screen.right,screen.bottom,baseArea,s,patch);
+      this.canvas.dataset.renderer='webgpu';
+    };
+    if(full && ctx)this.scene.paint(ctx,this.camera,this.ratio,screen);
     if (!s) {
-      if(!full && dirty){
-        const area=this.pixels(dirty);
-        if(area.right>area.x && area.bottom>area.y){this.scene.paint(ctx,this.camera,this.ratio,area);return area;}
-      }
-      return full ? screen : undefined;
+      if(!baseArea || baseArea.right<=baseArea.x || baseArea.bottom<=baseArea.y)return;
+      if(gpu)present();
+      else if(!full)this.scene.paint(ctx!,this.camera,this.ratio,baseArea);
+      return baseArea;
     }
     if(s.shape){
       const box=strokeBounds(s);
       dirty=union(dirty,box);
       if(this.lastPreview)dirty=union(dirty,this.lastPreview);
       this.lastPreview=box;
-      if(!full)this.scene.paint(ctx,this.camera,this.ratio,this.pixels(dirty));
-      ctx.save();ctx.setTransform(k,0,0,k,-x*k,-y*k);drawStroke(ctx,s);ctx.restore();
-      return full ? screen : this.pixels(dirty);
+      const area=this.pixels(dirty),w=area.right-area.x,h=area.bottom-area.y;
+      if(gpu){
+        if(w>0 && h>0){
+          const temp=this.patchContext(w,h);
+          temp.save();temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y);
+          drawStroke(temp,s,undefined,true);temp.restore();
+          present({source:this.scratch,x:0,y:0,area});
+        }else if(full)present();
+      }else{
+        if(!full)this.scene.paint(ctx!,this.camera,this.ratio,area);
+        ctx!.save();ctx!.setTransform(k,0,0,k,-x*k,-y*k);drawStroke(ctx!,s);ctx!.restore();
+      }
+      return full ? screen : area;
     }
     const mask=this.mask.getContext('2d')!;
     if(this.rendered===0 && this.maskPixels){
@@ -564,26 +600,31 @@ export class Drawing {
     if(!dirty)return;
     const area=this.pixels(dirty);
     const w=area.right-area.x,h=area.bottom-area.y;
-    if (w<=0 || h<=0) return;
-    if(!full)this.scene.paint(ctx,this.camera,this.ratio,area);
-    ctx.save(); composite(ctx,s.tool);
-    if (tip.length && s.tool!=='pencil') {
-      // Merge the temporary tip into opaque ink before applying marker opacity once.
-      const scratch=this.scratch;
-      if(scratch.width<w) scratch.width=w;
-      if(scratch.height<h) scratch.height=h;
-      const temp=scratch.getContext('2d')!;
-      temp.clearRect(0,0,w,h); temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
-      temp.save(); temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y); temp.fillStyle=pigment(temp,s.tool,s.color);
-      temp.fill(inkPath(s,tip)); temp.restore();
-      ctx.drawImage(scratch,0,0,w,h,area.x,area.y,w,h);
-    } else {
-      ctx.drawImage(this.mask,area.x,area.y,w,h,area.x,area.y,w,h);
-      if(tip.length) {
-        ctx.setTransform(k,0,0,k,-x*k,-y*k); ctx.fillStyle=pigment(ctx,s.tool,s.color);
-        ctx.fill(inkPath(s,tip));
-      }
+    if (w<=0 || h<=0){if(full && gpu)present();return full ? screen : undefined;}
+    if(!full && ctx)this.scene.paint(ctx,this.camera,this.ratio,area);
+    let source=this.mask, sx=area.x, sy=area.y;
+    if (tip.length && (gpu || s.tool!=='pencil')) {
+      // Merge prediction with real coverage before applying highlighter opacity once.
+      const temp=this.patchContext(w,h);
+      temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
+      temp.save();temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y);temp.fillStyle=pigment(temp,s.tool,s.color);
+      temp.fill(inkPath(s,tip));temp.restore();
+      source=this.scratch;sx=sy=0;
     }
-    ctx.restore();return full ? screen : area;
+    if(gpu)present({source,x:sx,y:sy,area});
+    else if(ctx){
+      ctx.save();composite(ctx,s.tool);ctx.drawImage(source,sx,sy,w,h,area.x,area.y,w,h);
+      if(tip.length && source===this.mask){
+        ctx.setTransform(k,0,0,k,-x*k,-y*k);ctx.fillStyle=pigment(ctx,s.tool,s.color);ctx.fill(inkPath(s,tip));
+      }
+      ctx.restore();
+    }
+    return full ? screen : area;
+  }
+  private patchContext(w:number,h:number) {
+    if(this.scratch.width<w)this.scratch.width=w;
+    if(this.scratch.height<h)this.scratch.height=h;
+    const ctx=this.scratch.getContext('2d')!;
+    ctx.clearRect(0,0,w,h);return ctx;
   }
 }

@@ -132,8 +132,8 @@ export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stro
   }
   return path;
 }
-export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s)) {
-  composite(ctx,s.tool);
+export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s), mask=false) {
+  if(!mask)composite(ctx,s.tool);
   const color=pigment(ctx,s.tool,s.color);
   if(s.shape){
     const contact=nib(s.points[Math.floor(s.points.length/2)],s);

@@ -80,6 +80,8 @@
   }
   onMount(()=>{
     let disposed=false;
+    const unavailable=()=>{ready=false;};
+    canvas.addEventListener('glassunavailable',unavailable);
     position.x=fraction;
     void import('./vendor/liquid-glass/controls/glass/runtime').then(async ({getGlassRuntime})=>{
       if(disposed)return;
@@ -88,7 +90,7 @@
       handle=view;
       ready=true;
     }).catch(()=>{});
-    return ()=>{disposed=true;handle?.dispose();};
+    return ()=>{disposed=true;canvas.removeEventListener('glassunavailable',unavailable);handle?.dispose();};
   });
   $effect(()=>{void fraction;void width;void pressed;handle?.invalidate();});
 </script>

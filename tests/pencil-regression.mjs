@@ -62,7 +62,7 @@ export async function checkPencil(page, rows) {
   assert.equal(touchRows.length,3,'one stroke for Touch alone and each mixed event order');
   assert.deepEqual(touchRows.map(s=>s.points.at(-1).x),[96,165,245]);
   const dots=await page.locator('canvas.paper').evaluate(c=>{
-    const d=c.getContext('2d'),r=c.width/c.clientWidth;
+    const d=window.paperPixels(c),r=c.width/c.clientWidth;
     return Array.from({length:64},(_,i)=>d.getImageData((60+i%16*35)*r,(420+Math.floor(i/16)*38)*r,1,1).data[3]);
   });
   assert.ok(dots.every(a=>a>0),'all rapid starts must be visible');

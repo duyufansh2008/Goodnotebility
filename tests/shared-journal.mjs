@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
-import {codes,preview} from './invites.mjs';
+import {codes,preview,installPaperReader} from './invites.mjs';
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try{
@@ -12,7 +12,7 @@ try{
       const req=(p,path,method='GET',data)=>p.request.fetch(url+'api/'+path,{method,headers:{Origin:new URL(url).origin},data});
       assert.equal((await req(u,'journal')).status(),401);
       for(const [p,role] of [[a,'admin'],[u,'user']]){
-        await p.goto(url);const input=p.getByLabel('邀请码',{exact:true});
+        await installPaperReader(p);await p.goto(url);const input=p.getByLabel('邀请码',{exact:true});
         await input.waitFor();assert.equal(await p.locator('.paper').count(),0);
         if(p===u){
           await input.fill('invalid');await input.press('Enter');
@@ -36,7 +36,7 @@ try{
       const readerInk=()=>u.evaluate(()=>{
         const c=document.querySelector('.paper'),k=c.width/c.clientWidth;
         const z=parseFloat(document.querySelector('main').style.getPropertyValue('--grid'))/24;
-        return c.getContext('2d').getImageData(Math.round(690*k*z),Math.round(414*k*z),1,1).data[3];
+        return window.paperPixels(c).getImageData(Math.round(690*k*z),Math.round(414*k*z),1,1).data[3];
       });
       await a.bringToFront();assert.equal(await readerInk(),0);
       await a.mouse.move(670,414);await a.mouse.down();await a.mouse.move(750,414,{steps:8});await a.mouse.up();
