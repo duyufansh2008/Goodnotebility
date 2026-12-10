@@ -21,13 +21,17 @@ export default defineConfig({
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
       const template=readFileSync('src/worker.js','utf8');
       const version=hash.update(template).digest('hex').slice(0,16);
+      const worker='sw-'+version+'.js';
+      const script=template.replace('__VERSION__',version).replace('/*FILES*/[]',JSON.stringify(files));
+      writeFileSync('dist/'+worker,script);
+      // Existing registrations still check the original path.
+      writeFileSync('dist/sw.js',script);
       const html=readFileSync('dist/index.html','utf8').replace('</head>',
-        '<meta name="write-worker" content="./sw.js?rev='+version+'"></head>');
+        '<meta name="write-worker" content="./'+worker+'"></head>');
       writeFileSync('dist/index.html',html);
       // Older installed workers only recognize the original shell URL.
       writeFileSync('dist/open.html',html);
       writeFileSync('dist/changes.html',html.replace('<title>手写画布','<title>画布更新记录'));
-      writeFileSync('dist/sw.js',template.replace('__VERSION__',version).replace('/*FILES*/[]',JSON.stringify(files)));
     }
   }]
 });

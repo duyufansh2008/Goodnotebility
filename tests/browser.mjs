@@ -88,7 +88,7 @@ async function test(name) {
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
     await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
-    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.includes('/write/sw.js?rev='));
+    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL===new URL(document.querySelector('meta[name="write-worker"]').content,document.baseURI).href);
     await ctx.setOffline(true);await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);
     await btn('铅笔').click();await draw(330,380,390,380);await waitSaved();assert.equal((await rows()).length,before+2);
     await ctx.setOffline(false);
