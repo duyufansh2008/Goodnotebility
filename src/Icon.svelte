@@ -8,6 +8,7 @@
     undo:'m8 5-5 5 5 5M3.5 10H14a6 6 0 0 1 0 12',redo:'m16 5 5 5-5 5M20.5 10H10a6 6 0 0 0 0 12',
     minus:'M5 12h14',plus:'M5 12h14M12 5v14',fit:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     more:'M5 12h.1M12 12h.1M19 12h.1',close:'m6 6 12 12M18 6 6 18',
+    paste:'M8 5H5v16h14V5h-3M9 3h6v4H9zM8 12h8m-8 4h6',
     upload:'M12 16V3m-4 4 4-4 4 4M5 15v5h14v-5',download:'M12 3v13m-4-4 4 4 4-4M5 16v4h14v-4',
     history:'M3 4v5h5M3.5 9a9 9 0 1 1-.3 5M12 7v5l3 2',angle:'M3 18h18M4 18 17 4M10 18a6 6 0 0 0-2-4',
     info:'M12 7v6m0 4h.01M12 2a10 10 0 1 0 .01 0',check:'m4 12 5 5L20 6'

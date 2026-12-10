@@ -1,14 +1,45 @@
 <script lang="ts">
+  import { flushSync } from 'svelte';
+  import { readClipboardPdf } from './pdf-clipboard';
   import type { DocumentItem } from './documents';
   import { glass } from './glass';
   import Icon from './Icon.svelte';
-  let {docs,busy,choose,save}:{docs:DocumentItem[];busy:boolean;choose:()=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void}=$props();
+  let {docs,busy,choose,paste,save}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void}=$props();
   const pdfs=$derived(docs.filter(d=>d.kind==='pdf'));
   let selected=$state('');
   const pdf=$derived(pdfs.find(d=>d.id===selected) ?? pdfs.at(-1));
+  let nativePaste=$state(false),reading=$state(false),slot=$state<HTMLDivElement>();
+  export function focusPaste(){
+    flushSync(()=>nativePaste=true);
+    slot?.focus({preventScroll:true});
+  }
+  async function pasteFromMenu(event:MouseEvent){
+    const button=event.currentTarget as HTMLButtonElement;
+    // Prefer the OS Paste menu when the browser filters PDF from asynchronous reads.
+    if(typeof navigator.clipboard?.read==='function' && (typeof globalThis.ClipboardItem?.supports!=='function' ||
+      ClipboardItem.supports('application/pdf') || ClipboardItem.supports('web application/pdf'))){
+      reading=true;
+      try{
+        const file=await readClipboardPdf();
+        if(!button.isConnected)return;
+        if(file){paste(file);return;}
+      }catch{/* The system paste gesture remains available if clipboard access was denied. */}
+      finally{reading=false;}
+    }
+    if(button.isConnected)focusPaste();
+  }
 </script>
 <section id="file-panel" class="file-panel material" use:glass aria-label="本地文件">
   <button class="file-action" onclick={choose} disabled={busy}><Icon name="upload"/>导入本机文件</button>
+  {#if nativePaste}
+    <div class="file-action paste-slot"><Icon name="paste"/>
+      <!-- iPadOS offers file attachments in the system Paste menu for richly editable selections. -->
+      <div bind:this={slot} data-pdf-paste contenteditable="true" role="textbox" tabindex="0" aria-label="在此粘贴 PDF"
+        data-hint="长按此处粘贴 PDF" inputmode="none" spellcheck="false" onbeforeinput={e=>e.preventDefault()} ondrop={e=>e.preventDefault()}></div>
+    </div>
+  {:else}
+    <button class="file-action" onclick={pasteFromMenu} disabled={busy || reading}><Icon name="paste"/>粘贴 PDF</button>
+  {/if}
   {#if pdf}
     <div class="file-group">
       {#if pdfs.length>1}

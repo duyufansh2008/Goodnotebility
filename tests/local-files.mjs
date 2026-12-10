@@ -45,7 +45,18 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       const d=await event;
       assert.equal(await d.failure(),null);return readFile(await d.path());
     }
-    await importFile('local.pdf','application/pdf',source);
+    async function pasteFile(name,type,bytes,selector) {
+      const consumed=await page.evaluate(({name,type,bytes,selector})=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],name,{type}));
+        const event=new Event('paste',{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'clipboardData',{value:transfer});
+        return !document.querySelector(selector).dispatchEvent(event);
+      },{name,type,bytes:bytes.toString('base64'),selector});
+      assert(consumed);
+      await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),name);
+    }
+    await pasteFile('local.pdf','application/pdf',source,'.paper');
     const paper=page.locator('.document-page').first(),rect=await paper.boundingBox();
     assert.equal(Math.round(rect.width),460);
     await page.mouse.move(rect.x+65,rect.y+55);await page.mouse.down();await page.mouse.move(rect.x+165,rect.y+55,{steps:10});await page.mouse.up();
@@ -65,7 +76,22 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert((await canvasDoc.file('word/document.xml').async('string')).includes('<w:drawing>'));
     assert(Object.keys(canvasDoc.files).some(n=>/^word\/media\/.+jpg$/.test(n)));
     await button('文件与导出').click();
-    await importFile('roundtrip.pdf','application/pdf',annotated);
+    // Some Safari pasteboards expose files only through the native Paste action.
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:async()=>[]}}));
+    await button('文件与导出').click();
+    await button('粘贴 PDF').click();
+    const slot=page.getByRole('textbox',{name:'在此粘贴 PDF'});
+    await slot.waitFor();
+    assert(await slot.evaluate(el=>el===document.activeElement));
+    const rejected=await slot.evaluate(el=>{
+      const dt=new DataTransfer();dt.setData('text/uri-list','https://example.invalid/private.pdf');
+      const e=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(e,'clipboardData',{value:dt});
+      return !el.dispatchEvent(e);
+    });
+    assert(rejected);
+    await page.getByRole('status').filter({hasText:'没有可读取的 PDF'}).waitFor();
+    await pasteFile('roundtrip.pdf','',annotated,'[data-pdf-paste]');
+    await page.evaluate(()=>delete navigator.clipboard);
     async function pixels(filename){
       return page.locator('img[alt="'+filename+' · 1"]').evaluate(async img=>{
         await img.decode();

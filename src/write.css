@@ -64,6 +64,10 @@ aside,.zoom,.menu{z-index:2}
 .file-tools,.format-buttons{display:flex;gap:4px}
 .file-panel{position:absolute;z-index:3;top:50%;right:calc(max(14px,env(safe-area-inset-right)) + 101px);transform:translateY(-50%);width:min(216px,calc(100vw - 128px));padding:9px;border-radius:23px;max-height:90dvh;overflow:auto}
 .file-action{width:100%;display:flex;justify-content:flex-start;align-items:center;gap:10px;padding-inline:10px;font-size:15px}
+.paste-slot{min-height:44px}
+[data-pdf-paste]{flex:1;min-width:0;line-height:40px;white-space:nowrap;border-radius:8px;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+[data-pdf-paste]:empty::before{content:attr(data-hint);pointer-events:none}
+[data-pdf-paste]:focus-visible{outline:2px solid #286fe1}
 .file-group{border-top:1px solid #7889a42b;padding:7px 2px 0;margin-top:5px}
 .filename,.file-label,.file-group select{display:block;margin:1px 8px;color:#445467;font:500 12px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-group select{max-width:calc(100% - 16px);height:32px;border:0;background:transparent}

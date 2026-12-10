@@ -9,6 +9,7 @@
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentLayer from './DocumentLayer.svelte';
   import FilePanel from './FilePanel.svelte';
+  import { transferPdf } from './pdf-clipboard';
   import { download, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import './write.css';
@@ -24,6 +25,7 @@
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), busy=$state(''), attachment:HTMLInputElement;
+  let filePanel=$state.raw<ReturnType<typeof FilePanel>>();
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), menu=$state(false), status=$state('正在打开'), note=$state('');
@@ -143,9 +145,28 @@
       message(items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
     } catch(err) {message(err instanceof SyntaxError?'无法识别这个画布文件':String((err as Error).message));}
   }
-  async function attach(e:Event) {
+  async function pastePdf(e:ClipboardEvent) {
+    if(!loaded || e.defaultPrevented || !e.clipboardData)return;
+    const target=e.target,slot=target instanceof HTMLElement && !!target.closest('[data-pdf-paste]');
+    if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
+    const file=transferPdf(e.clipboardData);
+    if(!file && !slot){
+      if(e.clipboardData.types.includes('text/uri-list'))message('请复制 PDF 文件本身，或从本机文件中选择');
+      return;
+    }
+    e.preventDefault();
+    try{
+      const pdf=await file;
+      if(pdf)await openFile(pdf);
+      else message('剪贴板中没有可读取的 PDF，请复制文件本身或选择「导入本机文件」');
+    }catch{message('无法读取剪贴板中的文件，请选择「导入本机文件」');}
+  }
+  function attach(e:Event) {
     const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
-    if(!f || busy)return;
+    if(f)void openFile(f);
+  }
+  async function openFile(f:File) {
+    if(!loaded || busy)return;
     finishText();busy='正在打开文件';
     try{
       const {importDocument}=await import('./local-media');
@@ -180,7 +201,15 @@
       return;
     }
     if(e.key==='Escape' && (menu || panel || filesOpen)){closePanels();return;}
-    if(!loaded || e.target instanceof HTMLInputElement)return;
+    if(!loaded || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, select'))))return;
+    if((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='v'){
+      if(!busy){
+        // Give the native paste command an editable selection before Safari performs its default action.
+        flushSync(()=>{panel=false;menu=false;filesOpen=true;});
+        filePanel?.focusPaste();
+      }
+      return;
+    }
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     if(e.key.toLowerCase()==='p')select('pencil');
@@ -229,6 +258,7 @@
   });
 </script>
 
+<svelte:window onpaste={pastePdf}/>
 <main aria-label={log?'更新记录画布':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <DocumentLayer {documents} {camera}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:typing={tool==='text'} aria-label="无限画布，鼠标或笔书写，单指平移，双指缩放。"></canvas>
@@ -274,7 +304,7 @@
       <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
     </div>
   </aside>
-  {#if filesOpen}<FilePanel docs={documents} busy={!!busy} choose={()=>attachment.click()} save={saveDocument}/>{/if}
+  {#if filesOpen}<FilePanel bind:this={filePanel} docs={documents} busy={!!busy} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>{/if}
   {#if menu}
     <div class="menu material" use:glass id="options">
       <button aria-label="导出画布备份" disabled={!loaded} onclick={exportFile}><Icon name="download"/></button>
