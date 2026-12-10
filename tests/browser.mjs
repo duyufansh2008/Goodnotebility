@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium, webkit } from 'playwright';
+import { preview } from 'vite';
+
+const server=process.env.WRITE_URL ? null : await preview({preview:{host:'127.0.0.1',port:0}});
+const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
+const engines=process.env.WRITE_BROWSER ? [process.env.WRITE_BROWSER] : ['chromium','webkit'];
+
+async function test(name) {
+  const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT} : {});
+  const ctx=await browser.newContext({viewport:{width:1024,height:768},acceptDownloads:true});
+  const page=await ctx.newPage(); page.setDefaultTimeout(12000);
+  const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+  const btn=label=>page.getByRole('button',{name:label,exact:true});
+  const idle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const px=(x,y)=>page.locator('canvas').evaluate((c,[x,y])=>[...c.getContext('2d').getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
+  const draw=async(x1,y1,x2,y2)=>{await page.mouse.move(x1,y1);await page.mouse.down();await page.mouse.move(x2,y2,{steps:9});await page.mouse.up();await idle();};
+  const waitSaved=()=>page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
+  const rows=()=>page.evaluate(async()=> {
+    const db=await new Promise(r=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>r(q.result);});
+    try{return await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});}finally{db.close();}
+  });
+  const penEvent=async(type,props,coalesced=[],predicted=[])=>page.evaluate(({type,props,coalesced,predicted})=>{
+    const c=document.querySelector('canvas');
+    // Synthetic pointers lack a native capture target. Real mouse input above covers capture separately.
+    if(!c.dataset.synthetic){const native=c.setPointerCapture.bind(c);c.setPointerCapture=id=>{if(id<100)native(id);};c.dataset.synthetic='1';}
+    const make=(type,p,dt=0)=>{const e=new PointerEvent(type,{bubbles:true,pointerId:101,pointerType:'pen',pressure:.6,buttons:1,...p});
+      Object.defineProperty(e,'timeStamp',{value:performance.now()+dt});return e;};
+    const e=make(type,props);
+    Object.defineProperty(e,'getCoalescedEvents',{value:()=>coalesced.map(p=>make(type,{...props,...p},-1))});
+    Object.defineProperty(e,'getPredictedEvents',{value:()=>predicted.map(p=>make(type,{...props,...p},12))});c.dispatchEvent(e);
+  },{type,props,coalesced,predicted});
+  try {
+    await page.goto(url);await page.locator('canvas.ready').waitFor();await waitSaved();
+    assert.equal(await btn('铅笔').getAttribute('aria-pressed'),'true');
+    await draw(155,150,365,150);assert.ok((await px(250,150))[3]>150);
+    await btn('荧光笔').click(); await draw(200,210,350,210);
+    const yellow=await px(230,210);assert.ok(yellow[0]>180 && yellow[3]>90 && yellow[3]<160);
+    await page.mouse.move(200,240);await page.mouse.down();await page.mouse.move(350,240,{steps:6});
+    await page.mouse.move(200,240,{steps:6});await idle();
+    assert.ok(Math.abs((await px(260,240))[3]-yellow[3])<=2,'single highlighter pass stays translucent at overlap');
+    await page.mouse.up();await idle();
+    assert.ok(Math.abs((await px(260,240))[3]-yellow[3])<=2);
+    await btn('橡皮').click();await draw(260,110,260,180);assert.equal((await px(260,150))[3],0);
+    await btn('撤销').click();await idle();assert.ok((await px(260,150))[3]>150);
+    await btn('重做').click();await idle();assert.equal((await px(260,150))[3],0);
+    await waitSaved();await page.reload();await page.locator('canvas.ready').waitFor();await idle();
+    assert.equal((await px(260,150))[3],0);assert.ok((await px(230,210))[3]>90);
+    await btn('铅笔').click();const slider=page.getByRole('slider',{name:'铅笔粗细'});
+    await slider.focus();await page.keyboard.press('End');assert.equal(await slider.inputValue(),'18');
+    await penEvent('pointermove',{clientX:480,clientY:270,buttons:0,pressure:0});
+    assert.equal(await page.locator('.nib-cursor').isVisible(),true);
+    await penEvent('pointerdown',{clientX:410,clientY:320,pressure:.08,altitudeAngle:.3,azimuthAngle:.8,twist:40});
+    await penEvent('pointerdown',{pointerType:'touch',pointerId:221,clientX:310,clientY:440});
+    await penEvent('pointerdown',{pointerType:'touch',pointerId:222,clientX:450,clientY:440});
+    await penEvent('pointermove',{pointerType:'touch',pointerId:222,clientX:660,clientY:440});
+    assert.equal(await btn('恢复原始比例').innerText(),'100%','palm must not move paper during ink');
+    await penEvent('pointerup',{pointerType:'touch',pointerId:221,clientX:310,clientY:440});
+    await penEvent('pointerup',{pointerType:'touch',pointerId:222,clientX:660,clientY:440});
+    await penEvent('pointermove',{clientX:470,clientY:320,pressure:.9,altitudeAngle:.3,azimuthAngle:.8,twist:40},
+      [{clientX:443,clientY:330,pressure:.5}],[{clientX:510,clientY:320}]);
+    await idle();assert.ok((await px(510,320))[3]>0,'prediction should be visible');
+    await penEvent('pointerup',{clientX:471,clientY:319,pressure:0,buttons:0});await idle();await waitSaved();
+    assert.equal((await px(510,320))[3],0,'prediction must be replaced');
+    const pen=(await rows()).find(s=>s.points.some(p=>p.x===410));
+    assert.ok(pen.points.some(p=>p.x===443));assert.ok(!pen.points.some(p=>p.x===510));
+    assert.ok(pen.points.at(0).p<.1 && pen.points.some(p=>p.p>.8));
+    assert.ok(Math.abs(pen.points[0].roll-40*Math.PI/180)<.001);
+    const touch=(type,id,x,y)=>penEvent(type,{pointerType:'touch',pointerId:id,clientX:x,clientY:y});
+    const before=(await rows()).length;
+    await page.waitForTimeout(250);
+    await touch('pointerdown',201,310,420);await touch('pointermove',201,340,440);
+    await touch('pointerdown',202,450,420);await touch('pointermove',202,570,420);
+    assert.notEqual(await btn('恢复原始比例').innerText(),'100%');
+    await touch('pointerup',201,340,440);await touch('pointerup',202,570,420);
+    assert.equal((await rows()).length,before);
+    await btn('画布选项').click();const downloaded=page.waitForEvent('download');await btn('导出画布备份 ↗').click();
+    const backup=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.strokes.length,before);
+    const unique={...backup.strokes[0],id:'999999999999999-import-test'};
+    await page.locator('input[type=file]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
+    await page.getByRole('status').filter({hasText:'已导入 1 笔'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);
+    await page.locator('input[type=file]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
+    await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
+    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/write/sw.js'));
+    await ctx.setOffline(true);await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);
+    await btn('铅笔').click();await draw(330,380,390,380);await waitSaved();assert.equal((await rows()).length,before+2);
+    await ctx.setOffline(false);
+    assert.deepEqual(errors,[]);
+    console.log(name,browser.version(),'PASS: tools, persistence, undo/redo, synthetic pressure/roll/hover, coalescing/prediction, touch navigation, backup import/export, offline reload and editing');
+  } finally {await browser.close();}
+}
+try {for(const name of engines)await test(name);} finally {if(server) await server.close();}

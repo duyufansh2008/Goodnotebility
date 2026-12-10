@@ -1,0 +1,85 @@
+import { bounds, composite, inkPath, overlap, pigment } from './ink';
+import type { Box, Camera, Stroke } from './ink';
+
+const tileSize = 512, cellSize = 512;
+type Entry = { stroke: Stroke; box: Box; path?: Path2D };
+type Tile = { canvas: HTMLCanvasElement; box: Box };
+function cells(box: Box): string[] | null {
+  const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
+  const y1 = Math.floor(box.y/cellSize), y2 = Math.floor(box.bottom/cellSize);
+  if ((x2-x1+1)*(y2-y1+1) > 256) return null;
+  const keys: string[] = [];
+  for (let y=y1;y<=y2;y++) for (let x=x1;x<=x2;x++) keys.push(x+','+y);
+  return keys;
+}
+export function surface() { return document.createElement('canvas'); }
+export class Scene {
+  entries = new Map<string,Entry>();
+  grid = new Map<string,Set<Entry>>();
+  wide = new Set<Entry>();
+  tiles = new Map<string,Tile>();
+  all() { return [...this.entries.values()].map(e=>e.stroke).sort((a,b)=>a.id.localeCompare(b.id)); }
+  set(stroke: Stroke, visible: boolean) {
+    const old = this.entries.get(stroke.id);
+    if (visible === !!old) return;
+    const entry = old ?? {stroke,box:bounds(stroke.points,stroke.size)};
+    const keys = cells(entry.box);
+    if (visible) {
+      this.entries.set(stroke.id,entry);
+      if (!keys) this.wide.add(entry);
+      else for (const key of keys) {
+        if (!this.grid.has(key)) this.grid.set(key,new Set());
+        this.grid.get(key)!.add(entry);
+      }
+    } else {
+      this.entries.delete(stroke.id); this.wide.delete(entry);
+      for (const key of keys ?? []) {
+        const bucket = this.grid.get(key);
+        bucket?.delete(entry);
+        if (!bucket?.size) this.grid.delete(key);
+      }
+    }
+    for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) this.dropTile(key);
+  }
+  private dropTile(key: string) {
+    // Release the backing store promptly on iPad under canvas memory pressure.
+    const tile = this.tiles.get(key)!;
+    tile.canvas.width = tile.canvas.height = 1;
+    this.tiles.delete(key);
+  }
+  tile(x: number, y: number, scale: number) {
+    const key = [scale,x,y].join('/');
+    let tile = this.tiles.get(key);
+    if (tile) { this.tiles.delete(key); this.tiles.set(key,tile); return tile.canvas; }
+    const span = tileSize/scale;
+    const box = { x:x*span, y:y*span, right:(x+1)*span, bottom:(y+1)*span };
+    const canvas = surface(); canvas.width = canvas.height = tileSize;
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
+    const keys = cells(box);
+    const found = keys ? new Set(this.wide) : new Set(this.entries.values());
+    for (const k of keys ?? []) for (const e of this.grid.get(k) ?? []) found.add(e);
+    for (const e of [...found].filter(e=>overlap(box,e.box)).sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
+      composite(ctx,e.stroke.tool); ctx.fillStyle = pigment(ctx,e.stroke.tool);
+      ctx.fill(e.path ??= inkPath(e.stroke));
+    }
+    this.tiles.set(key,{canvas,box});
+    if (this.tiles.size > 40) this.dropTile(this.tiles.keys().next().value!);
+    return canvas;
+  }
+  paint(ctx: CanvasRenderingContext2D, camera: Camera, dpr: number, area: Box) {
+    const k = camera.zoom*dpr, scale = 2**(Math.round(Math.log2(k)*2)/2), span = tileSize/scale;
+    const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
+    const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);
+    const right = Math.ceil((area.right/dpr/camera.zoom+camera.x)/span);
+    const bottom = Math.ceil((area.bottom/dpr/camera.zoom+camera.y)/span);
+    ctx.save(); ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
+    ctx.clearRect(area.x,area.y,area.right-area.x,area.bottom-area.y);
+    for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
+      const dx = Math.round((x*span-camera.x)*k), dy = Math.round((y*span-camera.y)*k);
+      const w = Math.round(((x+1)*span-camera.x)*k)-dx, h = Math.round(((y+1)*span-camera.y)*k)-dy;
+      ctx.drawImage(this.tile(x,y,scale),dx,dy,w,h);
+    }
+    ctx.restore();
+  }
+}
