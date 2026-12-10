@@ -1,3 +1,4 @@
+import { openAccess } from './access.mjs';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { createInterface } from 'node:readline';
@@ -5,6 +6,8 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 
 const key=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/ai-key','utf8').trim();
+const access=openAccess({filename:process.env.STATE_DIRECTORY+'/journal.sqlite',origin:'https://miles.bar',
+  credentials:JSON.parse(readFileSync(process.env.CREDENTIALS_DIRECTORY+'/invites','utf8'))});
 const limit=5*1024*1024;
 const system=`你是学生手写画布中的中文学习助手。图片是学生当前可见的画布，可能是 PDF 题目、照片、手写批注、键入的问题，或它们的组合。以学生在输入栏的最新提问为先，没有提问时优先回答画布上明确的问题。按可见证据区分题干、学生的解法和你的推断。
 概念题默认只写一个自然段，约 40 至 100 个汉字，用一句通俗的定义和至多一个例子解答；学生要求详细解释时再展开。解题时给关键思路、必要步骤和结果。有学生作答时先看懂他们做了什么，只在能指出证据时说明最早出错的一步、原因和改法。图片没有题目时，解释最重要的可见内容。只看到一部分题干、字迹难以辨认或空白时，说明缺少什么，问一个具体的问题。不要编造题目、学生错误或看不清的数字。
@@ -59,7 +62,8 @@ async function streamAnswer(upstream,res,signal) {
   }finally{lines.close();input.destroy();}
 }
 async function handle(req,res){
-  if(req.url!=='/write/api/ask')throw fail(404,'找不到接口');
+  if(req.url!=='/write/api/ask')return access.route(req,res);
+  access.requireSession(req);
   if(req.method!=='POST'){res.setHeader('Allow','POST');throw fail(405,'请使用 POST');}
   if(req.headers.origin!=='https://miles.bar')throw fail(403,'请从画布发起请求');
   if(req.headers['content-type']?.split(';')[0]!=='application/json')throw fail(415,'请求格式错误');

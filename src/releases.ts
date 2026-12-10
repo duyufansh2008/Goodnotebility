@@ -1,4 +1,4 @@
-import { layoutText, type TextItem } from './text';
+import type { TextItem } from './text';
 
 export const releasePrefix='000000000000000-release-';
 const releases=[
@@ -86,6 +86,11 @@ const releases=[
     "brush-size-preview",
     "调粗细时看见笔尖大小",
     "点开铅笔、荧光笔或橡皮，粗细滑杆旁会出现圆形预览。拖动时圆圈跟着变大或变小，也会反映画布缩放和当前笔色。橡皮用空心圆表示擦除范围。"
+  ],
+  [
+    "shared-journal-invites",
+    "登录与共享更新日志",
+    "输入邀请码进入个人画板。工具栏里的历史图标会打开「更新日志」，左上角可以切回自己的画板。管理员在日志上的书写和修改会自动同步给所有已登录用户。"
   ]
 ] as const;
 
@@ -94,7 +99,10 @@ export function releaseNotes():TextItem[] {
   let y=40;
   function block(id:string,text:string,size:number,color='#252831'){
     const item:TextItem={tool:'text',id:releasePrefix+id,x:40,y,width:544,text,size,color};
-    notes.push(item);y=layoutText(item).box.bottom+8;
+    notes.push(item);
+    // All devices must place the printed notes at the same world coordinates as shared ink.
+    const lines=text.split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(Array.from(line).length*size/544)),0);
+    y+=lines*size*1.5+10;
   }
   block('title','画布更新记录',32);
   block('date','2026 年 12 月 10 日',15,'#506580');

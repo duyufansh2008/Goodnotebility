@@ -2,7 +2,7 @@ import { checkPencil } from './pencil-regression.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 
 const server=process.env.WRITE_URL ? null : await preview({preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -34,7 +34,7 @@ async function test(name) {
   const pen=(type,x,y)=>penEvent(type,{clientX:x,clientY:y,...(type==='pointerup'?{buttons:0,pressure:0}:{})});
   const draw=async(x1,y1,x2,y2)=>{await pen('pointerdown',x1,y1);await pen('pointermove',x2,y2);await pen('pointerup',x2,y2);await idle();};
   try {
-    await page.goto(url);await page.locator('canvas.ready').waitFor();await waitSaved();
+    await enter(page,url);await page.locator('canvas.ready').waitFor();await waitSaved();
     assert.equal(await btn('铅笔').getAttribute('aria-pressed'),'true');
     await draw(155,150,365,150);assert.ok((await px(250,150))[3]>150);
     await btn('荧光笔').click(); await draw(200,210,350,210);
@@ -81,12 +81,12 @@ async function test(name) {
     assert.notEqual(await page.locator('main').evaluate(el=>el.style.getPropertyValue('--grid')),'24px');
     await touch('pointerup',201,340,440);await touch('pointerup',202,570,420);
     assert.equal((await rows()).length,before);
-    await btn('画布选项').click();const downloaded=page.waitForEvent('download');await page.getByRole('menuitem',{name:'导出画布备份'}).click();
+    await btn('文档').click();const downloaded=page.waitForEvent('download');await page.getByRole('menuitem',{name:'导出整个画布'}).click();
     const backup=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.strokes.length,before);
     const unique={...backup.strokes[0],id:'999999999999999-import-test'};
-    await page.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
+    await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);
-    await page.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
+    await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
     await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.includes('/write/sw.js?rev='));
     await ctx.setOffline(true);await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);

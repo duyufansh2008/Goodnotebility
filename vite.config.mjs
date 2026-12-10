@@ -15,7 +15,7 @@ export default defineConfig({
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
-      const files=['index.html','word.html','nib.svg','manifest.webmanifest',
+      const files=['index.html','word.html','nib.svg','manifest.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 import { PDFDocument, degrees, PDFName } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableCell, TableRow } from 'docx';
 
@@ -24,7 +24,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')console.error('console',m.text().slice(0,220));});
   try {
-    await page.goto(url);await page.locator('.paper.ready').waitFor();
+    await enter(page,url);await page.locator('.paper.ready').waitFor();
     const button=label=>page.getByRole('button',{name:label,exact:true});
     const item=label=>page.getByRole('menuitem',{name:label,exact:true});
     if(!process.env.WRITE_URL){
@@ -179,7 +179,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     try{
       const restored=await fresh.newPage();
       restored.on('pageerror',err=>errors.push(err.message));
-      await restored.goto(url);await restored.locator('.paper.ready').waitFor();
+      await enter(restored,url);await restored.locator('.paper.ready').waitFor();
       const docButton=restored.getByRole('button',{name:'文档',exact:true});
       const menuItem=label=>restored.getByRole('menuitem',{name:label,exact:true});
       const exportBoard=async()=>{
@@ -203,12 +203,12 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       await restored.getByRole('button',{name:'撤销',exact:true}).click();
       assert.deepEqual(await exportBoard(),backup);
       const bad={...backup,view:{...backup.view,camera:{x:0,y:0,zoom:0}}};
-      await restored.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'bad.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bad))});
+      await restored.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'bad.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bad))});
       await restored.getByRole('status').filter({hasText:'设置无效'}).waitFor();
       assert.deepEqual(await exportBoard(),backup);
     }finally{await fresh.close();}
     const copy={...backup.strokes.find(s=>s.tool==='document' && s.kind==='pdf'),id:'local-doc-restore'};
-    await page.locator('input[aria-label="导入画布备份"]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:3,strokes:[copy]}))});
+    await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:3,strokes:[copy]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();
     await button('文档').click();
     assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);

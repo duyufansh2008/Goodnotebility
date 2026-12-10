@@ -6,12 +6,15 @@ After=network-online.target
 DynamicUser=yes
 ExecStart=/usr/local/bin/node /usr/local/lib/milesbar-write/assistant.mjs
 LoadCredential=ai-key:/etc/milesbar-write/ai-key
+LoadCredential=invites:/etc/milesbar-write/invites.json
+StateDirectory=milesbar-write
+StateDirectoryMode=0700
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-MemoryMax=192M
+MemoryMax=1G
 
 [Install]
 WantedBy=multi-user.target

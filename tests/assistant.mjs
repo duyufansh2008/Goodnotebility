@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 import { PDFDocument, rgb } from 'pdf-lib';
 
 const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';
@@ -27,7 +27,7 @@ async function exercise(name){
       assert.equal(r.request().headers().accept,'text/event-stream');
       await r.fulfill({contentType:'text/event-stream',body:frame('thinking',null)+frame('delta','这是一张带手写批注的页面。')+frame('done',null)});
     });
-    await page.goto(url);await page.locator('.paper.ready').waitFor();
+    await enter(page,url);await page.locator('.paper.ready').waitFor();
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:data});
     await page.getByRole('button',{name:'添加到当前画板'}).click();
     await page.getByRole('button',{name:'确认放置'}).click();
@@ -74,8 +74,8 @@ async function exercise(name){
     await page.getByRole('button',{name:'关闭画布助教'}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.setViewportSize({width:375,height:640});
-    await page.getByRole('button',{name:'画布选项'}).click();
-    await page.getByRole('menuitem',{name:'询问画布助教'}).click();
+
+    await page.getByRole('button',{name:'询问画布助教'}).click();
     await page.getByRole('button',{name:'讲解当前画面'}).waitFor();
     assert.equal(requests.length,3);const rect=await page.locator('.card').boundingBox();assert.ok(rect.x>=0 && rect.x+rect.width<=375);
     await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
@@ -90,7 +90,7 @@ async function exercise(name){
     const photo=await page.locator('img[alt="diagram.png · 1"]').boundingBox();
     const x=photo.x+30,yPhoto=photo.y+50;
     await page.mouse.move(x,yPhoto);await page.mouse.down();await page.mouse.move(x+68,yPhoto,{steps:8});await page.mouse.up();
-    await page.getByRole('button',{name:'画布选项'}).click();await page.getByRole('menuitem',{name:'询问画布助教'}).click();
+    await page.getByRole('button',{name:'询问画布助教'}).click();
     await page.getByRole('button',{name:'讲解当前画面'}).click();await page.getByText('这是一张带手写批注的页面。').waitFor();
     const colors=await page.evaluate(async ({source,x,yPhoto})=>{
       const img=new Image();img.src=source;await img.decode();const c=document.createElement('canvas');c.width=375;c.height=640;

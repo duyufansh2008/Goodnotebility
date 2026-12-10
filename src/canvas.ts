@@ -69,6 +69,7 @@ export class Drawing {
   private rect: DOMRect;
   private observer: ResizeObserver;
   private events = new AbortController();
+  readonly=false;
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
     private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void,
     private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void}) {
@@ -267,7 +268,7 @@ export class Drawing {
       Math.hypot(first.x-p.x,first.y-p.y)*this.camera.zoom<7;
   }
   private down = (e:PointerEvent) => {
-    if(e.pointerType==='mouse' && e.button===1 && !this.active){
+    if(((e.pointerType==='mouse' && e.button===1) || (this.readonly && e.pointerType!=='touch' && e.button===0)) && !this.active){
       e.preventDefault();this.textTap=undefined;this.panMouse=e.pointerId;this.capture(e.pointerId);
       this.touches.set(e.pointerId,this.local(e));this.startGesture();return;
     }

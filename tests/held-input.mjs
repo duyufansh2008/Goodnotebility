@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -9,7 +9,7 @@ async function exercise(engine,name){
   try{
     const page=await browser.newPage({viewport:{width:1024,height:768},hasTouch:true});
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    await page.goto(url);await page.locator('canvas.paper.ready').waitFor();
+    await enter(page,url);await page.locator('canvas.paper.ready').waitFor();
     await page.evaluate(()=>{
       const paper=document.querySelector('.paper');
       paper.setPointerCapture=()=>{};

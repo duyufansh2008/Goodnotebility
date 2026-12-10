@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 import { PDFDocument } from 'pdf-lib';
 
 const pdf=await PDFDocument.create();
@@ -26,7 +26,7 @@ try{
         await page.waitForFunction(id=>document.querySelector('[role=combobox]')?.textContent?.includes('画板 '+id),id);
         await page.locator('.paper.ready').waitFor();
       }
-      await page.goto(url);await page.locator('.paper.ready').waitFor();
+      await enter(page,url);await page.locator('.paper.ready').waitFor();
       assert.match(await select.innerText(),/画板 1/);
       await pick('讲义.pdf');await page.getByRole('alertdialog').waitFor();
       assert.equal(await doc('讲义.pdf').count(),0);

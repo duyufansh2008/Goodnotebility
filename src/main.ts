@@ -1,5 +1,5 @@
 import { mount } from 'svelte';
-import App from './Workspace.svelte';
+import App from './Entrance.svelte';
 mount(App, { target: document.getElementById('app')! });
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

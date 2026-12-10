@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 
 const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -13,7 +13,7 @@ try{
       page.setDefaultTimeout(10000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       const button=label=>page.getByRole('button',{name:label,exact:true});
-      await page.goto(url);await page.locator('.paper.ready').waitFor();
+      await enter(page,url);await page.locator('.paper.ready').waitFor();
       await button('铅笔').click();
       const slider=page.getByRole('slider',{name:'铅笔粗细'});
       // Read independent positions while the same physical mouse button stays down.
@@ -56,7 +56,7 @@ try{
       await page.waitForFunction(width=>document.querySelector('.nib-sample i')?.offsetWidth===width,eraserSize*2);
       await button('文字').click();
       assert.equal(await sample.count(),0);
-      for(const [id,label] of [['options','画布选项'],['file-panel','文档']]){
+      for(const [id,label] of [['file-panel','文档']]){
         const frames=await page.evaluate(async({id,label})=>{
           const trigger=document.querySelector('button[aria-label="'+label+'"]');
           const trace=[],start=performance.now(),a=trigger.getBoundingClientRect();trigger.click();

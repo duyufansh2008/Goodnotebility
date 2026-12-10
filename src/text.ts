@@ -53,8 +53,8 @@ export function revealNotes(canvas:HTMLCanvasElement,notes:TextItem[],camera:Cam
   const cover=document.createElement('div');cover.className='type-reveal';cover.setAttribute('aria-hidden','true');canvas.after(cover);
   const finish=()=>{cancelAnimationFrame(frame);cover.remove();done();};
   const tick=(time:number)=>{
-    start??=time;
-    let n=Math.floor((time-start)*total/1000);
+    start??=performance.now();
+    let n=Math.floor(Math.max(0,time-start)*total/1000);
     for(const row of rows){
       if(n<row.stops.length){
         const x=n ? row.stops[n-1]+1 : 0;

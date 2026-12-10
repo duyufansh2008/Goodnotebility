@@ -1,6 +1,5 @@
 import type { DocumentItem } from './documents';
 import type { Item } from './ink';
-import type { TextItem } from './text';
 
 export function openBoards():Promise<IDBDatabase>{
   return new Promise((resolve,reject)=>{
@@ -26,27 +25,16 @@ export function createBoard(db:IDBDatabase,doc:DocumentItem):Promise<number>{
     tx.oncomplete=()=>resolve(Number(key.result));tx.onabort=()=>reject(tx.error || Error('新画板保存失败'));
   });
 }
-export function openNotebook(changes=false,board=1): Promise<IDBDatabase> {
+export function openNotebook(changes:boolean|'shared'=false,board=1): Promise<IDBDatabase> {
   if(board>1)return openBoards();
   return new Promise((resolve,reject)=>{
-    const req=indexedDB.open(changes?'miles-write-changes':'miles-write-notebook',1);
+    const req=indexedDB.open(changes==='shared'?'miles-write-shared-cache':changes?'miles-write-changes':'miles-write-notebook',1);
     req.onupgradeneeded=()=>{
       req.result.createObjectStore('strokes',{keyPath:'id'});
-      if(changes)req.result.createObjectStore('published');
+      if(changes===true)req.result.createObjectStore('published');
     };
     req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
     req.onblocked=()=>reject(Error('请关闭其他画布标签页后重试'));
-  });
-}
-// A publication receipt survives a user's deletion. Two tabs can open the same edition atomically.
-export function publishNotes(db:IDBDatabase,notes:TextItem[]):Promise<void> {
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction(['published','strokes'],'readwrite'), seen=tx.objectStore('published');
-    for(const item of notes){
-      const req=seen.getKey(item.id);
-      req.onsuccess=()=>{if(req.result===undefined){tx.objectStore('strokes').add(item);seen.put(true,item.id);}};
-    }
-    tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
   });
 }
 export function readNotebook(db: IDBDatabase,board=1): Promise<Item[]> {

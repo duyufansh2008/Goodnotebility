@@ -12,7 +12,7 @@ export function boardControls(host:HTMLElement) {
   const destination=createAlertDialogController();
   function render({board,boards,disabled,choose}:Props){
     root.render(<>
-      <GlassSelect label={<span className="sr">切换画板</span>} options={boards.map(id=>({value:String(id),label:'画板 '+id}))}
+      <GlassSelect label={<span className="sr">切换画板</span>} options={boards.map(id=>({value:String(id),label:id===0?'更新日志':'画板 '+id}))}
         className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(Number(v))}} />
       <GlassDialog alert controller={destination}>
         <GlassDialogContent>

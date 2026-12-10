@@ -1,37 +1,41 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview } from 'vite';
+import { preview, enter } from './invites.mjs';
 
-const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
-const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 async function run(engine,name){
+  // This test edits and deletes published notes, so each engine gets an isolated journal.
+  const server=await preview({preview:{host:'127.0.0.1',port:0}});
+  const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
   const browser=await engine.launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT}:{});
   try{
     const ctx=await browser.newContext({viewport:{width:1024,height:768},hasTouch:true});
     const p=await ctx.newPage();p.setDefaultTimeout(9000);
     await p.addInitScript(()=>{
-      if(!location.pathname.endsWith('changes.html'))return;
+
       const seen={start:0,elapsed:0,changes:0};window.revealTrace=seen;
       new MutationObserver(batch=>{
         for(const r of batch){
           if(r.target.matches?.('.type-reveal') && r.type==='attributes'){
-            if(!seen.start)seen.start=performance.now();seen.changes++;
+            seen.changes++;
           }
+          if([...r.addedNodes].some(n=>n.className==='type-reveal'))seen.start=performance.now();
           if(seen.start && [...r.removedNodes].some(n=>n.className==='type-reveal'))seen.elapsed=performance.now()-seen.start;
         }
       }).observe(document,{subtree:true,attributes:true,childList:true,attributeFilter:['style']});
     });
     const errors=[];p.on('pageerror',e=>errors.push(e.message));
     const button=s=>p.getByRole('button',{name:s,exact:true});
-    const saved=()=>p.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
-    const rows=()=>p.evaluate(async()=>{
-      const name=location.pathname.endsWith('changes.html')?'miles-write-changes':'miles-write-notebook';
+    const saved=()=>p.waitForFunction(()=>document.querySelector('.saved') && ['已存本机','已同步','离线副本 · 只读'].includes(document.querySelector('.saved').textContent));
+    const rows=async()=>p.url().endsWith('changes.html') && !await p.evaluate(()=>!navigator.onLine)
+      ? (await (await p.request.get(url+'api/journal')).json()).changes.map(r=>r[1]).filter(Boolean).sort((a,b)=>a.id.localeCompare(b.id))
+      : p.evaluate(async()=>{
+      const name=location.pathname.endsWith('changes.html')?'miles-write-shared-cache':'miles-write-notebook';
       const db=await new Promise(r=>{const q=indexedDB.open(name);q.onsuccess=()=>r(q.result);});
       try{return await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});}finally{db.close();}
     });
     const stroke=async(x,y,dx=58,dy=2)=>{await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:3});await p.mouse.up();await saved();};
     const box=p.getByRole('textbox',{name:'编辑画布文字'});
-    await p.goto(url);await saved();assert.equal(await p.getByRole('slider').count(),0);
+    await enter(p,url,'admin');await saved();assert.equal(await p.getByRole('slider').count(),0);
     await button('铅笔').click();await button('红色').click();await stroke(100,130);
     assert.equal((await rows())[0].color,'#c84549');assert.equal(await p.locator('#tool-options').count(),0);
     await button('荧光笔').click();await button('蓝色').click();await stroke(100,200);assert.equal((await rows()).at(-1).color,'#265ebb');
@@ -50,7 +54,7 @@ async function run(engine,name){
     await button('撤销').click();await saved();assert.equal((await rows()).at(-1).text,'第一行\nSecond line');
     await button('重做').click();await saved();assert.equal((await rows()).at(-1).text,'再次编辑');
     const mainRows=await rows();
-    await button('画布选项').click();await p.getByRole('menuitem',{name:'更新记录',exact:true}).click();
+    await button('更新日志').click();
     await p.waitForFunction(()=>window.revealTrace?.elapsed>0);
     const elapsed=await p.evaluate(()=>window.revealTrace);
     assert.ok(elapsed.changes>4 && elapsed.elapsed>=950 && elapsed.elapsed<1550,JSON.stringify(elapsed));
@@ -71,11 +75,11 @@ async function run(engine,name){
     await box.press('Control+Enter');await saved();assert.ok(!(await rows()).some(s=>s.id===title.id));
     await p.reload();await saved();assert.ok(!(await rows()).some(s=>s.id===title.id));
     await button('铅笔').click();await stroke(100,350);assert.equal((await rows()).at(-1).tool,'pencil');
-    await button('画布选项').click();await p.getByRole('menuitem',{name:'返回手写画布',exact:true}).click();await saved();assert.deepEqual(await rows(),mainRows);
+    await p.getByRole('combobox').click();await p.getByRole('option',{name:'画板 1',exact:true}).click();await saved();assert.deepEqual(await rows(),mainRows);
     await p.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.includes('rev='));
     await ctx.setOffline(true);await p.goto(new URL('changes.html',url).href);await saved();
     assert.ok(!(await rows()).some(s=>s.id===title.id));
     assert.deepEqual(errors,[]);console.log(name,'mouse, cursor, color, text editing, journal isolation, deletion, offline and animation',elapsed);
-  }finally{await browser.close();}
+  }finally{await browser.close();await server.close();}
 }
 try{for(const [engine,name] of [[chromium,'chromium'],[webkit,'webkit']])await run(engine,name);}finally{if(server)await server.close();}
