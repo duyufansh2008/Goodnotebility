@@ -1,5 +1,5 @@
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
-import type { openPaper } from './render/paper';
+import type { openPaper } from './render/paper-display';
 import { paperPainted } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -54,6 +54,8 @@ export class Drawing {
   private predictionExpiry = -Infinity;
   private mask = surface();
   private scratch = surface();
+  private waiting=false;
+  private submitted?:{camera:Camera;ratio:number;area:Box};
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
   private gesture?: {pos:XY; distance:number; camera:Camera; moving:boolean};
@@ -96,20 +98,37 @@ export class Drawing {
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     canvas.dataset.renderer='canvas2d';
-    if(navigator.gpu && typeof OffscreenCanvas!=='undefined'){
+    if(navigator.gpu){
+      this.scene.cpuTiles=true;
       let lost=false;
-      void import('./render/paper').then(({openPaper})=>openPaper(()=>{lost=true;this.fallback();})).then(gpu=>{
+      void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},()=>{
+        const frame=this.submitted;
+        if(frame && this.gpu){
+          this.canvas.dataset.renderer=this.gpu.name;
+          paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio);
+        }
+        this.submitted=undefined;
+        if(this.waiting){
+          this.waiting=false;
+          if(performance.now()>=this.nextPaint)this.renderQueued();
+          else this.schedule();
+        }
+      })).then(gpu=>{
         if(lost || this.events.signal.aborted){gpu.close();return;}
         this.gpu=gpu;
-        canvas.before(gpu.canvas);
+        if(gpu.name==='webgpu-worker')this.scene.releaseTiles();
+        this.mask.width=this.mask.height=1;this.maskPixels=undefined;
+        gpu.canvas.className='gpu-paper';gpu.canvas.setAttribute('aria-hidden','true');canvas.before(gpu.canvas);
         this.full=true;this.rendered=0;this.schedule();
-      }).catch(()=>{});
+      }).catch(()=>{this.scene.cpuTiles=false;});
     }
     this.schedule();
   }
   private fallback() {
-    this.gpu?.close();this.gpu=undefined;
+    this.gpu?.close();this.gpu=undefined;this.scene.cpuTiles=false;
+    this.submitted=undefined;this.waiting=false;
     this.canvas.dataset.renderer='canvas2d';
+    this.mask.width=this.canvas.width;this.mask.height=this.canvas.height;this.maskPixels=undefined;
     this.full=true;this.rendered=0;
     if(!this.events.signal.aborted)this.schedule();
   }
@@ -123,7 +142,8 @@ export class Drawing {
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.ratio=ratio;
-    this.canvas.width=this.mask.width=w; this.canvas.height=this.mask.height=h;
+    this.canvas.width=w;this.canvas.height=h;
+    if(!this.gpu){this.mask.width=w;this.mask.height=h;}
     this.rendered=0; this.lastPreview=undefined; this.maskPixels=undefined;
     this.full=true;
   }
@@ -138,38 +158,46 @@ export class Drawing {
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private schedule() {
+    if(this.gpu?.busy){this.waiting=true;return;}
     if(this.frame)return;
     const requested=performance.now();
     const render=(now:number)=>{
       if(now+0.5<this.nextPaint){this.frame=requestAnimationFrame(render);return;}
       this.frame=0;
-      this.nextPaint=(now-this.nextPaint<framePeriod ? this.nextPaint : now)+framePeriod;
-      const interval=now-this.lastPaint, waiting=requested-this.lastPaint;
-      this.lastPaint=now;
-      if(interval>=7 && interval<=18) this.cadence=Math.min(this.cadence,Math.max(framePeriod,interval));
-      const resized=this.sizeDirty;
-      const start=performance.now();
-      if(resized){this.resize();this.sizeDirty=false;}
-      if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
-      let area:Box|undefined;
-      try { area=this.paint(); }
-      catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
-      if(area)paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
-      if(this.predicted.length)this.schedule();
-      const cost=performance.now()-start;
-      const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
-      if(!resized){
-        this.slowFrames=cost>this.cadence*0.85 || missed ? this.slowFrames+1 : 0;
-        this.fastFrames=!missed && cost<this.cadence*0.45 ? this.fastFrames+1 : 0;
-        if(now-this.lastScaleChange>250){
-          if(this.slowFrames>=3 && this.quality>0.5) this.setQuality(this.quality-0.125);
-          else if(this.fastFrames>=24 && this.quality<1) this.setQuality(this.quality+0.125);
-        }
-      }
-      clearTimeout(this.settleTimer);
-      if(this.quality<1) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
+      this.renderQueued(now,requested);
     };
     this.frame=requestAnimationFrame(render);
+  }
+  private renderQueued(now=performance.now(),requested=now){
+    if(this.gpu?.busy){this.waiting=true;return;}
+    this.nextPaint=(now-this.nextPaint<framePeriod ? this.nextPaint : now)+framePeriod;
+    const interval=now-this.lastPaint, waiting=requested-this.lastPaint;
+    this.lastPaint=now;
+    if(interval>=7 && interval<=18) this.cadence=Math.min(this.cadence,Math.max(framePeriod,interval));
+    const resized=this.sizeDirty;
+    const start=performance.now();
+    if(resized){this.resize();this.sizeDirty=false;}
+    if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
+    let area:Box|undefined;
+    try { area=this.paint(); }
+    catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
+    if(area){
+      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area};
+      else paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
+    }
+    if(this.predicted.length)this.schedule();
+    const cost=performance.now()-start;
+    const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
+    if(!resized){
+      this.slowFrames=cost>this.cadence*0.85 || missed ? this.slowFrames+1 : 0;
+      this.fastFrames=!missed && cost<this.cadence*0.45 ? this.fastFrames+1 : 0;
+      if(now-this.lastScaleChange>250){
+        if(this.slowFrames>=3 && this.quality>0.5) this.setQuality(this.quality-0.125);
+        else if(this.fastFrames>=24 && this.quality<1) this.setQuality(this.quality+0.125);
+      }
+    }
+    clearTimeout(this.settleTimer);
+    if(this.quality<1) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
   }
   private setQuality(value:number) {
     this.quality=value; this.lastScaleChange=performance.now();
@@ -539,43 +567,48 @@ export class Drawing {
       right:Math.min(this.canvas.width,Math.ceil((box.right-x)*k)+2),bottom:Math.min(this.canvas.height,Math.ceil((box.bottom-y)*k)+2)};
   }
   private paint() {
-    const {gpu}=this;
-    const ctx=gpu ? undefined : this.canvas.getContext('2d')!;
-    const {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.aiCue || this.consumed ? undefined : this.active;
+    if(this.gpu){
+      const full=this.full,screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
+      const stroke=this.aiCue || this.consumed ? undefined : this.active;
+      const baseArea=full ? screen : this.pendingInk && this.pixels(this.pendingInk);
+      if(!stroke && !baseArea && !this.lastPreview)return;
+      const start=this.rendered;
+      const segment=stroke && (stroke.shape ? strokeBounds(stroke) : bounds(stroke.points.slice(Math.max(0,start-2)),stroke.size));
+      const oldTip=this.lastPreview;
+      this.lastPreview=stroke && (stroke.shape ? segment : bounds([stroke.points.at(-1)!,...this.predicted],stroke.size));
+      let dirty=this.pendingInk;
+      if(segment)dirty=union(dirty,segment);
+      if(oldTip)dirty=union(dirty,oldTip);
+      if(this.lastPreview)dirty=union(dirty,this.lastPreview);
+      const damage=full ? screen : dirty && this.pixels(dirty);
+      if(!damage)return;
+      this.gpu.draw(this.scene,this.camera,this.ratio,screen.right,screen.bottom,baseArea,damage,stroke,this.predicted,full);
+      if(!this.gpu.busy)this.canvas.dataset.renderer=this.gpu.name;
+      this.rendered=stroke?.points.length ?? 0;
+      this.full=false;this.pendingInk=undefined;
+      return damage;
+    }
+    const ctx=this.canvas.getContext('2d')!, {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.aiCue || this.consumed ? undefined : this.active;
     const screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
     const full=this.full;
     let dirty=this.pendingInk;
     this.full=false; this.pendingInk=undefined;
-    const baseArea=full ? screen : dirty && this.pixels(dirty);
-    const present=(patch?:{source:HTMLCanvasElement;x:number;y:number;area:Box})=>{
-      gpu!.draw(this.scene,this.camera,this.ratio,screen.right,screen.bottom,baseArea,s,patch);
-      this.canvas.dataset.renderer='webgpu';
-    };
-    if(full && ctx)this.scene.paint(ctx,this.camera,this.ratio,screen);
+    if(full)this.scene.paint(ctx,this.camera,this.ratio,screen);
     if (!s) {
-      if(!baseArea || baseArea.right<=baseArea.x || baseArea.bottom<=baseArea.y)return;
-      if(gpu)present();
-      else if(!full)this.scene.paint(ctx!,this.camera,this.ratio,baseArea);
-      return baseArea;
+      if(!full && dirty){
+        const area=this.pixels(dirty);
+        if(area.right>area.x && area.bottom>area.y){this.scene.paint(ctx,this.camera,this.ratio,area);return area;}
+      }
+      return full ? screen : undefined;
     }
     if(s.shape){
       const box=strokeBounds(s);
       dirty=union(dirty,box);
       if(this.lastPreview)dirty=union(dirty,this.lastPreview);
       this.lastPreview=box;
-      const area=this.pixels(dirty),w=area.right-area.x,h=area.bottom-area.y;
-      if(gpu){
-        if(w>0 && h>0){
-          const temp=this.patchContext(w,h);
-          temp.save();temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y);
-          drawStroke(temp,s,undefined,true);temp.restore();
-          present({source:this.scratch,x:0,y:0,area});
-        }else if(full)present();
-      }else{
-        if(!full)this.scene.paint(ctx!,this.camera,this.ratio,area);
-        ctx!.save();ctx!.setTransform(k,0,0,k,-x*k,-y*k);drawStroke(ctx!,s);ctx!.restore();
-      }
-      return full ? screen : area;
+      if(!full)this.scene.paint(ctx,this.camera,this.ratio,this.pixels(dirty));
+      ctx.save();ctx.setTransform(k,0,0,k,-x*k,-y*k);drawStroke(ctx,s);ctx.restore();
+      return full ? screen : this.pixels(dirty);
     }
     const mask=this.mask.getContext('2d')!;
     if(this.rendered===0 && this.maskPixels){
@@ -600,31 +633,26 @@ export class Drawing {
     if(!dirty)return;
     const area=this.pixels(dirty);
     const w=area.right-area.x,h=area.bottom-area.y;
-    if (w<=0 || h<=0){if(full && gpu)present();return full ? screen : undefined;}
-    if(!full && ctx)this.scene.paint(ctx,this.camera,this.ratio,area);
-    let source=this.mask, sx=area.x, sy=area.y;
-    if (tip.length && (gpu || s.tool!=='pencil')) {
-      // Merge prediction with real coverage before applying highlighter opacity once.
-      const temp=this.patchContext(w,h);
-      temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
-      temp.save();temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y);temp.fillStyle=pigment(temp,s.tool,s.color);
-      temp.fill(inkPath(s,tip));temp.restore();
-      source=this.scratch;sx=sy=0;
-    }
-    if(gpu)present({source,x:sx,y:sy,area});
-    else if(ctx){
-      ctx.save();composite(ctx,s.tool);ctx.drawImage(source,sx,sy,w,h,area.x,area.y,w,h);
-      if(tip.length && source===this.mask){
-        ctx.setTransform(k,0,0,k,-x*k,-y*k);ctx.fillStyle=pigment(ctx,s.tool,s.color);ctx.fill(inkPath(s,tip));
+    if (w<=0 || h<=0) return;
+    if(!full)this.scene.paint(ctx,this.camera,this.ratio,area);
+    ctx.save(); composite(ctx,s.tool);
+    if (tip.length && s.tool!=='pencil') {
+      // Merge the temporary tip into opaque ink before applying marker opacity once.
+      const scratch=this.scratch;
+      if(scratch.width<w) scratch.width=w;
+      if(scratch.height<h) scratch.height=h;
+      const temp=scratch.getContext('2d')!;
+      temp.clearRect(0,0,w,h); temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
+      temp.save(); temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y); temp.fillStyle=pigment(temp,s.tool,s.color);
+      temp.fill(inkPath(s,tip)); temp.restore();
+      ctx.drawImage(scratch,0,0,w,h,area.x,area.y,w,h);
+    } else {
+      ctx.drawImage(this.mask,area.x,area.y,w,h,area.x,area.y,w,h);
+      if(tip.length) {
+        ctx.setTransform(k,0,0,k,-x*k,-y*k); ctx.fillStyle=pigment(ctx,s.tool,s.color);
+        ctx.fill(inkPath(s,tip));
       }
-      ctx.restore();
     }
-    return full ? screen : area;
-  }
-  private patchContext(w:number,h:number) {
-    if(this.scratch.width<w)this.scratch.width=w;
-    if(this.scratch.height<h)this.scratch.height=h;
-    const ctx=this.scratch.getContext('2d')!;
-    ctx.clearRect(0,0,w,h);return ctx;
+    ctx.restore();return full ? screen : area;
   }
 }

@@ -1,14 +1,14 @@
 # Miles 手写画布
 
-独立手写子站，入口为 `/write/`。Svelte 5 管理工具栏，TypeScript 和 Canvas 2D 处理笔输入。触控笔和鼠标左键可书写或擦除，单指拖动平移，双指缩放。桌面可用鼠标中键拖动或滚轮平移，Ctrl 或 Command 加滚轮缩放。画布根据绘制耗时调整分辨率，交互停止后恢复高清，按屏幕刷新调度，目标最高 120 Hz。
+独立手写子站，入口为 `/write/`。Svelte 5 管理工具栏，TypeScript 处理笔输入。支持 WebGPU 的浏览器在 GPU 上绘制实时笔尖、预测、整形和墨迹混色，复用已提交笔迹与文字的可见图块。触控笔和鼠标左键可书写或擦除，单指拖动平移，双指缩放。桌面可用鼠标中键拖动或滚轮平移，Ctrl 或 Command 加滚轮缩放。画布根据绘制耗时调整分辨率，交互停止后恢复高清，按屏幕刷新调度，目标最高 120 Hz。
 
-同一笔停留约 450 毫秒可整理成直线、圆、正方形或长方形，抬笔前拖动可调整。玻璃控件沿用 [Liquid Glass UI 的 WebGL2 引擎](https://github.com/bilalgursen/liquid-glass/blob/bd3f6213581817b8f376e4183882c1b5e5683b1c/src/components/liquid-glass/engine.ts)，使用真实画布局部作为折射纹理。粗细滑杆沿用同版本 Slider 的绘制、弹簧及光学代码，文档和更多菜单按 GlassMenu 的行布局与按钮展开动效适配 Svelte。上游 MIT 许可随站点发布。
+同一笔停留约 450 毫秒可整理成直线、圆、正方形或长方形，抬笔前拖动可调整。玻璃控件沿用 [Liquid Glass UI 的光学模型](https://github.com/bilalgursen/liquid-glass/blob/bd3f6213581817b8f376e4183882c1b5e5683b1c/src/components/liquid-glass/engine.ts)，使用真实画布局部作为折射纹理。粗细滑杆沿用同版本 Slider 的绘制、弹簧及光学代码，文档和更多菜单按 GlassMenu 的行布局与按钮展开动效适配 Svelte。画板和工具栏优先在各自的 Worker 中用 WebGPU 渲染，书写过程中只发送新增采样。滑杆的独立着色器和工具栏着色器均由原版 GLSL 生成 WGSL。设备不支持 WebGPU 或运行中丢失设备时，画板使用 Canvas 2D，玻璃使用 WebGL2 或 CSS。上游 MIT 许可随站点发布。
 
 点击工具可设置粗细，铅笔和荧光笔分别保存选色。文字工具支持点按插入、再次编辑、多行输入和删除。文字和墨迹按创作顺序叠加，同步支持橡皮、撤销和备份。
 
 ## 本地验证
 
-使用 Bun 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
+使用 Bun 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对两条路径上的笔迹和玻璃像素，并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 测量 300 笔画板上同样的 64 次平移和连续书写，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
 
 ## 数据和发布
 

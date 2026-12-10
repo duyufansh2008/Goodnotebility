@@ -6,6 +6,7 @@ export function menuMotion(surface:HTMLElement,list:HTMLElement,skin:HTMLElement
   const spring={x:0,v:0}, reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let from=trigger.getBoundingClientRect(),to=surface.getBoundingClientRect();
   let goal=0,reveal=0,frame=0,last=0,disposed=false;
+  let firstFrame=false;
   let stopDrive:(()=>void)|undefined;
   function paint(){
     const p=spring.x,t=clamp(p);
@@ -46,7 +47,9 @@ export function menuMotion(surface:HTMLElement,list:HTMLElement,skin:HTMLElement
   observer.observe(surface);observer.observe(trigger);
   window.addEventListener('resize',measure);
   function advance(){
-    const now=performance.now(),dt=Math.min(.25,Math.max(0,(now-last)/1000));
+    const now=performance.now();
+    if(firstFrame && !reduced.matches){firstFrame=false;last=now;paint();return true;}
+    const dt=Math.min(.25,Math.max(0,(now-last)/1000));
     last=now;
     let moving=false;
     if(reduced.matches){spring.x=goal;spring.v=0;}
@@ -64,7 +67,7 @@ export function menuMotion(surface:HTMLElement,list:HTMLElement,skin:HTMLElement
   }
   return {
     target(open:boolean){
-      goal=Number(open);measure();last=performance.now();
+      firstFrame=open && spring.x===0 && spring.v===0;goal=Number(open);measure();last=performance.now();
       if(engine)stopDrive??=engine.drive(advance);
       else if(!frame)frame=requestAnimationFrame(tick);
     },

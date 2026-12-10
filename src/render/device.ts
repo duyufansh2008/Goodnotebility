@@ -1,24 +1,27 @@
-// Paper and sliders share a device on the window. The glass worker owns its own device.
-let current: Promise<GPUDevice> | undefined;
-let users = 0;
-export async function acquireDevice(onLost: () => void) {
-  const request = current ??= (async () => {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw Error('WebGPU adapter unavailable');
-    return adapter.requestDevice();
+// The window shares one device for paper and sliders. The glass worker has its own realm.
+type Shared = {device:GPUDevice; listeners:Set<()=>void>};
+let current:Promise<Shared>|undefined;
+export async function acquireDevice(onLost:()=>void) {
+  const request=current??=(async()=>{
+    const adapter=await navigator.gpu?.requestAdapter();
+    if(!adapter)throw Error('WebGPU adapter unavailable');
+    const device=await adapter.requestDevice();
+    const listeners=new Set<()=>void>();
+    const notify=()=>{for(const listener of [...listeners])listener();};
+    void device.lost.then(notify);
+    device.addEventListener('uncapturederror',notify);
+    return {device,listeners};
   })();
-  let device: GPUDevice;
-  try { device = await request; }
-  catch (error) { if (current === request) current = undefined; throw error; }
-  users++;
-  let released = false;
-  const lost = () => { if (!released) onLost(); };
-  void device.lost.then(lost);
-  device.addEventListener('uncapturederror', lost);
-  return { device, release() {
-    if (released) return;
-    released = true;
-    device.removeEventListener('uncapturederror', lost);
-    if (--users === 0) { current = undefined; device.destroy(); }
+  let shared:Shared;
+  try{shared=await request;}catch(error){if(current===request)current=undefined;throw error;}
+  const {device,listeners}=shared;
+  // Each lease is separate even when two views supply the same callback.
+  const listener=()=>onLost();
+  listeners.add(listener);
+  return {device,release(){
+    if(listeners.delete(listener) && !listeners.size){
+      if(current===request)current=undefined;
+      device.destroy();
+    }
   }};
 }

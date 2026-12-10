@@ -21,8 +21,32 @@ export function preview(config){
 }
 export async function installPaperReader(page){
   await page.addInitScript(()=>{
+    let pending=0;
+    const WorkerClass=window.Worker;
+    if(WorkerClass)window.Worker=class extends WorkerClass{
+      constructor(url,options){
+        super(url,options);
+        if(options?.name!=='write-paper')return;
+        const post=this.postMessage.bind(this);
+        let outstanding=0;
+        this.postMessage=(message,...args)=>{
+          if(message.frame){outstanding++;pending++;}
+          post(message,...args);
+        };
+        const drop=()=>{pending-=outstanding;outstanding=0;};
+        this.addEventListener('message',e=>{if(e.data==='drawn' && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
+        this.addEventListener('error',drop);
+        const terminate=this.terminate.bind(this);
+        this.terminate=()=>{drop();terminate();};
+      }
+    };
+    window.paperSettled=async()=>{
+      let quiet=0;
+      for(let i=0;quiet<3 && i<300;i++){await new Promise(requestAnimationFrame);quiet=pending?0:quiet+1;}
+      if(quiet<3)throw Error('Paper worker still busy');
+    };
     window.paperPixels=(paper)=>{
-      const source=paper.dataset.renderer==='webgpu' ? document.querySelector('.gpu-paper') : paper;
+      const source=paper.dataset.renderer?.startsWith('webgpu') ? document.querySelector('.gpu-paper') : paper;
       const copy=document.createElement('canvas');copy.width=source.width;copy.height=source.height;
       const ctx=copy.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0);return ctx;
     };

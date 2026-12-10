@@ -1,3 +1,4 @@
+import { raster, rasterContext, type RasterContext } from './render/raster.ts';
 import { validDocument, type DocumentItem } from './documents.ts';
 import { validColor } from './text.ts';
 import type { TextItem } from './text.ts';
@@ -81,7 +82,7 @@ export function nib(p: Pick<Point,'p'|'alt'|'az'|'roll'>, stroke: Pick<Stroke,'t
     : { a: w*(1 + 1.6*side), b: w*(1 - 0.22*side), angle: p.az + p.roll };
 }
 type Nib = ReturnType<typeof nib>;
-function support(n: Nib, nx: number, ny: number) {
+export function support(n: Nib, nx: number, ny: number) {
   const c = Math.cos(n.angle), s = Math.sin(n.angle);
   const u = nx*c + ny*s, v = ny*c - nx*s;
   const d = Math.hypot(n.a*u, n.b*v) || 1;
@@ -132,8 +133,8 @@ export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stro
   }
   return path;
 }
-export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s), mask=false) {
-  if(!mask)composite(ctx,s.tool);
+export function drawStroke(ctx:RasterContext,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s)) {
+  composite(ctx,s.tool);
   const color=pigment(ctx,s.tool,s.color);
   if(s.shape){
     const contact=nib(s.points[Math.floor(s.points.length/2)],s);
@@ -141,29 +142,32 @@ export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,path=s.shape ? 
     ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(path);
   }else{ctx.fillStyle=color;ctx.fill(path);}
 }
-export function composite(ctx: CanvasRenderingContext2D, tool: Tool) {
+export function composite(ctx: RasterContext, tool: Tool) {
   ctx.globalAlpha = tool === 'marker' ? 0.46 : 1;
   ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : tool === 'marker' ? 'multiply' : 'source-over';
 }
+export function graphitePixels(hex:string) {
+  const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const pixels=new Uint8ClampedArray(32*32*4);
+  let seed=42;
+  for(let i=0;i<pixels.length;i+=4){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const grain=(seed>>>24)%42-11;
+    pixels.set([rgb[0]+grain,rgb[1]+grain,rgb[2]+grain,255],i);
+  }
+  return pixels;
+}
 const graphite=new Map<string,CanvasPattern>();
-export function pigment(ctx: CanvasRenderingContext2D, tool: Tool, color?:string) {
+export function pigment(ctx: RasterContext, tool: Tool, color?:string) {
   if (tool === 'marker') return color ?? '#f1d53c';
   if (tool === 'eraser') return '#000';
   const hex=color?.toLowerCase() ?? '#282828';
   let pattern=graphite.get(hex);
   if (!pattern) {
-    const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
-    const tile = document.createElement('canvas');
+    const tile = raster();
     tile.width = tile.height = 32;
-    const painter = tile.getContext('2d')!;
-    const img = painter.createImageData(32,32);
-    let seed = 42;
-    for (let i=0; i<img.data.length; i+=4) {
-      seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
-      const grain = (seed >>> 24) % 42-11;
-      img.data.set([rgb[0]+grain,rgb[1]+grain,rgb[2]+grain,255],i);
-    }
-    painter.putImageData(img,0,0);
+    const painter = rasterContext(tile);
+    painter.putImageData(new ImageData(graphitePixels(hex),32,32),0,0);
     pattern=ctx.createPattern(tile,'repeat')!;
     if(graphite.size>=16)graphite.delete(graphite.keys().next().value!);
     graphite.set(hex,pattern);

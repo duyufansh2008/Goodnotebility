@@ -1,3 +1,4 @@
+import { raster, rasterContext, type Raster, type RasterContext } from './render/raster';
 import { layoutText, paintText } from './text';
 import { shapePath } from './shapes';
 import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
@@ -6,7 +7,7 @@ import type { Box, Camera, InkItem, Item } from './ink';
 
 const tileSize = 512, cellSize = 512;
 type Entry = { stroke: InkItem; box: Box; path?: Path2D };
-export type Tile = { canvas: HTMLCanvasElement; box: Box; revision: number };
+export type Tile = { canvas: Raster; box: Box; revision: number; damage?:Box };
 function cells(box: Box): string[] | null {
   const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
   const y1 = Math.floor(box.y/cellSize), y2 = Math.floor(box.bottom/cellSize);
@@ -17,6 +18,8 @@ function cells(box: Box): string[] | null {
 }
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
+  cpuTiles = false;
+  onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
   entries = new Map<string,Entry>();
   grid = new Map<string,Set<Entry>>();
@@ -53,16 +56,25 @@ export class Scene {
     const append = visible && stroke.id.localeCompare(this.latestId)>0;
     if (append) this.latestId=stroke.id;
     for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
-      if (append) { this.drawEntry(tile.canvas.getContext('2d')!,entry); tile.revision++; }
+      if (append) {
+        this.drawEntry(rasterContext(tile.canvas,this.cpuTiles),entry);tile.revision++;
+        const scale=tileSize/(tile.box.right-tile.box.x);
+        tile.damage={x:Math.max(0,Math.floor((entry.box.x-tile.box.x)*scale)-1),
+          y:Math.max(0,Math.floor((entry.box.y-tile.box.y)*scale)-1),
+          right:Math.min(tileSize,Math.ceil((entry.box.right-tile.box.x)*scale)+1),
+          bottom:Math.min(tileSize,Math.ceil((entry.box.bottom-tile.box.y)*scale)+1)};
+      }
       else this.dropTile(key);
     }
+    this.onEdit?.(stroke.id,visible?stroke:null);
     return entry.box;
   }
-  private drawEntry(ctx: CanvasRenderingContext2D, entry: Entry) {
+  private drawEntry(ctx: RasterContext, entry: Entry) {
     const s=entry.stroke;
     if(s.tool==='text'){paintText(ctx,s);return;}
     drawStroke(ctx,s,entry.path ??= s.shape ? shapePath(s.shape) : inkPath(s));
   }
+  releaseTiles(){for(const key of this.tiles.keys())this.dropTile(key);}
   private dropTile(key: string) {
     // Release the backing store promptly on iPad under canvas memory pressure.
     const tile = this.tiles.get(key)!;
@@ -80,8 +92,8 @@ export class Scene {
     for (const k of keys ?? []) for (const e of this.grid.get(k) ?? []) found.add(e);
     const visible=[...found].filter(e=>overlap(box,e.box));
     if(!visible.length)return;
-    const canvas = surface(); canvas.width = canvas.height = tileSize;
-    const ctx = canvas.getContext('2d')!;
+    const canvas = raster(); canvas.width = canvas.height = tileSize;
+    const ctx = rasterContext(canvas,this.cpuTiles);
     ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
     for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
       this.drawEntry(ctx,e);

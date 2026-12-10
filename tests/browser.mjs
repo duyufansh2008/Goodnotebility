@@ -14,7 +14,7 @@ async function test(name) {
   const page=await ctx.newPage(); page.setDefaultTimeout(12000);
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const btn=label=>page.getByRole('button',{name:label,exact:true});
-  const idle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const idle=()=>page.evaluate(()=>window.paperSettled());
   const px=(x,y)=>page.locator('canvas.paper').evaluate((c,[x,y])=>[...window.paperPixels(c).getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
   const waitSaved=()=>page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
   const rows=()=>page.evaluate(async()=> {

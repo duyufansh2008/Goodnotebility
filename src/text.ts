@@ -1,14 +1,15 @@
+import { raster, rasterContext, type RasterContext } from './render/raster.ts';
 import type { Box, Camera } from './ink';
 
 export type TextItem = {id:string; tool:'text'; x:number; y:number; width:number; size:number; color:string; text:string};
 export const fontFamily='-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
 export const validColor=(v:unknown):v is string=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
 const layouts=new WeakMap<TextItem,{lines:string[];box:Box}>();
-let measure:CanvasRenderingContext2D;
+let measure:RasterContext;
 export function layoutText(s:TextItem) {
   const cached=layouts.get(s);
   if(cached)return cached;
-  measure??=document.createElement('canvas').getContext('2d')!;
+  measure??=rasterContext(raster());
   measure.font=s.size+'px '+fontFamily;
   const lines:string[]=[];
   let max=0;
@@ -24,7 +25,7 @@ export function layoutText(s:TextItem) {
   const box={x:s.x-2,y:s.y-2,right:s.x+Math.max(8,max)+3,bottom:s.y+lines.length*s.size*1.5+2};
   const layout={lines,box};layouts.set(s,layout);return layout;
 }
-export function paintText(ctx:CanvasRenderingContext2D,s:TextItem) {
+export function paintText(ctx:RasterContext,s:TextItem) {
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle=s.color;
   ctx.font=s.size+'px '+fontFamily;ctx.textBaseline='middle';
   const line=s.size*1.5;
