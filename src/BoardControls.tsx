@@ -1,0 +1,31 @@
+import { createRoot } from 'react-dom/client';
+import { GlassSelect } from './components/liquid-glass/glass-select';
+import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialogContent,
+  GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
+import './board-glass.css';
+
+type Props = {
+  board:number; boards:number[]; disabled:boolean; choose:(board:number)=>void;
+};
+export function boardControls(host:HTMLElement) {
+  const root=createRoot(host);
+  const destination=createAlertDialogController();
+  function render({board,boards,disabled,choose}:Props){
+    root.render(<>
+      <GlassSelect label={<span className="sr">切换画板</span>} options={boards.map(id=>({value:String(id),label:'画板 '+id}))}
+        className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(Number(v))}} />
+      <GlassDialog alert controller={destination}>
+        <GlassDialogContent>
+          <GlassDialogTitle>将资料添加到哪里？</GlassDialogTitle>
+          <GlassDialogDescription>在当前画板可以先拖动调整位置。</GlassDialogDescription>
+          <GlassDialogFooter>
+            <GlassDialogClose>取消</GlassDialogClose>
+            <GlassDialogClose value="new">新建画板</GlassDialogClose>
+            <GlassDialogClose value="current" variant="solid">添加到当前画板</GlassDialogClose>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+    </>);
+  }
+  return { render, ask:()=>destination.open(), destroy:()=>root.unmount() };
+}

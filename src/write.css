@@ -90,3 +90,24 @@ aside{z-index:2}
 .file-group select{max-width:calc(100% - 16px);height:32px;border:0;background:transparent}
 .notice{z-index:4;max-width:calc(100% - 34px);overflow-wrap:anywhere;pointer-events:none}
 .word-frame{position:fixed;left:-4000px;top:0;width:1152px;height:1200px;border:0;pointer-events:none}
+
+.board-controls{position:absolute;z-index:2;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left))}
+.board-controls .board-select{width:clamp(112px,20vw,148px);gap:0}
+.board-select>label{position:absolute}
+.board-select button{border-style:solid}
+.board-controls~.notice{top:max(74px,calc(env(safe-area-inset-top) + 60px))}
+.placement{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:transparent;color:inherit;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.placement::backdrop{background:transparent}
+main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
+.placement-sheets{position:absolute;inset:0;pointer-events:none}
+.placement-page{position:absolute;display:block;min-width:0;padding:0;border:1.5px dashed #436b94;border-radius:3px;pointer-events:auto;touch-action:none;cursor:grab;background:rgb(221 234 247 / .42);box-shadow:0 8px 24px #2a46622e,inset 0 0 0 1px #ffffffb3}
+.placement:active,.placement-page:active{cursor:grabbing}
+.placement-page:focus-visible{outline:2px solid #467eb8;outline-offset:3px}
+.placement-actions{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;max-width:calc(100% - 16px);padding:4px 5px 4px 15px;white-space:nowrap;cursor:default}
+.placement-actions span{font-size:13px;color:#455567;margin-right:6px}
+.placement-actions button{font-size:14px;padding:0 12px}
+.placement-actions .place-confirm{display:flex;align-items:center;gap:4px;background:#27577e;color:white;font-weight:600}
+.place-confirm .icon{width:16px}
+.document-page.arriving{animation:place-content .16s ease-out both}
+@keyframes place-content{from{opacity:.1}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.document-page.arriving{animation:none}}

@@ -8,6 +8,8 @@
   import { fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
   import { releaseNotes, releasePrefix } from './releases';
   import { deferGlassDuringIntro, glass } from './glass';
+  import DocumentPlacement from './DocumentPlacement.svelte';
+  import type { boardControls } from './BoardControls';
   import DocumentLayer from './DocumentLayer.svelte';
   import GlassMenu from './GlassMenu.svelte';
   import GlassSlider from './GlassSlider.svelte';
@@ -22,6 +24,21 @@
   import type { Stroke } from './ink';
   import './write.css';
 
+  let {board,boards,initialDoc,selectBoard,createBoard}:{board:number;boards:number[];initialDoc:string;
+    selectBoard:(id:number)=>void;createBoard:(doc:DocumentItem)=>Promise<void>}=$props();
+  let controls=$state.raw<ReturnType<typeof boardControls>>();
+  let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
+  function mountBoards(host:HTMLElement){
+    let mounted=true;
+    loadingControls=import('./BoardControls').then(({boardControls})=>{
+      if(mounted){controls=boardControls(host);return controls;}
+    });
+    void loadingControls.catch(()=>message('画板选择器未能载入，请重新打开画布'));
+    return {destroy:()=>{mounted=false;controls?.destroy();}};
+  }
+  let placement=$state.raw<{doc:DocumentItem;previousView:Camera;previousPdf:string}|null>(null);
+  let switching=$state(false),arriving=$state(''),arrivalTimer:ReturnType<typeof setTimeout>;
+  $effect(()=>controls?.render({board,boards,disabled:!loaded || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
   const log=location.pathname.endsWith('/changes.html');
   const resumeGlass=log?deferGlassDuringIntro():()=>{};
   type Mode=Tool|'text';
@@ -37,7 +54,7 @@
   let cue=$state.raw<InkCue|null>(null);
   let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>;auto:boolean}|null>(null);
   function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke){
-    if(!loaded || assistant)return;
+    if(!loaded || assistant || busy || placement || switching)return;
     finishText();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
       const last=history.at(-1);
@@ -60,8 +77,8 @@
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
-  let writing:Promise<void>|undefined, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
-  const settingsKey=log?'miles-write-release-view-v1':'miles-write-view-v1';
+  let writing:Promise<void>|undefined, disposed=false, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
+  function viewKey(){return log?'miles-write-release-view-v1':board===1?'miles-write-view-v1':'miles-write-view-v1-'+board;}
   function message(text:string) {note=text;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note='',4500);}
   function remember() {
     clearTimeout(viewTimer);
@@ -72,7 +89,7 @@
     engine.camera=view.camera;tool=view.tool;sizes=view.sizes;angle=view.angle;colors=view.colors;selectedPdf=view.selectedPdf;
   }
   function saveView(){
-    if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify(currentView()));}catch{}
+    if(loaded)try{localStorage.setItem(viewKey(),JSON.stringify({...currentView(),...(placement && {camera:placement.previousView,selectedPdf:placement.previousPdf})}));}catch{}
   }
   function select(t:Mode) {
     finishText();stopReveal();panel=tool!==t || !panel;tool=t;menu=false;filesOpen=false;engine?.hide();remember();
@@ -132,7 +149,7 @@
     try {
       while(dirty.size){
         const batch=[...dirty];
-        await saveChange(db,batch);
+        await saveChange(db,batch,board);
         for(const [id,item] of batch)if(dirty.get(id)===item)dirty.delete(id);
         channel?.postMessage('changed');
       }
@@ -146,7 +163,8 @@
   async function sync() {
     if(!db || !loaded || editing || dirty.size) {remotePending=true; return;}
     remotePending=false;
-    const rev=revision, rows=await readNotebook(db);
+    const rev=revision, rows=await readNotebook(db,board);
+    if(disposed)return;
     if(rev!==revision || editing || dirty.size) {remotePending=true; if(!editing && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
     const changed=new Set<string>();
@@ -162,7 +180,7 @@
     counts();refreshDocuments();engine.changed();
   }
   function exportFile() {
-    if(!loaded || busy)return;
+    if(!loaded || busy || switching || placement)return;
     try {
       finishText();engine.finish();
       const blob=boardFile(engine.scene.all(),currentView());
@@ -171,7 +189,7 @@
     } catch(err){message((err as Error).message || '无法导出画板文件');}
   }
   async function importBoard(f:File) {
-    if(!loaded || busy)return;
+    if(!loaded || busy || switching || placement)return;
     busy='正在导入画板文件';
     try {
       checkFileSize(f.size);
@@ -197,7 +215,7 @@
     finally{busy='';}
   }
   async function pastePdf(e:ClipboardEvent) {
-    if(assistant || !loaded || e.defaultPrevented || !e.clipboardData)return;
+    if(assistant || !loaded || busy || placement || switching || e.defaultPrevented || !e.clipboardData)return;
     const target=e.target,slot=target instanceof HTMLElement && !!target.closest('[data-pdf-paste]');
     if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
     const file=transferPdf(e.clipboardData);
@@ -231,18 +249,53 @@
   function toggleFiles(){
     finishText();stopReveal();panel=false;menu=false;filesOpen=!filesOpen;
   }
+  async function switchTo(target:number|DocumentItem){
+    if(switching || placement || (typeof target==='number' && (target===board || busy)))return;
+    switching=true;
+    try{
+      finishText();engine.finish();await flush();
+      if(dirty.size)throw Error('当前画板尚未保存，请先导出备份');
+      closePanels();saveView();
+      if(typeof target==='number')selectBoard(target);else await createBoard(target);
+    }catch(err){message((err as Error).message || '无法打开画板');}
+    finally{switching=false;}
+  }
+  function cancelPlacement(){
+    if(!placement)return;
+    engine.camera=placement.previousView;selectedPdf=placement.previousPdf;
+    placement=null;engine.changed();docsButton.focus({preventScroll:true});
+  }
+  function placeDocument(doc:DocumentItem){
+    placement=null;arriving=doc.id;clearTimeout(arrivalTimer);
+    arrivalTimer=setTimeout(()=>arriving='',240);
+    add([doc]);message('已添加 '+doc.name);docsButton.focus({preventScroll:true});
+  }
   async function openFile(f:File) {
-    if(!loaded || busy)return;
+    if(disposed || !loaded || busy || placement || switching)return;
     finishText();busy='正在打开文件';
     try{
       const {importDocument}=await import('./local-media');
       const d=await importDocument(f,msg=>busy=msg);
+      const chooseDestination=!log && (d.kind==='pdf' || d.kind==='image');
+      if(chooseDestination){
+        closePanels();engine.hide();note='';
+        busy='正在选择画板';
+        const picker=controls ?? await loadingControls;
+        if(!picker)throw Error('画板选择器尚未就绪');
+        const {returnValue}=await picker.ask();
+        if(returnValue==='new'){await switchTo(d);return;}
+        if(returnValue!=='current'){docsButton.focus({preventScroll:true});return;}
+      }
       const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width));
       d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
       const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
       for(const other of [...documents].sort((a,b)=>a.x-b.x)){
         const frames=pageFrames(other),right=Math.max(...frames.map(f=>f.box.right));
         if(other.x<d.x+width+24 && right+24>d.x && other.y<d.y+height && frames.at(-1)!.box.bottom>d.y)d.x=right+24;
+      }
+      if(chooseDestination){
+        placement={doc:d,previousView:{...engine.camera},previousPdf:selectedPdf};
+        goToPage(d,0,true);return;
       }
       if(d.kind==='pdf')selectedPdf=d.id;
       add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
@@ -260,7 +313,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(assistant || e.isComposing || e.keyCode===229)return;
+    if(assistant || busy || placement || switching || (e.target instanceof Element && e.target.closest('.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
       return;
@@ -292,7 +345,7 @@
     window.addEventListener('pagehide',saveEditor);
     function saveEditor(){finishText();saveView();}
     try {
-      const cfg=JSON.parse(localStorage.getItem(settingsKey) || '{}'),defaults=currentView();
+      const cfg=JSON.parse(localStorage.getItem(viewKey()) || '{}'),defaults=currentView();
       restoreView(readView({...defaults,...cfg,sizes:{...defaults.sizes,...cfg.sizes},colors:{...defaults.colors,...cfg.colors}}));
     } catch {}
     engine.changed();
@@ -302,27 +355,28 @@
       const seeds=log ? releaseNotes() : [];
       let rows:Item[]=seeds;
       try {
-        db=await openNotebook(log);if(gone){db.close();return;}
-        if('BroadcastChannel' in window){channel=new BroadcastChannel(log?'miles-write-release-updates':'miles-write-updates');channel.onmessage=()=>void sync().catch(()=>{});}
+        db=await openNotebook(log,board);if(gone){db.close();return;}
+        if('BroadcastChannel' in window){channel=new BroadcastChannel(log?'miles-write-release-updates':board===1?'miles-write-updates':'miles-write-updates-'+board);channel.onmessage=()=>void sync().catch(()=>{});}
         if(log)await publishNotes(db,seeds);
-        rows=await readNotebook(db);status='已存本机';
+        rows=await readNotebook(db,board);status='已存本机';
       } catch {status='仅在内存 · 请导出';}
       if(gone)return;
       for(const s of rows)engine.scene.set(s,true);
       reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();
+      const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     })();
-    return ()=>{gone=true;window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{disposed=true;gone=true;clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
 </script>
 
 <svelte:window onpaste={pastePdf}/>
-<main aria-label={log?'更新记录画布':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
-  <DocumentLayer {documents} {camera} jump={goToPage}/>
+<main inert={switching} aria-label={log?'更新记录画布':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:typing={tool==='text'} aria-label="无限画布，鼠标或笔书写，单指平移，双指缩放。"></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if editing}
@@ -331,6 +385,7 @@
       <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>
   {/if}
+  {#if !log}<div class="board-controls" use:mountBoards></div>{/if}
   <aside aria-label="绘图工具">
     <div class="tools material" use:glass>
       <span aria-hidden="true" class="selection material" style:--slot={activeSlot} use:glass={activeSlot*48}></span>
@@ -371,7 +426,11 @@
     <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
   </div>
   <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
-  {#if busy || note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
+  {#if busy!=='正在选择画板' && (busy || note || status.includes('导出'))}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
+  {#if placement}
+    <DocumentPlacement doc={placement.doc} {camera} cancel={cancelPlacement} confirm={placeDocument}
+      pan={(x,y)=>{engine.camera={...camera,x:camera.x+x,y:camera.y+y};engine.changed();}}/>
+  {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
   {#if assistant}
     {#await loadAssistant() then module}<module.default {...assistant} closed={()=>{assistant=null;more?.focus({preventScroll:true});}}/>

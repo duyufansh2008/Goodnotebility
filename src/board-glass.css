@@ -1,0 +1,10 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+
+/* Apply Tailwind's element defaults only to the upstream controls. */
+@layer base {
+  :where([data-glass-popup],[data-slot="alert-dialog-content"]){border:0}
+  :where([data-slot="alert-dialog-content"]) :where(h2,p){margin:0}
+}
+@source "./components/liquid-glass";
+@custom-variant dark (&:where(.dark, .dark *));

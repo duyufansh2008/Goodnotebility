@@ -21,6 +21,8 @@ async function exercise(name){
     });
     await page.goto(url);await page.locator('.paper.ready').waitFor();
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:data});
+    await page.getByRole('button',{name:'添加到当前画板'}).click();
+    await page.getByRole('button',{name:'确认放置'}).click();
     await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth>0);
     await page.mouse.move(164,100);await page.mouse.down();await page.mouse.move(264,100,{steps:10});await page.mouse.up();
     await page.getByRole('button',{name:'文字',exact:true}).click();await page.mouse.click(122,160);
@@ -49,7 +51,7 @@ async function exercise(name){
         for(let i=0;i<data.length;i+=4)if(Math.max(...data.slice(i,i+3))<125)n++;
         return n;
       };
-      return {width:c.width,height:c.height,red:[...ctx.getImageData(210*scale,125*scale,1,1).data],
+      return {width:c.width,height:c.height,red:[...ctx.getImageData(300*scale,125*scale,1,1).data],
         line:dark(170,96,75,10),text:dark(115,158,170,42),knot:dark(x-17,y-16,34,32)};
     },{img:requests[0].image,x:cancelX,y});
     assert.equal(pixels.width/pixels.height,900/680);assert.ok(pixels.red[0]>190 && pixels.red[1]<100,JSON.stringify(pixels));
@@ -74,15 +76,19 @@ async function exercise(name){
       const g=c.getContext('2d');g.fillStyle='#1948dd';g.fillRect(0,0,240,180);return c.toDataURL().split(',')[1];
     });
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+    await page.getByRole('button',{name:'添加到当前画板'}).click();
+    await page.getByRole('button',{name:'确认放置'}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.document-page')).some(el=>el.alt.startsWith('diagram') && el.naturalWidth));
-    await page.mouse.move(62,72);await page.mouse.down();await page.mouse.move(130,72,{steps:8});await page.mouse.up();
+    const photo=await page.locator('img[alt="diagram.png · 1"]').boundingBox();
+    const x=photo.x+30,yPhoto=photo.y+50;
+    await page.mouse.move(x,yPhoto);await page.mouse.down();await page.mouse.move(x+68,yPhoto,{steps:8});await page.mouse.up();
     await page.getByRole('button',{name:'画布选项'}).click();await page.getByRole('menuitem',{name:'询问画布助教'}).click();
     await page.getByRole('button',{name:'讲解当前画面'}).click();await page.getByText('这是一张带手写批注的页面。').waitFor();
-    const colors=await page.evaluate(async source=>{
+    const colors=await page.evaluate(async ({source,x,yPhoto})=>{
       const img=new Image();img.src=source;await img.decode();const c=document.createElement('canvas');c.width=375;c.height=640;
       const g=c.getContext('2d');g.drawImage(img,0,0,375,640);
-      return [68,72].map(y=>Array.from(g.getImageData(88,y,1,1).data));
-    },requests[3].image);
+      return [yPhoto-6,yPhoto].map(y=>Array.from(g.getImageData(x+28,y,1,1).data));
+    },{source:requests[3].image,x,yPhoto});
     assert.ok(colors[0][2]>175 && colors[1][2]<140,JSON.stringify(colors));
     await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
     // A Pencil can lay down the knot, then a fingertip can hold it without leaving another stroke.

@@ -36,6 +36,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       const picker=page.waitForEvent('filechooser');
       await item('导入本机文件').click();
       await (await picker).setFiles({name:filename,mimeType,buffer});
+      if(mimeType.startsWith('image/') || mimeType==='application/pdf')await confirmPlacement();
       try{await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),filename);}
       catch(e){throw Error('导入 '+filename+' failed: '+await page.locator('.notice').allTextContents(),{cause:e});}
     }
@@ -47,6 +48,9 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       if(label==='导出整个画布')assert.match(d.suggestedFilename(),/\.mileswrite$/);
       return readFile(await d.path());
     }
+    async function confirmPlacement(){
+      await button('添加到当前画板').click();await button('确认放置').click();
+    }
     async function pasteFile(name,type,bytes,selector) {
       const consumed=await page.evaluate(({name,type,bytes,selector})=>{
         const transfer=new DataTransfer();
@@ -55,7 +59,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
         Object.defineProperty(event,'clipboardData',{value:transfer});
         return !document.querySelector(selector).dispatchEvent(event);
       },{name,type,bytes:bytes.toString('base64'),selector});
-      assert(consumed);
+      assert(consumed);await confirmPlacement();
       await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),name);
     }
     await pasteFile('local.pdf','application/pdf',source,'.paper');
