@@ -1,11 +1,25 @@
 <script lang="ts">
   import { pageFrames, type DocumentItem } from './documents';
-  import { overlap, type Camera } from './ink';
+  import type { Camera } from './ink';
+  import PageScrubber from './PageScrubber.svelte';
   import { glassPage } from './glass';
-  let {documents,camera}:{documents:DocumentItem[];camera:Camera}=$props();
+  let {documents,camera,jump}:{documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
-  const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map((frame,i)=>({...frame,id:doc.id+'-'+i,label:doc.name+' · '+(i+1)}))));
-  const visible=$derived(frames.filter(f=>overlap(f.box,{x:camera.x,y:camera.y,right:camera.x+width/camera.zoom,bottom:camera.y+height/camera.zoom})));
+  const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map((frame,i)=>({...frame,doc,index:i,id:doc.id+'-'+i,label:doc.name+' · '+(i+1)}))));
+  const visible=$derived(frames.filter(({box})=>box.right>camera.x && box.bottom>camera.y &&
+    box.x<camera.x+width/camera.zoom && box.y<camera.y+height/camera.zoom));
+  const current=$derived.by(()=>{
+    const cx=camera.x+width/(2*camera.zoom),cy=camera.y+height/(2*camera.zoom);
+    let best:typeof frames[number]|undefined,nearest=Infinity,center=Infinity;
+    for(const f of visible){
+      if(f.doc.kind!=='pdf')continue;
+      const b=f.box;
+      const distance=Math.max(b.x-cx,0,cx-b.right)**2+Math.max(b.y-cy,0,cy-b.bottom)**2;
+      const middle=((b.x+b.right)/2-cx)**2+((b.y+b.bottom)/2-cy)**2;
+      if(distance<nearest || (distance===nearest && middle<=center)){best=f;nearest=distance;center=middle;}
+    }
+    return best;
+  });
 </script>
 <svelte:window bind:innerWidth={width} bind:innerHeight={height}/>
 <div class="document-layer" style:transform={'matrix('+[camera.zoom,0,0,camera.zoom,-camera.x*camera.zoom,-camera.y*camera.zoom].join(',')+')'}>
@@ -14,3 +28,6 @@
       style:left={f.box.x+'px'} style:top={f.box.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}/>
   {/each}
 </div>
+{#if current}
+  {#key current.doc.id}<PageScrubber doc={current.doc} index={current.index} {jump}/>{/key}
+{/if}

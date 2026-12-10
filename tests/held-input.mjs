@@ -45,15 +45,15 @@ async function exercise(engine,name){
       fingers('touchstart',[[8,200,250],[9,400,250]]);
       fingers('touchmove',[[8,150,250],[9,450,250]]);
     });
-    const reset=page.getByRole('button',{name:'恢复原始比例'});
-    assert.equal(await reset.getAttribute('data-zoom'),'1.5');
-    await page.evaluate(()=>fingers('touchend',[]));await reset.click();
+    const grid=()=>page.locator('main').evaluate(el=>el.style.getPropertyValue('--grid'));
+    assert.equal(await grid(),'36px');
+    await page.evaluate(()=>{fingers('touchmove',[[8,200,250],[9,400,250]]);fingers('touchend',[]);});
     await page.evaluate(()=>{
       sendPen('pointerdown',300,200);
       for(let i=1;i<=20;i++)sendPen('pointermove',300+i*6,200+3*Math.sin(Math.PI*i/20));
       fingers('touchstart',[[8,200,250],[9,400,250]]);fingers('touchmove',[[8,100,250],[9,500,250]]);fingers('touchend',[]);
     });
-    assert.equal(await reset.getAttribute('data-zoom'),'1');
+    assert.equal(await grid(),'24px');
     await page.waitForTimeout(550);
     assert.ok(await page.locator('.paper').evaluate(c=>{
       const r=c.width/c.clientWidth;return c.getContext('2d').getImageData(360*r,200*r,1,1).data[3]>0;

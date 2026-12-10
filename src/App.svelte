@@ -8,6 +8,8 @@
   import { releaseNotes, releasePrefix } from './releases';
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentLayer from './DocumentLayer.svelte';
+  import GlassMenu from './GlassMenu.svelte';
+  import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { transferPdf } from './pdf-clipboard';
   import { download, pageFrames, type DocumentItem } from './documents';
@@ -24,13 +26,14 @@
   const ranges={...limits,text:[10,72]} as const;
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
-  let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), busy=$state(''), attachment:HTMLInputElement;
+  let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment:HTMLInputElement;
   let filePanel=$state.raw<ReturnType<typeof FilePanel>>();
+  const activeSlot=$derived(filesOpen ? tools.length : tools.findIndex(t=>t.id===tool));
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), menu=$state(false), status=$state('正在打开'), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
-  let canvas:HTMLCanvasElement, cursor:HTMLElement, file:HTMLInputElement, more:HTMLButtonElement;
+  let canvas:HTMLCanvasElement, cursor:HTMLElement, file:HTMLInputElement, more=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
@@ -165,6 +168,19 @@
     const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
     if(f)void openFile(f);
   }
+  function goToPage(doc:DocumentItem,index:number,fit=false){
+    const frame=pageFrames(doc)[index];
+    if(!frame)return;
+    if(doc.kind==='pdf')selectedPdf=doc.id;
+    finishText();closePanels();engine.hide();
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=fit ? Math.max(.125,Math.min(1,(w-112)/frame.page.width,(h-64)/frame.page.height)) : engine.camera.zoom;
+    engine.camera={x:frame.box.x+(frame.page.width-w/zoom)/2,y:frame.box.y+(frame.page.height-h/zoom)/2,zoom};
+    engine.changed();
+  }
+  function toggleFiles(){
+    finishText();stopReveal();panel=false;menu=false;filesOpen=!filesOpen;
+  }
   async function openFile(f:File) {
     if(!loaded || busy)return;
     finishText();busy='正在打开文件';
@@ -178,6 +194,7 @@
         const frames=pageFrames(other),right=Math.max(...frames.map(f=>f.box.right));
         if(other.x<d.x+width+24 && right+24>d.x && other.y<d.y+height && frames.at(-1)!.box.bottom>d.y)d.x=right+24;
       }
+      if(d.kind==='pdf')selectedPdf=d.id;
       add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
       closePanels();message('已打开 '+d.name);
     }catch(err){message((err as Error).message || '无法导入文件');}
@@ -260,7 +277,7 @@
 
 <svelte:window onpaste={pastePdf}/>
 <main aria-label={log?'更新记录画布':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
-  <DocumentLayer {documents} {camera}/>
+  <DocumentLayer {documents} {camera} jump={goToPage}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:typing={tool==='text'} aria-label="无限画布，鼠标或笔书写，单指平移，双指缩放。"></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if editing}
@@ -271,18 +288,16 @@
   {/if}
   <aside aria-label="绘图工具">
     <div class="tools material" use:glass>
-      <span aria-hidden="true" class="selection material" style:--slot={tools.findIndex(t=>t.id===tool)} use:glass={tools.findIndex(t=>t.id===tool)*48}></span>
+      <span aria-hidden="true" class="selection material" style:--slot={activeSlot} use:glass={activeSlot*48}></span>
       {#each tools as item}
-        <button class="tool" class:chosen={tool===item.id} aria-pressed={tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
+        <button class="tool" class:chosen={tool===item.id && !filesOpen} aria-pressed={tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
       {/each}
+      <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label="文档" aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
     </div>
     {#if panel}
       <div class="palette material" use:glass id="tool-options" role="group" aria-label={tools.find(t=>t.id===tool)?.name+'设置'} style:--slot={tools.findIndex(t=>t.id===tool)}>
-        <div class="width">
-          <span class="width-dot" aria-hidden="true" style:--dot={Math.min(15,3+Math.sqrt(sizes[tool]))+'px'}></span>
-          <div class="track"><span class="thumb material" aria-hidden="true" style:left={100*(sizes[tool]-ranges[tool][0])/(ranges[tool][1]-ranges[tool][0])+'%'} use:glass={sizes[tool]}></span></div>
-          <input aria-label={tools.find(t=>t.id===tool)?.name+(tool==='text'?'字号':'粗细')} type="range" min={ranges[tool][0]} max={ranges[tool][1]} step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} oninput={remember}/>
-        </div>
+        <GlassSlider label={tools.find(t=>t.id===tool)!.name+(tool==='text'?'字号':'粗细')} min={ranges[tool][0]} max={ranges[tool][1]}
+          step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember}/>
         {#if tool!=='eraser'}
           <div class="swatches">
             {#each palette as [label,c]}
@@ -291,35 +306,25 @@
             <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)}/></label>
           </div>
         {/if}
-        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><div class="angle-track"><div class="track"><span class="thumb material" aria-hidden="true" style:left={angle/1.8+'%'} use:glass={angle}></span></div>
-        <input aria-label="荧光笔角度" type="range" min="0" max="180" bind:value={angle} oninput={remember}></div></div>{/if}
+        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember}/></div>{/if}
       </div>
     {/if}
-    <div class="edits material" use:glass>
-      <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
-      <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
-    </div>
-    <div class="file-tools">
-      <button class="more material" use:glass disabled={!loaded} aria-label="文件与导出" aria-expanded={filesOpen} aria-controls="file-panel" onclick={()=>{finishText();stopReveal();panel=false;menu=false;filesOpen=!filesOpen;}}><Icon name="file"/></button>
-      <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
-    </div>
+    <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-haspopup="menu" aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
   </aside>
-  {#if filesOpen}<FilePanel bind:this={filePanel} docs={documents} busy={!!busy} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>{/if}
+  {#if filesOpen}<FilePanel bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
+    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>{/if}
   {#if menu}
-    <div class="menu material" use:glass id="options">
-      <button aria-label="导出画布备份" disabled={!loaded} onclick={exportFile}><Icon name="download"/></button>
-      <button aria-label="导入画布备份" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/></button>
-      {#if log}<a aria-label="返回主画布" href="./"><Icon name="back"/></a>{:else}<a aria-label="更新记录" href="./changes.html"><Icon name="history"/></a>{/if}
-      <button aria-label="关闭选项" onclick={closeMenu}><Icon name="close"/></button>
-    </div>
+    <GlassMenu id="options" trigger={more} close={()=>menu=false}>
+      <button role="menuitem" class="file-action" disabled={!loaded} onclick={exportFile}><Icon name="download"/>导出画布备份</button>
+      <button role="menuitem" class="file-action" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/>导入画布备份</button>
+      {#if log}<a role="menuitem" class="file-action" href="./"><Icon name="back"/>返回手写画布</a>{:else}<a role="menuitem" class="file-action" href="./changes.html"><Icon name="history"/>更新记录</a>{/if}
+    </GlassMenu>
   {/if}
   <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
   <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
-  <div class="zoom material" use:glass aria-label="画布缩放">
-    {#if log}<a class="back" aria-label="返回手写画布" href="./"><Icon name="back"/></a>{/if}
-    <button aria-label="缩小" disabled={camera.zoom<=0.125} onclick={()=>engine.zoom(camera.zoom/1.25)}><Icon name="minus"/></button>
-    <button aria-label="恢复原始比例" data-zoom={camera.zoom} onclick={()=>engine.zoom(1)}><Icon name="fit"/></button>
-    <button aria-label="放大" disabled={camera.zoom>=8} onclick={()=>engine.zoom(camera.zoom*1.25)}><Icon name="plus"/></button>
+  <div class="edits material" use:glass role="group" aria-label="编辑历史">
+    <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
+    <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
   </div>
   <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
   {#if busy || note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}

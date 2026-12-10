@@ -34,7 +34,7 @@ export function glass(host:HTMLElement,offset=0) {
     const ctx=canvas.getContext('2d');
     if(!ctx)return;
     canvas.className='glass-surface';canvas.setAttribute('aria-hidden','true');host.prepend(canvas);
-    const selectable=host.classList.contains('selection'),thumb=host.classList.contains('thumb');
+    const selectable=host.classList.contains('selection');
     const spring={x:offset,v:0},pad=8;
     let box=host.getBoundingClientRect();
     const refresh=(area?:Box)=>{
@@ -60,8 +60,8 @@ export function glass(host:HTMLElement,offset=0) {
           band:r<short/2 ? 17.64 : undefined,
           shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1,edgeClear:.2,cursorLight:true,
           screenX:box.x+rx,screenY:box.y+ry,surface:[.965,.97,.975],color:selectable?[.70,.83,1]:[1,1,1],
-          refraction:{refract:44,magnify:thumb ? .12 : 0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
-            frost:selectable ? .53 : thumb ? .35 : .20,paint(back){
+          refraction:{refract:44,magnify:0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
+            frost:selectable ? .53 : .20,paint(back){
               const ox=box.left-pad,oy=box.top-pad,W=w+2*pad,H=h+2*pad;
               back.fillStyle='#f6f7f9';back.fillRect(0,0,W,H);
               const grid=24*camera.zoom;
@@ -79,7 +79,6 @@ export function glass(host:HTMLElement,offset=0) {
                 const sx=paper.width/paper.clientWidth,sy=paper.height/paper.clientHeight;
                 back.drawImage(paper,ox*sx,oy*sy,W*sx,H*sy,0,0,W,H);
               }
-              if(thumb){back.fillStyle='#6688b1';back.fillRect(0,ry+pad-1,W,2);}
             }}
         };
       },

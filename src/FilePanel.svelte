@@ -2,11 +2,10 @@
   import { flushSync } from 'svelte';
   import { readClipboardPdf } from './pdf-clipboard';
   import type { DocumentItem } from './documents';
-  import { glass } from './glass';
+  import GlassMenu from './GlassMenu.svelte';
   import Icon from './Icon.svelte';
-  let {docs,busy,choose,paste,save}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void}=$props();
+  let {docs,busy,choose,paste,save,visit,trigger,close,selected=$bindable()}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string}=$props();
   const pdfs=$derived(docs.filter(d=>d.kind==='pdf'));
-  let selected=$state('');
   const pdf=$derived(pdfs.find(d=>d.id===selected) ?? pdfs.at(-1));
   let nativePaste=$state(false),reading=$state(false),slot=$state<HTMLDivElement>();
   export function focusPaste(){
@@ -29,8 +28,17 @@
     if(button.isConnected)focusPaste();
   }
 </script>
-<section id="file-panel" class="file-panel material" use:glass aria-label="本地文件">
-  <button class="file-action" onclick={choose} disabled={busy}><Icon name="upload"/>导入本机文件</button>
+<GlassMenu id="file-panel" {trigger} {close}>
+  {#if docs.length}
+    <div class="file-library" role="group" aria-label="已导入的文档">
+      {#each docs as d (d.id)}
+        <button class="file-action" role="menuitem" onclick={()=>visit(d)} title={d.name}>
+          <Icon name={d.kind==='image'?'photo':'file'}/><span class="doc-name">{d.name}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+  <button role="menuitem" class="file-action" onclick={choose} disabled={busy}><Icon name="upload"/>导入本机文件</button>
   {#if nativePaste}
     <div class="file-action paste-slot"><Icon name="paste"/>
       <!-- iPadOS offers file attachments in the system Paste menu for richly editable selections. -->
@@ -38,7 +46,7 @@
         data-hint="长按此处粘贴 PDF" inputmode="none" spellcheck="false" onbeforeinput={e=>e.preventDefault()} ondrop={e=>e.preventDefault()}></div>
     </div>
   {:else}
-    <button class="file-action" onclick={pasteFromMenu} disabled={busy || reading}><Icon name="paste"/>粘贴 PDF</button>
+    <button role="menuitem" class="file-action" onclick={pasteFromMenu} disabled={busy || reading}><Icon name="paste"/>粘贴 PDF</button>
   {/if}
   {#if pdf}
     <div class="file-group">
@@ -47,14 +55,14 @@
           {#each pdfs as d}<option value={d.id}>{d.name}</option>{/each}
         </select>
       {:else}<span class="filename" title={pdf.name}>{pdf.name}</span>{/if}
-      <button class="file-action" onclick={()=>save('annotated',pdf)} disabled={busy}><Icon name="download"/>导出批注 PDF</button>
+      <button role="menuitem" class="file-action" onclick={()=>save('annotated',pdf)} disabled={busy}><Icon name="download"/>导出批注 PDF</button>
     </div>
   {/if}
   <div class="file-group">
     <span class="file-label">导出整个画布</span>
     <div class="format-buttons">
-      <button aria-label="导出整个画布为 PDF" onclick={()=>save('pdf')} disabled={busy}>PDF</button>
-      <button aria-label="导出整个画布为 Word" onclick={()=>save('docx')} disabled={busy}>Word</button>
+      <button role="menuitem" aria-label="导出整个画布为 PDF" onclick={()=>save('pdf')} disabled={busy}>PDF</button>
+      <button role="menuitem" aria-label="导出整个画布为 Word" onclick={()=>save('docx')} disabled={busy}>Word</button>
     </div>
   </div>
-</section>
+</GlassMenu>

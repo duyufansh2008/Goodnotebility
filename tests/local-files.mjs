@@ -27,21 +27,22 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
   try {
     await page.goto(url);await page.locator('.paper.ready').waitFor();
     const button=label=>page.getByRole('button',{name:label,exact:true});
+    const item=label=>page.getByRole('menuitem',{name:label,exact:true});
     if(!process.env.WRITE_URL){
       await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:45000});
       await ctx.setOffline(true);
     }
     async function importFile(filename,mimeType,buffer){
-      await button('文件与导出').click();
+      await button('文档').click();
       const picker=page.waitForEvent('filechooser');
-      await button('导入本机文件').click();
+      await item('导入本机文件').click();
       await (await picker).setFiles({name:filename,mimeType,buffer});
       try{await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),filename);}
       catch(e){throw Error('导入 '+filename+' failed: '+await page.locator('.notice').allTextContents(),{cause:e});}
     }
     async function readDownload(label){
       const event=page.waitForEvent('download');
-      await button(label).click();
+      await item(label).click();
       const d=await event;
       assert.equal(await d.failure(),null);return readFile(await d.path());
     }
@@ -61,7 +62,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert.equal(Math.round(rect.width),460);
     await page.mouse.move(rect.x+65,rect.y+55);await page.mouse.down();await page.mouse.move(rect.x+165,rect.y+55,{steps:10});await page.mouse.up();
     await page.mouse.move(rect.x+508,rect.y+55);await page.mouse.down();await page.mouse.move(rect.x+570,rect.y+55,{steps:5});await page.mouse.up();
-    await button('文件与导出').click();
+    await button('文档').click();
     const annotated=await readDownload('导出批注 PDF');
     const pdf=await PDFDocument.load(annotated);
     assert.equal(pdf.getPages().length,2);
@@ -75,11 +76,11 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const canvasDoc=await JSZip.loadAsync(await readDownload('导出整个画布为 Word'));
     assert((await canvasDoc.file('word/document.xml').async('string')).includes('<w:drawing>'));
     assert(Object.keys(canvasDoc.files).some(n=>/^word\/media\/.+jpg$/.test(n)));
-    await button('文件与导出').click();
+    await button('文档').click();
     // Some Safari pasteboards expose files only through the native Paste action.
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:async()=>[]}}));
-    await button('文件与导出').click();
-    await button('粘贴 PDF').click();
+    await button('文档').click();
+    await item('粘贴 PDF').click();
     const slot=page.getByRole('textbox',{name:'在此粘贴 PDF'});
     await slot.waitFor();
     assert(await slot.evaluate(el=>el===document.activeElement));
@@ -117,9 +118,39 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await importFile('photo.png','image/png',Buffer.from(photo,'base64'));
     await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');
     await page.reload();await page.locator('.paper.ready').waitFor();
-    await button('文件与导出').click();
-    assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),2);
-    await button('文件与导出').click();
+    await button('文档').click();
+    const library=page.getByRole('group',{name:'已导入的文档'});
+    assert.equal(await library.getByRole('menuitem').count(),5);
+    async function centered(alt){
+      await page.waitForFunction(name=>{
+        const el=Array.from(document.querySelectorAll('.document-page')).find(img=>img.alt===name);
+        if(!el)return false;
+        const r=el.getBoundingClientRect();
+        return Math.abs(r.x+r.width/2-innerWidth/2)<1 && Math.abs(r.y+r.height/2-innerHeight/2)<1;
+      },alt,{timeout:4500}).catch(async error=>{
+        const visible=await page.locator('.document-page').evaluateAll(imgs=>imgs.map(img=>[img.alt,img.getBoundingClientRect().toJSON()]));
+        throw Error('Page should be centered: '+alt+' '+JSON.stringify(visible),{cause:error});
+      });
+    }
+    for(const file of ['local.docx','memo.txt','photo.png']){
+      await item(file).click();await centered(file+' · 1');
+      if(file!=='photo.png')await button('文档').click();
+    }
+    await button('文档').click();await item('local.pdf').click();await centered('local.pdf · 1');
+    const badge=page.locator('.page-badge');
+    assert.equal((await badge.innerText()).replace(/\s/g,''),'1/2');
+    const b=await badge.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y-48,{steps:5});await page.mouse.up();
+    await centered('local.pdf · 2');
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+32,{steps:5});await page.mouse.up();
+    await centered('local.pdf · 1');
+    await badge.focus();await badge.press('End');
+    await centered('local.pdf · 2');
+    assert.equal((await badge.innerText()).replace(/\s/g,''),'2/2');
+    await badge.click();const rail=page.getByRole('slider',{name:'选择 PDF 页码'});
+    await rail.focus();await rail.press('Home');await centered('local.pdf · 1');
+    await page.mouse.move(450,330);await page.mouse.wheel(0,2300);
+    await badge.waitFor({state:'hidden'});
     await button('画布选项').click();
     const backup=JSON.parse(await readDownload('导出画布备份'));
     assert.equal(backup.version,3);
@@ -127,10 +158,10 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const copy={...backup.strokes.find(s=>s.tool==='document' && s.kind==='pdf'),id:'local-doc-restore'};
     await page.locator('input[accept*=mileswrite]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[copy]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();
-    await button('文件与导出').click();
+    await button('文档').click();
     assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);
     assert.deepEqual(errors,[]);
     assert.deepEqual(forbidden.filter(req=>!req.failure()?.errorText.toLowerCase().includes('csp')).map(req=>[req.method(),req.url()]),[]);
-    console.log(name+' local import, offline rendering, rotated PDF annotation, canvas PDF/DOCX and reload passed');
+    console.log(name+' offline documents, file centering, bidirectional PDF scrubbing, exports and reload passed');
   }finally{await browser.close();if(server && name===(process.env.WRITE_ENGINES || 'chromium,webkit').split(',').at(-1))await server.close();}
 }

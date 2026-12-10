@@ -1,12 +1,11 @@
 <script lang="ts">
   let {name}:{name:string}=$props();
   const paths:Record<string,string>={
-    file:'M8 3h7l5 5v13H5V3h3zm6 0v6h6M9 14h7m-7 3h5',text:'M3 5h13M9.5 5v15M6.5 20h6M15 10h7m-3.5 0v10',back:'m14 5-7 7 7 7',palette:'M12 3a9 9 0 1 0 0 18h1.2a2.4 2.4 0 0 0 1.4-4.3c-.8-.6-.5-2 .6-2h2A4 4 0 0 0 21 11c0-4.4-4.2-8-9-8ZM7 10h.1m3-3h.1m4 0h.1m3 3h.1',
+    photo:'M3 4h18v16H3zM4 17l5-5 4 4 3-3 5 4M15.5 8.5h.01',file:'M8 3h7l5 5v13H5V3h3zm6 0v6h6M9 14h7m-7 3h5',text:'M3 5h13M9.5 5v15M6.5 20h6M15 10h7m-3.5 0v10',back:'m14 5-7 7 7 7',palette:'M12 3a9 9 0 1 0 0 18h1.2a2.4 2.4 0 0 0 1.4-4.3c-.8-.6-.5-2 .6-2h2A4 4 0 0 0 21 11c0-4.4-4.2-8-9-8ZM7 10h.1m3-3h.1m4 0h.1m3 3h.1',
     pencil:'m4 20 4.6-1 12-12a2.3 2.3 0 0 0-3.3-3.3l-12 12L4 20Zm2-4.5 2.8 2.8M15.3 6l3 3',
     eraser:'m4.7 14 9.5-10a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L12 20H8.8l-4.1-3.3a2 2 0 0 1 0-2.7Zm3.4-3.3 7 6.7M12 20h8',
     marker:'m5 15 2.3 2.3L19.7 5 17 2.5 5 15Zm0 0-1 4 3.3-1.7M4 21h11M13.5 6.5l2.7 2.7',
     undo:'m8 5-5 5 5 5M3.5 10H14a6 6 0 0 1 0 12',redo:'m16 5 5 5-5 5M20.5 10H10a6 6 0 0 0 0 12',
-    minus:'M5 12h14',plus:'M5 12h14M12 5v14',fit:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     more:'M5 12h.1M12 12h.1M19 12h.1',close:'m6 6 12 12M18 6 6 18',
     paste:'M8 5H5v16h14V5h-3M9 3h6v4H9zM8 12h8m-8 4h6',
     upload:'M12 16V3m-4 4 4-4 4 4M5 15v5h14v-5',download:'M12 3v13m-4-4 4 4 4-4M5 16v4h14v-4',
