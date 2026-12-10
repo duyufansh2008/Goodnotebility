@@ -21,7 +21,9 @@ try{
         constructor(url,options){
           if(options?.name==='write-paper' && mode==='webgpu')throw Error('worker unavailable');
           super(url,options);
-          if(options?.name==='write-paper')window.losePaper=()=>this.dispatchEvent(new ErrorEvent('error',{cancelable:true}));
+          const lose=()=>this.dispatchEvent(new ErrorEvent('error',{cancelable:true}));
+          if(options?.name==='write-paper')window.losePaper=lose;
+          if(options?.name==='miles-glass')window.loseGlass=lose;
         }
       };
       const request=GPUAdapter.prototype.requestDevice;
@@ -82,8 +84,9 @@ try{
     if(mode!=='legacy'){
       assert.deepEqual(await page.evaluate(()=>window.writeErrors||[]),[]);
       await pen('pointerdown',100,205);await pen('pointermove',170,205);await still();
-      await page.evaluate(()=>{if(window.losePaper)window.losePaper();else for(const d of window.writeDevices)d.destroy();});
-      await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='canvas2d');
+      await page.evaluate(()=>{window.losePaper?.();window.loseGlass();for(const device of window.writeDevices)device.destroy();});
+      await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='canvas2d'
+        && document.documentElement.dataset.glassRenderer==='webgl2' && document.documentElement.dataset.sliderRenderer==='webgl2');
       await pen('pointerup',240,205);await still();
       await page.waitForFunction(()=>{const c=document.querySelector('.paper'),r=c.width/c.clientWidth;return window.paperPixels(c).getImageData(200*r,205*r,1,1).data[3]>0;});
     }
