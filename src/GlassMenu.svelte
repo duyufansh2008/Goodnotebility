@@ -1,17 +1,29 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
-  import { cubicOut } from 'svelte/easing';
+  import type { Snippet } from 'svelte';
   import { glass } from './glass';
 
-  let {id,trigger,children,close}:{id:string;trigger:HTMLButtonElement;children:Snippet;close:()=>void}=$props();
-  let surface:HTMLDivElement;
-  const items=()=>Array.from(surface.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)'));
-  function grow(node:HTMLElement,{duration}:{duration:number}){
-    if(!trigger || matchMedia('(prefers-reduced-motion: reduce)').matches)return {duration:0};
-    const a=trigger.getBoundingClientRect(),b=node.getBoundingClientRect();
-    const dx=a.left+a.width/2-b.left-b.width/2,dy=a.top+a.height/2-b.top-b.height/2;
-    return {duration,easing:cubicOut,css:(t:number,u:number)=>`transform:translate(${u*dx}px,${u*dy}px) scale(${t+u*a.width/b.width},${t+u*a.height/b.height});opacity:${.24+.76*t}`};
-  }
+  let {id,trigger,children,close,open}:{open:boolean;id:string;trigger:HTMLButtonElement;children:Snippet;close:()=>void}=$props();
+  let surface=$state<HTMLDivElement>(),list=$state<HTMLDivElement>(),skin=$state<HTMLDivElement>();
+  let mounted=$state(false);
+  let motion:ReturnType<typeof import('./menu-motion').menuMotion>|undefined;
+  const items=()=>Array.from(surface?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? []);
+
+  $effect.pre(()=>{
+    if(open)mounted=true;
+    motion?.target(open);
+  });
+  // The DOM, spring and its velocity survive a close that is turned around halfway.
+  $effect(()=>{
+    const node=surface,button=trigger,content=list,back=skin;
+    if(!node || !button || !content || !back)return;
+    let gone=false;
+    void import('./menu-motion').then(({menuMotion})=>{
+      if(gone)return;
+      motion=menuMotion(node,content,back,button,()=>{if(!open)mounted=false;});
+      motion.target(open);
+    }).catch(()=>{if(!gone){node.dataset.fallback='';if(!open)mounted=false;}});
+    return ()=>{gone=true;motion?.dispose();motion=undefined;};
+  });
   let search='',last=0;
   function key(e:KeyboardEvent){
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();trigger?.focus();return;}
@@ -32,19 +44,28 @@
     }
     if(next){e.preventDefault();e.stopPropagation();next.focus();}
   }
-  onMount(()=>{
+  $effect(()=>{
+    const node=surface;
+    if(!open){
+      if(node?.contains(document.activeElement))trigger?.focus({preventScroll:true});
+      if(node?.hasAttribute('data-fallback'))mounted=false;
+      return;
+    }
+    if(!node)return;
     items()[0]?.focus({preventScroll:true});
     function outside(e:Event){
-      if(!surface.inert && !surface.contains(e.target as Node) && !trigger?.contains(e.target as Node))close();
+      if(node && !node.inert && !node.contains(e.target as Node) && !trigger?.contains(e.target as Node))close();
     }
     document.addEventListener('pointerdown',outside,true);
     document.addEventListener('focusin',outside);
     return ()=>{document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',outside);};
   });
 </script>
-<div class="menu-position">
-  <div class="glass-menu material" use:glass {id} bind:this={surface} role="menu" tabindex="-1" aria-label={trigger?.getAttribute('aria-label')} onkeydown={key}
-    transition:grow|global={{duration:250}}>
-    <div class="menu-scroll" role="presentation">{@render children()}</div>
+{#if mounted}
+  <div class="menu-position">
+    <div class="glass-menu" {id} bind:this={surface} role="menu" tabindex="-1" inert={!open} aria-label={trigger?.getAttribute('aria-label')} onkeydown={key}>
+      <div class="menu-skin material" bind:this={skin} use:glass aria-hidden="true"></div>
+      <div class="menu-list" bind:this={list}><div class="menu-scroll" role="presentation">{@render children()}</div></div>
+    </div>
   </div>
-</div>
+{/if}

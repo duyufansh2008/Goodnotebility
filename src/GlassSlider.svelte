@@ -12,6 +12,40 @@
   const position={x:0,v:0},pressure={x:0,v:0};
   let stretch=0;
   const optics={...sliderOptics,refraction:37,dispersion:.12,rimIntensity:.55,magnification:0};
+  function lensAt(length:number){
+    const lens=pressedLens(pressure.x,{w:132,h:68},{w:245,h:120},1,optics);
+    const pc=saturate(pressure.x),inset=lens.hx*(1-.44*pc);
+    const x=Math.min(length-inset,Math.max(inset,position.x*length-22*pc));
+    return {lens,x};
+  }
+  let drag:{id:number;x:number;start:number;width:number}|undefined;
+  function setFraction(f:number){
+    const raw=min+saturate(f)*(max-min);
+    const next=Number(Math.min(max,Math.max(min,min+Math.round((raw-min)/step)*step)).toFixed(6));
+    if(next!==value){value=next;onchange();}
+  }
+  function down(e:PointerEvent){
+    if(e.button!==0 || drag)return;
+    const input=e.currentTarget as HTMLInputElement;
+    // The CSS fallback uses the browser's own thumb and native drag.
+    if(!ready)return;
+    const box=input.getBoundingClientRect();
+    if(!box.width)return;
+    const {lens,x}=lensAt(box.width/unit);
+    const local=e.clientX-box.left;
+    let start=fraction;
+    if(Math.abs(local/unit-x)>lens.hx+8){start=local/box.width;setFraction(start);}
+    drag={id:e.pointerId,x:e.clientX,start,width:box.width};
+    pressed=true;input.focus({preventScroll:true});input.setPointerCapture(e.pointerId);e.preventDefault();
+  }
+  function move(e:PointerEvent){
+    if(drag && drag.id===e.pointerId)setFraction(drag.start+(e.clientX-drag.x)/drag.width);
+  }
+  function end(e:PointerEvent){
+    if(drag?.id!==e.pointerId)return;
+    if(e.type==='pointerup')move(e);
+    drag=undefined;pressed=false;
+  }
   function spec():GlassViewSpec {
     return {width:width+2*margin*unit,height:300*unit,unit,cursorLight:true,
       step(dt,reduced){
@@ -26,9 +60,7 @@
       draw(bg,_fg,tokens){
         const length=width/unit;
         drawTrack(bg,{x:margin*unit,y:top*unit,length:width,height:12,fillEnd:margin*unit+position.x*width,track:tokens.track,accent:tokens.accent});
-        const lens=pressedLens(pressure.x,{w:132,h:68},{w:245,h:120},1,optics);
-        const pc=saturate(pressure.x),inset=lens.hx*(1-.44*pc);
-        const x=Math.min(length-inset,Math.max(inset,position.x*length-22*pc));
+        const {lens,x}=lensAt(length);
         return {...lens,x:margin+x,y:top,stretchX:1+Math.abs(stretch),stretchY:1-Math.abs(stretch)*.45,
           shiftX:stretch*-60,frostCenter:'#ffffff',frostEdge:'#e9ebef'};
       }
@@ -51,6 +83,5 @@
 <div class="glass-slider" class:ready bind:clientWidth={width}>
   <canvas bind:this={canvas} aria-hidden="true"></canvas>
   <input type="range" aria-label={label} {min} {max} {step} bind:value oninput={onchange}
-    onpointerdown={e=>{pressed=true;e.currentTarget.setPointerCapture(e.pointerId);}} onlostpointercapture={()=>pressed=false}
-    onpointerup={()=>pressed=false} onpointercancel={()=>pressed=false} onblur={()=>pressed=false}/>
+    onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}/>
 </div>

@@ -59,7 +59,17 @@ aside{z-index:2}
 .document-page{position:absolute;background:white;box-shadow:0 1px 5px #202c421f}
 .format-buttons{display:flex;gap:4px}
 .menu-position{position:absolute;z-index:3;top:50%;right:calc(max(14px,env(safe-area-inset-right)) + 64px);transform:translateY(-50%);width:min(256px,calc(100vw - 96px))}
-.glass-menu{border-radius:24px;padding:6px}
+.glass-menu{position:relative;isolation:isolate;border-radius:24px}
+.menu-skin{position:absolute;top:0;left:0;z-index:-1;pointer-events:none;opacity:0}
+.menu-skin[data-glass-ready]{box-shadow:0 20px 48px rgb(0 0 0 / var(--menu-shadow,0))}
+.menu-skin[data-card]{background:rgb(255 255 255 / .6);-webkit-backdrop-filter:blur(10.25px) saturate(1.5);backdrop-filter:blur(10.25px) saturate(1.5);box-shadow:inset 0 0 0 .3px rgb(0 0 0 / .08),0 20px 48px rgb(0 0 0 / .105),0 3px 10px rgb(0 0 0 / .045)}
+.menu-skin[data-card]>.glass-surface{visibility:hidden}
+.menu-list{padding:6px;opacity:0}
+.glass-menu[data-fallback] .menu-skin{inset:0;width:100%;height:100%;opacity:1}
+.glass-menu[data-fallback] .menu-list{opacity:1}
+[aria-haspopup=menu]>.icon{opacity:var(--menu-label,1);filter:blur(var(--menu-label-blur,0px))}
+.more{opacity:var(--menu-label,1)}
+.more[aria-haspopup=menu]>.icon{opacity:1}
 .menu-scroll{max-height:calc(100dvh - 52px);overflow-y:auto;overscroll-behavior:contain;border-radius:19px}
 .file-action{width:100%;display:flex;justify-content:flex-start;align-items:center;gap:10px;padding-inline:14px;font-size:15px;font-weight:500;border-radius:16px;text-decoration:none;color:inherit}
 .file-action>.icon{width:16px;height:16px;flex-shrink:0}

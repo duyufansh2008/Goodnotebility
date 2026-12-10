@@ -4,10 +4,11 @@
   import type { DocumentItem } from './documents';
   import GlassMenu from './GlassMenu.svelte';
   import Icon from './Icon.svelte';
-  let {docs,busy,choose,paste,save,visit,trigger,close,selected=$bindable()}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string}=$props();
+  let {docs,busy,choose,paste,save,visit,trigger,close,open,selected=$bindable()}:{docs:DocumentItem[];busy:boolean;choose:()=>void;paste:(f:File)=>void;save:(type:'pdf'|'docx'|'annotated',item?:DocumentItem)=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string;open:boolean}=$props();
   const pdfs=$derived(docs.filter(d=>d.kind==='pdf'));
   const pdf=$derived(pdfs.find(d=>d.id===selected) ?? pdfs.at(-1));
   let nativePaste=$state(false),reading=$state(false),slot=$state<HTMLDivElement>();
+  $effect(()=>{if(!open)nativePaste=false;});
   export function focusPaste(){
     flushSync(()=>nativePaste=true);
     slot?.focus({preventScroll:true});
@@ -28,7 +29,7 @@
     if(button.isConnected)focusPaste();
   }
 </script>
-<GlassMenu id="file-panel" {trigger} {close}>
+<GlassMenu id="file-panel" {trigger} {close} {open}>
   {#if docs.length}
     <div class="file-library" role="group" aria-label="已导入的文档">
       {#each docs as d (d.id)}

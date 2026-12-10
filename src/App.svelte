@@ -311,15 +311,13 @@
     {/if}
     <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-haspopup="menu" aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
   </aside>
-  {#if filesOpen}<FilePanel bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
-    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>{/if}
-  {#if menu}
-    <GlassMenu id="options" trigger={more} close={()=>menu=false}>
+  <FilePanel open={filesOpen} bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
+    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument}/>
+  <GlassMenu open={menu} id="options" trigger={more} close={()=>menu=false}>
       <button role="menuitem" class="file-action" disabled={!loaded} onclick={exportFile}><Icon name="download"/>导出画布备份</button>
       <button role="menuitem" class="file-action" disabled={!loaded} onclick={()=>{closeMenu();file.click();}}><Icon name="upload"/>导入画布备份</button>
       {#if log}<a role="menuitem" class="file-action" href="./"><Icon name="back"/>返回手写画布</a>{:else}<a role="menuitem" class="file-action" href="./changes.html"><Icon name="history"/>更新记录</a>{/if}
-    </GlassMenu>
-  {/if}
+  </GlassMenu>
   <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
   <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
   <div class="edits material" use:glass role="group" aria-label="编辑历史">

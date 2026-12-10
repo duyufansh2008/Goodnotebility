@@ -34,7 +34,7 @@ export function glass(host:HTMLElement,offset=0) {
     const ctx=canvas.getContext('2d');
     if(!ctx)return;
     canvas.className='glass-surface';canvas.setAttribute('aria-hidden','true');host.prepend(canvas);
-    const selectable=host.classList.contains('selection');
+    const selectable=host.classList.contains('selection'),menu=host.classList.contains('menu-skin');
     const spring={x:offset,v:0},pad=8;
     let box=host.getBoundingClientRect();
     const refresh=(area?:Box)=>{
@@ -51,17 +51,24 @@ export function glass(host:HTMLElement,offset=0) {
         return moving;
       },
       lens(){
+        if(menu && host.hasAttribute('data-card'))return null;
         box=host.getBoundingClientRect();
-        const {width:w,height:h}=box;
+        // Geometry is in the host's local coordinate space, even during a CSS transform.
+        const w=host.offsetWidth,h=host.offsetHeight;
         if(!w || !h)return null;
-        const short=Math.min(w,h),rx=w/2,ry=h/2,r=Math.min(short/2,26);
+        const short=Math.min(w,h),rx=w/2,ry=h/2,r=Math.min(short/2,parseFloat(getComputedStyle(host).borderTopLeftRadius)||26);
+        const card=menu ? Number(host.style.getPropertyValue('--menu-card')) : 0;
+        const unit=menu ? Number(host.style.getPropertyValue('--menu-unit')) || short/120 : short/120;
         return {left:-pad-host.clientLeft,top:-pad-host.clientTop,width:w+2*pad,height:h+2*pad,
-          unit:short/120,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:Math.min(50.4,r/(short/120)*1.2),
+          unit,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:Math.min(50.4,r/(short/120)*1.2),
           band:r<short/2 ? 17.64 : undefined,
-          shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1,edgeClear:.2,cursorLight:true,
+          shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1-card,edgeClear:.2,cursorLight:card<.5,
+          ...(menu && {tune:{bendCurve:1.6+10.4*card,bendDepth:1-.3*card,saturation:1+.5*card,frostEdge:1.15,fresnel:1-card},
+            border:[0,0,0] as [number,number,number],borderAlpha:.08*card,borderWidth:.3}),
           screenX:box.x+rx,screenY:box.y+ry,surface:[.965,.97,.975],color:selectable?[.70,.83,1]:[1,1,1],
-          refraction:{refract:44,magnify:0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
-            frost:selectable ? .53 : .20,paint(back){
+          refraction:{refract:44,magnify:0,dispersion:.12*(1-card),blurCenter:.35,blurEdge:2.2,
+            ...(menu && {blur:10.25*card,blurMix:.89}),
+            frost:selectable ? .53 : .20+.40*card,paint(back){
               const ox=box.left-pad,oy=box.top-pad,W=w+2*pad,H=h+2*pad;
               back.fillStyle='#f6f7f9';back.fillRect(0,0,W,H);
               const grid=24*camera.zoom;
@@ -87,8 +94,9 @@ export function glass(host:HTMLElement,offset=0) {
     };
     move=()=>{refresh();};
     const observer=new ResizeObserver(()=>refresh());observer.observe(host);
+    if(menu)host.addEventListener('glassgeometry',move);
     surfaces.add(refresh);engine.add(view);
-    stop=()=>{observer.disconnect();surfaces.delete(refresh);engine.remove(view);canvas.remove();};
+    stop=()=>{host.removeEventListener('glassgeometry',move);observer.disconnect();surfaces.delete(refresh);engine.remove(view);canvas.remove();};
   }).catch(()=>{/* The CSS material stays available if the GPU module cannot load. */});
   return {update(value:number){offset=value;move();},destroy(){disposed=true;stop();}};
 }
