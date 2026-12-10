@@ -22,7 +22,14 @@ try{
       const {x,y,width,height}=await slider.boundingBox(),cy=y+height/2;
       await page.mouse.move(x+26,cy);await page.mouse.down();
       const sizes=[];
-      for(const f of [.35,.55,.8]){await page.mouse.move(x+width*f,cy,{steps:4});sizes.push(Number(await slider.inputValue()));}
+      const sample=page.locator('.nib-sample i');
+      for(const f of [.35,.55,.8]){
+        await page.mouse.move(x+width*f,cy,{steps:4});
+        const size=Number(await slider.inputValue()),box=await sample.boundingBox();
+        const expected=2*size*(.2+.58*Math.sqrt(.5));
+        assert(box && Math.abs(box.width-expected)<.1 && Math.abs(box.height-expected)<.1,'upright pencil width during drag');
+        sizes.push(size);
+      }
       assert(sizes[0]<sizes[1] && sizes[1]<sizes[2],'continuous drag '+sizes);
       await page.mouse.move(x+width+30,cy);await page.mouse.up();
       assert.equal(await slider.inputValue(),'18');
@@ -35,6 +42,20 @@ try{
         try{return await new Promise(resolve=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>resolve(q.result.at(-1).size);});}finally{db.close();}
       });
       assert.equal(stored,thin);
+      await button('荧光笔').click();
+      await button('红色').click();
+      assert.equal(await sample.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(200, 69, 73)');
+      await button('橡皮').click();
+      const eraser=page.getByRole('slider',{name:'橡皮粗细'});
+      await eraser.press('End');
+      const eraserSize=Number(await eraser.inputValue());
+      assert.equal(await sample.evaluate(el=>el.offsetWidth),eraserSize);
+      await page.locator('.paper').evaluate(canvas=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-Math.log(2)/.012,ctrlKey:true,clientX:200,clientY:200,cancelable:true})));
+      await sample.waitFor({state:'detached'});
+      await button('橡皮').click();
+      await page.waitForFunction(width=>document.querySelector('.nib-sample i')?.offsetWidth===width,eraserSize*2);
+      await button('文字').click();
+      assert.equal(await sample.count(),0);
       for(const [id,label] of [['options','画布选项'],['file-panel','文档']]){
         const frames=await page.evaluate(async({id,label})=>{
           const trigger=document.querySelector('button[aria-label="'+label+'"]');

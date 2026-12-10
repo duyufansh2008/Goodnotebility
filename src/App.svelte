@@ -1,7 +1,7 @@
 <script lang="ts">
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
-  import { newId, validateBackup } from './ink';
+  import { newId, nib, validateBackup } from './ink';
   import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
   import { openNotebook, publishNotes, readNotebook, saveChange } from './storage';
@@ -45,6 +45,7 @@
   type Change={before:Item[];after:Item[]};
   const palette=[['石墨','#282828'],['蓝','#265ebb'],['红','#c84549'],['绿','#39805b'],['黄','#f1d53c'],['紫','#885abc']];
   const tools: {id:Mode; name:string}[]=[{id:'pencil',name:'铅笔'},{id:'eraser',name:'橡皮'},{id:'marker',name:'荧光笔'},{id:'text',name:'文字'}];
+  const uprightTip={p:0.5,alt:Math.PI/2,az:0,roll:0};
   let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
@@ -396,6 +397,10 @@
     </div>
     {#if panel}
       <div class="palette material" use:glass id="tool-options" role="group" aria-label={tools.find(t=>t.id===tool)?.name+'设置'} style:--slot={tools.findIndex(t=>t.id===tool)}>
+        {#if tool!=='text'}
+          {@const diameter=2*nib(uprightTip,{tool,size:sizes[tool],angle:0}).a*camera.zoom}
+          <div class="nib-sample" data-tool={tool} aria-hidden="true" style:--diameter={diameter+'px'} style:color={tool==='eraser'?undefined:colors[tool]}><i></i></div>
+        {/if}
         <GlassSlider label={tools.find(t=>t.id===tool)!.name+(tool==='text'?'字号':'粗细')} min={ranges[tool][0]} max={ranges[tool][1]}
           step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember}/>
         {#if tool!=='eraser'}

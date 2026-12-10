@@ -71,7 +71,7 @@ export function predictedTip(points: Point[], future: Point[], frameMs: number, 
 export function overlap(a: Box, b: Box) {
   return a.x <= b.right && b.x <= a.right && a.y <= b.bottom && b.y <= a.bottom;
 }
-export function nib(p: Point, stroke: Pick<Stroke,'tool'|'size'|'angle'>) {
+export function nib(p: Pick<Point,'p'|'alt'|'az'|'roll'>, stroke: Pick<Stroke,'tool'|'size'|'angle'>) {
   const { tool, size } = stroke;
   if (tool === 'eraser') return { a: size/2, b: size/2, angle: 0 };
   const side = Math.cos(p.alt) ** 2;

@@ -44,6 +44,11 @@ aside>*{pointer-events:auto}
 .paper.typing{cursor:text}
 .type-reveal{position:absolute;inset:0;background:inherit;pointer-events:none;will-change:clip-path}
 .palette{position:absolute;right:calc(50% + 38px);top:clamp(0px,calc(var(--slot)*48px - 18px),145px);width:min(216px,calc(100vw - 126px));border-radius:24px;padding:6px 10px;transform-origin:right center;animation:unfold .22s cubic-bezier(.2,.85,.28,1)}
+.nib-sample{position:absolute;right:calc(100% + 10px);top:30px;transform:translateY(-50%);display:grid;place-items:center;width:max(44px,calc(var(--diameter) + 12px));aspect-ratio:1;border-radius:50%;background:#f6f7f9;box-shadow:0 0 0 1px #52677e26,0 2px 8px #283c5812;pointer-events:none}
+.nib-sample i{width:var(--diameter);height:var(--diameter);border-radius:50%;background:currentColor;box-shadow:inset 0 0 0 .5px #0002}
+.nib-sample[data-tool=marker] i{opacity:.46}
+.nib-sample[data-tool=eraser] i{background:transparent;box-shadow:inset 0 0 0 1px #52677e}
+@media(max-width:600px) and (orientation:portrait){.nib-sample{right:auto;top:auto;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%)}}
 .swatches{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #76849c24}
 .swatches button,.custom-color{height:44px;min-width:0;display:grid;place-items:center;position:relative}
 .swatches i{width:20px;height:20px;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px #0001,inset 0 1px 1px #fff8}
