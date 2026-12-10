@@ -62,7 +62,10 @@ async function test(name) {
     await penEvent('pointerup',{pointerType:'touch',pointerId:222,clientX:660,clientY:440});
     await penEvent('pointermove',{clientX:470,clientY:320,pressure:.9,altitudeAngle:.3,azimuthAngle:.8,twist:40},
       [{clientX:443,clientY:330,pressure:.5}],[{clientX:510,clientY:320}]);
-    await idle();assert.ok((await px(510,320))[3]>0,'prediction should be visible');
+    await idle();assert.ok((await px(470,320))[3]>0,'confirmed ink must reach the tip');
+    assert.equal((await px(510,320))[3],0,'a long prediction must be clipped');
+    await page.waitForTimeout(60);await idle();
+    assert.equal((await px(490,320))[3],0,'holding still must retire the prediction');
     await penEvent('pointerup',{clientX:471,clientY:319,pressure:0,buttons:0});await idle();await waitSaved();
     assert.equal((await px(510,320))[3],0,'prediction must be replaced');
     const storedPen=(await rows()).find(s=>s.points.some(p=>p.x===410));

@@ -1,4 +1,4 @@
-import { bounds, composite, inkPath, newId, nib, pigment } from './ink';
+import { bounds, composite, inkPath, newId, nib, pigment, predictedTip, union } from './ink';
 import type { Box, Camera, Point, Stroke, Tool } from './ink';
 import { Scene, surface } from './scene';
 
@@ -22,6 +22,9 @@ export class Drawing {
   private rendered = 0;
   private predicted: Point[] = [];
   private lastPreview?: Box;
+  private pendingInk?: Box;
+  private maskPixels?: Box;
+  private predictionExpiry = -Infinity;
   private mask = surface();
   private scratch = surface();
   private touches = new Map<number,XY>();
@@ -73,10 +76,18 @@ export class Drawing {
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.ratio=ratio;
     this.canvas.width=this.mask.width=w; this.canvas.height=this.mask.height=h;
-    this.rendered=0; this.lastPreview=undefined;
+    this.rendered=0; this.lastPreview=undefined; this.maskPixels=undefined;
     this.full=true;
   }
-  changed() { this.full = true; this.moved({...this.camera}); this.schedule(); }
+  changed() {
+    this.full=true;
+    this.rendered=0;
+    this.moved({...this.camera}); this.schedule();
+  }
+  setStroke(stroke:Stroke,visible:boolean) {
+    const area=this.scene.set(stroke,visible);
+    if(area){this.pendingInk=union(this.pendingInk,area);this.schedule();}
+  }
   hide() { clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private schedule() {
     if(this.frame)return;
@@ -91,7 +102,9 @@ export class Drawing {
       const resized=this.sizeDirty;
       const start=performance.now();
       if(resized){this.resize();this.sizeDirty=false;}
+      if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
       this.paint();
+      if(this.predicted.length)this.schedule();
       const cost=performance.now()-start;
       const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
       if(!resized){
@@ -220,8 +233,10 @@ export class Drawing {
       if (p.t<prev.t || (p.x===prev.x && p.y===prev.y && p.p===prev.p && p.az===prev.az && p.alt===prev.alt && p.roll===prev.roll)) continue;
       stroke.points.push(p);
     }
-    this.predicted=ending ? [] : (e.getPredictedEvents?.() ?? []).filter(p=>p.timeStamp>e.timeStamp && p.timeStamp-e.timeStamp<=24)
-      .map(p=>this.sample(p,at(p)));
+    const future=ending ? [] : (e.getPredictedEvents?.() ?? []).map(p=>this.sample(p,at(p)));
+    this.predicted=predictedTip(stroke.points,future,this.cadence,this.camera.zoom);
+    // Give the short forecast one presentation opportunity, even when its distance was clipped.
+    if(this.predicted.length) this.predictionExpiry=e.timeStamp+2*this.cadence;
   }
   private move = (e:PointerEvent) => {
     if (e.pointerType==='touch') {
@@ -258,9 +273,10 @@ export class Drawing {
   private interrupt() { this.finish(); this.touches.clear(); this.gesture=undefined; this.hide(); }
   private finish() {
     if (!this.active) return;
+    if(this.lastPreview)this.pendingInk=union(this.pendingInk,this.lastPreview);
     const s=this.active; this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
     this.ignoreHandsUntil=performance.now()+220;
-    this.commit(s); this.full=true; this.schedule();
+    this.commit(s); this.schedule();
     this.hideTimer=setTimeout(()=>this.hide(),140);
   }
   private palm(e:PointerEvent) {
@@ -296,27 +312,46 @@ export class Drawing {
     else { const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? this.canvas.clientHeight : 1;
       this.camera.x+=e.deltaX*unit/this.camera.zoom; this.camera.y+=e.deltaY*unit/this.camera.zoom; this.changed(); }
   };
+  private pixels(box:Box):Box {
+    const {x,y,zoom}=this.camera, k=this.ratio*zoom;
+    return {x:Math.max(0,Math.floor((box.x-x)*k)-2),y:Math.max(0,Math.floor((box.y-y)*k)-2),
+      right:Math.min(this.canvas.width,Math.ceil((box.right-x)*k)+2),bottom:Math.min(this.canvas.height,Math.ceil((box.bottom-y)*k)+2)};
+  }
   private paint() {
     const ctx=this.canvas.getContext('2d')!, {x,y,zoom}=this.camera, k=this.ratio*zoom, s=this.active;
     const screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
-    if (!s) { if (this.full) this.scene.paint(ctx,this.camera,this.ratio,screen); this.full=false; return; }
-    const slice=s.points.slice(Math.max(0,this.rendered-1));
-    const dirty=bounds([...slice,...this.predicted],s.size);
-    if (this.lastPreview) {dirty.x=Math.min(dirty.x,this.lastPreview.x); dirty.y=Math.min(dirty.y,this.lastPreview.y);
-      dirty.right=Math.max(dirty.right,this.lastPreview.right); dirty.bottom=Math.max(dirty.bottom,this.lastPreview.bottom);}
-    this.lastPreview=this.predicted.length ? bounds([s.points.at(-1)!,...this.predicted],s.size) : undefined;
+    const full=this.full;
+    let dirty=this.pendingInk;
+    this.full=false; this.pendingInk=undefined;
+    if(full)this.scene.paint(ctx,this.camera,this.ratio,screen);
+    if (!s) {
+      if(!full && dirty){
+        const area=this.pixels(dirty);
+        if(area.right>area.x && area.bottom>area.y)this.scene.paint(ctx,this.camera,this.ratio,area);
+      }
+      return;
+    }
     const mask=this.mask.getContext('2d')!;
-    if (this.rendered===0) mask.clearRect(0,0,this.mask.width,this.mask.height);
+    if(this.rendered===0 && this.maskPixels){
+      const b=this.maskPixels;
+      mask.clearRect(b.x,b.y,b.right-b.x,b.bottom-b.y); this.maskPixels=undefined;
+    }
     if (s.points.length>this.rendered) {
+      const slice=s.points.slice(Math.max(0,this.rendered-1));
+      const real=bounds(slice,s.size), pixels=this.pixels(real);
+      dirty=union(dirty,real);
+      if(pixels.right>pixels.x && pixels.bottom>pixels.y)this.maskPixels=union(this.maskPixels,pixels);
       mask.save(); mask.setTransform(k,0,0,k,-x*k,-y*k); mask.fillStyle=pigment(mask,s.tool);
       mask.fill(inkPath(s,slice)); mask.restore(); this.rendered=s.points.length;
     }
-    const area=this.full ? screen : {x:Math.max(0,Math.floor((dirty.x-x)*k)-2),y:Math.max(0,Math.floor((dirty.y-y)*k)-2),
-      right:Math.min(screen.right,Math.ceil((dirty.right-x)*k)+2),bottom:Math.min(screen.bottom,Math.ceil((dirty.bottom-y)*k)+2)};
-    this.full=false;
+    if(this.lastPreview)dirty=union(dirty,this.lastPreview);
+    this.lastPreview=this.predicted.length ? bounds([s.points[s.points.length-1],...this.predicted],s.size) : undefined;
+    if(this.lastPreview)dirty=union(dirty,this.lastPreview);
+    if(!dirty)return;
+    const area=this.pixels(dirty);
     const w=area.right-area.x,h=area.bottom-area.y;
     if (w<=0 || h<=0) return;
-    this.scene.paint(ctx,this.camera,this.ratio,area);
+    if(!full)this.scene.paint(ctx,this.camera,this.ratio,area);
     ctx.save(); composite(ctx,s.tool);
     if (this.predicted.length) {
       // Merge the temporary tip into opaque ink before applying marker opacity once.

@@ -28,8 +28,8 @@
   function apply(strokes:Stroke[],visible:boolean) {
     if(!strokes.length) return;
     revision++;
-    for(const s of strokes) {engine.scene.set(s,visible); dirty.set(s.id,{s,visible});}
-    engine.changed(); void flush();
+    for(const s of strokes) {engine.setStroke(s,visible); dirty.set(s.id,{s,visible});}
+    void flush();
   }
   async function flush() {
     if(writing || !dirty.size) return;

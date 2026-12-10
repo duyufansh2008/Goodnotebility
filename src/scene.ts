@@ -46,6 +46,7 @@ export class Scene {
       if (append) this.drawEntry(tile.canvas.getContext('2d')!,entry);
       else this.dropTile(key);
     }
+    return entry.box;
   }
   private drawEntry(ctx: CanvasRenderingContext2D, entry: Entry) {
     composite(ctx,entry.stroke.tool); ctx.fillStyle=pigment(ctx,entry.stroke.tool);

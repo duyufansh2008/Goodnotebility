@@ -18,6 +18,46 @@ export function bounds(points: Point[], size: number): Box {
   const pad = size * 2 + 2;
   return { x: x-pad, y: y-pad, right: right+pad, bottom: bottom+pad };
 }
+export function union(a: Box | undefined, b: Box): Box {
+  if (!a) return b;
+  return { x:Math.min(a.x,b.x), y:Math.min(a.y,b.y), right:Math.max(a.right,b.right), bottom:Math.max(a.bottom,b.bottom) };
+}
+
+// Only the transient tip is extrapolated. Brush pressure and pose stay at the last real sample.
+export function predictedTip(points: Point[], future: Point[], frameMs: number, zoom: number): Point[] {
+  if (!future.length || points.length<2) return [];
+  const tip=points[points.length-1];
+  const first=Math.max(0,points.length-9);
+  const minTravel=0.5/zoom;
+  let anchor=points.length-2;
+  while(anchor>=first && Math.hypot(tip.x-points[anchor].x,tip.y-points[anchor].y)<minTravel) anchor--;
+  if(anchor<first) return [];
+  const prev=points[anchor], dx=tip.x-prev.x, dy=tip.y-prev.y;
+  const distance=Math.hypot(dx,dy);
+  let horizon=frameMs;
+  for(let i=anchor-1;i>=first;i--){
+    const ax=prev.x-points[i].x, ay=prev.y-points[i].y, before=Math.hypot(ax,ay);
+    if(before<minTravel)continue;
+    horizon*=Math.max(0,Math.min(1,(ax*dx+ay*dy)/(distance*before)));
+    break;
+  }
+  const until=tip.t+horizon;
+  let remaining=Math.min(24/zoom, distance*horizon/Math.max(1,tip.t-prev.t));
+  let from=tip;
+  const result:Point[]=[];
+  for(const next of future){
+    if(next.t<=from.t)continue;
+    const vx=next.x-from.x, vy=next.y-from.y, length=Math.hypot(vx,vy);
+    if(!length || vx*dx+vy*dy<=0)break;
+    const f=Math.min(1,(until-from.t)/(next.t-from.t),remaining/length);
+    if(f<=0)break;
+    from={...tip,x:from.x+vx*f,y:from.y+vy*f,t:from.t+(next.t-from.t)*f};
+    result.push(from);
+    if(f<1 || from.t>=until)break;
+    remaining-=length;
+  }
+  return result;
+}
 export function overlap(a: Box, b: Box) {
   return a.x <= b.right && b.x <= a.right && a.y <= b.bottom && b.y <= a.bottom;
 }
