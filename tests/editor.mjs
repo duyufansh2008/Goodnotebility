@@ -82,4 +82,4 @@ async function run(engine,name){
     assert.deepEqual(errors,[]);console.log(name,'mouse, cursor, color, text editing, journal isolation, deletion, offline and animation',elapsed);
   }finally{await browser.close();await server.close();}
 }
-try{for(const [engine,name] of [[chromium,'chromium'],[webkit,'webkit']])await run(engine,name);}finally{if(server)await server.close();}
+for(const [engine,name] of [[chromium,'chromium'],[webkit,'webkit']])await run(engine,name);
