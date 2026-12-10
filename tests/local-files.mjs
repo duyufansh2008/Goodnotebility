@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium, webkit } from 'playwright';
+import { preview } from 'vite';
+import { PDFDocument, degrees, PDFName } from 'pdf-lib';
+import { Document, Packer, Paragraph, Table, TableCell, TableRow } from 'docx';
+import JSZip from 'jszip';
+
+const original=await PDFDocument.create();
+const first=original.addPage([440,540]);
+first.setCropBox(22,35,360,460);first.setRotation(degrees(90));
+first.drawText('Local document',{x:60,y:100,size:25});
+original.addPage([235,314]);
+const source=Buffer.from(await original.save());
+const word=await Packer.toBuffer(new Document({sections:[{children:[new Paragraph('Private Word paragraph 12345'),new Table({rows:[new TableRow({children:[new TableCell({children:[new Paragraph('Local table')]})]})]})]}]}));
+const localCsp="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
+const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0,headers:{'Content-Security-Policy':localCsp}}});
+const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
+for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
+  const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
+  const ctx=await browser.newContext({viewport:{width:1024,height:768},acceptDownloads:true});
+  const page=await ctx.newPage();page.setDefaultTimeout(30000);
+  const forbidden=[],errors=[];
+  ctx.on('request',req=>{if(!['GET','HEAD'].includes(req.method()) || (/^https?:/.test(req.url()) && !req.url().startsWith(new URL(url).origin+'/')))forbidden.push([req.method(),req.url()]);});
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')console.error('console',m.text().slice(0,220));});
+  try {
+    await page.goto(url);await page.locator('.paper.ready').waitFor();
+    const button=label=>page.getByRole('button',{name:label,exact:true});
+    if(!process.env.WRITE_URL){
+      await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:45000});
+      await ctx.setOffline(true);
+    }
+    async function importFile(filename,mimeType,buffer){
+      await button('文件与导出').click();
+      const picker=page.waitForEvent('filechooser');
+      await button('导入本机文件').click();
+      await (await picker).setFiles({name:filename,mimeType,buffer});
+      try{await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),filename);}
+      catch(e){throw Error('导入 '+filename+' failed: '+await page.locator('.notice').allTextContents(),{cause:e});}
+    }
+    async function readDownload(label){
+      const event=page.waitForEvent('download');
+      await button(label).click();
+      const d=await event;
+      assert.equal(await d.failure(),null);return readFile(await d.path());
+    }
+    await importFile('local.pdf','application/pdf',source);
+    const paper=page.locator('.document-page').first(),rect=await paper.boundingBox();
+    assert.equal(Math.round(rect.width),460);
+    await page.mouse.move(rect.x+65,rect.y+55);await page.mouse.down();await page.mouse.move(rect.x+165,rect.y+55,{steps:10});await page.mouse.up();
+    await page.mouse.move(rect.x+508,rect.y+55);await page.mouse.down();await page.mouse.move(rect.x+570,rect.y+55,{steps:5});await page.mouse.up();
+    await button('文件与导出').click();
+    const annotated=await readDownload('导出批注 PDF');
+    const pdf=await PDFDocument.load(annotated);
+    assert.equal(pdf.getPages().length,2);
+    assert.equal(pdf.getPage(0).getRotation().angle,90);
+    assert.deepEqual(pdf.getPage(0).getCropBox(),first.getCropBox());
+    assert(pdf.getPage(0).node.Resources().lookup(PDFName.of('Font')).keys().length);
+    assert.equal(pdf.getPage(0).node.Resources().lookup(PDFName.of('XObject')).keys().length,1);
+    assert(!pdf.getPage(1).node.Resources()?.get(PDFName.of('XObject')));
+    const canvasPdf=await PDFDocument.load(await readDownload('导出整个画布为 PDF'));
+    assert(canvasPdf.getPage(0).getSize().width>460*.75);
+    const canvasDoc=await JSZip.loadAsync(await readDownload('导出整个画布为 Word'));
+    assert((await canvasDoc.file('word/document.xml').async('string')).includes('<w:drawing>'));
+    assert(Object.keys(canvasDoc.files).some(n=>/^word\/media\/.+jpg$/.test(n)));
+    await button('文件与导出').click();
+    await importFile('roundtrip.pdf','application/pdf',annotated);
+    async function pixels(filename){
+      return page.locator('img[alt="'+filename+' · 1"]').evaluate(async img=>{
+        await img.decode();
+        const c=document.createElement('canvas');c.width=460;c.height=360;const ctx=c.getContext('2d');ctx.drawImage(img,0,0,460,360);
+        const d=ctx.getImageData(0,0,460,360).data;
+        const dark=(x,y)=>Math.min(...d.slice((y*460+x)*4,(y*460+x)*4+3))<205;
+        let mark=0;for(let x=82;x<143;x++)for(let y=51;y<59;y++)mark+=dark(x,y);
+        return mark;
+      });
+    }
+    assert(await pixels('roundtrip.pdf')>60,'rotated annotation should match screen coordinates');
+    await importFile('local.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',word);
+    assert(await pixelsAnywhere()>40,'Word rendering should include text');
+    async function pixelsAnywhere(){
+      return page.locator('img[alt="local.docx · 1"]').evaluate(img=>{
+        const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
+        const ctx=c.getContext('2d');ctx.drawImage(img,0,0);const d=ctx.getImageData(0,0,c.width,c.height).data;
+        let n=0;for(let i=0;i<d.length;i+=4)if(d[i]<160)n++;return n;
+      });
+    }
+    await importFile('memo.txt','text/plain',Buffer.from('画布上的文字'));
+    const photo=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=90;const g=c.getContext('2d');g.fillStyle='red';g.fillRect(0,0,90,90);return c.toDataURL().split(',')[1];});
+    await importFile('photo.png','image/png',Buffer.from(photo,'base64'));
+    await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');
+    await page.reload();await page.locator('.paper.ready').waitFor();
+    await button('文件与导出').click();
+    assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),2);
+    await button('文件与导出').click();
+    await button('画布选项').click();
+    const backup=JSON.parse(await readDownload('导出画布备份'));
+    assert.equal(backup.version,3);
+    assert.equal(backup.strokes.filter(s=>s.tool==='document').length,5);
+    const copy={...backup.strokes.find(s=>s.tool==='document' && s.kind==='pdf'),id:'local-doc-restore'};
+    await page.locator('input[accept*=mileswrite]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[copy]}))});
+    await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();
+    await button('文件与导出').click();
+    assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(forbidden,[]);
+    console.log(name+' local import, offline rendering, rotated PDF annotation, canvas PDF/DOCX and reload passed');
+  }finally{await browser.close();if(server && name===(process.env.WRITE_ENGINES || 'chromium,webkit').split(',').at(-1))await server.close();}
+}

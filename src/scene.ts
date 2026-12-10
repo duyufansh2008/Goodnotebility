@@ -1,10 +1,11 @@
 import { layoutText, paintText } from './text';
 import { shapePath } from './shapes';
 import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
-import type { Box, Camera, Item } from './ink';
+import type { DocumentItem } from './documents';
+import type { Box, Camera, InkItem, Item } from './ink';
 
 const tileSize = 512, cellSize = 512;
-type Entry = { stroke: Item; box: Box; path?: Path2D };
+type Entry = { stroke: InkItem; box: Box; path?: Path2D };
 type Tile = { canvas: HTMLCanvasElement; box: Box };
 function cells(box: Box): string[] | null {
   const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
@@ -21,8 +22,15 @@ export class Scene {
   grid = new Map<string,Set<Entry>>();
   wide = new Set<Entry>();
   tiles = new Map<string,Tile>();
-  all() { return [...this.entries.values()].map(e=>e.stroke).sort((a,b)=>a.id.localeCompare(b.id)); }
+  documents = new Map<string,DocumentItem>();
+  get(id:string) { return this.documents.get(id) ?? this.entries.get(id)?.stroke; }
+  all():Item[] { return [...this.documents.values(), ...Array.from(this.entries.values(),e=>e.stroke)].sort((a,b)=>a.id.localeCompare(b.id)); }
   set(stroke: Item, visible: boolean) {
+    if(stroke.tool==='document'){
+      if(visible)this.documents.set(stroke.id,stroke);
+      else this.documents.delete(stroke.id);
+      return;
+    }
     const old = this.entries.get(stroke.id);
     if (visible === !!old) return;
     const entry = old ?? {stroke,box:stroke.tool==='text'?layoutText(stroke).box:strokeBounds(stroke)};

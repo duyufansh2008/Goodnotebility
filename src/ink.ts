@@ -1,3 +1,4 @@
+import { validDocument, type DocumentItem } from './documents.ts';
 import { validColor } from './text.ts';
 import type { TextItem } from './text.ts';
 import { shapeBox, shapePath, validShape } from './shapes.ts';
@@ -5,7 +6,8 @@ import type { Shape } from './shapes.ts';
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
 export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number; shape?: Shape; color?: string };
-export type Item = Stroke | TextItem;
+export type InkItem = Stroke | TextItem;
+export type Item = InkItem | DocumentItem;
 export type Box = { x: number; y: number; right: number; bottom: number };
 export type Camera = { x: number; y: number; zoom: number };
 export const limits = { pencil: [0.6, 18], eraser: [4, 80], marker: [3, 48] } as const;
@@ -170,11 +172,16 @@ export function pigment(ctx: CanvasRenderingContext2D, tool: Tool, color?:string
 }
 export function validateBackup(value: unknown): Item[] {
   const v = value as { format?: string; version?: number; strokes?: Item[] } | null;
-  if (v?.format !== 'miles-write' || (v.version !== 1 && v.version !== 2) || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error('文件格式不受支持');
+  if (v?.format !== 'miles-write' || (v.version !== 1 && v.version !== 2 && v.version !== 3) || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error('文件格式不受支持');
   const within = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
   let count = 0;
   for (const s of v.strokes) {
-    if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id) || (s.color!==undefined && !validColor(s.color)))throw Error('画布对象无效');
+    if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id))throw Error('画布对象无效');
+    if(s.tool==='document'){
+      if(v.version!==3 || !validDocument(s))throw Error('文档数据无效');
+      continue;
+    }
+    if(s.color!==undefined && !validColor(s.color))throw Error('颜色无效');
     if(s.tool==='text'){
       if(!within(s.x,-1e10,1e10) || !within(s.y,-1e10,1e10) || !within(s.size,8,96) || !within(s.width,32,4096) ||
          !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error('文本数据无效');

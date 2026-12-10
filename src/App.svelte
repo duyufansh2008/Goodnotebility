@@ -7,6 +7,9 @@
   import { fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
   import { releaseNotes, releasePrefix } from './releases';
   import { deferGlassDuringIntro, glass } from './glass';
+  import DocumentLayer from './DocumentLayer.svelte';
+  import FilePanel from './FilePanel.svelte';
+  import { download, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import './write.css';
 
@@ -20,6 +23,8 @@
   const ranges={...limits,text:[10,72]} as const;
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
+  let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), busy=$state(''), attachment:HTMLInputElement;
+  function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), menu=$state(false), status=$state('正在打开'), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
@@ -38,9 +43,9 @@
     if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify({camera,tool,sizes,angle,colors}));}catch{}
   }
   function select(t:Mode) {
-    finishText();stopReveal();panel=tool!==t || !panel;tool=t;menu=false;engine?.hide();remember();
+    finishText();stopReveal();panel=tool!==t || !panel;tool=t;menu=false;filesOpen=false;engine?.hide();remember();
   }
-  function closePanels(){panel=false;menu=false;stopReveal();}
+  function closePanels(){panel=false;menu=false;filesOpen=false;stopReveal();}
   function chooseColor(color:string){if(tool!=='eraser' && validColor(color)){colors[tool]=color;remember();}}
   function editAt(pos:{x:number;y:number}){
     finishText();closePanels();engine.hide();
@@ -78,6 +83,7 @@
     revision++;
     for(const s of remove){engine.setStroke(s,false);dirty.set(s.id,null);}
     for(const s of put){engine.setStroke(s,true);dirty.set(s.id,s);}
+    if(remove.some(s=>s.tool==='document') || put.some(s=>s.tool==='document'))refreshDocuments();
     void flush();
   }
   async function flush() {
@@ -105,38 +111,67 @@
     if(rev!==revision || editing || dirty.size) {remotePending=true; if(!editing && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
     const changed=new Set<string>();
-    for(const e of engine.scene.entries.values())if(!ids.has(e.stroke.id)){engine.scene.set(e.stroke,false);changed.add(e.stroke.id);}
+    for(const old of engine.scene.all())if(!ids.has(old.id)){engine.scene.set(old,false);changed.add(old.id);}
     for(const s of rows){
-      const old=engine.scene.entries.get(s.id)?.stroke;
+      const old=engine.scene.get(s.id);
       if(old?.tool==='text' && s.tool==='text' && old.text!==s.text){engine.scene.set(old,false);changed.add(s.id);}
       else if(!old)changed.add(s.id);
       engine.scene.set(s,true);
     }
     const unaffected=(c:Change)=>!c.before.concat(c.after).some(s=>changed.has(s.id));
     history=history.filter(unaffected);future=future.filter(unaffected);
-    counts();engine.changed();
+    counts();refreshDocuments();engine.changed();
   }
   function exportFile() {
     finishText();
     const strokes=engine.scene.all();
-    const payload={format:'miles-write',version:strokes.some(s=>s.tool==='text')?2:1,strokes};
-    const url=URL.createObjectURL(new Blob([JSON.stringify(payload)],{type:'application/json'}));
-    const a=document.createElement('a');a.href=url;a.download=(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite';
-    a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);closeMenu();
+    const payload={format:'miles-write',version:documents.length?3:strokes.some(s=>s.tool==='text')?2:1,strokes};
+    download(new Blob([JSON.stringify(payload)],{type:'application/json'}),(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite');
+    closeMenu();
   }
   async function importFile(e:Event) {
     const input=e.currentTarget as HTMLInputElement, f=input.files?.[0];input.value='';
     if(!f)return;
     try {
-      if(f.size>64*1024*1024)throw Error('文件超过 64 MB');
-      const items=validateBackup(JSON.parse(await f.text())).filter(s=>!engine.scene.entries.has(s.id));
+      if(f.size>256*1024*1024)throw Error('备份超过 256 MB');
+      const items=validateBackup(JSON.parse(await f.text())).filter(s=>!engine.scene.get(s.id));
       add(items);
       if(items.length) {
-        const first=items[0], p=first.tool==='text'?first:first.points[0], z=engine.camera.zoom;
+        const first=items[0], p='points' in first?first.points[0]:first, z=engine.camera.zoom;
         engine.camera={x:p.x-canvas.clientWidth/(2*z),y:p.y-canvas.clientHeight/(2*z),zoom:z};engine.changed();
       }
-      message(items.length?'已导入 '+items.length+' 笔':'这些笔划已在画布中');
+      message(items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
     } catch(err) {message(err instanceof SyntaxError?'无法识别这个画布文件':String((err as Error).message));}
+  }
+  async function attach(e:Event) {
+    const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
+    if(!f || busy)return;
+    finishText();busy='正在打开文件';
+    try{
+      const {importDocument}=await import('./local-media');
+      const d=await importDocument(f,msg=>busy=msg);
+      const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width));
+      d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
+      const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
+      for(const other of [...documents].sort((a,b)=>a.x-b.x)){
+        const frames=pageFrames(other),right=Math.max(...frames.map(f=>f.box.right));
+        if(other.x<d.x+width+24 && right+24>d.x && other.y<d.y+height && frames.at(-1)!.box.bottom>d.y)d.x=right+24;
+      }
+      add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
+      closePanels();message('已打开 '+d.name);
+    }catch(err){message((err as Error).message || '无法导入文件');}
+    finally{busy='';}
+  }
+  async function saveDocument(type:'annotated'|'pdf'|'docx',d?:DocumentItem){
+    if(busy)return;
+    finishText();busy='正在准备导出';
+    try{
+      const {exportCanvas,annotatedPdf}=await import('./export-documents');
+      const items=engine.scene.all(),progress=(text:string)=>busy=text;
+      if(type==='annotated' && d)download(await annotatedPdf(d,items,progress),d.name.replace(/\.pdf$/i,'')+'-批注.pdf');
+      else if(type!=='annotated')download(await exportCanvas(items,type,progress),'手写画布.'+type);
+    }catch(err){message((err as Error).message || '无法导出文件');}
+    finally{busy='';}
   }
   function key(e:KeyboardEvent) {
     if(e.isComposing || e.keyCode===229)return;
@@ -144,7 +179,7 @@
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
       return;
     }
-    if(e.key==='Escape' && (menu || panel)){closePanels();return;}
+    if(e.key==='Escape' && (menu || panel || filesOpen)){closePanels();return;}
     if(!loaded || e.target instanceof HTMLInputElement)return;
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
@@ -184,7 +219,7 @@
       if(gone)return;
       for(const s of rows)engine.scene.set(s,true);
       history=rows.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));counts();
-      loaded=true;engine.changed();
+      refreshDocuments();loaded=true;engine.changed();
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     })();
@@ -195,6 +230,7 @@
 </script>
 
 <main aria-label={log?'更新记录画布':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+  <DocumentLayer {documents} {camera}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:typing={tool==='text'} aria-label="无限画布，鼠标或笔书写，单指平移，双指缩放。"></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if editing}
@@ -233,8 +269,12 @@
       <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
       <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
     </div>
-    <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
+    <div class="file-tools">
+      <button class="more material" use:glass disabled={!loaded} aria-label="文件与导出" aria-expanded={filesOpen} aria-controls="file-panel" onclick={()=>{finishText();stopReveal();panel=false;menu=false;filesOpen=!filesOpen;}}><Icon name="file"/></button>
+      <button class="more material" use:glass bind:this={more} aria-expanded={menu} aria-controls="options" aria-label="画布选项" onclick={()=>{panel=false;filesOpen=false;menu=!menu;stopReveal();}}><Icon name="more"/></button>
+    </div>
   </aside>
+  {#if filesOpen}<FilePanel docs={documents} busy={!!busy} choose={()=>attachment.click()} save={saveDocument}/>{/if}
   {#if menu}
     <div class="menu material" use:glass id="options">
       <button aria-label="导出画布备份" disabled={!loaded} onclick={exportFile}><Icon name="download"/></button>
@@ -243,6 +283,7 @@
       <button aria-label="关闭选项" onclick={closeMenu}><Icon name="close"/></button>
     </div>
   {/if}
+  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
   <input class="file" type="file" accept=".mileswrite,.json,application/json" bind:this={file} onchange={importFile}>
   <div class="zoom material" use:glass aria-label="画布缩放">
     {#if log}<a class="back" aria-label="返回手写画布" href="./"><Icon name="back"/></a>{/if}
@@ -250,6 +291,6 @@
     <button aria-label="恢复原始比例" data-zoom={camera.zoom} onclick={()=>engine.zoom(1)}><Icon name="fit"/></button>
     <button aria-label="放大" disabled={camera.zoom>=8} onclick={()=>engine.zoom(camera.zoom*1.25)}><Icon name="plus"/></button>
   </div>
-  <span class="saved sr">{status}</span><span class="sr" role="status">{note || (status.includes('导出') ? status : '')}</span>
-  {#if note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true"><Icon name={note.includes('导入') && !note.includes('失败') ? 'check' : 'info'}/></div>{/if}
+  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
+  {#if busy || note || status.includes('导出')}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
 </main>

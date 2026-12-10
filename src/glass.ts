@@ -15,6 +15,13 @@ export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio
   for(const refresh of surfaces)refresh(css);
 }
 
+const pages=new Map<HTMLImageElement,Box>();
+export function glassPage(img:HTMLImageElement,box:Box) {
+  const refresh=()=>{for(const update of surfaces)update();};
+  pages.set(img,box);img.addEventListener('load',refresh);
+  return {destroy(){pages.delete(img);img.removeEventListener('load',refresh);refresh();}};
+}
+
 // Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
 export function glass(host:HTMLElement,offset=0) {
   let disposed=false, stop=()=>{}, move=()=>{};
@@ -63,6 +70,11 @@ export function glass(host:HTMLElement,offset=0) {
               for(let y=start(grid/2-camera.y*camera.zoom-oy);y<H;y+=grid)
                 for(let x=start(grid/2-camera.x*camera.zoom-ox);x<W;x+=grid){back.moveTo(x+.7,y);back.arc(x,y,.7,0,Math.PI*2);}
               back.fill();
+              for(const [img,b] of pages){
+                const x=(b.x-camera.x)*camera.zoom-ox,y=(b.y-camera.y)*camera.zoom-oy;
+                const w=(b.right-b.x)*camera.zoom,h=(b.bottom-b.y)*camera.zoom;
+                if(img.complete && img.naturalWidth && x<W && y<H && x+w>0 && y+h>0)back.drawImage(img,x,y,w,h);
+              }
               if(paper && paper.clientWidth){
                 const sx=paper.width/paper.clientWidth,sy=paper.height/paper.clientHeight;
                 back.drawImage(paper,ox*sx,oy*sy,W*sx,H*sy,0,0,W,H);

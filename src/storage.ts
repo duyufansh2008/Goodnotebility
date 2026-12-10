@@ -26,7 +26,7 @@ export function publishNotes(db:IDBDatabase,notes:TextItem[]):Promise<void> {
 export function readNotebook(db: IDBDatabase): Promise<Item[]> {
   return new Promise((resolve,reject)=>{
     const req=db.transaction('strokes').objectStore('strokes').getAll();
-    req.onsuccess=()=>{for(const item of req.result)if(item.tool==='text')delete item.points;resolve(req.result);}; req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{for(const item of req.result)if(item.tool==='text' || item.tool==='document')delete item.points;resolve(req.result);}; req.onerror=()=>reject(req.error);
   });
 }
 export function saveChange(db:IDBDatabase,changes:[string,Item|null][]):Promise<void> {
@@ -34,7 +34,7 @@ export function saveChange(db:IDBDatabase,changes:[string,Item|null][]):Promise<
     const tx=db.transaction('strokes','readwrite'), store=tx.objectStore('strokes');
     for(const [id,item] of changes){
       // Older open tabs iterate every record's pen samples. Text contributes no ink in those clients.
-      if(item)store.put(item.tool==='text' && db.name==='miles-write-notebook' ? {...item,points:[]} : item);
+      if(item)store.put((item.tool==='text' || item.tool==='document') && db.name==='miles-write-notebook' ? {...item,points:[]} : item);
       else store.delete(id);
     }
     tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error || Error('保存失败'));

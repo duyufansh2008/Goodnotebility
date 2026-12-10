@@ -84,9 +84,9 @@ async function test(name) {
     await btn('画布选项').click();const downloaded=page.waitForEvent('download');await btn('导出画布备份').click();
     const backup=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.strokes.length,before);
     const unique={...backup.strokes[0],id:'999999999999999-import-test'};
-    await page.locator('input[type=file]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
-    await page.getByRole('status').filter({hasText:'已导入 1 笔'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);
-    await page.locator('input[type=file]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
+    await page.locator('input[accept*=mileswrite]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
+    await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);
+    await page.locator('input[accept*=mileswrite]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
     await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.includes('/write/sw.js?rev='));
     await ctx.setOffline(true);await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);

@@ -58,3 +58,15 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border:none}
 aside,.zoom,.menu{z-index:2}
 @keyframes unfold{from{opacity:0;transform:translateX(8px) scale(.95)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.palette{animation:none}}
+
+.document-layer{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+.document-page{position:absolute;background:white;box-shadow:0 1px 5px #202c421f}
+.file-tools,.format-buttons{display:flex;gap:4px}
+.file-panel{position:absolute;z-index:3;top:50%;right:calc(max(14px,env(safe-area-inset-right)) + 101px);transform:translateY(-50%);width:min(216px,calc(100vw - 128px));padding:9px;border-radius:23px;max-height:90dvh;overflow:auto}
+.file-action{width:100%;display:flex;justify-content:flex-start;align-items:center;gap:10px;padding-inline:10px;font-size:15px}
+.file-group{border-top:1px solid #7889a42b;padding:7px 2px 0;margin-top:5px}
+.filename,.file-label,.file-group select{display:block;margin:1px 8px;color:#445467;font:500 12px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-group select{max-width:calc(100% - 16px);height:32px;border:0;background:transparent}
+.format-buttons button{flex:1;background:#e3ebf481;font-weight:600;border-radius:15px;margin-top:4px}
+.notice{z-index:4;max-width:calc(100% - 34px);overflow-wrap:anywhere;pointer-events:none}
+.word-frame{position:fixed;left:-4000px;top:0;width:1152px;height:1200px;border:0;pointer-events:none}
