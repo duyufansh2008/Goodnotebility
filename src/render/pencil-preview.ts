@@ -1,4 +1,4 @@
-import { bounds,drawStroke,inkPath,inkPoints,pigment,union,type Box,type Camera,type Point,type Stroke } from '../ink';
+import { bounds,drawStroke,inkPath,inkPoints,overlap,pigment,union,type Box,type Camera,type Point,type Stroke } from '../ink';
 
 // The interaction canvas owns opaque pencil ink until the paper worker presents the committed
 // stroke. The revisable tip has its own small canvas; settled points are appended once.
@@ -55,9 +55,10 @@ export class PencilPreview {
     return damage;
   }
   paintPatch(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number,sx:number,sy:number){
-    if(!this.area)return;
+    const sample={x:x*sx,y:y*sy,right:(x+w)*sx,bottom:(y+h)*sy};
+    if(!this.area || !overlap(this.area,sample))return;
     ctx.drawImage(this.canvas,x*sx,y*sy,w*sx,h*sy,0,0,w,h);
-    if(this.tip)ctx.drawImage(this.tipCanvas,this.tip.x/sx-x,this.tip.y/sy-y,this.tipCanvas.width/sx,this.tipCanvas.height/sy);
+    if(this.tip && overlap(this.tip,sample))ctx.drawImage(this.tipCanvas,this.tip.x/sx-x,this.tip.y/sy-y,this.tipCanvas.width/sx,this.tipCanvas.height/sy);
   }
   finish(s:Stroke,c:Camera,ratio:number){
     if(this.active!==s)return;
