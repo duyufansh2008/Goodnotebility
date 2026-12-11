@@ -424,6 +424,7 @@ export const journalMessages:Record<string,readonly [string,string]>={
   "2026-12-11-animated-tutorial-body": [
     "首次開啟個人畫板會看到可跳過的五段動畫，介紹書寫、縮放、資料批註、畫布助教和畫板管理。可在設定中重看。教學支援減少動態效果。",
     "Your first personal board opens with a skippable five-step tutorial covering writing, zooming, document annotation, the canvas tutor, and board management. Watch it again in Settings. The tutorial respects reduced motion."
+  ],
   "2026-12-11-offline-and-canvas-fixes-title": [
     "修復離線開啟與畫板操作",
     "Offline access and board fixes"
