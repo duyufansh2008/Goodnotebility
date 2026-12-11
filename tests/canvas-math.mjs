@@ -17,6 +17,7 @@ assert.deepEqual([...mathSpans(String.raw`价格 $20 到 $25。未结束：\(x�
 const server=process.env.WRITE_URL?undefined:await preview({preview:{host:'127.0.0.1',port:0},plugins:[{
   name:'formula-test-replies',configurePreviewServer(server){
     server.middlewares.use((req,res,next)=>{
+      res.setHeader('Content-Security-Policy',"font-src 'self'");
       if(req.url==='/write/api/ask'){
         res.setHeader('Content-Type','text/event-stream');res.end(response);return;
       }

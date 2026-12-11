@@ -7,7 +7,11 @@ import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 export default defineConfig({
   base: '/write/',
   worker:{format:'es'},
-  build:{rolldownOptions:{input:{index:'index.html',word:'word.html'},output:{assetFileNames:asset=>asset.names.some(n=>n.endsWith('.mjs'))?'assets/[name]-[hash].js':'assets/[name]-[hash][extname]'}}},
+  build:{
+    // Production's font policy permits same-origin files. Keep even the smallest KaTeX face on that origin.
+    assetsInlineLimit:file=>/\/KaTeX_[^/]+\.woff2$/.test(file)?false:undefined,
+    rolldownOptions:{input:{index:'index.html',word:'word.html'},output:{assetFileNames:asset=>asset.names.some(n=>n.endsWith('.mjs'))?'assets/[name]-[hash].js':'assets/[name]-[hash][extname]'}}
+  },
   plugins: [svelte(), tailwindcss(), {
     name: 'write-offline', apply: 'build',
     closeBundle() {
