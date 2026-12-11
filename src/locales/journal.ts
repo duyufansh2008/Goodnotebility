@@ -433,4 +433,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "曾完成離線快取的管理員可在斷網時重新開啟畫板。取消 Drive 授權或授權未開始時，開關繼續顯示實際的同步狀態。邊寫邊匯入圖片或 PDF 時，檔案命名會在畫板閒置後重試。首頁試寫畫板的旋轉控制點會跟隨指標轉動。",
     "Administrators can reopen a previously cached board offline. The Drive switch reflects the current sync state if authorization is canceled or fails to start. Image and PDF naming retries when the board is idle after an intervening edit. The practice board’s rotation handle follows the pointer."
   ],
+  "2026-12-11-settings-dialog-input-title": [
+    "修正設定彈窗和重新命名輸入框",
+    "Clearer delete confirmation and rename field"
+  ],
+  "2026-12-11-settings-dialog-input-body": [
+    "刪除確認開啟的第一幀就清晰可讀。重新命名輸入框移除了系統方框，聚焦時沿玻璃外緣顯示提示。",
+    "The delete confirmation is readable from its first frame. The rename field shows its focus indicator around the glass shell without an inner border."
+  ],
 };

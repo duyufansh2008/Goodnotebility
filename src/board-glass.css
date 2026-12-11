@@ -50,5 +50,22 @@ body:has(.board-controls.named) { --write-board-select-width: clamp(150px, 42vw,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Paint the confirm pane as soon as it enters the top layer, alongside the independently fading dim. */
+.settings-delete-dialog:not([data-ending-style]) { opacity: 1; }
+
+/* GlassInput supplies the rounded shell. Reset the native text field inside it. */
+.settings-form [data-glass-host] [data-slot="input"] {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  outline: none;
+  font-size: 16px;
+  color: inherit;
+}
+.settings-form [data-glass-host]:has([data-slot="input"]:focus-visible) {
+  outline: 2px solid #3167ad;
+  outline-offset: 2px;
+}
+
 @source "./AccountControls.tsx";
 @source "./AdminLogin.tsx";
