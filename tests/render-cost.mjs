@@ -38,16 +38,18 @@ try{
       const probe=document.createElement('canvas');probe.width=probe.height=1;
       const sample=probe.getContext('2d',{willReadFrequently:true});
       const visible=(x,y)=>{
-        const source=c.dataset.renderer?.startsWith('webgpu')?document.querySelector('.gpu-paper'):c;
-        const k=source.width/source.clientWidth;
+        const source=document.querySelector('.navigation-paper') ?? (c.dataset.renderer?.startsWith('webgpu')?document.querySelector('.gpu-paper'):c);
         sample.clearRect(0,0,1,1);
-        const read=(layer,px=x,py=y)=>{sample.drawImage(layer,Math.floor(px*k),Math.floor(py*k),1,1,0,0,1,1);probes++;};
+        const read=layer=>{
+          const rect=layer.getBoundingClientRect();
+          sample.drawImage(layer,Math.floor((x-rect.x)*layer.width/rect.width),Math.floor((y-rect.y)*layer.height/rect.height),1,1,0,0,1,1);probes++;
+        };
         if(c.hasAttribute('data-pencil-preview')){
           const tip=document.querySelector('.pencil-tip');
           if(tip && !tip.hidden){
             const r=tip.getBoundingClientRect();
             if(x>=r.x && x<r.right && y>=r.y && y<r.bottom){
-              read(tip,x-r.x,y-r.y);
+              read(tip);
               if(sample.getImageData(0,0,1,1).data[3]>30)return true;
             }
           }

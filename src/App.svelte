@@ -637,6 +637,8 @@
 
 <svelte:window onpaste={pasteFile}/>
 <main inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+  <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
+    style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>

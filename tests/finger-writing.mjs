@@ -67,6 +67,7 @@ async function run(name){
     // A second pointer switches to a gesture, even after the first contact drew a preview.
     await pointer('down',303,270,240);await pointer('move',303,300,240);
     await pointer('down',304,425,240);await pointer('move',304,540,240);
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
     assert.notEqual((await grid())[2],inkView[2]);
     await pointer('up',304,540,240);await pointer('move',303,315,240);await pointer('up',303,315,240);
     assert.equal((await rows()).length,1);
@@ -83,6 +84,7 @@ async function run(name){
     await native('move',[[13,320,435]]);
     await pointer('down',307,465,435);await native('start',[[13,320,435],[14,465,435]],[[14,465,435]]);
     await native('move',[[13,320,435],[14,560,435]],[[14,560,435]]);
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
     assert.notEqual((await grid())[2],beforePinch);
     await native('end',[[13,320,435]],[[14,560,435]]);
     await native('end',[],[[13,320,435]]);

@@ -1,7 +1,8 @@
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
 import { PencilPreview } from './render/pencil-preview';
-import { paperPainted } from './glass';
+import { NavigationPaper } from './render/navigation-paper';
+import { paperPainted, setGlassNavigation } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
 import { bounds, composite, drawStroke, inkPath, inkPoints, newId, nib, pigment, predictedTip, strokeBounds, union } from './ink';
@@ -69,6 +70,8 @@ export class Drawing {
   private quality = 1;
   private workerCost = 0;
   private navigating = false;
+  private interactiveNavigation = false;
+  private navigationPaper?:NavigationPaper;
   private navigationTimer?:ReturnType<typeof setTimeout>;
   private sizeDirty = true;
   private nextPaint = 0;
@@ -106,7 +109,7 @@ export class Drawing {
     canvas.addEventListener('wheel',this.wheel,{...opts,passive:false});
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
-    this.observer = new ResizeObserver(()=>{this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
+    this.observer = new ResizeObserver(()=>{this.rect=canvas.getBoundingClientRect();this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     canvas.dataset.renderer=navigator.gpu?'initializing':'canvas2d';
     if(navigator.gpu){
       this.scene.cpuTiles=true;
@@ -114,9 +117,11 @@ export class Drawing {
       void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},elapsed=>{
         this.workerCost=elapsed;
         const frame=this.submitted;
-        if(frame && this.gpu){
+        if(frame && this.gpu && (!this.navigationPaper ||
+          !this.interactiveNavigation && !this.full && frame.camera.x===this.camera.x && frame.camera.y===this.camera.y && frame.camera.zoom===this.camera.zoom)){
           if(this.canvas.dataset.renderer!==this.gpu.name)this.canvas.getContext('2d')?.clearRect(0,0,this.canvas.width,this.canvas.height);
           this.canvas.dataset.renderer=this.gpu.name;
+          this.clearNavigationPaper();
           this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
           paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview);
         }
@@ -146,7 +151,7 @@ export class Drawing {
     this.full=true;this.rendered=0;
     if(!this.events.signal.aborted)this.schedule();
   }
-  dispose() { clearTimeout(this.navigationTimer);this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.navigationTimer);this.clearNavigationPaper();this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
@@ -163,21 +168,46 @@ export class Drawing {
     this.rendered=0; this.lastPreview=undefined; this.maskPixels=undefined;
     this.full=true;
   }
-  changed() {
+  private clearNavigationPaper(){
+    if(!this.navigationPaper)return;
+    this.navigationPaper.close();this.navigationPaper=undefined;
+    this.canvas.parentElement?.removeAttribute('data-navigating');
+    setGlassNavigation(false);
+    if(this.gpu?.name==='webgpu-worker')this.scene.releaseTiles();
+  }
+  // The regular renderer stays behind the moving surface until it has presented the final camera.
+  private paintNavigation(){
+    const paper=this.navigationPaper ?? new NavigationPaper();
+    paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
+    if(!this.navigationPaper){
+      this.navigationPaper=paper;
+      this.canvas.before(paper.canvas);
+      this.canvas.parentElement?.setAttribute('data-navigating','');
+      setGlassNavigation(true);
+    }
+    this.moved({...this.camera});
+  }
+  private settleNavigation(){
+    clearTimeout(this.navigationTimer);
+    if(this.interactiveNavigation && this.frame)this.paintNavigation();
+    this.interactiveNavigation=this.navigating=false;
+    this.quality=1;this.sizeDirty=true;this.full=true;this.schedule();
+  }
+  changed(interactive=false) {
     this.pencilPreview.reset();
     if(!this.navigating)this.sizeDirty=true;
     this.navigating=true;
+    this.interactiveNavigation=interactive;
     clearTimeout(this.navigationTimer);
-    this.navigationTimer=setTimeout(()=>{
-      this.navigating=false;this.quality=1;this.sizeDirty=true;this.full=true;this.schedule();
-    },250);
+    if(!interactive || !this.touches.size)this.navigationTimer=setTimeout(()=>this.settleNavigation(),250);
     this.full=true;
     this.rendered=0;
-    this.moved({...this.camera}); this.schedule(true);
+    if(!interactive)this.moved({...this.camera});
+    this.schedule(true);
   }
   setStroke(stroke:Item,visible:boolean) {
     const area=this.scene.set(stroke,visible);
-    if(area){this.pendingInk=union(this.pendingInk,area);this.schedule();}
+    if(area){this.navigationPaper?.invalidate();this.pendingInk=union(this.pendingInk,area);this.schedule();}
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private localPencil(){
@@ -185,6 +215,14 @@ export class Drawing {
       this.active?.tool==='pencil' && !this.active.shape && !this.aiCue && !this.consumed;
   }
   private schedule(input=false) {
+    if(this.interactiveNavigation){
+      if(!this.frame)this.frame=requestAnimationFrame(()=>{
+        this.frame=0;
+        if(this.interactiveNavigation)this.paintNavigation();
+        else this.renderQueued();
+      });
+      return;
+    }
     if(this.localPencil()){
       if(this.sizeDirty){this.resize();this.sizeDirty=false;}
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
@@ -207,6 +245,7 @@ export class Drawing {
     this.frame=requestAnimationFrame(render);
   }
   private renderQueued(now=performance.now(),requested=now){
+    if(this.interactiveNavigation){this.paintNavigation();return;}
     if(this.gpu?.busy){this.waiting=true;return;}
     this.nextPaint=(now-this.nextPaint<framePeriod ? this.nextPaint : now)+framePeriod;
     const interval=now-this.lastPaint, waiting=requested-this.lastPaint;
@@ -224,7 +263,10 @@ export class Drawing {
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
       if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence};
-      else paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
+      else{
+        this.clearNavigationPaper();
+        paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
+      }
     }
     if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();
     else if(!this.predicted.length){clearTimeout(this.predictionTimer);this.predictionTimer=undefined;}
@@ -354,6 +396,7 @@ export class Drawing {
   }
   private begin(p:Point, pos:XY, pointer?:number, finger?:{nativeId?:number}) {
     const settings=this.settings();if(!settings)return;
+    if(this.interactiveNavigation)this.settleNavigation();
     this.finish(!this.finger);this.cancelCue();this.consumed=false;
     if(!finger){
       if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
@@ -618,7 +661,7 @@ export class Drawing {
     if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide(); }
+  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
   finish(keep=true) {
     if (!this.active) return;
     const consumed=!keep || this.consumed || !!(this.aiCue && this.pressedMark);
@@ -652,6 +695,7 @@ export class Drawing {
   }
   private startGesture() {
     const pair=this.pair();
+    if(!pair && this.interactiveNavigation)this.settleNavigation();
     if(!this.active){
       this.cancelCue();this.consumed=false;this.pressedMark=undefined;
       if(pair && !pair.distance && this.panMouse===undefined && this.assist && this.recent){
@@ -669,19 +713,19 @@ export class Drawing {
     g.moving=true;
     const z=g.distance ? clamp(g.camera.zoom*pair.distance/g.distance,0.125,8) : g.camera.zoom;
     this.camera={x:g.camera.x+g.pos.x/g.camera.zoom-pair.pos.x/z,y:g.camera.y+g.pos.y/g.camera.zoom-pair.pos.y/z,zoom:z};
-    this.changed();
+    this.changed(true);
   }
-  zoom(z:number, pos:XY={x:this.canvas.clientWidth/2,y:this.canvas.clientHeight/2}) {
+  zoom(z:number, pos:XY={x:this.canvas.clientWidth/2,y:this.canvas.clientHeight/2},interactive=false) {
     if (this.active) return;
     z=clamp(z,0.125,8);
     this.camera={x:this.camera.x+pos.x/this.camera.zoom-pos.x/z,y:this.camera.y+pos.y/this.camera.zoom-pos.y/z,zoom:z};
-    this.hide(); this.changed();
+    this.hide(); this.changed(interactive);
   }
   private wheel=(e:WheelEvent)=>{
     e.preventDefault(); if (this.active) return;
-    if (e.ctrlKey || e.metaKey) this.zoom(this.camera.zoom*Math.exp(-e.deltaY*0.012),this.local(e));
+    if (e.ctrlKey || e.metaKey) this.zoom(this.camera.zoom*Math.exp(-e.deltaY*0.012),this.local(e),true);
     else { const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? this.canvas.clientHeight : 1;
-      this.camera.x+=e.deltaX*unit/this.camera.zoom; this.camera.y+=e.deltaY*unit/this.camera.zoom; this.changed(); }
+      this.camera.x+=e.deltaX*unit/this.camera.zoom; this.camera.y+=e.deltaY*unit/this.camera.zoom; this.changed(true); }
   };
   private pixels(box:Box):Box {
     const {x,y,zoom}=this.camera, k=this.ratio*zoom;

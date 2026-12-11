@@ -11,17 +11,26 @@ export function deferGlassDuringIntro(){
   intro=new Promise(resolve=>{resume=resolve;});
   return ()=>{intro=undefined;resume();};
 }
-const surfaces=new Set<(area?:Box)=>void>();
+const surfaces=new Map<HTMLElement,(area?:Box)=>void>();
+let navigating=false;
+export function setGlassNavigation(moving:boolean){
+  if(navigating===moving)return;
+  navigating=moving;
+  if(!moving)for(const [host,refresh] of surfaces){
+    delete host.dataset.glassReady;
+    refresh();
+  }
+}
 export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number,overlay?:PencilPreview) {
   paper=canvas;liveInk=overlay;camera=view;
   const css={x:area.x/ratio,y:area.y/ratio,right:area.right/ratio,bottom:area.bottom/ratio};
-  for(const refresh of surfaces)refresh(css);
+  for(const refresh of surfaces.values())refresh(css);
 }
 
 type PageFrame=ReturnType<typeof pageFrames>[number];
 const pages=new Map<HTMLImageElement,PageFrame>();
 export function glassPage(img:HTMLImageElement,frame:PageFrame) {
-  const refresh=()=>{for(const update of surfaces)update();};
+  const refresh=()=>{for(const update of surfaces.values())update();};
   pages.set(img,frame);img.addEventListener('load',refresh);
   return {update(next:PageFrame){
     pages.set(img,next);
@@ -46,6 +55,7 @@ export function glass(host:HTMLElement,offset=0) {
     const spring={x:offset,v:0},pad=8;
     let box=host.getBoundingClientRect();
     const refresh=(area?:Box)=>{
+      if(navigating)return;
       if(area && (area.right<box.left-pad || area.x>box.right+pad || area.bottom<box.top-pad || area.y>box.bottom+pad))return;
       view.repaint=true;view.dirty=true;engine.wake();
     };
@@ -59,6 +69,7 @@ export function glass(host:HTMLElement,offset=0) {
         return moving;
       },
       lens(){
+        if(navigating)return null;
         if(menu && host.hasAttribute('data-card'))return null;
         box=host.getBoundingClientRect();
         // Geometry is in the host's local coordinate space, even during a CSS transform.
@@ -103,14 +114,14 @@ export function glass(host:HTMLElement,offset=0) {
             }}
         };
       },
-      drawn(){host.dataset.glassReady='';},
+      drawn(){if(!navigating)host.dataset.glassReady='';},
       lost(){delete host.dataset.glassReady;}
     };
     move=()=>{refresh();};
     const observer=new ResizeObserver(()=>refresh());observer.observe(host);
     if(menu)host.addEventListener('glassgeometry',move);
-    surfaces.add(refresh);engine.add(view);
-    stop=()=>{host.removeEventListener('glassgeometry',move);observer.disconnect();surfaces.delete(refresh);engine.remove(view);canvas.remove();};
+    surfaces.set(host,refresh);engine.add(view);
+    stop=()=>{host.removeEventListener('glassgeometry',move);observer.disconnect();surfaces.delete(host);engine.remove(view);canvas.remove();};
   }).catch(()=>{/* The CSS material stays available if the GPU module cannot load. */});
   return {update(value:number){offset=value;move();},destroy(){disposed=true;stop();}};
 }
