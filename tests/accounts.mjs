@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { preview as vitePreview } from 'vite';
 import { makeAccounts } from '../server/accounts.mjs';
 import { openAccess } from '../server/access.mjs';
+import {workspacePath} from '../src/routes.ts';
 
 export const accounts={
   user:{username:process.env.WRITE_USER_USERNAME || 'fixture-user',password:process.env.WRITE_USER_PASSWORD || randomUUID()},
@@ -26,7 +27,7 @@ export async function fixtureSession(page,url,subject='fixture-person'){
   assert.equal(start.status(),200);
   const auth=new URL((await start.json()).url);
   const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
-  assert.equal(result.headers().location,'/write/');
+  assert.equal(result.headers().location,workspacePath);
 }
 export function preview(config){
   const {credentials,publicKey}=makeAccounts(accounts);
@@ -98,7 +99,7 @@ export async function enter(page,url,role='user'){
     assert.equal(res.status(),200);
   }else if(new URL(url).hostname==='127.0.0.1')await fixtureSession(page,url);
   else assert.equal((await (await page.request.get(new URL('api/session',url).href)).json()).role,'user','Supply an authenticated Google browser context');
-  await page.goto(url);
+  await page.goto(new URL(role==='admin'?'admin.html':workspacePath,url).href);
   await page.waitForFunction(()=>{
     const c=document.querySelector('canvas.paper.ready');
     return c && c.dataset.renderer!=='initializing';

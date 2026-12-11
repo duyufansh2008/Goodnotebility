@@ -3,8 +3,8 @@ import {chromium,webkit} from 'playwright';
 import {enter,installPaperReader,preview} from './accounts.mjs';
 
 const routes=[
-  ['Privacy','隐私权政策','Privacy Policy'],
-  ['Privacy/public','服务条款','Terms of Service'],
+  ['Privacy','隐私权政策','Privacy Policy','Privacy/board.html?lang=zh-Hans'],
+  ['Privacy/public','服务条款','Terms of Service','Privacy/public'],
 ];
 const live=process.env.WRITE_PUBLIC_URL;
 const server=live?undefined:await preview({preview:{host:'127.0.0.1',port:0}});
@@ -37,7 +37,7 @@ try{
           assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
         }
         const journal=await page.request.get(new URL('api/journal',base).href);
-        assert.match(await journal.text(),/2026-12-11-public-policies-title/);
+        assert.match(await journal.text(),/2026-12-11-privacy-details-title/);
       }
       await context.close();
 
@@ -57,12 +57,12 @@ try{
       first.on('request',request=>{
         if(request.method()!=='GET' || request.url().includes('/api/'))requests.push(request.url());
       });
-      for(const [path,title] of routes){
-        const url=new URL(path,base).href;
+      for(const [path,title,,boardPath] of routes){
+        const url=new URL(boardPath,base).href;
         const response=await first.goto(url);
         assert.equal(response.status(),200);
         assert.match(await response.text(),new RegExp('<h1>'+title+'</h1>'));
-        assert.equal(await first.title(),title+' · Miles Write');
+        assert.equal(await first.title(),title+' · Miles-write');
         await first.getByRole('main',{name:title,exact:true}).waitFor();
         await first.getByText(/改动仅自己可见/).waitFor();
         await first.getByRole('button',{name:'铅笔',exact:true}).waitFor();
@@ -93,7 +93,8 @@ try{
         await reset.press('Control+Enter');
         const other=routes.find(([route])=>route!==path);
         await first.getByRole('link',{name:other[1],exact:true}).click();
-        await first.getByRole('main',{name:other[1],exact:true}).waitFor();
+        if(other[0]==='Privacy')await first.getByRole('heading',{name:'Privacy Policy',exact:true}).waitFor();
+        else await first.getByRole('main',{name:other[1],exact:true}).waitFor();
         await first.goBack();
         assert.equal(await (await editTitle(first)).inputValue(),title);
       }
@@ -102,16 +103,30 @@ try{
       await visitor.close();
 
       const reader=await browser.newPage({javaScriptEnabled:false});
-      for(const [path,title] of routes){
-        await reader.goto(new URL(path,base).href);
-        await reader.getByRole('heading',{name:title,exact:true}).waitFor({state:'visible'});
+      const privacy=await reader.goto(new URL('Privacy',base).href);
+      assert.equal(privacy.status(),200);
+      assert.equal(await reader.locator('script[src^="/write/"]').count(),0);
+      assert.equal(await reader.locator('.privacy-document section').count(),8);
+      assert.equal(await reader.locator('link[rel=canonical]').getAttribute('href'),'https://miles.bar/write/Privacy');
+      const text=await reader.locator('.privacy-document').innerText();
+      for(const detail of ['openid','drive.appdata','appDataFolder','AES-256-GCM','Limited Use','To-Tokens','delete its hidden app data']){
+        assert.ok(text.includes(detail),detail);
       }
+      await reader.getByRole('link',{name:'Manage Google third-party connections',exact:true}).waitFor({state:'visible'});
+      await reader.getByRole('link',{name:'繁體中文',exact:true}).click();
+      assert.equal(await reader.locator('html').getAttribute('lang'),'zh-Hant');
+      await reader.getByRole('heading',{name:'隱私權政策',exact:true}).waitFor({state:'visible'});
+      await reader.getByRole('link',{name:'简体中文',exact:true}).click();
+      await reader.getByRole('heading',{name:'隐私权政策',exact:true}).waitFor({state:'visible'});
+      await reader.getByRole('link',{name:'服务条款',exact:true}).click();
+      await reader.getByRole('heading',{name:'服务条款',exact:true}).waitFor({state:'visible'});
       await reader.close();
       const english=await browser.newPage({locale:'en-GB',serviceWorkers:'block'});
       for(const [path,,title] of routes){
         await english.goto(new URL(path,base).href);
+        if(path==='Privacy')await english.getByRole('link',{name:'Open in the board',exact:true}).click();
         await english.getByRole('main',{name:title,exact:true}).waitFor();
-        assert.equal(await english.title(),title+' · Miles Write');
+        assert.equal(await english.title(),title+' · Miles-write');
       }
       await english.close();
       console.log(engine,'public links, editable text and ink, tab isolation, reload, back navigation, static reading and English passed');
