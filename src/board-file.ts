@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import { limits, validateBackup, type Camera, type Item, type Tool } from './ink';
 import { validColor } from './text';
 
@@ -15,12 +16,12 @@ export function readView(value:unknown):BoardView{
      !within(v.angle,0,180) || !v.sizes || !v.colors ||
      !(Object.keys(ranges) as (keyof typeof ranges)[]).every(k=>within(v.sizes[k],ranges[k][0],ranges[k][1])) ||
      ![v.colors.pencil,v.colors.marker,v.colors.text].every(validColor) ||
-     typeof v.selectedPdf!=='string' || !/^[\w-]{0,96}$/.test(v.selectedPdf))throw Error('画板视图或工具设置无效');
+     typeof v.selectedPdf!=='string' || !/^[\w-]{0,96}$/.test(v.selectedPdf))throw Error(tr("画板视图或工具设置无效"));
   return v;
 }
 
 export function checkFileSize(bytes:number){
-  if(bytes>256*1024*1024)throw Error('画板文件超过 256 MB，无法导出或导入');
+  if(bytes>256*1024*1024)throw Error(tr("画板文件超过 256 MB，无法导出或导入"));
 }
 
 export function boardFile(strokes:Item[],view:BoardView):Blob{

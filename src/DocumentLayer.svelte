@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import type {Snippet} from 'svelte';
   import { pageFrames, type DocumentItem } from './documents';
   import type { Camera } from './ink';
@@ -56,7 +57,7 @@
         try{
           const url=await pageImage(frame.doc,frame.index,signal);
           if(!signal.aborted)img.src=url;
-        }catch{if(!signal.aborted)img.alt=frame.label+'（页图读取失败）';}
+        }catch{if(!signal.aborted)img.alt=frame.label+tr("（页图读取失败）");}
       }
       if(visible.includes(frame))load();else setTimeout(load,0);
     }

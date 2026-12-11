@@ -4,8 +4,8 @@ export async function checkPencil(page, rows) {
   const initial=(await rows()).length;
   const shadow=page.locator('.barrel-shadow');
   await page.evaluate(()=>{
-    document.querySelector('canvas.paper').dispatchEvent(new PointerEvent('pointerenter',{
-      pointerId:700,pointerType:'pen',clientX:450,clientY:350,buttons:0,tiltX:35
+    document.querySelector('canvas.paper').dispatchEvent(new PointerEvent('pointerover',{
+      bubbles:true,pointerId:700,pointerType:'pen',clientX:450,clientY:350,buttons:0,tiltX:35
     }));
   });
   assert.ok(await shadow.isVisible(),'a hovering pen must project a visible barrel');

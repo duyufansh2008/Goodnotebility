@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import remend from 'remend';
   import MathText from './MathText.svelte';
   import {splitAnswer} from './intelligent-answer';
@@ -14,7 +15,7 @@
     let instance:ReturnType<typeof mountIntelligentView>|undefined;
     import('./intelligent-view').then(module=>{
       if(alive){instance=module.mountIntelligentView(node);view=instance;}
-    }).catch(()=>{if(alive)error='互动内容加载失败';});
+    }).catch(()=>{if(alive)error=tr("互动内容加载失败");});
     return ()=>{alive=false;instance?.destroy();view=undefined;};
   });
   $effect(()=>{if(view && parts.program)view.render(parts.program,streaming);});

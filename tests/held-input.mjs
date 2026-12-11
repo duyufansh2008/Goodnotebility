@@ -7,7 +7,7 @@ const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 async function exercise(engine,name){
   const browser=await engine.launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:1024,height:768},hasTouch:true});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:1024,height:768},hasTouch:true});
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await enter(page,url);await page.locator('canvas.paper.ready').waitFor();
     await page.evaluate(()=>{

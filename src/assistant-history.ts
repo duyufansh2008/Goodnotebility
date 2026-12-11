@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import type {DocumentItem} from './documents';
 
 export type Turn={id:string;question:string;answer:string;output:string|DocumentItem};
@@ -13,7 +14,7 @@ async function historyStore<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore
   try{
     return await new Promise<T>((resolve,reject)=>{
       const tx=db.transaction('conversations',mode);
-      tx.onabort=()=>reject(tx.error ?? Error('对话记录操作失败'));
+      tx.onabort=()=>reject(tx.error ?? Error(tr("对话记录操作失败")));
       const result=run(tx.objectStore('conversations'));
       tx.oncomplete=()=>resolve(result());
     });

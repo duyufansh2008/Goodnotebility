@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import { onMount } from 'svelte';
   import App from './App.svelte';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
@@ -24,9 +25,10 @@
     const url=new URL(location.href);
     url.pathname=url.pathname.replace(/[^/]*$/,'')+(id===0?'changes.html':'');
     history.replaceState(null,'',url);
+    document.title=tr(id===0?'画布更新记录 · Miles':'手写画布 · Miles');
   }
   async function create(doc?:DocumentItem){
-    if(!catalog)throw Error('无法保存新画板，请检查浏览器存储空间');
+    if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
     const id=await createBoard(catalog,doc);
     boards=[...new Set([...boards,id])].sort((a,b)=>a-b);
     channel?.postMessage('created');

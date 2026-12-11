@@ -21,7 +21,7 @@ assert(!validProposal({...graph,diagram:{...graph.diagram,lines:[{color:'red',po
 async function exercise(engine){
   const browser=await ({chromium,webkit})[engine].launch(engine==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:680},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:680},serviceWorkers:'block'});
     page.setDefaultTimeout(15000);
     const errors=[],names=[],asks=[];
     page.on('pageerror',e=>errors.push(e.message));

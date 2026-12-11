@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import { raster, rasterContext, type RasterContext } from './render/raster.ts';
 import { validDocument, type DocumentItem } from './documents.ts';
 import { validColor } from './text.ts';
@@ -176,31 +177,31 @@ export function pigment(ctx: RasterContext, tool: Tool, color?:string) {
 }
 export function validateBackup(value: unknown): Item[] {
   const v = value as { format?: string; version?: number; strokes?: Item[] } | null;
-  if (v?.format !== 'miles-write' || (v.version !== 1 && v.version !== 2 && v.version !== 3 && v.version !== 4) || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error('文件格式不受支持');
+  if (v?.format !== 'miles-write' || (v.version !== 1 && v.version !== 2 && v.version !== 3 && v.version !== 4) || !Array.isArray(v.strokes) || v.strokes.length > 100000) throw Error(tr("文件格式不受支持"));
   const within = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
   let count = 0;
   for (const s of v.strokes) {
-    if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id))throw Error('画布对象无效');
+    if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id))throw Error(tr("画布对象无效"));
     if(s.tool==='document'){
-      if((v.version!==3 && v.version!==4) || !validDocument(s,v.version===4))throw Error('文档数据无效');
+      if((v.version!==3 && v.version!==4) || !validDocument(s,v.version===4))throw Error(tr("文档数据无效"));
       continue;
     }
-    if(s.color!==undefined && !validColor(s.color))throw Error('颜色无效');
+    if(s.color!==undefined && !validColor(s.color))throw Error(tr("颜色无效"));
     if(s.tool==='text'){
       if(!within(s.x,-1e10,1e10) || !within(s.y,-1e10,1e10) || !within(s.size,8,96) || !within(s.width,32,4096) ||
          (s.rotation!==undefined && !within(s.rotation,-Math.PI,Math.PI)) ||
-         !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error('文本数据无效');
+         !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error(tr("文本数据无效"));
       continue;
     }
     if (typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) ||
         !within(s.size, limits[s.tool][0], limits[s.tool][1]) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
         (s.shape!==undefined && (s.tool==='eraser' || !validShape(s.shape))) ||
         (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||
-        !Array.isArray(s.points) || !s.points.length || (count += s.points.length) > 1500000) throw Error('笔划数据无效');
+        !Array.isArray(s.points) || !s.points.length || (count += s.points.length) > 1500000) throw Error(tr("笔划数据无效"));
     for (const p of s.points) if (!p || !within(p.x,-1e10,1e10) || !within(p.y,-1e10,1e10) ||
       !Number.isFinite(p.t) || !within(p.p,0,1) || !within(p.alt,0,Math.PI/2+0.00001) ||
-      !within(p.az,-Math.PI*2,Math.PI*2) || !within(p.roll,0,Math.PI*2)) throw Error('采样数据无效');
+      !within(p.az,-Math.PI*2,Math.PI*2) || !within(p.roll,0,Math.PI*2)) throw Error(tr("采样数据无效"));
   }
-  if (new Set(v.strokes.map(s=>s.id)).size !== v.strokes.length) throw Error('文件内含重复笔划');
+  if (new Set(v.strokes.map(s=>s.id)).size !== v.strokes.length) throw Error(tr("文件内含重复笔划"));
   return v.strokes;
 }

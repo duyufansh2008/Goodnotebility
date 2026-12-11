@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import type { DocumentItem } from './documents';
 import type { Item } from './ink';
 
@@ -50,7 +51,7 @@ export function createBoard(db:IDBDatabase,doc?:DocumentItem):Promise<number>{
     const tx=db.transaction(['boards','strokes'],'readwrite');
     const key=tx.objectStore('boards').add(true);
     if(doc)key.onsuccess=()=>tx.objectStore('strokes').add(doc,[key.result,doc.id]);
-    tx.oncomplete=()=>resolve(Number(key.result));tx.onabort=()=>reject(tx.error || Error('新画板保存失败'));
+    tx.oncomplete=()=>resolve(Number(key.result));tx.onabort=()=>reject(tx.error || Error(tr("新画板保存失败")));
   });
 }
 export function openNotebook(changes:boolean|'shared'=false,board=1): Promise<IDBDatabase> {
@@ -62,7 +63,7 @@ export function openNotebook(changes:boolean|'shared'=false,board=1): Promise<ID
       if(changes===true)req.result.createObjectStore('published');
     };
     req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
-    req.onblocked=()=>reject(Error('请关闭其他画布标签页后重试'));
+    req.onblocked=()=>reject(Error(tr("请关闭其他画布标签页后重试")));
   });
 }
 export function readNotebook(db: IDBDatabase,board=1): Promise<Item[]> {
@@ -80,6 +81,6 @@ export function saveChange(db:IDBDatabase,changes:[string,Item|null][],board=1):
       else if(item)store.put((item.tool==='text' || item.tool==='document') && db.name==='miles-write-notebook' ? {...item,points:[]} : item);
       else store.delete(id);
     }
-    tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error || Error('保存失败'));
+    tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error || Error(tr("保存失败")));
   });
 }

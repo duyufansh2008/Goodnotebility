@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import {onMount,untrack,type Snippet} from 'svelte';
   import type {Camera} from './ink';
   import type {BoardChat} from './board-chat';
@@ -100,7 +101,7 @@
     <div class="lens menu-skin material" data-card use:glass aria-hidden="true"></div>
     {@render children({onpointerdown:e=>dragStart(e,'move'),onpointermove:move,onpointerup:end,onpointercancel:end,onlostpointercapture:end,onkeydown:e=>keys(e,'move')})}
   </div>
-  <button type="button" class="scale-chat" title="拖动缩放聊天框，方向键可微调" aria-label="缩放聊天框"
+  <button type="button" class="scale-chat" title={tr("拖动缩放聊天框，方向键可微调")} aria-label={tr("缩放聊天框")}
     onpointerdown={e=>dragStart(e,'scale')} onpointermove={move} onpointerup={end} onpointercancel={end}
     onlostpointercapture={end} onkeydown={e=>keys(e,'scale')}><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 15 15 5m-5 10 5-5"/></svg></button>
 </section>

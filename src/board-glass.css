@@ -11,7 +11,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* UI SDK portals the menu to the body. Both boxes need the same width before placement. */
-body { --write-board-select-width: clamp(112px, 20vw, 148px); }
+body { --write-board-select-width: clamp(120px, 20vw, 148px); }
+body:lang(en) { --write-board-select-width: 10.25rem; }
 body:has(.board-controls.named) { --write-board-select-width: clamp(150px, 42vw, 300px); }
 
 .board-controls {
