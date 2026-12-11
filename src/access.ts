@@ -23,7 +23,8 @@ function remember(s:Session){
 }
 export async function authenticate(username:string,password:string):Promise<AccountRole>{
   const s=remember(await api<Session>('admin-session','POST',{username,password}));
-  if(s.role!=='admin')throw Error('管理员登录失败');return 'admin';
+  if(s.subject!=='admin' || !s.role || s.role==='offline')throw Error(tr('登录失败，请重试'));
+  return s.role;
 }
 export async function googleLogin(mode:'login'|'drive'){
   const {url}=await api<{url:string}>('auth/google/start','POST',{mode,subject});

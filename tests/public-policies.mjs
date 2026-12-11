@@ -32,7 +32,7 @@ try{
       }
       if(!live){
         await enter(page,base);
-        await page.getByRole('button',{name:'画板与账户',exact:true}).click();
+        await page.getByRole('button',{name:'设置',exact:true}).click();
         for(const [path,title] of routes){
           assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
         }

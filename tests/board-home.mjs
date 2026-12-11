@@ -54,8 +54,8 @@ try{
         await cdp.detach();
       }
 
-      await page.getByRole('link',{name:'产品介绍'}).click();
-      await page.getByRole('heading',{name:'从第一笔到下一步'}).waitFor();
+      assert.equal(await page.locator('.home-masthead nav, .home-practice-cap, .home-demo-hint, .home-login > p').count(),0);
+      await page.getByRole('heading',{name:'从第一笔到下一步'}).scrollIntoViewIfNeeded();
       assert.ok(await page.locator('.write-home').evaluate(el=>el.scrollTop>0));
       assert.equal(await page.getByRole('link',{name:'隐私权政策'}).getAttribute('href'),'/write/Privacy');
       assert.equal(await page.getByRole('link',{name:'服务条款'}).getAttribute('href'),'/write/Privacy/public');
@@ -71,10 +71,10 @@ try{
         await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
         await page.getByRole('link',{name:'打开个人画板',exact:true}).click();
         await page.waitForURL('**/write/open.html');
-        await page.getByRole('button',{name:'画板与账户'}).waitFor();
+        await page.getByRole('button',{name:'设置'}).waitFor();
         await enter(page,url);
         assert.equal(await page.locator('.write-home').count(),0);
-        await page.getByRole('button',{name:'画板与账户'}).waitFor();
+        await page.getByRole('button',{name:'设置'}).waitFor();
       }
       await page.close();
 
@@ -100,7 +100,7 @@ try{
         assert.equal(await motion.evaluate(()=>window.firstSweepFrame),true);
       }
       await motion.waitForFunction(()=>document.activeElement?.id==='try-write');
-      await motion.getByRole('link',{name:'Explore features'}).click();
+      await motion.locator('.home-feature-list article').first().scrollIntoViewIfNeeded();
       await motion.waitForFunction(()=>document.querySelectorAll('.home-feature-list [data-reveal=visible]').length===3);
       await motion.close();
       const reader=await browser.newPage({javaScriptEnabled:false});

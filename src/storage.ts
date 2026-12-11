@@ -19,8 +19,13 @@ export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<n
     const tx=db.transaction('boards'),store=tx.objectStore('boards');
     const keys=store.getAllKeys(),values=store.getAll();
     tx.oncomplete=()=>{
-      const ids=keys.result as number[],titles:Record<number,string>={};
-      ids.forEach((id,i)=>{const value=values.result[i];if(typeof value==='string')titles[id]=value;else if(value?.title)titles[id]=value.title;});
+      const ids:number[]=[],titles:Record<number,string>={};
+      for(const [i,value] of values.result.entries()){
+        if(value?.deleted)continue;
+        const id=Number(keys.result[i]);ids.push(id);
+        if(typeof value==='string')titles[id]=value;
+        else if(value?.title)titles[id]=value.title;
+      }
       resolve({ids,titles});
     };
     tx.onabort=()=>reject(tx.error);

@@ -26,9 +26,9 @@ for(const [lang,title] of [['zh-Hant','畫布更新記錄'],['zh-Hans','画布�
 }
 
 const cases=[
-  ['en-GB','en','Open your boards','Pencil','Board 1','Release notes','Chat history','No conversations yet','Tap to flip'],
-  ['zh-TW','zh-Hant','開啟你的畫板','鉛筆','畫板 1','更新日誌','歷史對話','暫無歷史對話','輕點翻面'],
-  ['zh-CN','zh-Hans','打开你的画板','铅笔','画板 1','更新日志','历史对话','暂无历史对话','轻点翻面'],
+  ['en-GB','en','Open your boards','Pencil','Board 1','Settings','View release notes','Release notes','Chat history','No conversations yet','Tap to flip'],
+  ['zh-TW','zh-Hant','開啟你的畫板','鉛筆','畫板 1','設定','查看更新日誌','更新日誌','歷史對話','暫無歷史對話','輕點翻面'],
+  ['zh-CN','zh-Hans','打开你的画板','铅笔','画板 1','设置','查看更新日志','更新日志','历史对话','暂无历史对话','轻点翻面'],
 ];
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -37,7 +37,7 @@ try{
   for(const engine of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const browser=await ({chromium,webkit})[engine].launch(engine==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
-      for(const [locale,language,login,pencil,board,notes,history,empty,hint] of cases){
+      for(const [locale,language,login,pencil,board,settings,viewNotes,notes,history,empty,hint] of cases){
         const page=await browser.newPage({locale,viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
         const errors=[];page.on('pageerror',err=>errors.push(err.message));
         try{
@@ -51,11 +51,13 @@ try{
           const picker=page.getByRole('combobox');
           assert((await picker.innerText()).includes(board));
           const docTitle=await page.title();
-          await page.getByRole('button',{name:notes,exact:true}).click();
+          await page.getByRole('button',{name:settings,exact:true}).click();
+          await page.getByRole('main',{name:settings,exact:true}).waitFor();
+          await page.getByRole('button',{name:viewNotes,exact:true}).click();
           await page.getByRole('main',{name:notes,exact:true}).waitFor();
           assert.notEqual(await page.title(),docTitle);
           const label=picker.locator('[data-slot=select-value]');
-          await label.filter({hasText:notes}).waitFor();
+          await label.filter({hasText:settings}).waitFor();
           assert(await label.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
           await picker.click();await page.getByRole('option',{name:board,exact:true}).click();
           await page.locator('.paper.ready').waitFor();assert.equal(await page.title(),docTitle);

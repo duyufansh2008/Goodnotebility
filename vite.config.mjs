@@ -3,12 +3,13 @@ import tailwindcss from '@tailwindcss/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { brotliCompressSync, constants as zlib } from 'node:zlib';
 import { policies, policyAt } from './src/policies.ts';
 import { privacyBoardPath, privacyPath } from './src/privacy-copy.ts';
 import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
 import { homeContent } from './src/home.ts';
-import { appName, homePath, workspacePath } from './src/routes.ts';
+import { appName, homePath, journalPath, settingsPath, workspacePath } from './src/routes.ts';
 
 function writePolicyPages(shell){
   for(const [language,path] of Object.entries(privacyPages)){
@@ -38,11 +39,11 @@ function homeHtml(shell){
   const links=policies.map(policy=>'<a href="'+policy.path+'">'+escapeHtml(policy.copy.en.title)+'</a>').join('');
   const features=copy.cards.map(([title,description])=>'<article><h3>'+escapeHtml(title)+'</h3><p>'+escapeHtml(description)+'</p></article>').join('');
   const html=`<main class="write-home">
-    <header class="home-masthead"><a class="home-brand" href="${homePath}">${appName}</a><nav><a href="#features">${copy.features}</a><a href="${workspacePath}">${copy.openWorkspace}</a></nav></header>
+    <header class="home-masthead"><a class="home-brand" href="${homePath}">${appName}</a></header>
     <div class="home-content">
       <section class="home-hero"><div class="home-intro">
         <h1>${appName}</h1><p class="home-tagline">${copy.headline}</p><p class="home-lede">${copy.intro}</p>
-        <section class="home-login"><nav class="policy-links">${links}</nav><p>${copy.enableDemo}</p></section>
+        <section class="home-login"><a href="${workspacePath}">${copy.openWorkspace}</a><nav class="policy-links">${links}</nav><p>${copy.enableDemo}</p></section>
       </div></section>
       <section class="home-features" id="features"><h2>${copy.featureTitle}</h2><div class="home-feature-list">${features}</div></section>
       <section class="home-usage" id="google-data"><h2>${copy.useTitle}</h2><p>${copy.googleUse}</p><h2 id="ai-use">${copy.tutorTitle}</h2><p>${copy.tutorUse}</p></section>
@@ -78,7 +79,7 @@ export default defineConfig({
         }else if(url.pathname==='/write/privacy-reader.css'){
           res.setHeader('Content-Type','text/css; charset=utf-8');
           res.end(readFileSync('src/privacy-reader.css'));
-        }else if([privacyBoardPath,workspacePath,'/write/changes.html','/write/admin.html'].includes(url.pathname)){
+        }else if([privacyBoardPath,workspacePath,settingsPath,journalPath,'/write/admin.html'].includes(url.pathname)){
           req.url='/write/index.html'+url.search;
           next();
         }else next();
@@ -112,7 +113,9 @@ export default defineConfig({
       writeFileSync('dist/admin.html',baseHtml);
       const journalHtml=baseHtml.replace('<title>手写画布','<title>画布更新记录');
       writeFileSync('dist/changes.html',journalHtml);
-      const files=['index.html','open.html','admin.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const settingsHtml=baseHtml.replace('<title>手写画布','<title>设置');
+      writeFileSync('dist/settings.html',settingsHtml);
+      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
@@ -130,6 +133,18 @@ export default defineConfig({
       writeFileSync('dist/open.html',html);
       writeFileSync('dist/admin.html',html);
       writeFileSync('dist/changes.html',journalHtml.replace('</head>',workerMeta));
+      writeFileSync('dist/settings.html',settingsHtml.replace('</head>',workerMeta));
+      // Compress the finished files, after the offline worker and HTML are generated.
+      for(const file of readdirSync('dist',{recursive:true,withFileTypes:true})){
+        if(!file.isFile() || !/\.(?:html|css|js|mjs|json|svg|webmanifest|txt)$/.test(file.name))continue;
+        const path=join(file.parentPath,file.name), data=readFileSync(path);
+        if(data.length<256)continue;
+        const compressed=brotliCompressSync(data,{params:{
+          [zlib.BROTLI_PARAM_MODE]:zlib.BROTLI_MODE_TEXT,
+          [zlib.BROTLI_PARAM_QUALITY]:9
+        }});
+        if(compressed.length<data.length)writeFileSync(path+'.br',compressed);
+      }
     }
   }]
 });

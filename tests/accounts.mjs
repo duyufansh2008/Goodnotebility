@@ -10,27 +10,40 @@ export const accounts={
   admin:{username:process.env.WRITE_ADMIN_USERNAME || 'fixture-admin',password:process.env.WRITE_ADMIN_PASSWORD || randomUUID()}
 };
 const driveScope='https://www.googleapis.com/auth/drive.appdata';
+export const fixtureAdminEmail='owner@example.test';
 export function testGoogle(origin){
   const google={client_id:'fixture-web',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']};
   async function googleRequest(url,init){
-    if(url.endsWith('/userinfo'))return Response.json({sub:init.headers.Authorization.split(' ').at(-1).split('.')[0]});
+    if(url.endsWith('/userinfo')){
+      const sub=init.headers.Authorization.split(' ').at(-1).split('.')[0];
+      const email=sub==='fixture-owner'?fixtureAdminEmail.toUpperCase():
+        sub==='fixture-unverified'?fixtureAdminEmail:'other@example.test';
+      return Response.json({sub,email,email_verified:sub!=='fixture-unverified'});
+    }
     assert.equal(url,'https://oauth2.googleapis.com/token');
     const code=init.body.get('code') || init.body.get('refresh_token');
     assert(code);
-    return Response.json({access_token:code,refresh_token:code,expires_in:3600,scope:code.endsWith('.drive')?'openid '+driveScope:'openid'});
+    const allowed=!code.endsWith('.login');
+    const refresh=code.endsWith('.existing')?undefined:allowed?code.split('.')[0]+'.drive':undefined;
+    return Response.json({access_token:code,refresh_token:refresh,expires_in:3600,scope:allowed?'openid email '+driveScope:'openid email'});
   }
   return {google,googleRequest};
 }
-export async function fixtureSession(page,url,subject='fixture-person'){
+export async function fixtureSession(page,url,subject='fixture-person',{tutorial=false}={}){
   assert.equal(new URL(url).hostname,'127.0.0.1');
   const start=await page.request.post(url+'api/auth/google/start',{headers:{Origin:new URL(url).origin},data:{mode:'login'}});
   assert.equal(start.status(),200);
   const auth=new URL((await start.json()).url);
+  assert.equal(auth.searchParams.get('scope'),'openid email '+driveScope);
   const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
-  assert.equal(result.headers().location,workspacePath);
+  assert.equal(result.headers().location,workspacePath+'?google=login-local');
+  if(!tutorial)await page.addInitScript(account=>{
+    if(location.pathname.startsWith('/write/'))localStorage.setItem('miles-write-tutorial-seen:'+account,'yes');
+  },subject);
 }
-export function preview(config){
+export function preview(config,googleAdminEmail){
   const {credentials,publicKey}=makeAccounts(accounts);
+  if(googleAdminEmail)credentials.googleAdminEmail=googleAdminEmail;
   let access;
   return vitePreview({...config,plugins:[...(config.plugins || []),{name:'isolated-journal',configurePreviewServer(server){
     server.httpServer.on('close',()=>access?.close());

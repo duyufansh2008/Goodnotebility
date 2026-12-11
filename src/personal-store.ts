@@ -1,8 +1,9 @@
 import type {Item} from './ink';
 import {validateBackup} from './ink';
 import {activeSubject,scoped} from './access';
+import {tr} from './i18n';
 
-type Board={uuid:string;title:string;manual:boolean};
+type Board={uuid:string;title:string;manual:boolean;deleted?:true};
 type Stamp={n:number;writer:string};
 type Key=[string,string];
 export type Change={key:Key;stamp:Stamp;value:Item|Board|null};
@@ -41,10 +42,27 @@ async function stamp(tx:IDBTransaction,board:Board,ids:string[]){
     tx.objectStore('pending').put(version,[board.uuid,id]);
   }
 }
+const boardKeys=(id:number|string)=>IDBKeyRange.bound([id],[id,[]],false,true);
+function tombstone(uuid:string):Board{return {uuid,title:'',manual:true,deleted:true};}
+function eraseBoard(tx:IDBTransaction,id:IDBValidKey,uuid:string){
+  tx.objectStore('boards').put(tombstone(uuid),id);
+  tx.objectStore('strokes').delete(boardKeys(Number(id)));
+  tx.objectStore('versions').delete(boardKeys(uuid));
+  tx.objectStore('pending').delete(boardKeys(uuid));
+}
+export async function deletePersonal(db:IDBDatabase,id:number){
+  await transaction(db,stores,'readwrite',async tx=>{
+    const board:Board|undefined=await request(tx.objectStore('boards').get(id));
+    if(!board || board.deleted)return;
+    eraseBoard(tx,id,board.uuid);
+    await stamp(tx,board,['']);
+  });
+  notify(db);
+}
 export async function editPersonal(db:IDBDatabase,id:number,changes:[string,Item|null][]){
   await transaction(db,stores,'readwrite',async tx=>{
     const board:Board=await request(tx.objectStore('boards').get(id));
-    if(!board)throw Error('画板不存在');
+    if(!board || board.deleted)throw Error(tr('画板不存在'));
     const strokes=tx.objectStore('strokes');
     for(const [key,item] of changes){if(item)strokes.put(item,[id,key]);else strokes.delete([id,key]);}
     await stamp(tx,board,changes.map(([key])=>key));
@@ -52,17 +70,22 @@ export async function editPersonal(db:IDBDatabase,id:number,changes:[string,Item
 }
 export async function nameDocument(db:IDBDatabase,id:number,doc:Item & {name:string},title:string){
   const changed=await transaction(db,stores,'readwrite',async tx=>{
+    const board:Board|undefined=await request(tx.objectStore('boards').get(id));
+    if(!board || board.deleted)return false;
     const strokes=tx.objectStore('strokes'),key=[id,doc.id],saved=await request(strokes.get(key));
     if(saved?.tool!=='document' || saved.name!==doc.name)return false;
     saved.name=title;strokes.put(saved,key);
-    const board=await request(tx.objectStore('boards').get(id));
     await stamp(tx,board,[doc.id]);return true;
   });if(changed)notify(db);return changed;
 }
 export async function namePersonal(db:IDBDatabase,id:number,title:string,manual=false){
   await transaction(db,stores,'readwrite',async tx=>{
     const boards=tx.objectStore('boards'),board:Board=await request(boards.get(id));
-    if(!board || (!manual && (board.title || board.manual)))return;
+    if(!board || board.deleted){
+      if(manual)throw Error(tr('画板不存在'));
+      return;
+    }
+    if(!manual && (board.title || board.manual))return;
     board.title=title;board.manual=manual;boards.put(board,id);await stamp(tx,board,['']);
   });notify(db);
 }
@@ -101,7 +124,7 @@ export function validatePack(pack:Pack){
       !/^[\w-]{0,96}$/.test(key[1]) || !Number.isSafeInteger(stamp?.n) || stamp.n<1 || stamp.n>=Number.MAX_SAFE_INTEGER || !uuid(stamp.writer))throw Error('Drive 更改记录无效');
     if(!key[1]){
       const b=value as Board;
-      if(b?.uuid!==key[0] || typeof b.title!=='string' || b.title.length>100 || typeof b.manual!=='boolean')throw Error('Drive 画板名称无效');
+      if(b?.uuid!==key[0] || typeof b.title!=='string' || b.title.length>100 || typeof b.manual!=='boolean' || (b.deleted!==undefined && b.deleted!==true))throw Error('Drive 画板记录无效');
     }else if(value!==null){
       if((value as Item).id!==key[1])throw Error('Drive 对象标识无效');
       validateBackup({format:'miles-write',version:4,strokes:[value]});
@@ -119,14 +142,23 @@ export async function applyPack(db:IDBDatabase,file:string,pack:Pack){
     for(const {key,stamp,value} of pack.changes){
       const [uuid,item]=key;
       let id=await request(boards.index('uuid').getKey(uuid));
+      const current:Board|undefined=id===undefined?undefined:await request(boards.get(id));
+      clock=Math.max(stamp.n,clock);
+      // A board UUID is never reused. Deletion beats both older batches and offline edits.
+      if(!item && (value as Board).deleted){
+        if(id===undefined){boards.add(tombstone(uuid));changed=true;}
+        else if(!current?.deleted){eraseBoard(tx,id,uuid);changed=true;}
+        else pending.delete(key);
+        continue;
+      }
+      if(current?.deleted)continue;
       if(id===undefined){id=await request(boards.add({uuid,title:'',manual:false}));changed=true;}
       const prev=await request(versions.get(key)) as Stamp|undefined;
-      clock=Math.max(stamp.n,clock);
       const order=prev?compare(stamp,prev):1;
       if(order===0){pending.delete(key);continue;}
       // A user-chosen title always wins over an automatic suggestion from another device.
       if(!item){
-        const b:Board=await request(boards.get(id)),incoming=value as Board;
+        const b=current ?? {manual:false},incoming=value as Board;
         if((b.manual && !incoming.manual) || (b.manual===incoming.manual && order<0))continue;
         boards.put(incoming,id);
       }else{

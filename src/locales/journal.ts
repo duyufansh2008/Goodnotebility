@@ -392,5 +392,45 @@ export const journalMessages:Record<string,readonly [string,string]>={
   "2026-12-11-browser-language-body": [
     "畫板會自動使用瀏覽器首選的簡體中文、繁體中文或英語。遇到外語試卷時，助教用你的語言講解，並保留題目裡的原文術語和關鍵句。",
     "The board follows your browser’s preferred Simplified Chinese, Traditional Chinese or English. The tutor explains in that language and keeps original terms and key phrases when you study a worksheet in another language."
-  ]
+  ],
+  "2026-12-11-settings-board-title": [
+    "統一設定畫板與載入優化",
+    "Settings board and faster loading"
+  ],
+  "2026-12-11-settings-board-body": [
+    "右側齒輪集中開啟更新日誌、Drive 同步、畫板重新命名和帳戶操作。共用日誌僅限授權管理員編輯。首頁移除了頂部捷徑和試寫邊框的提示文字，保留公開介紹和試寫。網頁資源採用 Brotli 預先壓縮，減少首次載入的傳輸量。",
+    "The gear opens settings for release notes, Drive sync, renaming and account actions. Only the authorized administrator can edit shared release notes. The home page removes the header shortcuts and practice captions while keeping the product overview and drawing demo. Precompressed Brotli resources reduce transfer size on the first load."
+  ],
+  "2026-12-11-drive-on-login-title": [
+    "Google 登入時啟用 Drive 同步",
+    "Drive sync during Google sign-in"
+  ],
+  "2026-12-11-drive-on-login-body": [
+    "登入時同時要求 Google Drive 應用程式資料權限，取得授權後預設同步個人畫板。只授權登入仍可使用本機畫板，可在設定中隨時啟用或關閉同步。",
+    "Google sign-in also requests Drive app data access. If granted, personal boards sync by default. If you grant only sign-in access, you can still use local boards and manage sync in Settings."
+  ],
+  "2026-12-11-manage-boards-title": [
+    "在設定中管理個人畫板",
+    "Manage boards in Settings"
+  ],
+  "2026-12-11-manage-boards-body": [
+    "設定列出目前帳戶的所有個人畫板。您可以逐個重新命名、確認刪除，或新增畫板。啟用 Google Drive 同步後，重新命名和刪除也會同步到其他裝置。",
+    "Settings lists every personal board for the current account. You can rename or delete individual boards, or create a new one. With Google Drive sync enabled, renames and deletions sync to other devices."
+  ],
+  "2026-12-11-animated-tutorial-title": [
+    "首次開啟畫板的動畫教學",
+    "Animated tutorial for your first board"
+  ],
+  "2026-12-11-animated-tutorial-body": [
+    "首次開啟個人畫板會看到可跳過的五段動畫，介紹書寫、縮放、資料批註、畫布助教和畫板管理。可在設定中重看。教學支援減少動態效果。",
+    "Your first personal board opens with a skippable five-step tutorial covering writing, zooming, document annotation, the canvas tutor, and board management. Watch it again in Settings. The tutorial respects reduced motion."
+  ],
+  "2026-12-11-offline-and-canvas-fixes-title": [
+    "修復離線開啟與畫板操作",
+    "Offline access and board fixes"
+  ],
+  "2026-12-11-offline-and-canvas-fixes-body": [
+    "曾完成離線快取的管理員可在斷網時重新開啟畫板。取消 Drive 授權或授權未開始時，開關繼續顯示實際的同步狀態。邊寫邊匯入圖片或 PDF 時，檔案命名會在畫板閒置後重試。首頁試寫畫板的旋轉控制點會跟隨指標轉動。",
+    "Administrators can reopen a previously cached board offline. The Drive switch reflects the current sync state if authorization is canceled or fails to start. Image and PDF naming retries when the board is idle after an intervening edit. The practice board’s rotation handle follows the pointer."
+  ],
 };

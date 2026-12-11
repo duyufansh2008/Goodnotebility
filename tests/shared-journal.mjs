@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {chromium,webkit} from 'playwright';
-import {accounts,preview,installPaperReader,fixtureSession} from './accounts.mjs';
-const server=await preview({preview:{host:'127.0.0.1',port:0}});
+import {chromium,webkit,request as playwrightRequest} from 'playwright';
+import {accounts,fixtureAdminEmail,preview,installPaperReader,fixtureSession} from './accounts.mjs';
+const server=await preview({preview:{host:'127.0.0.1',port:0}},fixtureAdminEmail);
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
@@ -13,27 +13,36 @@ try{
       assert.equal((await req(u,'journal')).status(),401);
       for(const [p,role] of [[a,'admin'],[u,'user']]){
         await installPaperReader(p);
-        if(role==='user'){
-          await p.goto(url);
-          await p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
-          assert.equal(await p.locator('input').count(),0);
-          await fixtureSession(p,url);await p.goto(url+'open.html');
-        }else{
-          await p.goto(url+'admin.html');
-          await p.getByLabel('帐号',{exact:true}).fill(accounts.admin.username);
-          await p.getByLabel('密码',{exact:true}).fill(accounts.admin.password);
-          await p.getByRole('button',{name:'登录',exact:true}).click();
-        }
+        await p.goto(url);
+        await p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
+        assert.equal(await p.locator('input').count(),0);
+        await fixtureSession(p,url,role==='admin'?'fixture-owner':'fixture-unverified');
+        await p.goto(url+'open.html');
         await p.locator('.paper.ready').waitFor();
         assert.equal((await (await req(p,'session')).json()).role,role);
         assert.equal(await p.getByRole('button',{name:'画布选项'}).count(),0);
-        await p.getByRole('button',{name:'更新日志',exact:true}).click();
+        assert.equal(await p.getByRole('button',{name:'画板与账户',exact:true}).count(),0);
+        await p.getByRole('button',{name:'设置',exact:true}).click();
+        await p.getByRole('main',{name:'设置',exact:true}).waitFor();
+        await p.getByRole('switch',{name:'Google Drive 自动同步'}).waitFor();
+        await p.getByRole('button',{name:'查看更新日志',exact:true}).click();
         await p.getByRole('main',{name:'更新日志',exact:true}).waitFor();
         await p.locator('.paper.ready').waitFor();
       }
       assert.equal((await req(u,'journal','PATCH',{changes:[]})).status(),403);
       assert.equal(await u.getByRole('button',{name:'铅笔',exact:true}).count(),0);
-      assert.match(await u.getByRole('combobox').innerText(),/更新日志/);
+      assert.match(await u.getByRole('combobox').innerText(),/设置/);
+      // The old account keeps its own login and personal boards but loses journal write access.
+      const legacy=await playwrightRequest.newContext();
+      const login=await legacy.post(url+'api/admin-session',{headers:{Origin:new URL(url).origin},data:accounts.admin});
+      assert.equal((await login.json()).role,'user');
+      assert.equal((await legacy.patch(url+'api/journal',{headers:{Origin:new URL(url).origin},data:{changes:[]}})).status(),403);
+      await legacy.dispose();
+      const other=await b.newPage();
+      await fixtureSession(other,url);
+      assert.equal((await (await req(other,'session')).json()).role,'user');
+      assert.equal((await req(other,'journal','PATCH',{changes:[]})).status(),403);
+      await other.close();
       // Compare actual reader pixels at the same world point after a live stroke and undo.
       await u.setViewportSize({width:900,height:720});
       await u.reload();await u.locator('.paper.ready').waitFor();
@@ -56,7 +65,7 @@ try{
       assert.equal(await readerInk(),0);
       await u.getByRole('combobox').click();await u.getByRole('option',{name:'画板 1',exact:true}).click();
       await u.getByRole('main',{name:'无限手写画布'}).waitFor();await u.locator('.paper.ready').waitFor();
-      await u.getByRole('button',{name:'画板与账户'}).click();await u.getByRole('button',{name:'退出登录'}).click();await u.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
+      await u.getByRole('button',{name:'设置',exact:true}).click();await u.getByRole('button',{name:'退出登录'}).click();await u.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
       assert.equal((await req(u,'journal')).status(),401);
       assert.deepEqual(errors,[]);console.log(name+' login, protected endpoints, live ink, undo, read-only, board return and logout passed');
     }finally{await b.close();}
