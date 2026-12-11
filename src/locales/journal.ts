@@ -473,4 +473,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "更新官方 Liquid Glass 控制項和渲染依賴。助教對話框整條標題列皆可單指拖曳，輕點歷史與關閉仍可操作。",
     "Updated the official Liquid Glass controls and renderer. Drag the tutor by any part of its header with one finger. Tapping History and Close still works."
   ],
+  "2026-12-11-ink-lasso-title": [
+    "用套索移動、縮放和群組筆跡",
+    "Move, resize and group ink with the lasso"
+  ],
+  "2026-12-11-ink-lasso-body": [
+    "右側工具列新增套索。圈住手寫筆跡或螢光筆標記後，可整段拖移、縮放、群組或取消群組。移動、縮放和群組支援復原、重做與儲存。",
+    "Use the lasso in the right toolbar to select handwriting or highlights. Drag the selection to move it, resize it, or group and ungroup ink. These edits can be undone, redone, and saved."
+  ],
 };

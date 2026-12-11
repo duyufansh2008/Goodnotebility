@@ -32,6 +32,8 @@
   import type { Anchor, InkCue } from './ai-gesture';
   import type { Stroke } from './ink';
   import BlockSelection from './BlockSelection.svelte';
+  import Lasso from './Lasso.svelte';
+  import {isStroke,lassoBounds,sameStroke,selectInk,selectInkErasers,transformInk,type InkTransform,type Position} from './lasso';
   import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
   import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
@@ -100,7 +102,11 @@
   let clipboardTimer:ReturnType<typeof setTimeout>;
   let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
-  const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
+  let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
+  let inkPreview:{before:Stroke[];after:Stroke[]}|undefined;
+  const inkBox=$derived(lassoBounds(lassoStrokes));
+  const groupedInk=$derived(!!lassoStrokes[0]?.group && lassoStrokes.every(s=>s.group===lassoStrokes[0].group));
+  const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
   let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
@@ -118,8 +124,58 @@
   }
   function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
   function chooseSelection(){
-    finishText();closePanels();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
+    finishText();closePanels();leaveLasso();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
     canvas.focus({preventScroll:true});
+  }
+  function chooseLasso(){
+    if(!loaded || temporary || log)return;
+    if(lasso){leaveLasso();return;}
+    finishText();clearSelection();closePanels();engine.finish();engine.hide();cue=null;
+    selecting=false;lasso=true;
+  }
+  function selectedInk(ids:string[]){
+    lassoStrokes=ids.map(id=>engine.scene.get(id)).filter((item):item is Stroke=>isStroke(item) && item.tool!=='eraser');
+  }
+  function inkSelect(points:Position[]){selectedInk(selectInk(engine.scene.entries.values(),points));}
+  function replaceInk(before:Stroke[],after:Stroke[]){
+    for(const stroke of before)engine.setStroke(stroke,false);
+    for(const stroke of after)engine.setStroke(stroke,true);
+  }
+  function stopInkPreview(){
+    if(!inkPreview)return;
+    replaceInk(inkPreview.after,inkPreview.before);
+    selectedInk(lassoStrokes.map(stroke=>stroke.id));
+    inkPreview=undefined;
+    if(remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
+  }
+  function clearLasso(){stopInkPreview();lassoStrokes=[];}
+  function leaveLasso(){clearLasso();lasso=false;}
+  function commitInk(before:Stroke[],after:Stroke[]){
+    if(after.every((stroke,i)=>sameStroke(before[i],stroke)))return;
+    try{validateBackup({format:'miles-write',version:4,strokes:after});}
+    catch{message(tr('无法在此位置移动或缩放笔迹'));return;}
+    history.push({before,after});future=[];counts();apply(before,after);
+  }
+  function transformSelection(change:InkTransform|null,commit=false){
+    if(!change){stopInkPreview();return;}
+    if(!lassoStrokes.length)return;
+    const ids=new Set(lassoStrokes.map(stroke=>stroke.id));
+    const before=inkPreview?.before ?? [...lassoStrokes,...selectInkErasers(engine.scene.entries.values(),ids)];
+    const after=transformInk(before,change);
+    if(commit){stopInkPreview();commitInk(before,after);return;}
+    replaceInk(inkPreview?.after ?? before,after);
+    inkPreview={before,after};
+    selectedInk([...ids]);
+  }
+  function groupInk(){
+    if(lassoStrokes.length<2 && !groupedInk)return;
+    const group=groupedInk?undefined:crypto.randomUUID();
+    const before=lassoStrokes;
+    commitInk(before,before.map(stroke=>({...stroke,group})));
+  }
+  function navigateLasso(before:Position,after:Position,ratio:number){
+    engine.zoom(engine.camera.zoom*ratio,before,true);
+    engine.panBy(before.x-after.x,before.y-after.y);
   }
   function clearSelection(){
     blockControls?.finishCell();
@@ -149,7 +205,7 @@
   }
   function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:BoardChat){
     if(temporary || !loaded || assistant || busy || placement || switching || previewing)return;
-    finishText();clearSelection();closePanels();engine.hide();cue=null;
+    finishText();clearSelection();leaveLasso();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
       const last=history.at(-1);
       if(last && !last.before.length && last.after.length===1 && last.after[0].id===mark.id)history.pop();
@@ -196,6 +252,7 @@
   function openFromToolbar(){
     const r=assistButton.getBoundingClientRect();const at={x:r.left+r.width/2,y:r.top+r.height/2};
     if(!assistant){openAssistant(at,false);return;}
+    leaveLasso();
     const next=cameraForChat(assistant.object,engine.camera,boardViewport());
     if(next!==engine.camera){engine.camera=next;engine.changed();}
     assistantPanel?.focusFrame();
@@ -315,7 +372,7 @@
     if(loaded && !temporary)try{localStorage.setItem(viewKey(),JSON.stringify({...currentView(),...(placement && {camera:placement.previousView,selectedPdf:placement.previousPdf})}));}catch{}
   }
   function select(t:Mode) {
-    finishText();clearSelection();const wasSelecting=selecting;selecting=false;stopReveal();panel=wasSelecting || tool!==t || !panel;tool=t;filesOpen=false;engine?.hide();remember();
+    finishText();clearSelection();const wasSelecting=selecting || lasso;leaveLasso();selecting=false;stopReveal();panel=wasSelecting || tool!==t || !panel;tool=t;filesOpen=false;engine?.hide();remember();
   }
   function closePanels(){panel=false;filesOpen=false;stopReveal();}
   function finishSettings(){
@@ -393,6 +450,7 @@
     if(selected && !editing){
       const current=engine.scene.get(selected.id);selected=editableBlock(current)?current:null;
     }
+    if(lassoStrokes.length)selectedInk(lassoStrokes.map(s=>s.id));
     if(!temporary){void flush();scheduleNames();}
   }
   function flush() {
@@ -414,8 +472,8 @@
     finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
   }
   function add(items:Item[]){if(items.length){needsName();for(const item of items)if(item.tool==='document' && unnamedFile(item))newFiles.add(item.id);history.push({before:[],after:items});future=[];counts();apply([],items);}}
-  function undo(){if(engine?.active || previewing)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
-  function redo(){if(engine?.active || previewing)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
+  function undo(){if(engine?.active || previewing || inkPreview)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
+  function redo(){if(engine?.active || previewing || inkPreview)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
   function renameInHistory(doc:DocumentItem){
     for(const change of [...history,...future]){
       for(const list of [change.before,change.after])for(const [i,item] of list.entries()){
@@ -424,12 +482,12 @@
     }
   }
   async function sync() {
-    if((!db && !journal) || !loaded || editing || previewing || dirty.size || engine.active) {remotePending=true; return;}
+    if((!db && !journal) || !loaded || editing || previewing || inkPreview || dirty.size || engine.active) {remotePending=true; return;}
     remotePending=false;
     const rev=revision, rows=journal?await journal.read():await readNotebook(db!,board);
     await prepareMath(rows)?.catch(()=>{});
     if(disposed)return;
-    if(rev!==revision || editing || previewing || dirty.size) {remotePending=true; if(!editing && !previewing && !dirty.size) void sync().catch(()=>{}); return;}
+    if(rev!==revision || editing || previewing || inkPreview || dirty.size) {remotePending=true; if(!editing && !previewing && !inkPreview && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
     const changed=new Set<string>();
     for(const old of engine.scene.all())if(!ids.has(old.id)){engine.setStroke(old,false);changed.add(old.id);}
@@ -438,6 +496,10 @@
       if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
       if(!log && editableBlock(old) && editableBlock(s)){
         if(sameBlock(old,s))continue;
+        engine.setStroke(old,false);changed.add(s.id);
+      }
+      else if(isStroke(old) && isStroke(s)){
+        if(sameStroke(old,s))continue;
         engine.setStroke(old,false);changed.add(s.id);
       }
       else if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.setStroke(old,false);changed.add(s.id);}
@@ -449,11 +511,12 @@
     if(selected && changed.has(selected.id)){
       const latest=engine.scene.get(selected.id);selected=editableBlock(latest)?latest:null;
     }
+    if(lassoStrokes.some(stroke=>changed.has(stroke.id)))clearLasso();
     counts();if(!journal || changed.size){refreshDocuments();engine.changed();}
     if(journal)status=tr("已同步");
   }
   function exportFile() {
-    if(!loaded || busy || switching || placement || previewing)return;
+    if(!loaded || busy || switching || placement || previewing || inkPreview)return;
     try {
       finishText();clearSelection();engine.finish();
       const blob=boardFile(engine.scene.all(),currentView());
@@ -463,7 +526,7 @@
   }
   async function importBoard(f:File) {
     if(readonly || !loaded || busy || switching || placement)return;
-    busy=tr("正在导入画板文件");
+    clearLasso();busy=tr("正在导入画板文件");
     try {
       checkFileSize(f.size);
       const data=JSON.parse(await f.text());
@@ -523,13 +586,14 @@
     engine.changed();
   }
   function toggleFiles(){
+    stopInkPreview();
     finishText();clearSelection();stopReveal();panel=false;filesOpen=!filesOpen;
   }
   async function switchTo(target:number|'new'|'settings'|DocumentItem){
     if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
     switching=true;
     try{
-      finishText();engine.finish();await flush();
+      finishText();clearLasso();engine.finish();await flush();
       if(dirty.size)throw Error(tr("当前画板尚未保存，请先导出备份"));
       closePanels();saveView();
       if(typeof target==='number' || target==='settings')selectBoard?.(target);
@@ -616,6 +680,8 @@
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     if(!log && e.key.toLowerCase()==='v'){chooseSelection();return;}
+    if(!temporary && !log && e.key.toLowerCase()==='l'){chooseLasso();return;}
+    if(lasso && e.key==='Escape'){if(lassoStrokes.length)clearLasso();else leaveLasso();return;}
     if(selecting && !filesOpen && !panel){
       if(e.key==='Escape'){clearSelection();selectButton?.focus();return;}
       if(selected && (e.key==='Delete' || e.key==='Backspace')){e.preventDefault();changeBlock(selected,null);return;}
@@ -662,7 +728,7 @@
   onMount(()=>{
     let gone=false,polling=false,initializing=false;
     if(log){if(role!=='offline')journal=new SharedJournal();resumeGlass=deferGlassDuringIntro();}
-    engine=new Drawing(canvas,cursor,()=>readonly || selecting || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt,
+    engine=new Drawing(canvas,cursor,()=>readonly || selecting || lasso || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt,
       log || temporary?undefined:{cue:v=>{cue=v;if(v)void loadAssistant().catch(()=>{});},open:(v,mark)=>openAssistant(v,true,mark)},!!demo);
     engine.readonly=readonly;
     if(demo)engine.fingerWriting=fingerWriting=true;
@@ -765,6 +831,11 @@
   </DocumentLayer>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
+  {#if lasso && !filesOpen && !placement && !assistant}
+    <Lasso {camera} box={inkBox} count={lassoStrokes.length} grouped={groupedInk}
+      select={inkSelect} clear={clearLasso} transform={transformSelection} group={groupInk}
+      navigate={navigateLasso} wheel={e=>engine.wheel(e)}/>
+  {/if}
   {#if selecting && selected && !editing && !filesOpen && !placement}
     {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {canvas} {camera} {mathReady} change={changeBlock} preview={previewBlock}
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
@@ -811,7 +882,7 @@
     <div class="tools material" class:personal={!log} use:glass>
       <span aria-hidden="true" class="selection material" style:--slot={activeSlot} use:glass={activeSlot*48}></span>
       {#each tools as item}
-        <button class="tool" class:chosen={!selecting && tool===item.id && !filesOpen} aria-pressed={!selecting && tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
+        <button class="tool" class:chosen={!selecting && !lasso && tool===item.id && !filesOpen} aria-pressed={!selecting && !lasso && tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
       {/each}
       {#if !temporary}
         <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label={tr("文档")} aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
@@ -819,6 +890,8 @@
       {#if !log}
         <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label={tr("选择对象")} title={tr("选择对象（V）")} aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
         {#if !temporary}
+          <button class="tool" class:chosen={lasso && !filesOpen} aria-pressed={lasso} disabled={!loaded}
+            aria-label={tr('套索')} title={tr('套索（L）')} onclick={chooseLasso}><Icon name="lasso"/></button>
           <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label={tr("搜索 · 询问画布助教")} title={tr("搜索 · 询问画布助教")} onclick={openFromToolbar}><Icon name="search"/></button>
           <button class="tool" disabled={!loaded} aria-label={tr("设置")} title={tr("设置")} onclick={()=>switchTo('settings')}><Icon name="settings"/></button>
         {/if}

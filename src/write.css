@@ -182,7 +182,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .paper.readonly{cursor:grab}.paper.readonly:active{cursor:grabbing}
 
 @media(max-height:440px){
-  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/8),48px)}
+  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/9),48px)}
   .tools.personal .tool{height:var(--tool-step)}
   .tools.personal .selection{height:var(--tool-step);transform:translateY(calc(var(--slot)*var(--tool-step)))}
 }
@@ -242,3 +242,5 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-board-actions{flex-shrink:0}
 
 .tutorial-screen{z-index:4;background:#edf2fa;overflow:auto}
+
+:root.dark .lasso-stage, :root[data-paper-color="black"] .lasso-stage{--lasso-accent:#9ac6ff}
