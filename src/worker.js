@@ -6,7 +6,7 @@ const urls=files.map(path=>new URL(path,root).href);
 const shell=new URL('index.html',root).href;
 const navigation=new Map([
   [root,shell],[shell,shell],
-  ...['open.html','changes.html'].map(path=>{
+  ...['open.html','admin.html','changes.html'].map(path=>{
     const url=new URL(path,root).href;
     return [url,url];
   })
