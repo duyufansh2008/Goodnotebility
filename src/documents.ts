@@ -33,6 +33,8 @@ export function validDocument(d:DocumentItem,lazyPdf=true) {
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>pageLimit)return false;
   if(d.rotation!==undefined && (d.kind!=='image' || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
+  if(d.kind!=='pdf' && d.original!==undefined && !(typeof d.original==='string' && d.original.length<=pdfDataLimit+100 &&
+    /^data:application\/octet-stream;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=pdfDataLimit && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   let length=0;
   return d.pages.every(p=>p && inRange(p.width,0.01,32768) && inRange(p.height,0.01,32768) &&

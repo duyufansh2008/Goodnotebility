@@ -18,7 +18,7 @@ async function test(name) {
   const px=(x,y)=>page.locator('canvas.paper').evaluate((c,[x,y])=>[...window.paperPixels(c).getImageData(x*c.width/c.clientWidth,y*c.height/c.clientHeight,1,1).data],[x,y]);
   const waitSaved=()=>page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
   const rows=()=>page.evaluate(async()=> {
-    const db=await new Promise(r=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>r(q.result);});
+    const db=await new Promise(r=>{const q=indexedDB.open(window.personalDatabase());q.onsuccess=()=>r(q.result);});
     try{return await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});}finally{db.close();}
   });
   const penEvent=async(type,props,coalesced=[],predicted=[])=>page.evaluate(({type,props,coalesced,predicted})=>{

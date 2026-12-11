@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-11-google-drive-title":["Google 登入與畫板自動同步","Google sign-in and automatic board sync"],
+  "2026-12-11-google-drive-body":["使用 Google 帳戶開啟畫板。在「畫板與帳戶」開啟 Drive 同步，離線書寫後會在連網時補傳。確認歸屬後可取回舊版畫板。支援匯出可編輯畫板與批註 PDF。新畫板有足夠內容後自動命名一次，也可以手動重新命名。","Sign in with Google and enable Drive in Boards and account. Write offline and sync when connected. Confirm ownership to recover older local boards. Export editable boards and annotated PDFs. New boards get a title once there is enough content, and you can rename them anytime."],
   "title": [
     "畫布更新記錄",
     "Canvas release notes"

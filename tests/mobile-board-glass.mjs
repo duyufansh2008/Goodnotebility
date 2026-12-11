@@ -78,9 +78,9 @@ try{
               tx.objectStore(store).put(value,key);tx.oncomplete=()=>{d.close();resolve();};tx.onabort=()=>reject(tx.error);};
           });
         }
-        await put('miles-write-boards','boards','HKDSE BAFS 损益表',1);
-        await put('miles-write-notebook','strokes',{id:'text',tool:'text',x:24,y:50,width:350,size:14,
-          color:'#222222',text:'收入 Sales 480,000\n销售成本 252,000\n'.repeat(12)});
+        await put(window.personalDatabase(),'boards',{uuid:'home',title:'HKDSE BAFS 损益表',manual:true},1);
+        await put(window.personalDatabase(),'strokes',{id:'text',tool:'text',x:24,y:50,width:350,size:14,
+          color:'#222222',text:'收入 Sales 480,000\n销售成本 252,000\n'.repeat(12)},[1,'text']);
       });
       await page.reload();
       await page.getByRole('combobox').locator(':scope[data-glass-ready]').waitFor();

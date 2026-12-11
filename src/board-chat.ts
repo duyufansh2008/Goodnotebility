@@ -1,3 +1,4 @@
+import {scoped} from './access.ts';
 import type {Box,Camera} from './ink';
 import type {Anchor} from './ai-gesture';
 
@@ -6,7 +7,7 @@ type Size={width:number;height:number};
 // Keep a newly framed chat clear of the board selector and account controls.
 const topInset=64,edge=14;
 
-const key=(board:number)=>'miles-write-board-chat-'+board;
+const key=(board:number)=>scoped('miles-write-board-chat-'+board);
 const validId=(id:unknown):id is string=>typeof id==='string' && /^[a-f0-9-]{36}$/i.test(id);
 const validPose=(p:Partial<BoardChat>)=>Number.isFinite(p.x) && Number.isFinite(p.y) &&
   typeof p.scale==='number' && p.scale>0 && p.scale<=64;
@@ -25,8 +26,6 @@ export function saveChat(board:number,chat:BoardChat|null){
   try{
     if(chat)localStorage.setItem(key(board),JSON.stringify(chat));
     else localStorage.removeItem(key(board));
-    localStorage.removeItem('miles-write-open-chat-'+board);
-    localStorage.removeItem('miles-write-assistant-frame-'+board);
   }catch{/* Storage-disabled sessions keep their board object in memory. */}
 }
 
@@ -35,12 +34,6 @@ export function readChat(board:number,camera:Camera,anchor:Anchor,view:Size):Boa
     const data=JSON.parse(localStorage.getItem(key(board))??'null');
     if(data && validId(data.id) && validPose(data) && Number.isFinite(data.width) && data.width>0 && data.width<=448 &&
       Number.isFinite(data.height) && data.height>0 && data.height<=500)return data;
-    const id=localStorage.getItem('miles-write-open-chat-'+board);
-    if(!validId(id))return;
-    const chat=placeChat(camera,anchor,view);chat.id=id;
-    const pose=JSON.parse(localStorage.getItem('miles-write-assistant-frame-'+board)??'null');
-    if(pose && validPose(pose)){chat.x=pose.x;chat.y=pose.y;chat.scale=pose.scale;}
-    saveChat(board,chat);return chat;
   }catch{return;}
 }
 

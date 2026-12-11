@@ -1,42 +1,47 @@
-import {tr} from './i18n.ts';
+import {tr} from './i18n';
 export type Role='user'|'admin'|'offline';
 export type AccountRole=Exclude<Role,'offline'>;
-type Session={role:AccountRole|null;expires?:number;proof?:string};
-const receiptKey='miles-write-personal-receipt';
-
+export type Session={role:Role|null;subject?:string;expires?:number;proof?:string;drive?:boolean};
+export const receiptKey='miles-write-google-session';
+let subject='';
+export const activeSubject=()=>subject;
+export const scoped=(key:string)=>key+':'+subject;
 export async function api<T>(path:string,method='GET',data?:unknown):Promise<T>{
   const res=await fetch('./api/'+path,{method,cache:'no-store',credentials:'same-origin',
-    ...(data===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});
+    headers:{...(subject && {'X-Write-Subject':subject}),...(data!==undefined && {'Content-Type':'application/json'})},
+    ...(data!==undefined && {body:JSON.stringify(data)})});
   const value=await res.json();
-  if(!res.ok)throw Object.assign(Error(tr(value.error || "请求失败")),{status:res.status});
+  if(!res.ok)throw Object.assign(Error(tr(value.error || '请求失败')),{status:res.status});
   return value as T;
 }
 function remember(s:Session){
-  try{
-    if(s.role)localStorage.setItem(receiptKey,JSON.stringify({expires:s.expires,proof:s.proof}));
-    else localStorage.removeItem(receiptKey);
-  }catch{}
-  return s.role;
+  if(subject && s.subject && subject!==s.subject){location.reload();throw Error('正在切换账户');}
+  subject=s.subject || '';
+  try{if(s.role)localStorage.setItem(receiptKey,JSON.stringify(s));else localStorage.removeItem(receiptKey);}catch{}
+  return s;
 }
 export async function authenticate(username:string,password:string):Promise<AccountRole>{
-  const role=remember(await api<Session>('session','POST',{username,password}));
-  if(!role)throw Error(tr("登录失败，请重试"));
-  return role;
+  const s=remember(await api<Session>('admin-session','POST',{username,password}));
+  if(s.role!=='admin')throw Error('管理员登录失败');return 'admin';
 }
-export async function signOut(){
-  await api('session','DELETE');remember({role:null});
+export async function googleLogin(mode:'login'|'drive'){
+  const {url}=await api<{url:string}>('auth/google/start','POST',{mode,subject});
+  if(new URL(url).origin!=='https://accounts.google.com')throw Error('Google 登录地址无效');
+  location.assign(url);
 }
-export async function currentRole():Promise<Role|null>{
+export async function signOut(){await api('session','DELETE');remember({role:null});location.replace('./');}
+export async function currentSession():Promise<Session>{
   try{return remember(await api<Session>('session'));}
   catch(err){
-    // A failed network connection can grant only previously authorized local editing.
-    if(!(err instanceof TypeError))return null;
+    if(!(err instanceof TypeError))return {role:null};
     try{
-      const {expires,proof}=JSON.parse(localStorage.getItem(receiptKey) || '{}');
-      if(!Number.isSafeInteger(expires) || expires<=Date.now() || typeof proof!=='string')return null;
+      const s:Session=JSON.parse(localStorage.getItem(receiptKey) || '{}');
+      if(!s.subject || !s.expires || s.expires<=Date.now() || typeof s.proof!=='string')return {role:null};
       const key=await crypto.subtle.importKey('jwk',await (await fetch('./offline-key.json')).json(),'Ed25519',false,['verify']);
-      if(await crypto.subtle.verify('Ed25519',key,Uint8Array.from(atob(proof),c=>c.charCodeAt(0)),new TextEncoder().encode('account-personal:'+expires)))return 'offline';
+      if(await crypto.subtle.verify('Ed25519',key,Uint8Array.from(atob(s.proof),c=>c.charCodeAt(0)),new TextEncoder().encode('google-personal:'+s.subject+':'+s.expires))){
+        subject=s.subject;return {...s,role:'offline'};
+      }
     }catch{}
-    return null;
+    return {role:null};
   }
 }

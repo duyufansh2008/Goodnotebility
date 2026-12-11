@@ -26,7 +26,7 @@ async function run(name){
     }
     async function stored(tab=p){
       return tab.evaluate(()=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open('miles-write-notebook');r.onsuccess=()=>{const db=r.result,q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>{db.close();resolve(q.result);};q.onerror=()=>reject(q.error);};
+        const r=indexedDB.open(window.personalDatabase());r.onsuccess=()=>{const db=r.result,q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>{db.close();resolve(q.result);};q.onerror=()=>reject(q.error);};
       }));
     }
     async function saved(){await p.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');}

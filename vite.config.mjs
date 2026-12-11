@@ -43,6 +43,7 @@ export default defineConfig({
       writeFileSync('dist/index.html',html);
       // Older installed workers only recognize the original shell URL.
       writeFileSync('dist/open.html',html);
+      writeFileSync('dist/admin.html',html);
       writeFileSync('dist/changes.html',html.replace('<title>手写画布','<title>画布更新记录'));
     }
   }]

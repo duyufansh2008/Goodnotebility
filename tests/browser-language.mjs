@@ -26,9 +26,9 @@ for(const [lang,title] of [['zh-Hant','畫布更新記錄'],['zh-Hans','画布�
 }
 
 const cases=[
-  ['en-GB','en','Sign in to your canvas','Pencil','Board 1','Release notes','Chat history','No conversations yet','Tap to flip'],
-  ['zh-TW','zh-Hant','登入畫布','鉛筆','畫板 1','更新日誌','歷史對話','暫無歷史對話','輕點翻面'],
-  ['zh-CN','zh-Hans','登录画布','铅笔','画板 1','更新日志','历史对话','暂无历史对话','轻点翻面'],
+  ['en-GB','en','Open your boards','Pencil','Board 1','Release notes','Chat history','No conversations yet','Tap to flip'],
+  ['zh-TW','zh-Hant','開啟你的畫板','鉛筆','畫板 1','更新日誌','歷史對話','暫無歷史對話','輕點翻面'],
+  ['zh-CN','zh-Hans','打开你的画板','铅笔','画板 1','更新日志','历史对话','暂无历史对话','轻点翻面'],
 ];
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';

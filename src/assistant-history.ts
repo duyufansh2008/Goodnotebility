@@ -1,4 +1,5 @@
 import {tr} from './i18n.ts';
+import {scoped} from './access';
 import type {DocumentItem} from './documents';
 
 export type Turn={id:string;question:string;answer:string;output:string|DocumentItem};
@@ -6,7 +7,7 @@ export type Conversation={id:string;updated:number;turns:Turn[]};
 
 async function historyStore<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore)=>()=>T):Promise<T>{
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
-    const request=indexedDB.open('miles-write-assistant-history',1);
+    const request=indexedDB.open(scoped('miles-write-assistant-history'),1);
     request.onupgradeneeded=()=>request.result.createObjectStore('conversations',{keyPath:'id'});
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);

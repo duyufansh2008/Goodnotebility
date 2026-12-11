@@ -35,7 +35,7 @@ async function exercise(engine){
       const data=route.request().postDataJSON();names.push(data);
       await route.fulfill({json:{board:'采购计划笔记',file:'采购资料',summary:'这份资料列出了采购内容。'}});
     });
-    await page.addInitScript(()=>{if(!localStorage.getItem('miles-write-view-v1'))localStorage.setItem('miles-write-view-v1',JSON.stringify({sizes:{text:32}}));});
+    await page.addInitScript(()=>{if(!localStorage.getItem('miles-write-view-v1-1:fixture-person'))localStorage.setItem('miles-write-view-v1-1:fixture-person',JSON.stringify({sizes:{text:32}}));});
     await enter(page,url);await page.locator('.paper.ready').waitFor();
     const btn=name=>page.getByRole('button',{name,exact:true});
     const close=async()=>{await btn('关闭画布助教').click();await page.locator('.assistant-frame').waitFor({state:'hidden'});};
@@ -43,7 +43,7 @@ async function exercise(engine){
     const send=async text=>{const q=page.getByRole('textbox',{name:'向画布助教提问'});await q.fill(text);await q.press('Enter');};
     async function all(){
       return page.evaluate(()=>new Promise((resolve,reject)=>{
-        const req=indexedDB.open('miles-write-notebook');req.onsuccess=()=>{
+        const req=indexedDB.open(window.personalDatabase());req.onsuccess=()=>{
           const db=req.result,q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>{db.close();resolve(q.result);};q.onerror=()=>reject(q.error);
         };
       }));
@@ -66,7 +66,7 @@ async function exercise(engine){
     proposal={kind:'previous',place:true};await send('把刚才的表格加到画板');
     await btn('已加入画板').nth(2).waitFor();
     await page.waitForFunction(()=>new Promise(resolve=>{
-      const db=indexedDB.open('miles-write-notebook');
+      const db=indexedDB.open(window.personalDatabase());
       db.onsuccess=()=>{const req=db.result.transaction('strokes').objectStore('strokes').getAll();
         req.onsuccess=()=>{db.result.close();resolve(req.result.some(item=>item.kind==='sheet'));};};
     }));

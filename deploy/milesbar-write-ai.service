@@ -7,6 +7,7 @@ DynamicUser=yes
 ExecStart=/usr/local/bin/node /usr/local/lib/milesbar-write/assistant.mjs
 LoadCredential=ai-key:/etc/milesbar-write/ai-key
 LoadCredential=name-key:/etc/milesbar-write/name-key
+LoadCredential=google-oauth:/etc/milesbar-write/google-oauth.json
 LoadCredential=accounts:/etc/milesbar-write/accounts.json
 StateDirectory=milesbar-write
 StateDirectoryMode=0700

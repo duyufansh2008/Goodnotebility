@@ -24,7 +24,7 @@ async function exercise(name){
     const saved=async kind=>{
       await page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
       return page.evaluate(kind=>new Promise((resolve,reject)=>{
-        const req=indexedDB.open('miles-write-notebook');
+        const req=indexedDB.open(window.personalDatabase());
         req.onerror=()=>reject(req.error);
         req.onsuccess=()=>{
           const db=req.result,all=db.transaction('strokes').objectStore('strokes').getAll();

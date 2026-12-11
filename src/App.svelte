@@ -17,7 +17,8 @@
   import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
   import DocumentLayer from './DocumentLayer.svelte';
   import { SharedJournal } from './journal';
-  import type { Role } from './access';
+  import {scoped,type Role} from './access';
+  import type {accountControls} from './AccountControls';
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
@@ -36,8 +37,15 @@
   import './write.css';
 
   import {genericName,previewPages} from './assistant-media';
-  let {titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{titles:Record<number,string>;renameBoard:(id:number,title:string)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
+  let {cloudStatus,enabled,legacy,google,migrate,toggleDrive,titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{cloudStatus:string;enabled:boolean;legacy:boolean;google:boolean;migrate:()=>Promise<void>;toggleDrive:(v:boolean)=>Promise<void>;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
     selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>}=$props();
+  let account=$state.raw<ReturnType<typeof accountControls>>();
+  function mountAccount(host:HTMLElement){
+    let mounted=true;void import('./AccountControls').then(m=>{if(mounted)account=m.accountControls(host);});
+    return {destroy:()=>{mounted=false;account?.destroy();}};
+  }
+  $effect(()=>account?.render({google,personal:!log,online:role!=='offline',enabled,legacy,status:cloudStatus,local:status,
+    title:titles[board] || '',rename:title=>renameBoard(board,title,true),toggle:toggleDrive,migrate,logout:leave}));
   let controls=$state.raw<ReturnType<typeof boardControls>>();
   let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
   function mountBoards(host:HTMLElement){
@@ -188,9 +196,17 @@
   }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
+  const namingKey=()=>scoped('miles-write-pending-name-'+board);
+  let namingEligible=false;
+  const newFiles=new Set<string>();
+  function needsName(){
+    if(log || titles[board])return;
+    namingEligible=true;attempted.clear();
+    try{localStorage.setItem(namingKey(),'yes');}catch{}
+  }
   const attempted=new Set<string>();
   function scheduleNames(){
-    if(!loaded || log || disposed || role==='offline' || !navigator.onLine)return;
+    if(((!namingEligible || titles[board]) && !newFiles.size) || !loaded || log || disposed || role==='offline' || !navigator.onLine)return;
     clearTimeout(nameTimer);
     nameTimer=setTimeout(()=>{void autoName();},2600);
   }
@@ -232,7 +248,7 @@
     const revisionAtStart=revision;
     const result=await summary(doc,signal);
     if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return;
-    if(!doc && revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
+    if(revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
     if(doc && db && result.file && unnamedFile(doc)){
       await flush();
       const current=engine.scene.documents.get(doc.id);
@@ -247,17 +263,18 @@
         }
       }
     }
-    const title=result.board || (documents.length===1 && doc?result.file:'');
+    const title=result.board?.trim();
     if(!signal.aborted && !disposed && title && !titles[board])await renameBoard(board,title);
+    if(revisionAtStart===revision || title){namingEligible=false;try{localStorage.removeItem(namingKey());}catch{}}
   }
   async function autoName(){
-    if(naming || disposed || log || !db || !navigator.onLine)return;
+    if(((!namingEligible || titles[board]) && !newFiles.size) || naming || disposed || log || !db || !navigator.onLine)return;
     if(engine.active || editing || placement || switching || busy || previewing){scheduleNames();return;}
-    const doc=documents.find(d=>unnamedFile(d) && !attempted.has(d.id));
+    const doc=documents.find(d=>newFiles.has(d.id) && unnamedFile(d) && !attempted.has(d.id));
     const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
     if(!doc && !needsBoard)return;
     const target=doc ?? currentDocument();
-    if(doc)attempted.add(doc.id);
+    if(doc){attempted.add(doc.id);newFiles.delete(doc.id);}
     if(needsBoard)attempted.add('board');
     const controller=new AbortController();naming=controller;
     try{await nameFromContent(target,controller.signal);}
@@ -272,7 +289,7 @@
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
   let writing:Promise<void>|undefined, disposed=false, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
-  function viewKey(){return log?'miles-write-release-view-v1':board===1?'miles-write-view-v1':'miles-write-view-v1-'+board;}
+  function viewKey(){return log?'miles-write-release-view-v1':scoped('miles-write-view-v1-'+board);}
   function message(text:string) {note=text;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note='',4500);}
   function remember() {
     clearTimeout(viewTimer);
@@ -337,7 +354,7 @@
     if(after)engine.setStroke(after,true);
     if(selected?.id===id)selected=after;
     if(!cancel && before?.text!==after?.text){
-      history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;scheduleNames();
+      history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;needsName();scheduleNames();
     }
     if(before?.text!==after?.text || dirty.has(id)){dirty.set(id,after);void flush();}
     else if(remotePending)void sync().catch(()=>{});
@@ -381,7 +398,7 @@
     }catch(err){status=journal?((err as Error).message+tr(" · 请导出")):tr("保存失败 · 请导出");}
     finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
   }
-  function add(items:Item[]){if(items.length){history.push({before:[],after:items});future=[];counts();apply([],items);}}
+  function add(items:Item[]){if(items.length){needsName();for(const item of items)if(item.tool==='document' && unnamedFile(item))newFiles.add(item.id);history.push({before:[],after:items});future=[];counts();apply([],items);}}
   function undo(){if(engine?.active || previewing)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
   function redo(){if(engine?.active || previewing)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
   function renameInHistory(doc:DocumentItem){
@@ -565,7 +582,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,.account-area,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
@@ -642,7 +659,7 @@
       finally{polling=false;}
     }
     function beforeLeave(e:BeforeUnloadEvent){if(journal && dirty.size){e.preventDefault();e.returnValue='';}}
-    window.addEventListener('beforeunload',beforeLeave);
+    window.addEventListener('beforeunload',beforeLeave);window.addEventListener('write-cloud-applied',refresh);
     window.addEventListener('keydown',key);document.addEventListener('visibilitychange',refresh);
     async function initialize(){
       if(initializing || gone)return;initializing=true;
@@ -653,7 +670,7 @@
           rows=await journal.read();status=tr("已同步");
         }else{
           db=await openNotebook(log?'shared':false,board);if(gone){db.close();return;}
-          if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(board===1?'miles-write-updates':'miles-write-updates-'+board);channel.onmessage=()=>void sync().catch(()=>{});}
+          if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(scoped('miles-write-updates-'+board));channel.onmessage=()=>void sync().catch(()=>{});}
           rows=await readNotebook(db,board);status=log?tr("离线副本 · 只读"):tr("已存本机");
         }
         await prepareMath(rows)?.catch(()=>{});
@@ -664,7 +681,9 @@
       if(gone)return;
       for(const s of rows)engine.setStroke(s,true);
       reopenHistory(rows);
-      refreshDocuments();loaded=true;engine.changed();scheduleNames();
+      refreshDocuments();loaded=true;engine.changed();if(initialDoc){needsName();const file=documents.find(d=>d.id===initialDoc);if(file && unnamedFile(file))newFiles.add(file.id);}
+      try{namingEligible=localStorage.getItem(namingKey())==='yes';}catch{}
+      scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
       if(!log){
         const anchor={x:canvas.clientWidth-72,y:80};
@@ -676,7 +695,7 @@
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
-    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',refresh);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
@@ -706,7 +725,8 @@
     </div>
   {/if}
   <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
-  <button class="session-action" onclick={leave}>{tr("退出登录")}</button>
+  <div class="session-action" use:mountAccount></div>
+  {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {#if log}
     <span class="journal-role" role="status">{!loaded || status!==tr("已同步")?status:readonly?tr("共享日志 · 只读"):tr("共享日志 · 管理员可编辑")}</span>
     <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label={tr("助教历史对话")}
