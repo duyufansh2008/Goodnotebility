@@ -8,6 +8,26 @@ export const accounts={
   user:{username:process.env.WRITE_USER_USERNAME || 'fixture-user',password:process.env.WRITE_USER_PASSWORD || randomUUID()},
   admin:{username:process.env.WRITE_ADMIN_USERNAME || 'fixture-admin',password:process.env.WRITE_ADMIN_PASSWORD || randomUUID()}
 };
+const driveScope='https://www.googleapis.com/auth/drive.appdata';
+export function testGoogle(origin){
+  const google={client_id:'fixture-web',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']};
+  async function googleRequest(url,init){
+    if(url.endsWith('/userinfo'))return Response.json({sub:init.headers.Authorization.split(' ').at(-1).split('.')[0]});
+    assert.equal(url,'https://oauth2.googleapis.com/token');
+    const code=init.body.get('code') || init.body.get('refresh_token');
+    assert(code);
+    return Response.json({access_token:code,refresh_token:code,expires_in:3600,scope:code.endsWith('.drive')?'openid '+driveScope:'openid'});
+  }
+  return {google,googleRequest};
+}
+export async function fixtureSession(page,url,subject='fixture-person'){
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const start=await page.request.post(url+'api/auth/google/start',{headers:{Origin:new URL(url).origin},data:{mode:'login'}});
+  assert.equal(start.status(),200);
+  const auth=new URL((await start.json()).url);
+  const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
+  assert.equal(result.headers().location,'/write/');
+}
 export function preview(config){
   const {credentials,publicKey}=makeAccounts(accounts);
   let access;
@@ -15,8 +35,9 @@ export function preview(config){
     server.httpServer.on('close',()=>access?.close());
     server.middlewares.use((req,res,next)=>{
       if(req.url==='/write/offline-key.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(publicKey));return;}
-      if(!/^\/write\/api\/(session|journal)(\?|$)/.test(req.url))return next();
-      access??=openAccess({filename:':memory:',credentials,origin:'http://127.0.0.1:'+server.httpServer.address().port});
+      if(!/^\/write\/api\/(?:session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
+      const origin='http://127.0.0.1:'+server.httpServer.address().port;
+      access??=openAccess({filename:':memory:',credentials,origin,...testGoogle(origin)});
       res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
       access.route(req,res).catch(e=>{res.statusCode=e.status || 500;res.end(JSON.stringify({error:e.message}));});
     });
@@ -32,6 +53,7 @@ export async function installPaperReader(page){
         return x>=r.left && x<r.right && y>=r.top && y<r.bottom;
       });
     };
+    window.personalDatabase=()=> 'miles-write-personal:'+JSON.parse(localStorage.getItem('miles-write-google-session')).subject;
     let pending=0;
     const WorkerClass=window.Worker;
     if(WorkerClass)window.Worker=class extends WorkerClass{
@@ -71,10 +93,11 @@ export async function installPaperReader(page){
 }
 export async function enter(page,url,role='user'){
   await installPaperReader(page);
-  const env='WRITE_'+role.toUpperCase();
-  assert(!process.env.WRITE_URL || (process.env[env+'_USERNAME'] && process.env[env+'_PASSWORD']),'Set the test account for a remote URL');
-  const res=await page.request.post(new URL('api/session',url).href,{headers:{Origin:new URL(url).origin},data:accounts[role]});
-  assert.equal(res.status(),200);
+  if(role==='admin'){
+    const res=await page.request.post(new URL('api/admin-session',url).href,{headers:{Origin:new URL(url).origin},data:accounts.admin});
+    assert.equal(res.status(),200);
+  }else if(new URL(url).hostname==='127.0.0.1')await fixtureSession(page,url);
+  else assert.equal((await (await page.request.get(new URL('api/session',url).href)).json()).role,'user','Supply an authenticated Google browser context');
   await page.goto(url);
   await page.waitForFunction(()=>{
     const c=document.querySelector('canvas.paper.ready');

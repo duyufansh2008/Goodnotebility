@@ -21,13 +21,13 @@ try{
   access=open();
   const send=(path,method,cookie,data,site=origin)=>fetch(origin+'/write/api/'+path,{method,headers:{origin:site,cookie,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
   const oldToken=randomBytes(32).toString('hex'),legacy=new DatabaseSync(filename);
-  legacy.prepare('INSERT INTO sessions VALUES(?,?,?)').run(createHash('sha256').update(oldToken).digest('hex'),'admin',Date.now()+60000);
+  legacy.prepare('INSERT INTO sessions(token,role,expires) VALUES(?,?,?)').run(createHash('sha256').update(oldToken).digest('hex'),'admin',Date.now()+60000);
   legacy.close();
   assert.equal((await (await send('session','GET','write_session='+oldToken)).json()).role,null);
-  assert.equal((await send('session','POST','',{code:'old-invite'})).status,400);
-  assert.equal((await send('session','POST','',{username:'unknown',password:user.password})).status,401);
-  assert.equal((await send('session','POST','',{username:user.username,password:admin.password})).status,401);
-  const login=await send('session','POST','',admin);
+  assert.equal((await send('session','POST','',{code:'old-invite'})).status,405);
+  assert.equal((await send('admin-session','POST','',{username:'unknown',password:user.password})).status,401);
+  assert.equal((await send('admin-session','POST','',{username:user.username,password:admin.password})).status,401);
+  const login=await send('admin-session','POST','',admin);
   assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
   const rows=await (await send('journal','GET',cookie)).json();
   const [id,seed,base]=rows.changes.find(r=>r[1].tool==='text');

@@ -92,6 +92,7 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
     } finally {c.width=c.height=1;}
   } else throw Error(tr("支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）"));
   if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error(tr("文档图像过大，请拆分后导入"));
+  if(!preview && item.kind!=='pdf')item.original=await readData(new Blob([file],{type:'application/octet-stream'}));
   return item;
 }
 

@@ -1,3 +1,4 @@
+import {googleAuth} from './google.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createPrivateKey, randomBytes, scrypt, sign, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -16,19 +17,14 @@ async function body(req,limit){
   for await(const chunk of req){size+=chunk.length;if(size>limit)throw fail(413,'内容过大');chunks.push(chunk);}
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw fail(400,'请求格式无效');}
 }
-export function openAccess({filename,credentials,origin}){
+export function openAccess({filename,credentials,origin,google,googleRequest}){
   const privateKey=createPrivateKey({key:credentials.key,format:'jwk'});
-  const accounts=new Map(['user','admin'].map(role=>{
-    const {username,salt,hash}=credentials[role];
-    if(typeof username!=='string' || !username || username.length>128 ||
-      !/^[a-f0-9]{40}$/.test(salt) || !/^[a-f0-9]{64}$/.test(hash))throw Error('无效的帐号凭据');
-    return [username,{role,salt,hash:Buffer.from(hash,'hex')}];
-  }));
-  if(accounts.size!==2)throw Error('无效的帐号凭据');
-  const fallback=accounts.get(credentials.user.username);
+  const admin=credentials.admin;
+  if(!admin?.username || !/^[a-f0-9]{40}$/.test(admin.salt) || !/^[a-f0-9]{64}$/.test(admin.hash))throw Error('无效的管理员凭据');
   const db=new DatabaseSync(filename);
-  db.exec(`PRAGMA journal_mode=WAL;
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,role TEXT NOT NULL,expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS google_identities (token TEXT PRIMARY KEY REFERENCES sessions(token) ON DELETE CASCADE, subject TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY,value TEXT,rev INTEGER NOT NULL,edited INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS journal_rev ON journal(rev);`);
   const revision=db.prepare('SELECT coalesce(max(rev),0) AS rev FROM journal');
@@ -43,17 +39,30 @@ export function openAccess({filename,credentials,origin}){
   const write=db.prepare('INSERT OR REPLACE INTO journal VALUES(?,?,?,1)');
   const existing=db.prepare('SELECT value,rev,edited FROM journal WHERE id=?');
   const failures=new Map();let activeLogins=0;
-  const cookie='; Path=/write/; HttpOnly; SameSite=Strict'+(origin.startsWith('https:')?'; Secure':'');
+  const cookie='; Path=/write/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
   function session(req){
     const token=sessionToken(req);
-    if(token)return db.prepare('SELECT role,expires FROM sessions WHERE token=? AND expires>?').get(sessionDigest(token),Date.now());
+    if(token)return db.prepare("SELECT token AS id,role,expires,coalesce(subject,'admin') AS subject FROM sessions LEFT JOIN google_identities USING(token) WHERE token=? AND expires>? AND (role='admin' OR subject IS NOT NULL)").get(sessionDigest(token),Date.now());
   }
   function describe(s){
     if(!s)return {role:null};
     // An offline receipt can unlock this device's personal boards only.
-    const proof=sign(null,Buffer.from('account-personal:'+s.expires),privateKey).toString('base64');
-    return {...s,proof};
+    const subject=s.subject || 'admin';
+    const proof=sign(null,Buffer.from('google-personal:'+subject+':'+s.expires),privateKey).toString('base64');
+    return {role:s.role,subject,expires:s.expires,proof,drive:auth?.granted(s) || false};
   }
+  function issue(req,res,role,subject,clear){
+    const token=randomBytes(32).toString('hex'),id=sessionDigest(token),expires=Date.now()+lifetime;
+    const previous=sessionToken(req);
+    db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
+    if(previous){db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(previous));}
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(id,role,expires);
+    if(role==='user')db.prepare('INSERT INTO google_identities VALUES(?,?)').run(id,subject);
+    const header='write_session='+token+'; Max-Age='+Math.floor(lifetime/1000)+cookie;
+    res.setHeader('Set-Cookie',clear?[clear,header]:header);
+    return {id,role,subject,expires};
+  }
+  const auth=google && googleAuth({db,web:google,origin,session,issue,request:googleRequest});
   function requireSession(req){
     const s=session(req);if(!s)throw fail(401,'请先登录');return s;
   }
@@ -61,14 +70,27 @@ export function openAccess({filename,credentials,origin}){
     const url=new URL(req.url,origin),path=url.pathname;
     if(req.method!=='GET' && req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
     const reply=value=>res.end(JSON.stringify(value));
-    if(path==='/write/api/session'){
+    if(path==='/write/api/auth/google/callback' && req.method==='GET' && auth)return auth.finish(req,res,url);
+    if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
+      const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
+    }
+    if(path==='/write/api/drive-token' && auth){
+      const s=requireSession(req);
+      if(s.role!=='user' || s.subject!==req.headers['x-write-subject'])throw fail(403,'Google 账户已经切换');
+      if(req.method==='DELETE'){auth.forget(s.subject);return reply({ok:true});}
+      if(req.method!=='POST')throw fail(405,'请求方法无效');
+      return reply(await auth.token(s));
+    }
+    if(path==='/write/api/session' || path==='/write/api/admin-session'){
+
       if(req.method==='GET')return reply(describe(session(req)));
       if(req.method==='DELETE'){
         const token=sessionToken(req);
-        if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(token));
+        if(token){db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(token));}
         res.setHeader('Set-Cookie','write_session=; Max-Age=0'+cookie);return reply({role:null});
       }
       if(req.method!=='POST')throw fail(405,'请求方法无效');
+      if(path!=='/write/api/admin-session')throw fail(405,'请使用 Google 账户登录');
       const {username,password}=await body(req,4096) || {};
       if(typeof username!=='string' || !username.length || username.length>128 ||
         typeof password!=='string' || !password.length || password.length>128)throw fail(400,'请输入帐号和密码');
@@ -77,17 +99,10 @@ export function openAccess({filename,credentials,origin}){
       const entry=failures.get(ip) || {count:0,until:now+60000};
       if(entry.count>=8 || activeLogins>=4 || failures.size>4096)throw fail(429,'尝试次数过多，请稍后再试');
       entry.count++;failures.set(ip,entry);activeLogins++;
-      const account=accounts.get(username),verifier=account || fallback;
-      let bytes;try{bytes=await derive(password,verifier.salt,32);}finally{activeLogins--;}
-      if(!timingSafeEqual(bytes,verifier.hash) || !account)throw fail(401,'帐号或密码不正确');
+      let bytes;try{bytes=await derive(password,admin.salt,32);}finally{activeLogins--;}
+      if(!timingSafeEqual(bytes,Buffer.from(admin.hash,'hex')) || username!==admin.username)throw fail(401,'帐号或密码不正确');
       failures.delete(ip);
-      const {role}=account,expires=now+lifetime,token=randomBytes(32).toString('hex');
-      const previous=sessionToken(req);
-      db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionDigest(token),role,expires);
-      if(previous)db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(previous));
-      res.setHeader('Set-Cookie','write_session='+token+'; Max-Age='+Math.floor(lifetime/1000)+cookie);
-      return reply(describe({role,expires}));
+      return reply(describe(issue(req,res,'admin','admin')));
     }
     const s=requireSession(req);
     if(path!=='/write/api/journal')throw fail(404,'找不到接口');

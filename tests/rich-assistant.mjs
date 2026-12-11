@@ -120,7 +120,7 @@ async function exercise(engine){
     await page.waitForFunction(async({x,y})=>{
       const world=new DOMMatrix(getComputedStyle(document.querySelector('.document-layer')).transform);
       const p=new DOMPoint(x,y).matrixTransform(world.inverse());
-      const db=await new Promise(r=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>r(q.result);});
+      const db=await new Promise(r=>{const q=indexedDB.open(window.personalDatabase());q.onsuccess=()=>r(q.result);});
       const items=await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});
       db.close();return items.some(s=>s.tool==='pencil' && Math.abs(s.points[0].x-p.x)<1 && Math.abs(s.points[0].y-p.y)<1);
     },penStart);
@@ -133,7 +133,7 @@ async function exercise(engine){
     await card.getByRole('button',{name:'加入画板',exact:true}).click();
     await card.getByRole('button',{name:'已加入画板'}).waitFor();
     await page.waitForFunction(async md=>{
-      const db=await new Promise(r=>{const req=indexedDB.open('miles-write-notebook');req.onsuccess=()=>r(req.result);});
+      const db=await new Promise(r=>{const req=indexedDB.open(window.personalDatabase());req.onsuccess=()=>r(req.result);});
       const items=await new Promise(r=>{const req=db.transaction('strokes').objectStore('strokes').getAll();req.onsuccess=()=>r(req.result);});db.close();
       return items.some(i=>i.text===md) && items.some(i=>Array.isArray(i.points) && i.points.length>1);
     },markdown);

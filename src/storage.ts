@@ -1,8 +1,10 @@
 import {tr} from './i18n.ts';
+import {openPersonal,isPersonal,namePersonal,nameDocument,addPersonal,editPersonal} from './personal-store';
 import type { DocumentItem } from './documents';
 import type { Item } from './ink';
 
-export function openBoards():Promise<IDBDatabase>{
+export function openBoards(legacy=false):Promise<IDBDatabase>{
+  if(!legacy)return openPersonal();
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open('miles-write-boards',1);
     req.onupgradeneeded=()=>{
@@ -18,13 +20,14 @@ export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<n
     const keys=store.getAllKeys(),values=store.getAll();
     tx.oncomplete=()=>{
       const ids=keys.result as number[],titles:Record<number,string>={};
-      ids.forEach((id,i)=>{if(typeof values.result[i]==='string')titles[id]=values.result[i];});
+      ids.forEach((id,i)=>{const value=values.result[i];if(typeof value==='string')titles[id]=value;else if(value?.title)titles[id]=value.title;});
       resolve({ids,titles});
     };
     tx.onabort=()=>reject(tx.error);
   });
 }
-export function titleBoard(db:IDBDatabase,id:number,title:string):Promise<void>{
+export function titleBoard(db:IDBDatabase,id:number,title:string,manual=false):Promise<void>{
+  if(isPersonal(db))return namePersonal(db,id,title,manual);
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('boards','readwrite'),store=tx.objectStore('boards'),req=store.get(id);
     req.onsuccess=()=>{if(req.result===true)store.put(title,id);};
@@ -33,6 +36,7 @@ export function titleBoard(db:IDBDatabase,id:number,title:string):Promise<void>{
 }
 // Match the stored version so a delayed naming response cannot restore a deleted or renamed file.
 export function titleDocument(db:IDBDatabase,board:number,doc:DocumentItem,name:string):Promise<boolean>{
+  if(isPersonal(db))return nameDocument(db,board,doc,name);
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('strokes','readwrite'),store=tx.objectStore('strokes'),key=board>1?[board,doc.id]:doc.id;
     const req=store.get(key);let changed=false;
@@ -47,6 +51,7 @@ export function titleDocument(db:IDBDatabase,board:number,doc:DocumentItem,name:
   });
 }
 export function createBoard(db:IDBDatabase,doc?:DocumentItem):Promise<number>{
+  if(isPersonal(db))return addPersonal(db,doc?[doc]:[]);
   return new Promise((resolve,reject)=>{
     const tx=db.transaction(['boards','strokes'],'readwrite');
     const key=tx.objectStore('boards').add(true);
@@ -54,8 +59,9 @@ export function createBoard(db:IDBDatabase,doc?:DocumentItem):Promise<number>{
     tx.oncomplete=()=>resolve(Number(key.result));tx.onabort=()=>reject(tx.error || Error(tr("新画板保存失败")));
   });
 }
-export function openNotebook(changes:boolean|'shared'=false,board=1): Promise<IDBDatabase> {
-  if(board>1)return openBoards();
+export function openNotebook(changes:boolean|'shared'=false,board=1,legacy=false): Promise<IDBDatabase> {
+  if(!changes && !legacy)return openPersonal();
+  if(board>1)return openBoards(true);
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open(changes==='shared'?'miles-write-shared-cache':changes?'miles-write-changes':'miles-write-notebook',1);
     req.onupgradeneeded=()=>{
@@ -68,11 +74,12 @@ export function openNotebook(changes:boolean|'shared'=false,board=1): Promise<ID
 }
 export function readNotebook(db: IDBDatabase,board=1): Promise<Item[]> {
   return new Promise((resolve,reject)=>{
-    const req=db.transaction('strokes').objectStore('strokes').getAll(board>1?IDBKeyRange.bound([board],[board+1],false,true):undefined);
+    const req=db.transaction('strokes').objectStore('strokes').getAll(isPersonal(db) || board>1?IDBKeyRange.bound([board],[board+1],false,true):undefined);
     req.onsuccess=()=>{for(const item of req.result)if(item.tool==='text' || item.tool==='document')delete item.points;resolve(req.result);}; req.onerror=()=>reject(req.error);
   });
 }
 export function saveChange(db:IDBDatabase,changes:[string,Item|null][],board=1):Promise<void> {
+  if(isPersonal(db))return editPersonal(db,board,changes);
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('strokes','readwrite'), store=tx.objectStore('strokes');
     for(const [id,item] of changes){

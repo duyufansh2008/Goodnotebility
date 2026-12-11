@@ -189,14 +189,13 @@ try{
       await page.waitForFunction(()=>document.querySelector('[role=combobox]')?.textContent==='画板 6');
       const title='香港中學文憑試會計卷 2A 練習及課堂筆記';
       await page.evaluate(title=>new Promise((resolve,reject)=>{
-        const req=indexedDB.open('miles-write-boards',1);
+        const req=indexedDB.open(window.personalDatabase());
         req.onerror=()=>reject(req.error);
         req.onsuccess=()=>{
           const db=req.result;
           const tx=db.transaction('boards','readwrite');
           const store=tx.objectStore('boards');
-          store.put(title,6);
-          store.put('附件和手寫筆記'.repeat(12),2);
+          for(const [id,text] of [[6,title],[2,'附件和手寫筆記'.repeat(12)]]){const q=store.get(id);q.onsuccess=()=>store.put({...q.result,title:text},id);}
           tx.oncomplete=()=>{db.close();resolve();};
           tx.onabort=()=>{db.close();reject(tx.error);};
         };

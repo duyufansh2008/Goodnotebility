@@ -5,19 +5,46 @@
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
 
-  import type { Role } from './access';
-  let {role,logout}:{role:Role;logout:()=>Promise<void>}=$props();
+  import {activeSubject,scoped,googleLogin,api,type Role} from './access';
+  import {request} from './personal-store';
+  import {DriveSync} from './drive-sync';
+  import {copyLegacy,legacyAvailable} from './legacy-boards';
+  let {role,logout,driveGranted,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;authResult:string}=$props();
+  const google=activeSubject()!=='admin', enabledKey=scoped('miles-write-drive-enabled');
+  let enabled=$state(false),legacy=$state(false),cloudStatus=$state(tr('同步已关闭'));
+  let drive:DriveSync|undefined;
+  const errorMessages:Record<string,string>={permission:tr('尚未获得 Drive 权限'),cancelled:tr('已取消授权'),account:tr('授权账户与画板账户不同'),failed:tr('Google 授权未完成')};
+  function remoteChanged(){
+    void refresh();channel?.postMessage('downloaded');window.dispatchEvent(new Event('write-cloud-applied'));
+  }
+  function configure(){
+    drive?.stop();drive=undefined;
+    enabled=google && localStorage.getItem(enabledKey)==='yes';
+    if(!enabled){cloudStatus=tr('同步已关闭');return;}
+    if(!driveGranted){enabled=false;cloudStatus=tr('请重新授权 Google Drive');return;}
+    if(catalog){drive=new DriveSync(catalog,activeSubject(),v=>cloudStatus=v,remoteChanged);drive.start();}
+  }
+  async function toggleDrive(value:boolean){
+    if(value){sessionStorage.setItem(enabledKey,'consented');await googleLogin('drive');return;}
+    localStorage.setItem(enabledKey,'no');configure();
+    if(navigator.onLine)await api('drive-token','DELETE');
+  }
+  async function migrate(){
+    if(!catalog)throw Error('本机存储未能打开');
+    const id=await copyLegacy(catalog);await refresh();legacy=false;
+    channel?.postMessage('created');if(id)select(id);
+  }
   const directJournal=location.pathname.endsWith('/changes.html');
-  const activeKey='miles-write-active-board';
+  const activeKey=scoped('miles-write-active-board');
   let board=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
   let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   async function refresh(){
     if(catalog){const list=await listBoards(catalog);boards=list.ids;titles=list.titles;}
   }
-  async function renameBoard(id:number,title:string){
-    if(!catalog || id<=0)return;
-    await titleBoard(catalog,id,title);await refresh();channel?.postMessage('renamed');
+  async function renameBoard(id:number,title:string,manual=false){
+    if(!catalog || id<=0)throw Error('本机存储未就绪');
+    await titleBoard(catalog,id,title,manual);await refresh();channel?.postMessage('renamed');
   }
   function select(id:number,doc=''){
     initialDoc=doc;board=id;
@@ -37,25 +64,39 @@
   onMount(()=>{
 
     let gone=false;
+    const settings=(e:StorageEvent)=>{if(e.key===enabledKey)configure();};
+    window.addEventListener('storage',settings);
     const update=()=>{void refresh().catch(()=>{});};
     (async()=>{
       try{
         catalog=await openBoards();
         if(gone){catalog.close();return;}
         if('BroadcastChannel' in window){
-          channel=new BroadcastChannel('miles-write-boards');channel.onmessage=update;
+          channel=new BroadcastChannel(scoped('miles-write-boards'));channel.onmessage=e=>{update();if(e.data==='downloaded')window.dispatchEvent(new Event('write-cloud-applied'));};
         }
         window.addEventListener('focus',update);
         await refresh();
+        if(google){
+          if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
+          sessionStorage.removeItem(enabledKey);
+          // A new device can restore an already opted-in account immediately. A device
+          // with local edits still needs explicit permission before it sends those edits.
+          if(driveGranted && !localStorage.getItem(enabledKey) && !(await request(catalog.transaction('pending').objectStore('pending').count())))
+            localStorage.setItem(enabledKey,'yes');
+          configure();
+          if(errorMessages[authResult])cloudStatus=errorMessages[authResult];
+          if(authResult)history.replaceState(null,'',location.pathname);
+          void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
+        }
         const last=Number(localStorage.getItem(activeKey));
         if(boards.includes(last))board=last;
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}
       if(directJournal)board=0;
       ready=true;
     })();
-    return ()=>{gone=true;window.removeEventListener('focus',update);channel?.close();catalog?.close();};
+    return ()=>{gone=true;drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
   });
 </script>
 {#if ready}
-  {#key board}<App {titles} {renameBoard} {role} {logout} {board} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+  {#key board}<App {cloudStatus} {enabled} {legacy} {google} {migrate} {toggleDrive} {titles} {renameBoard} {role} {logout} {board} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
 {/if}

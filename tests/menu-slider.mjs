@@ -53,7 +53,7 @@ try{
       await page.mouse.move(startX,startY);await page.mouse.down();await page.mouse.move(startX-80,startY,{steps:5});await page.mouse.up();
       await page.waitForFunction(()=>document.querySelector('.saved')?.textContent==='已存本机');
       const stored=await page.evaluate(async()=>{
-        const db=await new Promise(resolve=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>resolve(q.result);});
+        const db=await new Promise(resolve=>{const q=indexedDB.open(window.personalDatabase());q.onsuccess=()=>resolve(q.result);});
         try{return await new Promise(resolve=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>resolve(q.result);});}finally{db.close();}
       });
       assert.equal(stored.length,1);

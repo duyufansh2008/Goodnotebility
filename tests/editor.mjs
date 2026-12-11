@@ -29,7 +29,7 @@ async function run(engine,name){
     const rows=async()=>p.url().endsWith('changes.html') && !await p.evaluate(()=>!navigator.onLine)
       ? (await (await p.request.get(url+'api/journal')).json()).changes.map(r=>r[1]).filter(Boolean).sort((a,b)=>a.id.localeCompare(b.id))
       : p.evaluate(async()=>{
-      const name=location.pathname.endsWith('changes.html')?'miles-write-shared-cache':'miles-write-notebook';
+      const name=location.pathname.endsWith('changes.html')?'miles-write-shared-cache':window.personalDatabase();
       const db=await new Promise(r=>{const q=indexedDB.open(name);q.onsuccess=()=>r(q.result);});
       try{return await new Promise(r=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>r(q.result);});}finally{db.close();}
     });

@@ -30,9 +30,13 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 前端提供 `dist/` 构建产物。Nginx 路由见 `deploy/write.conf`，其别名指向独立发行软链接。首次安装离线缓存后可断网重开。旧离线脚本仍控制普通入口时，访问同源的 `/write/open.html` 可载入新版本并沿用本机笔记。离线脚本使用含内容哈希的文件名。发布更新时保留上一版静态资源及已发行的 `sw-*.js`，替换发行软链接。发布记录在 `src/releases.ts`，新条目按稳定 ID 写入共享更新日志。点击工具栏的历史图标即可打开，旧地址 `/write/changes.html` 也直接进入日志。通过左上角画板选择器回到个人画板。
 
-首次进入需要联网输入帐号和密码。原邀请码会话需要重新登录。普通用户可以查看共享更新日志，管理员可以书写、擦除、导入和修改文字。登录会话有效期为七天，个人画板保存在当前浏览器。已登录设备离线时可打开个人画板及上次读过的日志副本。管理员首次打开日志会导入该浏览器旧日志的本地编辑。通过右上角「退出登录」即可更换身份。
+普通用户在 Google 官方页面登录。登录只请求 `openid`。在「画板与账户」确认开启同步时单独申请 `drive.appdata`。浏览器直接向 Google Drive 的私有应用数据文件夹读写，Miles Write 后端只交换身份和授权令牌。新设备登录已开启同步的账户后会取回云端画板。已有待上传内容的设备会等待确认。关闭同步可继续本机编辑、导出 .mileswrite 和批注 PDF。
 
-服务端使用与助教相同的回环监听。运行 `bun run build:server`，将单文件 `dist-server/assistant.mjs` 安装到服务的 ExecStart 路径。systemd 通过 `accounts` credential 读取带独立盐值的密码校验值及离线签名私钥，日志和会话保存在 `StateDirectory` 下的 SQLite 数据库。运行 `node server/accounts.mjs /etc/milesbar-write/accounts.json public/offline-key.json`，从标准输入读取含 `user` 和 `admin` 对象的 JSON，每个对象提供 `username` 和 `password`。升级时可把原私有凭据文件路径作为第三个参数以沿用签名密钥。只将公钥放入构建。运行 `node tests/shared-journal.mjs` 可在隔离数据库验证登录和共享日志。对线上运行其他浏览器测试时，通过 `WRITE_USER_USERNAME`、`WRITE_USER_PASSWORD`、`WRITE_ADMIN_USERNAME` 和 `WRITE_ADMIN_PASSWORD` 提供对应帐号。
+每个 Google 账户使用独立 IndexedDB，助教历史和编辑视角也按账户区分。首次取回旧版未绑定账户的画板需要确认归属，原库保留。新上传的附件含原始字节，历史附件使用当时保存的资料。每次本机提交在同一事务中记录待同步对象与版本。Drive 文件保存不可变的增量批次，读取分页变更游标，重试按对象版本去重。不同对象独立合并。同一对象并发编辑按逻辑版本和写入标识确定顺序，手动标题优先。历史批次占用账户的 Drive 配额。服务端不提供个人画板上传接口。
+
+服务端使用与助教相同的回环监听。构建部署 `bun run build:server` 的单文件产物，按 `deploy/milesbar-write-ai.service` 配置 systemd credentials。Google Web 客户端 JSON 位于站点目录之外的 `/etc/milesbar-write/google-oauth.json`，权限 0600，回跳地址为 `https://miles.bar/write/api/auth/google/callback`。Google Cloud 项目需要启用 Drive API 并允许目标用户授权。服务端通过一次性 state、浏览器绑定 cookie 和 PKCE 完成授权，用 Google UserInfo 的 sub 标识账户。SQLite 保存站点会话、加密的 Drive 刷新令牌和共享日志。用户可在 Google 账户中撤销授权。
+
+管理员通过 `/write/admin.html` 使用原管理员凭证。服务端独立检查共享日志写权限。现有 `accounts` credential 继续提供管理员校验值和离线签名密钥。个人画板从 IndexedDB 打开，离线签名限于本机编辑。新画板在用户添加文件或书写后根据内容取名，信息充分并设置标题后停止自动命名。在「画板与账户」可以手动重命名。
 
 ## 画布助教
 

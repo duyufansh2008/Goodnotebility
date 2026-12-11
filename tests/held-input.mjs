@@ -61,7 +61,7 @@ async function exercise(engine,name){
     await page.evaluate(()=>{sendPen('pointermove',430,190);sendPen('pointerup',430,190);});
     await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');
     const read=()=>page.evaluate(async()=>{
-      const db=await new Promise(resolve=>{const q=indexedDB.open('miles-write-notebook');q.onsuccess=()=>resolve(q.result);});
+      const db=await new Promise(resolve=>{const q=indexedDB.open(window.personalDatabase());q.onsuccess=()=>resolve(q.result);});
       try{return await new Promise(resolve=>{const q=db.transaction('strokes').objectStore('strokes').getAll();q.onsuccess=()=>resolve(q.result);});}
       finally{db.close();}
     });

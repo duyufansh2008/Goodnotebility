@@ -17,7 +17,7 @@ async function run(name){
     const undo=page.getByRole('button',{name:'撤销',exact:true});
     const grid=()=>page.locator('main').evaluate(el=>['--gx','--gy','--grid'].map(property=>el.style.getPropertyValue(property)));
     const rows=()=>page.evaluate(()=>new Promise((resolve,reject)=>{
-      const db=indexedDB.open('miles-write-notebook');
+      const db=indexedDB.open(window.personalDatabase());
       db.onerror=()=>reject(db.error);
       db.onsuccess=()=>{
         const conn=db.result,read=conn.transaction('strokes').objectStore('strokes').getAll();
