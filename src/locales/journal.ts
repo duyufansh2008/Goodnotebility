@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-11-privacy-details-title":["補充隱私權政策和資料刪除說明","Expanded privacy policy and data deletion instructions"],
+  "2026-12-11-privacy-details-body":["隱私權政策逐項說明 Google 登入、Drive 同步、畫布助教和自動命名存取的資料、使用範圍、保留期限及刪除方式。完整政策可直接閱讀，亦可在畫板中開啟並暫時批註。","The privacy policy explains the data used by Google sign-in, Drive sync, the canvas tutor and automatic naming, including access, retention and deletion. Read the full policy directly or open it in the board for temporary annotations."],
   "2026-12-11-board-home-title":["在 Miles Write 首頁直接試寫","Try writing on the Miles Write homepage"],
   "2026-12-11-board-home-body":["首頁現在有產品介紹、可手寫與編輯的示範畫板，並提供 Google 登入。試寫內容離開後清空。畫板入場、功能展示和試寫轉場會配合系統的減少動態效果設定。","The homepage introduces Miles Write, gives you an editable board to try, and offers Google sign-in. Practice marks clear when you leave. The board entrance, feature demos and transition respect your reduced motion setting."],
   "2026-12-11-public-policies-title":["公開隱私權政策與服務條款","Public Privacy Policy and Terms of Service"],

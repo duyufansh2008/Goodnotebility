@@ -10,7 +10,7 @@ export const messages:Record<string,readonly [string,string]>={
   "重命名":["重新命名","Rename"],
   "Google Drive 自动同步":["Google Drive 自動同步","Google Drive auto-sync"],
   "重新授权":["重新授權","Reconnect"],
-  "开启后，将此账户在本机的所有画板和附件上传到你的 Drive，并取回云端画板。":["開啟後，會將此帳戶在本機的所有畫板和附件上傳到你的 Drive，並取回雲端畫板。","Upload all boards and attachments for this account on this device and restore your boards from Drive."],
+  "开启后，浏览器会把此账户的画板和附件同步到你的 Google Drive 应用专用目录。Miles Write 无法读取你的普通 Drive 文件。":["啟用後，瀏覽器會將此帳戶的畫板和附件同步至 Google Drive 專屬的應用程式資料資料夾。Miles Write 無法讀取你的一般 Drive 檔案。","Your browser will sync this account’s boards and attachments to the private app data folder in your Google Drive. Miles Write cannot read your regular Drive files."],
   "同意并授权 Google Drive":["同意並授權 Google Drive","Agree and connect Drive"],
   "画板名称":["畫板名稱","Board name"],
   "保存名称":["儲存名稱","Save name"],

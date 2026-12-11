@@ -1,9 +1,5 @@
-import type { Language } from './language';
-
-type PolicyCopy = {
-  title: string;
-  sections: readonly (readonly [heading: string, body: string])[];
-};
+import type { Language } from './language.ts';
+import { privacy, privacyBoardPath, privacyPath, type PolicyCopy } from './privacy-copy.ts';
 
 export type Policy = { path: string; copy: Record<Language, PolicyCopy> };
 
@@ -14,41 +10,7 @@ export const policyNotice = {
 };
 
 export const policies = [
-  {
-    path: '/write/Privacy',
-    copy: {
-      'zh-Hans': {
-        title: '隐私权政策',
-        sections: [
-          ['Google 登录', 'Miles Write 使用 Google 帐号标识来识别你的帐号、隔离画板并建立登录会话。登录只请求 OpenID 权限。会话 Cookie 用于维持登录。'],
-          ['画板与 Google Drive', '个人画板、导入的文件和助教对话可保存在当前浏览器。你主动开启同步并授权后，浏览器会在你的 Google Drive 私有应用数据文件夹中读写 Miles Write 画板、笔迹和附件。该权限仅限本应用的文件夹。服务端加密保存刷新令牌，用于换取访问令牌。'],
-          ['画布助教与自动命名', '使用助教时，所发送的问题、可见画面及选用的附件预览会交给助教和模型服务处理。为画板或文件自动命名时，有限的文字和页面预览也会交给模型服务生成标题。'],
-          ['管理授权和数据', '你可以在「画板与账户」关闭 Drive 同步，也可以在 Google 帐号的第三方连接设置中撤销授权。已经同步的文件可在 Google Drive 的应用管理中删除。可以先导出需要的画板，再清除浏览器站点数据。'],
-          ['公开画板', '本政策和服务条款可公开阅读。你在这两张画板上的编辑与批注仅留在当前页面内存中，刷新或离开即丢弃。'],
-        ],
-      },
-      'zh-Hant': {
-        title: '隱私權政策',
-        sections: [
-          ['Google 登入', 'Miles Write 使用 Google 帳戶識別碼來辨識你的帳戶、隔離畫板並建立登入工作階段。登入只要求 OpenID 權限。工作階段 Cookie 用於維持登入。'],
-          ['畫板與 Google Drive', '個人畫板、匯入的檔案和助教對話可儲存在目前的瀏覽器。你主動啟用同步並授權後，瀏覽器會在你的 Google Drive 私人應用程式資料資料夾中讀寫 Miles Write 畫板、筆跡和附件。權限僅限本應用程式的資料夾。伺服器加密儲存更新權杖，用來換取存取權杖。'],
-          ['畫布助教與自動命名', '使用助教時，送出的問題、可見畫面與所選附件預覽會交由助教和模型服務處理。為畫板或檔案自動命名時，有限的文字和頁面預覽也會交由模型服務產生標題。'],
-          ['管理授權和資料', '你可以在「畫板與帳戶」關閉 Drive 同步，也可以在 Google 帳戶的第三方連結設定中撤銷授權。已同步的檔案可在 Google Drive 的應用程式管理中刪除。你可以先匯出需要的畫板，再清除瀏覽器的網站資料。'],
-          ['公開畫板', '本政策和服務條款可公開閱讀。你在這兩張畫板上的編輯與批註只留在目前頁面的記憶體中，重新整理或離開即捨棄。'],
-        ],
-      },
-      en: {
-        title: 'Privacy Policy',
-        sections: [
-          ['Google sign-in', 'Miles Write uses your Google account identifier to recognize your account, keep boards separate and create a sign-in session. Sign-in requests only the OpenID scope. A session cookie keeps you signed in.'],
-          ['Boards and Google Drive', 'Personal boards, imported files and tutor conversations can be stored in your browser. If you enable and authorize sync, your browser reads and writes Miles Write boards, ink and attachments in its private app data folder in your Google Drive. The permission is limited to that folder. The server stores an encrypted refresh token to obtain access tokens.'],
-          ['Canvas tutor and automatic naming', 'When you use the tutor, the submitted question, visible canvas and selected attachment previews are processed by the tutor and model services. Automatic naming sends limited text and page previews to a model service to generate titles for boards or files.'],
-          ['Manage access and data', 'You can turn Drive sync off in Boards and account or revoke access in your Google Account’s third-party connections settings. You can delete synced files through Google Drive’s app settings. Export any boards you want to keep before clearing browser site data.'],
-          ['Public boards', 'This policy and the Terms of Service are publicly available. Your edits and annotations on those boards stay in the current page’s memory and are discarded when you reload or leave.'],
-        ],
-      },
-    },
-  },
+  {path:privacyPath,copy:privacy},
   {
     path: '/write/Privacy/public',
     copy: {
@@ -87,5 +49,6 @@ export const policies = [
 ] as const satisfies readonly Policy[];
 
 export function policyAt(pathname: string): Policy | undefined {
-  return policies.find(policy => policy.path === pathname.replace(/\/$/, '').replace(/\.html$/, ''));
+  const path=pathname===privacyBoardPath?privacyPath:pathname.replace(/\/$/, '').replace(/\.html$/, '');
+  return policies.find(policy => policy.path === path);
 }

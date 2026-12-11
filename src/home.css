@@ -26,20 +26,20 @@
   min-height:82px;
 }
 
-.home-masthead nav,.home-footer nav {
+.home-masthead nav {
   display:flex;
   flex-wrap:wrap;
   align-items:center;
   gap:10px clamp(12px,3vw,30px);
 }
 
-.home-masthead a,.home-footer a {
+.home-masthead a,.home-login .policy-links a {
   color:var(--muted);
   text-decoration:none;
   font-size:.875rem;
 }
 
-.home-masthead a:hover,.home-footer a:hover {color:var(--mint);text-decoration:underline;text-underline-offset:4px}
+.home-masthead a:hover,.home-login .policy-links a:hover {color:var(--mint);text-decoration:underline;text-underline-offset:4px}
 
 .home-masthead .home-brand {
   display:inline-flex;
@@ -101,6 +101,8 @@
 .home-login {scroll-margin:22px}
 .home-login h2 {margin:0 0 11px;font-size:1rem;font-weight:650;color:#f9f6f0}
 .home-login p {max-width:38ch;margin:12px 0 0;color:var(--muted);font-size:.875rem;line-height:1.55}
+.home-login .policy-links {margin-top:10px}
+.home-login .policy-links a {text-decoration:underline}
 .home-login p.home-login-error {color:#ffbdb5;font-weight:600}
 .home-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .home-actions a {text-decoration:none}
@@ -207,9 +209,6 @@
 .home-feature-list article[data-reveal=visible] .home-strokes i {animation:home-draw .72s .16s ease-out both}
 .home-feature-list article[data-reveal=visible] .home-document i:last-child {animation:home-draw .66s .32s ease-out both}
 .home-feature-list article[data-reveal=visible] .home-answer {animation:home-in .56s .3s ease-out backwards}
-
-.home-footer {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:18px;border-top:1px solid #6d89aa55;padding-block:25px max(30px,env(safe-area-inset-bottom))}
-.home-footer>span {font:italic 18px var(--display)}
 
 @keyframes home-air {
   from {transform:translate(-7%,3%) scale(.92);opacity:.35}

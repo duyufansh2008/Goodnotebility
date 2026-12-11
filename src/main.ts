@@ -1,11 +1,15 @@
 import { mount } from 'svelte';
 import Entrance from './Entrance.svelte';
 import App from './App.svelte';
-import {language,tr} from './i18n';
+import {initializeWorkerLanguage,language,tr} from './i18n';
+import {requestLanguage} from './language';
 import {policyAt} from './policies';
+import {privacyBoardPath} from './privacy-copy';
 import {homeCopy} from './home';
 const target=document.getElementById('app')!;
 const policy=policyAt(location.pathname);
+const boardLanguage=location.pathname===privacyBoardPath && new URLSearchParams(location.search).get('lang');
+if(boardLanguage)initializeWorkerLanguage(requestLanguage(boardLanguage,language));
 document.documentElement.lang=language;
 if(language!=='zh-Hans')document.querySelector('link[rel="manifest"]')?.setAttribute('href','/write/manifest.'+language+'.webmanifest');
 if(policy){

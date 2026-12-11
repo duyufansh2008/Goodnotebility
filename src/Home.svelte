@@ -53,6 +53,11 @@
           <h2 id="home-login-title">{tr('打开你的画板')}</h2>
           <div use:login></div>
           <p>{copy.account}</p>
+          <nav class="policy-links">
+            {#each policies as policy}
+              <a href={policy.path}>{policy.copy[language].title}</a>
+            {/each}
+          </nav>
         </section>
       </div>
       <section id="try-write" class="home-practice" tabindex="-1" bind:this={practice} class:highlighted aria-labelledby="home-practice-title">
@@ -87,13 +92,5 @@
         {/each}
       </div>
     </section>
-    <footer class="home-footer">
-      <span lang="en">Miles Write</span>
-      <nav class="policy-links">
-        {#each policies as policy}
-          <a href={policy.path}>{policy.copy[language].title}</a>
-        {/each}
-      </nav>
-    </footer>
   </div>
 </main>

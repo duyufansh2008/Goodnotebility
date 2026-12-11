@@ -12,6 +12,7 @@
   import { mathSpans } from './math-syntax';
   import { releasePrefix } from './releases';
   import {policies,policyNotice,type Policy} from './policies';
+  import {privacy,privacyPath} from './privacy-copy';
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
@@ -659,7 +660,9 @@
     const rows=[block('00-title',copy.title,30,'#202a37')];
     for(const [index,[heading,body]] of copy.sections.entries()){
       y+=16;
-      rows.push(block((index+1)+'-1-heading',heading,20,'#174e9b'),block((index+1)+'-2-body',body,16,'#252831'));
+      const prefix=String(index+1).padStart(2,'0');
+      rows.push(block(prefix+'-0-heading',heading,20,'#174e9b'));
+      body.split('\n\n').forEach((paragraph,i)=>rows.push(block(prefix+'-'+(i+1)+'-body',paragraph,16,'#252831')));
     }
     return rows;
   }
@@ -775,6 +778,9 @@
     <header class="policy-header" bind:this={policyHeader}>
       <nav>
         <a class="policy-home" href="/write/" lang="en">Miles Write</a>
+        {#if policy?.path===privacyPath}
+          <a href={language==='en'?privacyPath:privacyPath+'.'+language+'.html'}>{privacy[language].readOriginal}</a>
+        {/if}
         {#each policies.filter(link=>link.path!==policy?.path) as link}
           <a href={link.path}>{link.copy[language].title}</a>
         {/each}

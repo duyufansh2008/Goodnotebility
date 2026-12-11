@@ -5,20 +5,25 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { policies, policyAt } from './src/policies.ts';
+import { privacyBoardPath, privacyPath } from './src/privacy-copy.ts';
+import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
 import { homeContent } from './src/home.ts';
 
-function escapeHtml(text){
-  return text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-}
-
 function writePolicyPages(shell){
+  for(const [language,path] of Object.entries(privacyPages)){
+    const file=path===privacyPath?path+'.html':path;
+    writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language));
+  }
+  cpSync('src/privacy-reader.css','dist/privacy-reader.css');
   for(const policy of policies){
     const {title,sections}=policy.copy['zh-Hans'];
     const related=policies.find(link=>link!==policy);
     const article='<article style="max-width:42rem;max-height:100dvh;overflow:auto;margin:auto;padding:24px;line-height:1.65">'+
       '<nav><a href="/write/">Miles Write</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
-      '<h1>'+escapeHtml(title)+'</h1>'+sections.map(([heading,body])=>'<h2>'+escapeHtml(heading)+'</h2><p>'+escapeHtml(body)+'</p>').join('')+'</article>';
-    const path='dist/'+policy.path.slice('/write/'.length)+'.html';
+      '<h1>'+escapeHtml(title)+'</h1>'+sections.map(([heading,body])=>'<h2>'+escapeHtml(heading)+'</h2>'+
+        body.split('\n\n').map(paragraph=>'<p>'+escapeHtml(paragraph)+'</p>').join('')).join('')+'</article>';
+    const route=policy.path===privacyPath?privacyBoardPath:policy.path+'.html';
+    const path='dist/'+route.slice('/write/'.length);
     mkdirSync(dirname(path),{recursive:true});
     writeFileSync(path,shell.replace('<title>手写画布 · Miles</title>','<title>'+escapeHtml(title)+' · Miles Write</title>')
       .replace('content="为 Apple Pencil 设计的无限手写画布"','content="Miles Write · '+escapeHtml(title)+'"')
@@ -54,11 +59,29 @@ export default defineConfig({
   },
   plugins: [svelte(), tailwindcss(), {
     name: 'write-public-policies',
+    configureServer(server){
+      server.middlewares.use((req,res,next)=>{
+        const url=new URL(req.url,'http://localhost');
+        const reader=Object.entries(privacyPages).find(([,path])=>url.pathname===path);
+        if(reader){
+          res.setHeader('Content-Type','text/html; charset=utf-8');
+          res.end(privacyHtml(reader[0]));
+        }else if(url.pathname==='/write/privacy-reader.css'){
+          res.setHeader('Content-Type','text/css; charset=utf-8');
+          res.end(readFileSync('src/privacy-reader.css'));
+        }else if(url.pathname===privacyBoardPath){
+          req.url='/write/index.html'+url.search;
+          next();
+        }else next();
+      });
+    },
     configurePreviewServer(server){
       server.middlewares.use((req,_res,next)=>{
         const url=new URL(req.url,'http://localhost');
-        const policy=policyAt(url.pathname);
-        if(policy)req.url=policy.path+'.html'+url.search;
+        if(!url.pathname.endsWith('.html')){
+          const policy=policyAt(url.pathname);
+          if(policy)req.url=policy.path+'.html'+url.search;
+        }
         next();
       });
     }
