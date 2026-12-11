@@ -68,6 +68,7 @@ export class Drawing {
   private quality = 1;
   private workerCost = 0;
   private navigating = false;
+  private navigationTimer?:ReturnType<typeof setTimeout>;
   private sizeDirty = true;
   private nextPaint = 0;
   private lastPaint = -Infinity;
@@ -143,13 +144,14 @@ export class Drawing {
     this.full=true;this.rendered=0;
     if(!this.events.signal.aborted)this.schedule();
   }
-  dispose() { this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.navigationTimer);this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
     // Bound individual backing stores on iPad while supersampling fine ink at rest.
     const ceiling=Math.min((window.devicePixelRatio || 1)*1.5,4,4096/Math.max(width,height),Math.sqrt(9*1024*1024/(width*height)));
-    const ratio=this.navigating && !this.active ? Math.min(ceiling,Math.max(1,ceiling*this.quality)) : ceiling;
+    const native=Math.min(ceiling,window.devicePixelRatio || 1);
+    const ratio=this.navigating && !this.active ? Math.min(ceiling,Math.max(.75,native*this.quality)) : ceiling;
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.pencilPreview.reset();
@@ -161,8 +163,12 @@ export class Drawing {
   }
   changed() {
     this.pencilPreview.reset();
-    if(!this.navigating && this.quality<1)this.sizeDirty=true;
+    if(!this.navigating)this.sizeDirty=true;
     this.navigating=true;
+    clearTimeout(this.navigationTimer);
+    this.navigationTimer=setTimeout(()=>{
+      this.navigating=false;this.quality=1;this.sizeDirty=true;this.full=true;this.schedule();
+    },250);
     this.full=true;
     this.rendered=0;
     this.moved({...this.camera}); this.schedule(true);
@@ -232,7 +238,7 @@ export class Drawing {
       }
     }
     clearTimeout(this.settleTimer);
-    if(this.quality<1) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
+    if(this.quality<1 && !this.navigating) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
   }
   // A stationary forecast only needs one redraw, when it expires or a real sample replaces it.
   private expirePrediction=()=>{
@@ -346,7 +352,8 @@ export class Drawing {
     if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
     this.touches.clear(); this.gesture=undefined;
     this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
-    if(this.navigating && this.quality<1)this.sizeDirty=true;
+    clearTimeout(this.navigationTimer);
+    if(this.navigating)this.sizeDirty=true;
     this.navigating=false;
     this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer==='webgpu-worker';
     this.active={...settings,id:newId(),points:[p]};
