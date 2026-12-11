@@ -62,7 +62,7 @@ async function checkEdges(page){
 }
 
 try{
-  for(const scenario of ['late-after-startup','late-from-startup','webkit']){
+  for(const scenario of (process.env.WRITE_GLASS_SCENARIOS || 'late-after-startup,late-from-startup,webkit').split(',')){
     const safari=scenario==='webkit';
     const browser=await (safari?webkit:chromium).launch(safari?{executablePath:process.env.WRITE_WEBKIT}:
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
