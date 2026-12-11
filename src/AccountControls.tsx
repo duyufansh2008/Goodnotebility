@@ -20,7 +20,7 @@ function AccountControls(p:Props){
       {p.personal && <><h2>{p.title || tr('当前画板')}</h2><p>{p.local}</p>
       {action!=='rename' && <GlassButton size="sm" onClick={()=>{setName(p.title);setAction('rename');}}>{tr('重命名')}</GlassButton>}</>}
       {p.google && <div className="drive-setting">
-        <Switch label={tr('Google Drive 自动同步')} checked={p.enabled} onChange={v=>{setError('');if(v)setAction('drive');else void run(()=>p.toggle(false));}}/>
+        <Switch controlled label={tr('Google Drive 自动同步')} checked={p.enabled} onChange={v=>{setError('');if(v)setAction('drive');else void run(()=>p.toggle(false));}}/>
         <p role="status">{p.status}</p>
       </div>}
       {p.enabled && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) && <GlassButton size="sm" onClick={()=>setAction('drive')}>{tr('重新授权')}</GlassButton>}

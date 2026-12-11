@@ -59,7 +59,9 @@ export default defineConfig({
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
-      const files=['index.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const baseHtml=readFileSync('dist/index.html','utf8');
+      writeFileSync('dist/admin.html',baseHtml);
+      const files=['index.html','admin.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
@@ -70,9 +72,8 @@ export default defineConfig({
       writeFileSync('dist/'+worker,script);
       // Existing registrations still check the original path.
       writeFileSync('dist/sw.js',script);
-      const shell=readFileSync('dist/index.html','utf8');
-      writePolicyPages(shell);
-      const html=shell.replace('</head>',
+      writePolicyPages(baseHtml);
+      const html=baseHtml.replace('</head>',
         '<meta name="write-worker" content="./'+worker+'"></head>');
       writeFileSync('dist/index.html',html);
       // Older installed workers only recognize the original shell URL.

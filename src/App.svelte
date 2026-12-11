@@ -256,7 +256,7 @@
     const revisionAtStart=revision;
     const result=await summary(doc,signal);
     if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return;
-    if(revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
+    if(revision!==revisionAtStart){attempted.delete('board');scheduleNames();return true;}
     if(doc && db && result.file && unnamedFile(doc)){
       await flush();
       const current=engine.scene.documents.get(doc.id);
@@ -285,7 +285,12 @@
     if(doc){attempted.add(doc.id);newFiles.delete(doc.id);}
     if(needsBoard)attempted.add('board');
     const controller=new AbortController();naming=controller;
-    try{await nameFromContent(target,controller.signal);}
+    try{
+      if(await nameFromContent(target,controller.signal) && doc && engine.scene.documents.get(doc.id)?.name===doc.name){
+        attempted.delete(doc.id);
+        newFiles.add(doc.id);
+      }
+    }
     catch{/* Offline or unavailable naming never blocks editing. */}
     finally{naming=undefined;if(doc)scheduleNames();}
   }
