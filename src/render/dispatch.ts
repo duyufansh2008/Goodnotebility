@@ -73,17 +73,54 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
   });
 }
 
+const windowCanvas = () => typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
+
+function presentCanvas(canvas: HTMLCanvasElement | OffscreenCanvas, present: (source: CanvasImageSource) => void) {
+  if ('transferToImageBitmap' in canvas) {
+    const image = canvas.transferToImageBitmap();
+    try { present(image); } finally { image.close(); }
+  } else present(canvas);
+}
+
+// A working adapter is insufficient for a popup: its DOM clip and both lenses
+// must show the same frame. Exercise the actual snapshot path before selecting it.
+function checkWindowPresentation(device: GPUDevice) {
+  const canvas = windowCanvas();
+  canvas.width = canvas.height = 2;
+  const context = canvas.getContext('webgpu');
+  if (!context || !('configure' in context)) throw Error('WebGPU canvas unavailable');
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  const reader = probe.getContext('2d', {willReadFrequently: true})!;
+  context.configure({device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'premultiplied'});
+  try {
+    for (const red of [1, 0]) {
+      const encoder = device.createCommandEncoder();
+      encoder.beginRenderPass({colorAttachments: [{
+        view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+        clearValue: [red, 0, 1-red, 1],
+      }]}).end();
+      device.queue.submit([encoder.finish()]);
+      reader.globalCompositeOperation = 'copy';
+      presentCanvas(canvas, source => reader.drawImage(source, 0, 0, 1, 1));
+      const [r,,b,a] = reader.getImageData(0, 0, 1, 1).data;
+      if (a !== 255 || (red ? r-b : b-r) < 200) throw Error('WebGPU snapshot did not present the current frame');
+    }
+  } finally { context.unconfigure(); }
+}
+
 async function openWindow(lost: () => void): Promise<GPUBackend> {
   const { openWebGPU } = await import('./webgpu');
-  const gpu = await openWebGPU(() => typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1), lost);
-  return { name: 'webgpu', remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
-    recordLensGPU(frame,images.back);
-    const canvas = gpu.draw(frame, images);
-    if ('transferToImageBitmap' in canvas) {
-      const image = canvas.transferToImageBitmap();
-      try { present(image); } finally { image.close(); }
-    } else present(canvas);
-  } };
+  const { acquireDevice } = await import('./device');
+  const { device, release } = await acquireDevice(lost);
+  try {
+    checkWindowPresentation(device);
+    const gpu = await openWebGPU(windowCanvas, lost);
+    return { name: 'webgpu', remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
+      recordLensGPU(frame,images.back);
+      presentCanvas(gpu.draw(frame, images), present);
+    } };
+  } finally { release(); }
 }
 
 export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {

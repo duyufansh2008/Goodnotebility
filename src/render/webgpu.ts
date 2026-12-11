@@ -20,20 +20,20 @@ declare const GPUTextureUsage: { TEXTURE_BINDING: number; COPY_DST: number; REND
 declare const GPUBufferUsage: { UNIFORM: number; COPY_DST: number };
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Bindings = { inputs: GPUTexture[]; group: GPUBindGroup };
-type View = { textures: GlassImages<GPUTexture>; frost?: GPUTexture; finalGroup?: Bindings; frostGroup?: Bindings };
+type View = { canvas: Surface; surface: GPUCanvasContext; textures: GlassImages<GPUTexture>; frost?: GPUTexture; finalGroup?: Bindings; frostGroup?: Bindings };
 const format: GPUTextureFormat = 'rgba8unorm';
 
 export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
   fragment = glassFragment, layout: {uniforms: Record<string, number>; bindings: string[]} = glassLayout) {
   const {device, release} = await acquireDevice(onLost);
   const views = new Map<number, View>();
-  let context: GPUCanvasContext | undefined;
   const shared: (GPUTexture | GPUBuffer)[] = [];
   const remove = (id: number) => {
     const view = views.get(id);
     if (!view) return;
     for (const tex of Object.values(view.textures)) tex.destroy();
     view.frost?.destroy();
+    view.surface.unconfigure();
     views.delete(id);
   };
   let closed = false;
@@ -41,18 +41,11 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
     if (closed) return;
     closed = true;
     for (const id of views.keys()) remove(id);
-    context?.unconfigure();
-    views.clear();
     for (const resource of shared) resource.destroy();
     release();
   };
   try {
-    const canvas = makeCanvas();
-    const surface = canvas.getContext('webgpu');
-    if (!surface || !('configure' in surface)) throw Error('WebGPU canvas unavailable');
-    context = surface;
     const displayFormat = navigator.gpu.getPreferredCanvasFormat();
-    surface.configure({ device, format: displayFormat, alphaMode: 'premultiplied' });
     const module = (code: string) => device.createShaderModule({ code });
     const vertex = { module: module(triangle), entryPoint: 'vertex' };
     const glassVertex = { module: module(`@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -129,9 +122,18 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
     const draw = (frame: GlassFrame, images: GlassImages<HTMLCanvasElement | ImageBitmap>) => {
       let v = views.get(frame.id);
       if (!v) {
-        v = { textures: {} };
+        // A snapshot can trail the submitted frame on mobile WebKit. Each lens owns
+        // its presentation surface, so a button's pixels cannot become the menu's.
+        const canvas = makeCanvas();
+        canvas.width = frame.width;
+        canvas.height = frame.height;
+        const surface = canvas.getContext('webgpu');
+        if (!surface || !('configure' in surface)) throw Error('WebGPU canvas unavailable');
+        surface.configure({ device, format: displayFormat, alphaMode: 'premultiplied' });
+        v = { canvas, surface, textures: {} };
         views.set(frame.id, v);
       }
+      const {canvas, surface} = v;
       if (canvas.width !== frame.width) canvas.width = frame.width;
       if (canvas.height !== frame.height) canvas.height = frame.height;
       const encoder = device.createCommandEncoder();
