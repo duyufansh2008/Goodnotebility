@@ -1,0 +1,49 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+
+/* Apply Tailwind's element defaults only to the upstream controls. */
+@layer base {
+  :where([data-glass-popup],[data-slot="alert-dialog-content"]){border:0}
+  :where([data-slot="alert-dialog-content"]) :where(h2,p){margin:0}
+}
+@source "./components/liquid-glass";
+@source "./Login.tsx";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* UI SDK portals the menu to the body. Both boxes need the same width before placement. */
+body { --write-board-select-width: clamp(112px, 20vw, 148px); }
+body:has(.board-controls.named) { --write-board-select-width: clamp(150px, 42vw, 300px); }
+
+.board-controls {
+  position: absolute;
+  z-index: 2;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+}
+.board-controls .board-select { width: var(--write-board-select-width); gap: 0; }
+.board-select > label { position: absolute; }
+.board-select button { border-style: solid; }
+.board-select [data-slot="select-value"] {
+  /* Clip the label, allowing the glass canvas to extend past the button during the stretch. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-glass-popup]:has([data-new-board]) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--available-height, 100dvh);
+  /* The kit also writes offsetWidth inline. Keep the subpixel width shared by both boxes. */
+  width: var(--write-board-select-width) !important;
+}
+[data-glass-popup]:has([data-new-board]):not([data-side]) { visibility: hidden; }
+[data-glass-popup]:has([data-new-board]) [role="listbox"] { min-height: 0; overscroll-behavior: contain; }
+[data-glass-popup]:has([data-new-board]) [role="option"] {
+  display: block;
+  line-height: 2.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

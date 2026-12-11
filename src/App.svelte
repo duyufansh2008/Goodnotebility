@@ -1,0 +1,751 @@
+<script lang="ts">
+  import { flushSync, onMount } from 'svelte';
+  import { Drawing } from './canvas';
+  import { newId, nib, union, validateBackup } from './ink';
+  import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
+  import type { Camera, Item, Tool } from './ink';
+  import { openNotebook, readNotebook, saveChange, titleDocument } from './storage';
+  import { editorHeight, fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
+  import { prepareMath } from './canvas-math';
+  import { mathSpans } from './math-syntax';
+  import { releasePrefix } from './releases';
+  import { deferGlassDuringIntro, glass } from './glass';
+  import DocumentPlacement from './DocumentPlacement.svelte';
+  import type { boardControls } from './BoardControls';
+  import DocumentLayer from './DocumentLayer.svelte';
+  import { SharedJournal } from './journal';
+  import type { Role } from './access';
+  import GlassSlider from './GlassSlider.svelte';
+  import FilePanel from './FilePanel.svelte';
+  import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
+  import { documentAccept, download, isImage, pageFrames, type DocumentItem } from './documents';
+  import Icon from './Icon.svelte';
+  import TextFormats from './TextFormats.svelte';
+  import AssistantCue from './AssistantCue.svelte';
+  const loadAssistant=()=>import('./AssistantPanel.svelte');
+  import { snapshot } from './ai-snapshot';
+  import type { Anchor, InkCue } from './ai-gesture';
+  import type { Stroke } from './ink';
+  import BlockSelection from './BlockSelection.svelte';
+  import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
+  import {rotatePoint} from './rotation';
+  import {isSheet} from './sheet';
+  import './write.css';
+
+  import {genericName,previewPages} from './assistant-media';
+  let {titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{titles:Record<number,string>;renameBoard:(id:number,title:string)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
+    selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>}=$props();
+  let controls=$state.raw<ReturnType<typeof boardControls>>();
+  let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
+  function mountBoards(host:HTMLElement){
+    let mounted=true;
+    loadingControls=import('./BoardControls').then(({boardControls})=>{
+      if(mounted){controls=boardControls(host);return controls;}
+    });
+    void loadingControls.catch(()=>message('画板选择器未能载入，请重新打开画布'));
+    return {destroy:()=>{mounted=false;controls?.destroy();}};
+  }
+  let placement=$state.raw<{doc:DocumentItem;previousView:Camera;previousPdf:string}|null>(null);
+  let switching=$state(false),arriving=$state(''),arrivalTimer:ReturnType<typeof setTimeout>;
+  $effect(()=>controls?.render({titles:{...titles},board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
+  // The workspace keys this editor by board; each instance owns one notebook.
+  const log=$derived(board===0);
+  const readonly=$derived(log && role!=='admin');
+  let journal:SharedJournal|undefined;
+  let resumeGlass=()=>{};
+  type Mode=Tool|'text';
+  type Change={before:Item[];after:Item[]};
+  const palette=[['石墨','#282828'],['蓝','#265ebb'],['红','#c84549'],['绿','#39805b'],['黄','#f1d53c'],['紫','#885abc']];
+  const tools: {id:Mode; name:string}[]=[{id:'pencil',name:'铅笔'},{id:'eraser',name:'橡皮'},{id:'marker',name:'荧光笔'},{id:'text',name:'文字'}];
+  const uprightTip={p:0.5,alt:Math.PI/2,az:0,roll:0};
+  let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
+  let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
+  const fingerWritingKey='miles-write-finger-writing';
+  let fingerWriting=$state(false);
+  function setFingerWriting(checked:boolean){
+    engine.fingerWriting=fingerWriting=checked;
+    try{localStorage.setItem(fingerWritingKey,String(checked));}catch{}
+  }
+  function mountFingerWriting(host:HTMLElement,value:boolean){
+    let mounted=true,control:ReturnType<typeof import('./FingerWriting').fingerWritingSwitch>|undefined;
+    void import('./FingerWriting').then(({fingerWritingSwitch})=>{
+      if(mounted){control=fingerWritingSwitch(host,setFingerWriting);control.render(value);}
+    }).catch(()=>{if(mounted)message('手指书写开关未能载入，请重新打开画布');});
+    return {
+      update(next:boolean){value=next;control?.render(value);},
+      destroy(){mounted=false;control?.destroy();}
+    };
+  }
+  let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
+  let mathReady=$state(false);
+  let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment=$state<HTMLInputElement>(null!);
+  let clipboardTarget=$state<HTMLDivElement>(null!),restoreClipboardFocus=()=>{};
+  let clipboardTimer:ReturnType<typeof setTimeout>;
+  let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
+  let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
+  const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+1:tools.findIndex(t=>t.id===tool));
+  let cue=$state.raw<InkCue|null>(null);
+  let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
+  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;chatId:string;restore:boolean}|null>(null);
+  const openChatKey=()=> 'miles-write-open-chat-'+board;
+  function captureVersion(){return [revision,camera.x,camera.y,camera.zoom].join('/');}
+  function closeAssistant(){
+    assistant=null;
+    if(!log)try{localStorage.removeItem(openChatKey());}catch{}
+    assistButton?.focus({preventScroll:true});
+  }
+  function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
+  function chooseSelection(){
+    finishText();closePanels();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
+    canvas.focus({preventScroll:true});
+  }
+  function clearSelection(){
+    blockControls?.finishCell();
+    if(previewing && selected)previewBlock(selected,null);
+    selected=null;
+  }
+  function previewBlock(before:Block,after:Block|null){
+    if(disposed || selected?.id!==before.id)return;
+    const current=engine.scene.get(before.id);
+    if(!current || (current!==before && current!==previewing))return;
+    if(!after && !previewing)return;
+    engine.setStroke(current,false);engine.setStroke(after??before,true);previewing=after;
+    if(before.tool==='document')refreshDocuments();
+    if(!after && remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
+  }
+  function changeBlock(before:Block,after:Block|null){
+    if(log || !loaded || disposed || engine.scene.get(before.id)!==before){message('这个块已更新，请重新选择');return false;}
+    const put=after?[after]:[];
+    history.push({before:[before],after:put});future=[];counts();apply([before],put);
+    if(!after)canvas.focus({preventScroll:true});
+    return true;
+  }
+  function editSelected(){
+    if(selected?.tool==='text'){
+      const item=selected;startText(item,item);
+    }else blockControls?.edit();
+  }
+  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:string){
+    if(!loaded || assistant || busy || placement || switching || previewing)return;
+    finishText();clearSelection();closePanels();engine.hide();cue=null;
+    if(mark && engine.scene.get(mark.id)){
+      const last=history.at(-1);
+      if(last && !last.before.length && last.after.length===1 && last.after[0].id===mark.id)history.pop();
+      else history.push({before:[mark],after:[]});
+      future=[];counts();apply([mark],[]);
+    }
+    const capture=log?undefined:captureBoard();
+    void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
+    const chatId=existing || crypto.randomUUID();
+    assistant={anchor,auto,capture,chatId,restore:!!existing};
+    if(!log && !existing)try{localStorage.setItem(openChatKey(),chatId);}catch{}
+  }
+  async function insertOutput(output:string|DocumentItem){
+    const {placeOutput,outputBounds}=await import('./assistant-output');
+    await prepareMath([output])?.catch(()=>{});
+    if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
+    let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
+    if(item.tool==='text' && item.text.length>16000){
+      const items:TextItem[]=[];
+      const source=item.text,formulas=[...mathSpans(source)];
+      let start=0,y=item.y;
+      while(start<source.length){
+        const limit=Math.min(source.length,start+16000);
+        const newline=source.lastIndexOf('\n',limit-1)+1;
+        let end=limit===source.length || newline<=start?limit:newline;
+        const formula=formulas.find(span=>span.start<end && end<span.end);
+        if(formula && formula.end<=limit)end=formula.end;
+        else if(formula && formula.start>start)end=formula.start;
+        const block:TextItem={...item,id:newId(),y,text:source.slice(start,end)};
+        items.push(block);start=end;y=layoutText(block).box.bottom+8;
+      }
+      add(items);item=items[0];
+    }else add([item]);
+    const {x,y,right,bottom}=outputBounds(item),w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x)));
+    const showX=Math.min(x-24/zoom,Math.max(camera.x,right-(w-24)/zoom));
+    const showY=Math.min(y-60/zoom,Math.max(camera.y,bottom-(h-24)/zoom));
+    engine.camera={x:showX,y:showY,zoom};engine.changed();
+    if(editableBlock(item)){selecting=true;selected=item;}else selected=null;
+  }
+  function openFromToolbar(){
+    const r=assistButton.getBoundingClientRect();const at={x:r.left+r.width/2,y:r.top+r.height/2};
+    if(assistant)assistantPanel?.recall(at);else openAssistant(at,false);
+  }
+  function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
+  let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
+  const attempted=new Set<string>();
+  function scheduleNames(){
+    if(!loaded || log || disposed || role==='offline' || !navigator.onLine)return;
+    clearTimeout(nameTimer);
+    nameTimer=setTimeout(()=>{void autoName();},2600);
+  }
+  function unnamedFile(doc:DocumentItem){return (doc.kind==='image' || doc.kind==='pdf') && genericName(doc.name);}
+  function currentDocument(){
+    const {x,y,zoom}=engine.camera,right=x+canvas.clientWidth/zoom,bottom=y+canvas.clientHeight/zoom;
+    let nearest:DocumentItem|undefined,distance=Infinity;
+    for(const doc of documents)for(const {box} of pageFrames(doc)){
+      if(box.right<x || box.x>right || box.bottom<y || box.y>bottom)continue;
+      const cx=(x+right)/2,cy=(y+bottom)/2;
+      const d=Math.hypot(Math.max(box.x-cx,0,cx-box.right),Math.max(box.y-cy,0,cy-box.bottom));
+      if(d<=distance){distance=d;nearest=doc;}
+    }
+    return nearest ?? (engine.scene.entries.size?undefined:documents.at(-1));
+  }
+  async function summary(doc:DocumentItem|undefined,signal:AbortSignal){
+    const notes:string[]=[];
+    let remaining=1600;
+    for(const {stroke} of engine.scene.entries.values())if(stroke.tool==='text' && remaining>0){
+      const part=stroke.text.slice(0,remaining);notes.push(part);remaining-=part.length;
+    }
+    const files=documents.filter(d=>!genericName(d.name)).map(d=>d.name).join('、').slice(0,500);
+    const context=[files && '画板资料：'+files,...notes,doc && '本次资料：'+doc.name].filter(Boolean).join('\n').slice(0,2400);
+    let pages:string[]=[];
+    if(doc)pages=await previewPages(doc);
+    else if(!notes.length){
+      let bounds:import('./ink').Box|undefined;
+      for(const {stroke,box} of engine.scene.entries.values())if(stroke.tool!=='eraser')bounds=union(bounds,box);
+      if(!bounds)throw Error('画板上还没有可总结的内容');
+      const zoom=Math.max(.125,Math.min(2,960/Math.max(1,bounds.right-bounds.x),680/Math.max(1,bounds.bottom-bounds.y)));
+      pages=[await snapshot(engine.scene,{x:bounds.x-24/zoom,y:bounds.y-24/zoom,zoom},1008,728)];
+    }
+    const response=await fetch('./api/name',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({context,pages})});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error || '命名暂时不可用');
+    return data as {board:string;file:string;summary:string};
+  }
+  async function nameFromContent(doc:DocumentItem|undefined,signal:AbortSignal){
+    const revisionAtStart=revision;
+    const result=await summary(doc,signal);
+    if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return;
+    if(!doc && revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
+    if(doc && db && result.file && unnamedFile(doc)){
+      await flush();
+      const current=engine.scene.documents.get(doc.id);
+      if(current?.name===doc.name && !dirty.has(doc.id)){
+        const ext=(doc.name || '').match(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i)?.[0] || (doc.kind==='pdf'?'.pdf':'');
+        const name=result.file.replace(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i,'')+ext;
+        if(await titleDocument(db,board,doc,name) && !disposed && engine.scene.documents.get(doc.id)?.name===doc.name){
+          const renamed={...current,name};
+          engine.setStroke(renamed,true);
+          renameInHistory(renamed);
+          revision++;refreshDocuments();channel?.postMessage('changed');
+        }
+      }
+    }
+    const title=result.board || (documents.length===1 && doc?result.file:'');
+    if(!signal.aborted && !disposed && title && !titles[board])await renameBoard(board,title);
+  }
+  async function autoName(){
+    if(naming || disposed || log || !db || !navigator.onLine)return;
+    if(engine.active || editing || placement || switching || busy || previewing){scheduleNames();return;}
+    const doc=documents.find(d=>unnamedFile(d) && !attempted.has(d.id));
+    const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
+    if(!doc && !needsBoard)return;
+    const target=doc ?? currentDocument();
+    if(doc)attempted.add(doc.id);
+    if(needsBoard)attempted.add('board');
+    const controller=new AbortController();naming=controller;
+    try{await nameFromContent(target,controller.signal);}
+    catch{/* Offline or unavailable naming never blocks editing. */}
+    finally{naming=undefined;if(doc)scheduleNames();}
+  }
+  let stopReveal=()=>{};
+  let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state('正在打开'), note=$state('');
+  let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
+  let canvas:HTMLCanvasElement, cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
+  let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
+  let history:Change[]=[], future:Change[]=[];
+  const dirty=new Map<string,Item|null>();
+  let writing:Promise<void>|undefined, disposed=false, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
+  function viewKey(){return log?'miles-write-release-view-v1':board===1?'miles-write-view-v1':'miles-write-view-v1-'+board;}
+  function message(text:string) {note=text;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note='',4500);}
+  function remember() {
+    clearTimeout(viewTimer);
+    viewTimer=setTimeout(saveView,200);
+  }
+  function currentView():BoardView{return {camera:engine.camera,tool,sizes,angle,colors,selectedPdf};}
+  function restoreView(view:BoardView){
+    engine.camera=view.camera;tool=view.tool;sizes=view.sizes;angle=view.angle;colors=view.colors;selectedPdf=view.selectedPdf;
+  }
+  function saveView(){
+    if(loaded)try{localStorage.setItem(viewKey(),JSON.stringify({...currentView(),...(placement && {camera:placement.previousView,selectedPdf:placement.previousPdf})}));}catch{}
+  }
+  function select(t:Mode) {
+    finishText();clearSelection();const wasSelecting=selecting;selecting=false;stopReveal();panel=wasSelecting || tool!==t || !panel;tool=t;filesOpen=false;engine?.hide();remember();
+  }
+  function closePanels(){panel=false;filesOpen=false;stopReveal();}
+  function finishSettings(){
+    document.querySelector<HTMLButtonElement>('.tool[aria-controls="tool-options"][aria-expanded="true"]')?.focus({preventScroll:true});
+    closePanels();
+  }
+  function chooseColor(color:string){if(tool!=='eraser' && validColor(color)){colors[tool]=color;remember();}}
+  function editAt(pos:{x:number;y:number}){
+    if(readonly)return;
+    finishText();closePanels();engine.hide();
+    let hit:TextItem|null=null;
+    for(const entry of engine.scene.entries.values()){
+      const {stroke,box}=entry;
+      if(stroke.tool!=='text' || !contains(box,pos.x,pos.y,4))continue;
+      if(containsBlock(stroke,pos.x,pos.y,4) && (!hit || hit.id.localeCompare(stroke.id)<0))hit=stroke;
+    }
+    if(selecting){
+      const doc=[...documents].reverse().find(d=>{
+        const p=rotatePoint(d,pos.x,pos.y,-(d.rotation??0));
+        return pageFrames(d).some(f=>contains(f.rect,p.x,p.y));
+      });
+      const block=hit ?? (editableBlock(doc)?doc:null);
+      const repeat=!!block && selected?.id===block.id;
+      if(!repeat){clearSelection();flushSync(()=>{selected=block;});}
+      if(isSheet(block))blockControls?.tap(pos.x,pos.y,repeat);
+      else if(repeat && block?.tool==='text')startText(block,block);
+      return;
+    }
+    const item=hit ?? {id:newId(),tool:'text',...pos,width:Math.min(544,Math.max(96,canvas.clientWidth/camera.zoom-(pos.x-camera.x)-18/camera.zoom)),size:sizes.text,color:colors.text,text:''};
+    startText(item,hit);
+  }
+  function startText(item:TextItem,prior:TextItem|null){
+    previous=prior;
+    if(previous)engine.setStroke(previous,false);
+    flushSync(()=>{editing=item;draft=item.text;});
+    editor.focus({preventScroll:true});
+  }
+  function inputText(){
+    if(!editing)return;
+    draft=editor.value;
+    void prepareMath([draft])?.then(()=>{if(!disposed)mathReady=true;}).catch(()=>{});
+    dirty.set(editing.id,draft.trim() ? {...editing,text:draft} : null);void flush();
+  }
+  function finishText(cancel=false){
+    if(!editing)return;
+    const before=previous, after=cancel ? before : draft.trim() ? {...editing,text:draft} : null;
+    const id=editing.id;editing=null;previous=null;
+    if(after)engine.setStroke(after,true);
+    if(selected?.id===id)selected=after;
+    if(!cancel && before?.text!==after?.text){
+      history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;scheduleNames();
+    }
+    if(draft!==(before?.text ?? '') || dirty.has(id)){dirty.set(id,after);void flush();}
+    else if(remotePending)void sync().catch(()=>{});
+  }
+  function blockLabel(block:Block){
+    if(block.tool==='text')return '已选择文字：'+block.text.slice(0,36);
+    return (isImage(block)?'已选择图片：':'已选择表格：')+block.name;
+  }
+  function moved(c:Camera) { camera=c; if(loaded) remember(); }
+  function counts() { historyCount=history.length; redoCount=future.length; }
+  function reopenHistory(items:Item[]){
+    history=items.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));
+    future=[];counts();
+  }
+
+  function apply(remove:Item[],put:Item[]) {
+    revision++;
+    for(const s of remove){engine.setStroke(s,false);dirty.set(s.id,null);}
+    for(const s of put){engine.setStroke(s,true);dirty.set(s.id,s);}
+    if(remove.some(s=>s.tool==='document') || put.some(s=>s.tool==='document'))refreshDocuments();
+    if(selected && !editing){
+      const current=engine.scene.get(selected.id);selected=editableBlock(current)?current:null;
+    }
+    void flush();scheduleNames();
+  }
+  function flush() {
+    if(writing || !dirty.size)return writing;
+    if(!db && !journal){status='仅在内存 · 请导出';return;}
+    status='保存中';
+    writing=persist();return writing;
+  }
+  async function persist(){
+    try {
+      while(dirty.size){
+        const batch=[...dirty];
+        if(journal)await journal.write(batch);else await saveChange(db!,batch,board);
+        for(const [id,item] of batch)if(dirty.get(id)===item)dirty.delete(id);
+        channel?.postMessage('changed');
+      }
+      status=journal?'已同步':'已存本机';
+    }catch(err){status=journal?((err as Error).message+' · 请导出'):'保存失败 · 请导出';}
+    finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
+  }
+  function add(items:Item[]){if(items.length){history.push({before:[],after:items});future=[];counts();apply([],items);}}
+  function undo(){if(engine?.active || previewing)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
+  function redo(){if(engine?.active || previewing)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
+  function renameInHistory(doc:DocumentItem){
+    for(const change of [...history,...future]){
+      for(const list of [change.before,change.after])for(const [i,item] of list.entries()){
+        if(item.tool==='document' && item.id===doc.id)list[i]={...item,name:doc.name};
+      }
+    }
+  }
+  async function sync() {
+    if((!db && !journal) || !loaded || editing || previewing || dirty.size || engine.active) {remotePending=true; return;}
+    remotePending=false;
+    const rev=revision, rows=journal?await journal.read():await readNotebook(db!,board);
+    await prepareMath(rows)?.catch(()=>{});
+    if(disposed)return;
+    if(rev!==revision || editing || previewing || dirty.size) {remotePending=true; if(!editing && !previewing && !dirty.size) void sync().catch(()=>{}); return;}
+    const ids=new Set(rows.map(s=>s.id));
+    const changed=new Set<string>();
+    for(const old of engine.scene.all())if(!ids.has(old.id)){engine.setStroke(old,false);changed.add(old.id);}
+    for(const s of rows){
+      const old=engine.scene.get(s.id);
+      if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
+      if(!log && editableBlock(old) && editableBlock(s)){
+        if(sameBlock(old,s))continue;
+        engine.setStroke(old,false);changed.add(s.id);
+      }
+      else if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.setStroke(old,false);changed.add(s.id);}
+      else if(!old)changed.add(s.id);
+      engine.setStroke(s,true);
+    }
+    const unaffected=(c:Change)=>!c.before.concat(c.after).some(s=>changed.has(s.id));
+    history=history.filter(unaffected);future=future.filter(unaffected);
+    if(selected && changed.has(selected.id)){
+      const latest=engine.scene.get(selected.id);selected=editableBlock(latest)?latest:null;
+    }
+    counts();if(!journal || changed.size){refreshDocuments();engine.changed();}
+    if(journal)status='已同步';
+  }
+  function exportFile() {
+    if(!loaded || busy || switching || placement || previewing)return;
+    try {
+      finishText();clearSelection();engine.finish();
+      const blob=boardFile(engine.scene.all(),currentView());
+      download(blob,(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite');
+      filesOpen=false;
+    } catch(err){message((err as Error).message || '无法导出画板文件');}
+  }
+  async function importBoard(f:File) {
+    if(readonly || !loaded || busy || switching || placement)return;
+    busy='正在导入画板文件';
+    try {
+      checkFileSize(f.size);
+      const data=JSON.parse(await f.text());
+      const all=validateBackup(data),view=data.view===undefined?undefined:readView(data.view);
+      await prepareMath(all)?.catch(()=>{});
+      if(disposed)return;
+      finishText();engine.finish();
+      const empty=!engine.scene.entries.size && !engine.scene.documents.size;
+      const items=all.filter(s=>!engine.scene.get(s.id));
+      if(empty && view){
+        reopenHistory(items);apply([],items);restoreView(view);engine.changed();saveView();
+      } else {
+        add(items);
+        if(items.length){
+          const first=items[0],p=first.tool==='text' || first.tool==='document'?first:first.points[0],z=engine.camera.zoom;
+          engine.camera={x:p.x-canvas.clientWidth/(2*z),y:p.y-canvas.clientHeight/(2*z),zoom:z};engine.changed();
+        }
+      }
+      closePanels();
+      await flush();
+      if(dirty.size){message('画板仅在内存中，保存失败，请保留画板文件');return;}
+      message(empty && view?'已恢复画板 · '+items.length+' 个对象':items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
+    } catch(err){message(err instanceof SyntaxError?'无法识别这个画布文件':(err as Error).message || '无法导入画板文件');}
+    finally{busy='';}
+  }
+  async function pasteFile(e:ClipboardEvent) {
+    if(readonly || (e.target instanceof Element && e.target.closest('.assistant-frame')) || !loaded || busy || placement || switching || e.defaultPrevented || !e.clipboardData)return;
+    const target=e.target,slot=target===clipboardTarget;
+    if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
+    const {types}=e.clipboardData;
+    const link=clipboardLink(e.clipboardData),file=transferFile(e.clipboardData,link);
+    const pdfLink=!!link && /\.pdf$/i.test(link.pathname);
+    const clipboard=!file && e.isTrusted && (!types.length || pdfLink) && canReadClipboardPdf()?readClipboardPdf(link):undefined;
+    if(!file && !clipboard && !pdfLink && !types.includes('text/uri-list'))return;
+    e.preventDefault();
+    if(slot)restoreClipboardFocus();
+    try{
+      const imported=await (file ?? clipboard);
+      if(imported && !disposed)await importLocalFile(imported);
+      else if(!disposed)message('剪贴板中没有可读取的文件，请复制文件本身或选择「导入本机文件」');
+    }catch{if(!disposed)message('无法读取剪贴板中的文件，请选择「导入本机文件」');}
+  }
+  function importLocalFile(file:File){return /\.(mileswrite|json)$/i.test(file.name)?importBoard(file):openFile(file);}
+  function attach(e:Event) {
+    const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
+    if(f)void importLocalFile(f);
+  }
+  function goToPage(doc:DocumentItem,index:number,fit=false){
+    const frame=pageFrames(doc)[index];
+    if(!frame)return;
+    if(doc.kind==='pdf')selectedPdf=doc.id;
+    finishText();closePanels();engine.hide();
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const b=frame.box,width=b.right-b.x,height=b.bottom-b.y;
+    const zoom=fit ? Math.max(.125,Math.min(1,(w-112)/width,(h-64)/height)) : engine.camera.zoom;
+    engine.camera={x:b.x+(width-w/zoom)/2,y:b.y+(height-h/zoom)/2,zoom};
+    engine.changed();
+  }
+  function toggleFiles(){
+    finishText();clearSelection();stopReveal();panel=false;filesOpen=!filesOpen;
+  }
+  async function switchTo(target:number|'new'|DocumentItem){
+    if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
+    switching=true;
+    try{
+      finishText();engine.finish();await flush();
+      if(dirty.size)throw Error('当前画板尚未保存，请先导出备份');
+      closePanels();saveView();
+      if(typeof target==='number')selectBoard(target);
+      else await createBoard(target==='new'?undefined:target);
+    }catch(err){message((err as Error).message || '无法打开画板');}
+    finally{switching=false;}
+  }
+  async function leave(){
+    if(switching || busy || placement)return;
+    finishText();engine.finish();await flush();
+    if(dirty.size){message('请先保存或导出当前更改');return;}
+    try{await logout();}catch{message('请联网退出登录');}
+  }
+  function cancelPlacement(){
+    if(!placement)return;
+    engine.camera=placement.previousView;selectedPdf=placement.previousPdf;
+    placement=null;engine.changed();docsButton.focus({preventScroll:true});
+  }
+  function placeDocument(doc:DocumentItem){
+    placement=null;arriving=doc.id;clearTimeout(arrivalTimer);
+    arrivalTimer=setTimeout(()=>arriving='',240);
+    add([doc]);message('已添加 '+doc.name);docsButton.focus({preventScroll:true});
+  }
+  async function openFile(f:File) {
+    if(readonly || disposed || !loaded || busy || placement || switching)return;
+    if(log && f.size>40*1024*1024){message('共享日志中的文件最多 40 MB，请在个人画板导入大文件');return;}
+    finishText();busy='正在打开文件';
+    try{
+      const {importDocument}=await import('./local-media');
+      const d=await importDocument(f,msg=>busy=msg);
+      const chooseDestination=!log && (d.kind==='pdf' || d.kind==='image');
+      if(chooseDestination){
+        closePanels();engine.hide();note='';
+        busy='正在选择画板';
+        const picker=controls ?? await loadingControls;
+        if(!picker)throw Error('画板选择器尚未就绪');
+        const {returnValue}=await picker.ask();
+        if(returnValue==='new'){await switchTo(d);return;}
+        if(returnValue!=='current'){docsButton.focus({preventScroll:true});return;}
+      }
+      const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width));
+      d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
+      const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
+      for(const other of [...documents].sort((a,b)=>a.x-b.x)){
+        const bounds=pageFrames(other).reduce<import('./ink').Box|undefined>((b,f)=>union(b,f.box),undefined)!;
+        if(bounds.x<d.x+width+24 && bounds.right+24>d.x && bounds.y<d.y+height && bounds.bottom>d.y)d.x=bounds.right+24;
+      }
+      if(chooseDestination){
+        placement={doc:d,previousView:{...engine.camera},previousPdf:selectedPdf};
+        goToPage(d,0,true);return;
+      }
+      if(d.kind==='pdf')selectedPdf=d.id;
+      add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
+      closePanels();message('已打开 '+d.name);
+    }catch(err){message((err as Error).message || '无法导入文件');}
+    finally{busy='';}
+  }
+  async function saveDocument(d:DocumentItem){
+    if(busy)return;
+    finishText();busy='正在准备导出';
+    try{
+      const {annotatedPdf}=await import('./export-documents');
+      download(await annotatedPdf(d,engine.scene.all(),text=>busy=text),d.name.replace(/\.pdf$/i,'')+'-批注.pdf');
+    }catch(err){message((err as Error).message || '无法导出文件');}
+    finally{busy='';}
+  }
+  function key(e:KeyboardEvent) {
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if((e.target as HTMLElement)?.closest('.cell textarea'))return;
+    if(e.target instanceof HTMLTextAreaElement){
+      if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
+      return;
+    }
+    if(e.key==='Escape' && panel){finishSettings();return;}
+    if(e.key==='Escape' && filesOpen){closePanels();return;}
+    if(!loaded || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, select'))))return;
+    if((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='v'){
+      // Safari exposes file attachments to editable paste targets.
+      const previous=document.activeElement;
+      clipboardTarget.focus({preventScroll:true});
+      restoreClipboardFocus=()=>{
+        clearTimeout(clipboardTimer);
+        if(document.activeElement!==clipboardTarget)return;
+        if(previous instanceof HTMLElement && previous!==document.body)previous.focus({preventScroll:true});
+        if(document.activeElement===clipboardTarget)clipboardTarget.blur();
+      };
+      clipboardTimer=setTimeout(restoreClipboardFocus,750);
+      return;
+    }
+    if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
+    if(e.metaKey||e.ctrlKey||e.altKey)return;
+    if(!log && e.key.toLowerCase()==='v'){chooseSelection();return;}
+    if(selecting && !filesOpen && !panel){
+      if(e.key==='Escape'){clearSelection();selectButton?.focus();return;}
+      if(selected && (e.key==='Delete' || e.key==='Backspace')){e.preventDefault();changeBlock(selected,null);return;}
+      if(e.target===canvas){
+        if(selected && (e.key==='Enter' || e.key==='F2')){e.preventDefault();editSelected();return;}
+        if(e.key==='ArrowRight' || e.key==='ArrowLeft'){
+          e.preventDefault();
+          const blocks=engine.scene.all().filter(editableBlock);
+          if(!blocks.length)return;
+          const i=blocks.findIndex(b=>b.id===selected?.id),step=e.key==='ArrowRight'?1:-1;
+          selected=blocks[(i<0?(step>0?0:blocks.length-1):(i+step+blocks.length)%blocks.length)];
+          const box=blockBox(selected);
+          if(box.right<camera.x || box.x>camera.x+canvas.clientWidth/camera.zoom || box.bottom<camera.y || box.y>camera.y+canvas.clientHeight/camera.zoom){
+            engine.camera={...camera,x:box.x-28/camera.zoom,y:box.y-70/camera.zoom};engine.changed();
+          }
+          return;
+        }
+      }
+    }
+    if(e.key.toLowerCase()==='p')select('pencil');
+    if(e.key.toLowerCase()==='e')select('eraser');
+    if(e.key.toLowerCase()==='h')select('marker');
+    if(e.key.toLowerCase()==='t')select('text');
+  }
+  onMount(()=>{
+    let gone=false,polling=false,initializing=false;
+    if(log){if(role!=='offline')journal=new SharedJournal();resumeGlass=deferGlassDuringIntro();}
+    engine=new Drawing(canvas,cursor,()=>readonly || selecting || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt,
+      log?undefined:{cue:v=>{cue=v;if(v)void loadAssistant().catch(()=>{});},open:(v,mark)=>openAssistant(v,true,mark)});
+    engine.readonly=readonly;
+    try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
+    if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
+    const dismiss=()=>closePanels();
+    canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
+    const online=()=>{attempted.clear();scheduleNames();};
+    if(!log)window.addEventListener('online',online);
+    window.addEventListener('pagehide',saveEditor);
+    function saveEditor(){blockControls?.finishCell();finishText();saveView();}
+    try {
+      const cfg=JSON.parse(localStorage.getItem(viewKey()) || '{}'),defaults=currentView();
+      restoreView(readView({...defaults,...cfg,sizes:{...defaults.sizes,...cfg.sizes},colors:{...defaults.colors,...cfg.colors}}));
+    } catch {}
+    engine.changed();
+    async function refresh(){
+      if(document.hidden || polling || gone)return;
+      polling=true;
+      try{if(!loaded){await initialize();return;}await flush();await sync();}
+      catch{if(journal && !dirty.size)status='共享日志连接中断，正在重试';}
+      finally{polling=false;}
+    }
+    function beforeLeave(e:BeforeUnloadEvent){if(journal && dirty.size){e.preventDefault();e.returnValue='';}}
+    window.addEventListener('beforeunload',beforeLeave);
+    window.addEventListener('keydown',key);document.addEventListener('visibilitychange',refresh);
+    async function initialize(){
+      if(initializing || gone)return;initializing=true;
+      let rows:Item[]=[];
+      try {
+        if(journal){
+          if(role==='admin')try{await journal.importLegacy();}catch{message('旧日志暂未同步，下次打开会重试');}
+          rows=await journal.read();status='已同步';
+        }else{
+          db=await openNotebook(log?'shared':false,board);if(gone){db.close();return;}
+          if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(board===1?'miles-write-updates':'miles-write-updates-'+board);channel.onmessage=()=>void sync().catch(()=>{});}
+          rows=await readNotebook(db,board);status=log?'离线副本 · 只读':'已存本机';
+        }
+        await prepareMath(rows)?.catch(()=>{});
+      }catch(err){
+        if(journal){status=(err as Error).message || '共享日志无法载入';resumeGlass();return;}
+        status='仅在内存 · 请导出';
+      }finally{initializing=false;}
+      if(gone)return;
+      for(const s of rows)engine.setStroke(s,true);
+      reopenHistory(rows);
+      refreshDocuments();loaded=true;engine.changed();scheduleNames();
+      const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
+      if(!log)try{
+        const id=localStorage.getItem(openChatKey());
+        if(id && /^[a-f0-9-]{36}$/.test(id))openAssistant({x:canvas.clientWidth-72,y:80},false,undefined,id);
+      }catch{}
+      if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
+      if(remotePending)void sync().catch(()=>{});
+    }
+    void initialize();
+    const timer=journal?setInterval(refresh,2000):undefined;
+    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
+      engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
+  });
+</script>
+
+<svelte:window onpaste={pasteFile}/>
+<main inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+  <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
+    style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
+  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
+  <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
+  <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
+  {#if selecting && selected && !editing && !filesOpen && !placement}
+    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} {mathReady} change={changeBlock} preview={previewBlock}
+      editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
+  {/if}
+  {#if editing}
+    <div class="editor" onfocusout={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))finishText();}} style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
+      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
+      <div class="editor-formats"><TextFormats field={()=>editor}/></div>
+      <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
+    </div>
+  {/if}
+  <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
+  <button class="session-action" onclick={leave}>退出登录</button>
+  {#if log}
+    <span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>
+    <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label="助教历史对话"
+      title="助教历史对话" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="history"/></button>
+  {/if}
+  {#if !readonly}
+  <aside aria-label="绘图工具">
+    <div class="tools material" class:personal={!log} use:glass>
+      <span aria-hidden="true" class="selection material" style:--slot={activeSlot} use:glass={activeSlot*48}></span>
+      {#each tools as item}
+        <button class="tool" class:chosen={!selecting && tool===item.id && !filesOpen} aria-pressed={!selecting && tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
+      {/each}
+      <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label="文档" aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
+      {#if !log}
+        <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label="选择对象" title="选择对象（V）" aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
+        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="搜索 · 询问画布助教" title="搜索 · 询问画布助教" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="search"/></button>
+        <button class="tool" disabled={!loaded} aria-label="更新日志" title="更新日志" onclick={()=>switchTo(0)}><Icon name="history"/></button>
+      {/if}
+    </div>
+    {#if panel}
+      <div class="palette material" use:glass id="tool-options" role="group" aria-label={tools.find(t=>t.id===tool)?.name+'设置'} style:--slot={tools.findIndex(t=>t.id===tool)}>
+        {#if tool!=='text'}
+          {@const diameter=2*nib(uprightTip,{tool,size:sizes[tool],angle:0}).a*camera.zoom}
+          <div class="nib-sample" data-tool={tool} aria-hidden="true" style:--diameter={diameter+'px'} style:color={tool==='eraser'?undefined:colors[tool]}><i></i></div>
+        {/if}
+        <GlassSlider label={tools.find(t=>t.id===tool)!.name+(tool==='text'?'字号':'粗细')} min={ranges[tool][0]} max={ranges[tool][1]}
+          step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember} oncommit={finishSettings}/>
+        {#if tool!=='eraser'}
+          <div class="swatches">
+            {#each palette as [label,c]}
+              <button aria-label={label+'色'} aria-pressed={colors[tool]===c} style:--swatch={c} onclick={()=>{chooseColor(c);finishSettings();}}><i></i></button>
+            {/each}
+            <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)} onchange={e=>{chooseColor(e.currentTarget.value);finishSettings();}}/></label>
+          </div>
+        {/if}
+        {#if tool==='pencil'}<div class="finger-writing" use:mountFingerWriting={fingerWriting}></div>{/if}
+        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember} oncommit={finishSettings}/></div>{/if}
+      </div>
+    {/if}
+  </aside>
+  <FilePanel open={filesOpen} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
+    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} save={saveDocument} saveBoard={exportFile}/>
+  <div class="clipboard-target" bind:this={clipboardTarget} contenteditable="true" tabindex="-1"
+    role="textbox" aria-label="画布文件剪贴板" inputmode="none" onbeforeinput={e=>e.preventDefault()}></div>
+  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept={documentAccept+',.mileswrite,.json'} onchange={attach}/>
+  <div class="edits material" use:glass role="group" aria-label="编辑历史">
+    <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
+    <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
+  </div>
+  {/if}
+  {#if !log}<span class="sr" role="status">{selecting && selected?blockLabel(selected):''}</span>{/if}
+  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
+  {#if busy!=='正在选择画板' && (busy || note || status.includes('导出'))}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
+  {#if placement}
+    <DocumentPlacement doc={placement.doc} {camera} cancel={cancelPlacement} confirm={placeDocument}
+      pan={(x,y)=>{engine.camera={...camera,x:camera.x+x,y:camera.y+y};engine.changed();}}/>
+  {/if}
+  {#if cue}<AssistantCue {cue}/>{/if}
+  {#if assistant}
+    {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {board} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
+    {:catch}<button class="notice material" style:pointer-events="auto" onclick={closeAssistant}>助教未能载入，点此返回画布</button>{/await}
+  {/if}
+</main>

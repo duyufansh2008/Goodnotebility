@@ -1,0 +1,250 @@
+<script lang="ts">
+  import {onMount,tick,untrack} from 'svelte';
+  import AssistantFrame from './AssistantFrame.svelte';
+  import TextFormats from './TextFormats.svelte';
+  import type {Camera} from './ink';
+  import type {Anchor} from './ai-gesture';
+  import Icon from './Icon.svelte';
+  import MathText from './MathText.svelte';
+  import IntelligentAnswer from './IntelligentAnswer.svelte';
+  import {splitAnswer} from './intelligent-answer';
+  import {readReply} from './assistant-stream';
+  import {readAttachment} from './assistant-media';
+  import {artifactDocument} from './assistant-output';
+  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Turn} from './assistant-history';
+  import {documentAccept,type DocumentItem} from './documents';
+  let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
+  let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
+  async function attach(e:Event){
+    const input=e.currentTarget as HTMLInputElement,file=input.files?.[0];input.value='';
+    if(!file)return;
+    reading=true;fileError='';
+    try{attachment=await readAttachment(file);}
+    catch(e){fileError=(e as Error).message;}
+    finally{reading=false;}
+  }
+  async function addTurn(turn:Turn){
+    if(historyOnly || added.has(turn.id) || applying || closing)return;
+    applying=true;
+    try{
+      await insertOutput(turn.output);
+      added=new Set([...added,turn.id]);
+      try{capturedVersion=captureVersion();image=await captureBoard();}catch{fileError='内容已加入。重新打开助教可刷新画面。';}
+    }catch(e){fileError=(e as Error).message;}
+    finally{applying=false;}
+  }
+  async function excel(doc:DocumentItem){
+    try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
+    catch{fileError='Excel 下载失败，请重试';}
+  }
+  let {anchor,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,board,chatId,restore,captureVersion}:{chatId:string;restore:boolean;captureVersion:()=>string;camera:Camera;board:number;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  let restoring=$state(false),capturedVersion=untrack(()=>captureVersion());
+  let added=$state.raw(new Set<string>());
+  let showHistory=$state(false),conversations=$state.raw<Conversation[]>([]),activeChat=$state.raw<Conversation>();
+  let historyBusy=$state(false),historyError=$state('');
+  const dateFormat=new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
+  const chatTitle=(chat:Conversation)=>chat.turns[0].question || '讲解画面';
+  async function openHistory(){
+    if(pending || applying || closing || historyBusy)return;
+    showHistory=true;activeChat=undefined;historyBusy=true;historyError='';
+    if(scroll)scroll.scrollTop=0;
+    try{
+      conversations=await loadConversations();
+    }catch{historyError='对话记录暂时无法读取';}
+    finally{historyBusy=false;}
+  }
+  async function removeChat(chat:Conversation){
+    if(historyBusy || applying || closing)return;
+    historyBusy=true;historyError='';
+    try{
+      await deleteConversation(chat.id);
+      conversations=conversations.filter(record=>record.id!==chat.id);
+      if(chat.id===chatId)turns=[];
+      if(activeChat?.id===chat.id)activeChat=undefined;
+    }catch{historyError='无法删除对话，请重试';}
+    finally{historyBusy=false;}
+  }
+  function returnToChat(){showHistory=false;activeChat=undefined;void bottom();}
+  let shell:ReturnType<typeof AssistantFrame>,scroll:HTMLDivElement;
+  let composer=$state<HTMLTextAreaElement>(null!);
+  export function recall(at:Anchor){shell?.recall(at);}
+  let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state<''|'上传中'|'思考中'|'回答中'>(''),error=$state(''),closing=$state(false);
+  const pending=$derived(!!phase);
+  let partial=$state(''),current=$state(''),lastQuestion='',request:AbortController|undefined;
+  function close(){
+    if(closing)return;
+    closing=true;request?.abort();closed();
+  }
+  async function bottom(){await tick();if(scroll)scroll.scrollTop=scroll.scrollHeight;}
+  async function ask(text:string){
+    if(!image || restoring || pending || applying || reading || closing)return;
+    current=text.trim() || (attachment?'请总结附件内容':'');lastQuestion=current;question='';partial='';phase='上传中';error='';void bottom();
+    const controller=new AbortController();request=controller;
+    let answer='',frame=0;
+    function show(){
+      frame=0;
+      const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
+      partial=answer;
+      if(follow)void bottom();
+    }
+    try{
+      const latest=captureVersion();
+      if(latest!==capturedVersion){
+        const next=await captureBoard();if(controller.signal.aborted)return;
+        image=next;capturedVersion=latest;
+      }
+      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || '解释这张画布'},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
+      const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
+        body:JSON.stringify({image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,...(attachment && {pages:attachment.pages})})});
+      const proposal=await readReply(response,()=>{phase='思考中';},text=>{
+        phase='回答中';answer+=text;if(!frame)frame=requestAnimationFrame(show);
+      });
+      if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?'上一条回答已准备好。':proposal.title;
+      if(!answer.trim())throw Error('没有收到回答，请重试');
+      const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
+      if(controller.signal.aborted || closing)return;
+      const prior=turns.at(-1);
+      if(proposal?.kind==='previous' && !prior)throw Error('没有可加入画板的上一条回答');
+      const output=!proposal?(splitAnswer(answer).text || '互动练习'):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
+      const turn={id:crypto.randomUUID(),question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
+      cancelAnimationFrame(frame);frame=0;
+      turns=[...turns,turn];current='';partial='';
+      try{await saveTurn(chatId,turn);}catch{fileError='当前回答未能保存到对话记录';}
+      if(proposal?.place && text.trim()){
+        if(proposal.kind==='previous' && prior){
+          if(!added.has(prior.id))await addTurn(prior);
+          if(added.has(prior.id))added=new Set([...added,turn.id]);
+        }else await addTurn(turn);
+      }
+      if(follow)void bottom();
+    }catch(e){
+      if(!controller.signal.aborted){
+        partial=answer;error=navigator.onLine?(e instanceof TypeError?'连接已中断，请重试':(e as Error).message):'当前离线，联网后可重试';
+      }
+    }finally{cancelAnimationFrame(frame);phase='';request=undefined;}
+  }
+  function enter(e:KeyboardEvent){
+    if(e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229){e.preventDefault();if(question.trim() || attachment)void ask(question);}
+  }
+  onMount(()=>{
+    let alive=true;
+    if(restore){
+      restoring=true;
+      void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
+        .catch(()=>{if(alive)fileError='历史对话读取失败';}).finally(()=>{if(alive){restoring=false;void bottom();}});
+    }
+    if(historyOnly)void openHistory();
+    else capture?.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error='当前画面读取失败，请关闭后再试';});
+    return ()=>{alive=false;request?.abort();};
+  });
+</script>
+{#snippet messages(entries:Turn[],canAdd:boolean)}
+  {#each entries as turn (turn.id)}
+    {#if turn.question}<div class="question"><MathText text={turn.question}/></div>{/if}
+    <div class="answer"><IntelligentAnswer answer={turn.answer}/></div>
+    {#if typeof turn.output!=='string'}
+      {#each turn.output.pages as page}<img class="output" src={page.image} alt={turn.output.name}/>{/each}
+    {/if}
+    <div class="actions">
+      {#if canAdd}
+        <button type="button" class="read" disabled={added.has(turn.id) || applying || pending} onclick={()=>addTurn(turn)}>{added.has(turn.id)?'已加入画板':'加入画板'}</button>
+      {/if}
+      {#if typeof turn.output!=='string' && turn.output.kind==='sheet'}
+        {@const doc=turn.output}<button type="button" class="read" onclick={()=>excel(doc)}>下载 Excel</button>
+      {/if}
+    </div>
+  {/each}
+{/snippet}
+<AssistantFrame bind:this={shell} {anchor} {camera} {auto} {board} {restore} label={historyOnly?'历史对话':'画布问答'} {close}>
+  {#snippet children(drag)}
+    <header>
+      <button type="button" class="move-chat" aria-label="移动聊天框" title="拖动移动聊天框，方向键可微调" {...drag}>
+        {#if image && !showHistory}<img src={image} alt="本次提问使用的可见画布截图"/>{/if}
+        <span class="context">{showHistory || historyOnly?'历史对话':image?'本次画面':'当前画面'}</span>
+      </button>
+      {#if !showHistory && !historyOnly}<span class="status" role="status" aria-atomic="true">{phase || (!image && !error?'正在截取…':'')}</span>{/if}
+      <div class="header-actions">
+        {#if !historyOnly}
+          <button type="button" class="history-toggle" aria-pressed={showHistory} disabled={pending || applying || historyBusy}
+            onclick={()=>showHistory?returnToChat():void openHistory()}>{showHistory?'返回当前对话':'历史对话'}</button>
+        {/if}
+        <button aria-label="关闭画布助教" onclick={close}><Icon name="close"/></button>
+      </div>
+    </header>
+    <div class="body" bind:this={scroll}>
+    {#if showHistory || historyOnly}
+      {#if historyError}<p class="status" role="alert">{historyError}</p>{/if}
+      {#if activeChat}
+        <button type="button" class="read back" onclick={()=>{activeChat=undefined;scroll.scrollTop=0;}}>← 返回对话列表</button>
+        {@render messages(activeChat.turns,!historyOnly)}
+      {:else if conversations.length}
+        <ul class="history-list" aria-label="历史对话列表">
+          {#each conversations as chat (chat.id)}
+            <li>
+              <button type="button" class="history-entry" disabled={historyBusy}
+                onclick={()=>{activeChat=chat;scroll.scrollTop=0;}}>
+                <span>{chatTitle(chat)}</span>
+                <time datetime={new Date(chat.updated).toISOString()}>{dateFormat.format(chat.updated)}</time>
+              </button>
+              <button type="button" class="history-delete" title="删除对话" aria-label={'删除对话 '+chatTitle(chat)}
+                disabled={historyBusy} onclick={()=>removeChat(chat)}><Icon name="trash"/></button>
+            </li>
+          {/each}
+        </ul>
+      {:else if !historyError}<p class="status" role="status">{historyBusy?'正在读取…':'暂无历史对话'}</p>{/if}
+      {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
+    {:else}
+      <div role="log" aria-label="助教对话" aria-live="polite">
+        {@render messages(turns,true)}
+      </div>
+      {#if current}<div class="question"><MathText text={current}/></div>{/if}
+      {#if partial}<div class="answer" aria-live="off"><IntelligentAnswer answer={partial} streaming={pending}/></div>{/if}
+      {#if error}<p class="status" role="alert">{error}</p>{#if image}<button class="read" onclick={()=>ask(lastQuestion)}>重试</button>{/if}
+      {:else if !auto && !turns.length && !pending && image}<button class="read" onclick={()=>ask('')}>讲解当前画面 <span aria-hidden="true">↗</span></button>{/if}
+    {/if}
+    </div>
+    {#if !showHistory && !historyOnly}
+    <footer>
+      <TextFormats field={()=>composer}/>
+      {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
+      {#if attachment || reading}<div class="attachment">
+        <span>{reading?'正在读取附件…':attachment?.name+' · '+attachment?.pages.length+' 页预览'}</span>
+        <button type="button" aria-label="移除附件" disabled={pending || reading} onclick={()=>{attachment=undefined;fileError='';}}><Icon name="close"/></button>
+      </div>{/if}
+      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label="选择助教附件" accept={documentAccept}/>
+      <form onsubmit={e=>{e.preventDefault();if(question.trim() || attachment)void ask(question);}}>
+      <button type="button" aria-label="上传文档或图片" title="上传文档或图片" disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
+      <textarea bind:this={composer} aria-label="向画布助教提问" placeholder={turns.length?'继续追问…':'想问这张画布什么？'} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
+      <button class="send" aria-label="发送提问" disabled={restoring || !image || (!question.trim() && !attachment) || pending || applying || reading || closing}><span aria-hidden="true">↑</span></button>
+    </form></footer>
+    {/if}
+  {/snippet}
+</AssistantFrame>
+<style>
+  .move-chat{min-width:0;width:auto;justify-content:start;display:flex;gap:9px;align-items:center;touch-action:none;cursor:grab;padding:0 4px;border-radius:8px;user-select:none}.move-chat:active{cursor:grabbing}.move-chat img{pointer-events:none}
+  header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719}
+  header img{width:44px;height:34px;object-fit:contain;border:1px solid #51453428;border-radius:6px;background:#f6f7f9}
+  .context,.status{font-size:13px;color:#515863}.context{font-weight:550}.status{font-size:12px}
+  header .status:not(:empty)::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 6px 1px 2px;background:#406b83}
+  .header-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
+  .history-toggle{width:auto;white-space:nowrap;padding:0 10px;font-size:13px;color:#51453d}
+  .body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 20px 12px;scrollbar-width:thin}
+  .answer,.question{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px;user-select:text;margin:10px 0 18px}.question{margin-left:auto;width:fit-content;max-width:88%;background:#eee5da;color:#4c4039;border-radius:14px 14px 4px 14px;padding:7px 12px}
+  .read{display:inline-flex;gap:8px;min-height:40px;height:auto;padding:8px 14px;border:1px solid #68574434;color:#744238;font-size:14px}
+  .back{margin:6px 0}
+  .history-list{list-style:none;margin:0;padding:0}
+  .history-list li{display:flex;align-items:center;border-bottom:1px solid #474d5719;gap:6px}
+  .history-entry{flex:1;display:grid;align-content:center;justify-items:start;gap:4px;min-width:0;height:auto;min-height:62px;padding:8px;text-align:left}
+  .history-entry span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .history-entry time{font-size:12px;color:#515863}
+  .history-delete{flex:none;color:#744238}
+  .output{display:block;max-width:100%;height:auto;border:1px solid #47545c26;border-radius:6px;margin:6px 0}
+  .actions,.attachment{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .actions{margin:-6px 0 16px}.actions .read{font-size:13px}
+  .attachment{justify-content:space-between;flex-wrap:nowrap;font-size:13px;padding:0 4px 4px}
+  .attachment span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .attachment button{flex:none;width:32px;height:32px}
+  footer{padding:8px 12px 12px}
+  form{display:flex;align-items:center;gap:6px;background:#fffdfae6;border:1px solid #5c49382e;border-radius:19px;padding:4px 5px 4px 12px}form:focus-within{outline:2px solid #96685966}
+  textarea{min-width:0;flex:1;border:0;background:transparent;font:inherit;font-size:16px;line-height:1.5;color:inherit;resize:none;outline:none}.send{background:#343d46;color:white;width:38px;min-width:38px;height:38px;border-radius:15px;font:24px/1 sans-serif}
+</style>

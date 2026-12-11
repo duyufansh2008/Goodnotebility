@@ -1,0 +1,23 @@
+[Unit]
+Description=Miles Write ChatKit streaming backend
+After=network.target
+[Service]
+User=milesbar-write-ai
+DynamicUser=yes
+RuntimeDirectory=milesbar-write-chatkit
+RuntimeDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/usr/local/lib/milesbar-write/chatkit
+ExecStart=/opt/milesbar-write-chatkit-env-1.6.6/bin/uvicorn app:app --uds /run/milesbar-write-chatkit/api.sock --no-access-log
+LoadCredential=ai-key:/etc/milesbar-write/ai-key
+Environment=OPENAI_AGENTS_DISABLE_TRACING=1
+Environment=OPENAI_AGENTS_DONT_LOG_MODEL_DATA=1
+Environment=OPENAI_AGENTS_DONT_LOG_TOOL_DATA=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=420M
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
