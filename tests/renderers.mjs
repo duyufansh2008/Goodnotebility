@@ -149,6 +149,10 @@ try{
     await page.mouse.move(45,460);await page.waitForTimeout(550);await still();
     await capture('slider','.glass-slider.ready canvas');
     await capture('toolbar','[data-glass-ready] > canvas.glass-surface');
+    if(mode==='webgpu-worker' || mode==='webgpu'){
+      assert.equal(await page.evaluate(()=>[...window.writeDevices].filter(device=>device instanceof GPUDevice).length),1,
+        'the window shares one GPU device for its rendered surfaces and controls');
+    }
     if(mode==='webgpu-worker'){
       const worker=page.workers().find(w=>w.url().includes('paper.worker'));
       const limits=await worker.evaluate(()=>{

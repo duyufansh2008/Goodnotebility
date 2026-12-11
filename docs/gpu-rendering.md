@@ -86,11 +86,24 @@ Chromium 确认是 SwiftShader 软件适配器时，工具栏图集和大面积�
 
 | 观测 | e5bb629 | 迁移构建，自动选择 | 测试覆盖，强制 WebGPU 图集 |
 | --- | ---: | ---: | ---: |
-| 第一组快速平移 RAF P50 / P95 / P99 | 33 / 150 / 1050 ms | 33 / 150 / 183 ms | 50 / 200 / 233 ms |
-| 第一组跨图块像素探针 P95 | 126 ms | 118 ms | 228 ms |
+| 串行复测快速平移 RAF P50 / P95 / P99 | 33 / 200 / 717 ms | 33 / 167 / 200 ms | 50 / 250 / 333 ms |
+| 串行复测跨图块像素探针 P95 | 81 ms | 135 ms | 263 ms |
 | 首帧与后续复测 | 首帧通过 | 首帧通过 | 首帧与后续折射通过 |
 | 300 笔画板静止后的新 GPU 提交 | Worker 0，Window 0 | Worker 0，Window 0 | — |
 
-另一轮强制 WebGPU 图集的 RAF P95 为 217 ms，像素探针 P95 为 296 ms。软件 GPU 上完整入场的首帧、中位帧间隔和尾帧因浏览器争用和画面快照开销波动，未观察到可重复的 WebGPU 波纹净收益。上表支持保留软件适配器例外，不能外推到 Apple Silicon。次级探针的读回和 RAF 计数衡量的是浏览器表现。
+第一组测试的 RAF P95 为 150 / 150 / 200 ms，像素探针 P95 为 126 / 118 / 228 ms。自动选择的读回探针在两组测试中有升有降。软件 GPU 上完整入场的首帧、中位帧间隔和尾帧因浏览器争用和画面快照开销波动，未观察到可重复的 WebGPU 波纹净收益。上表支持保留软件适配器例外，不能外推到 Apple Silicon。次级探针的读回和 RAF 计数衡量的是浏览器表现。
 
-WebGPU 和 WebGL2 波纹在 0.12、0.34、0.52、0.74 四个动画阶段的像素平均通道差异分别为 0.384、0.225、0.023、0.014（8 bit）。这些阶段超过 12 的像素通道占比均低于测试输出精度 0.0001。Chromium 窗口控件像素对照通过，WebKit 回归使用兼容后端。受控 GPU 压力下峰值为两个未完成画板提交，122 个真实输入样本完整保留。12 次尺寸变化创建 26 张遮罩，释放 24 张，保留两张当前遮罩。运行时间足以覆盖重复调整和重建，真实设备长时内存与耗电仍待实测。
+WebGPU 和 WebGL2 波纹在 0.12、0.34、0.52、0.74 四个动画阶段的像素平均通道差异分别为 0.384、0.225、0.023、0.014（8 bit）。这些阶段超过 12 的像素通道占比均低于测试输出精度 0.0001。Chromium 窗口控件像素对照通过，WebKit 回归使用兼容后端。受控 GPU 压力下峰值为两个未完成画板提交，122 个合成非预测触笔样本完整保留。12 次尺寸变化创建 26 张遮罩，释放 24 张，保留两张当前遮罩。运行时间足以覆盖重复调整和重建，真实设备长时内存与耗电仍待实测。Chromium 和 WebKit 均通过 120 页 PDF 按需光栅化、导出及离线重开、AI 助教和模拟 Drive 同步回归。窗口 Device 数量在 Worker 纸面和窗口纸面两种模式下均为一个。
+
+使用基线发行目录的绝对路径复现对照。各浏览器性能用例串行运行。
+
+```sh
+WRITE_BASE_DIST=/path/to/e5bb629/dist WRITE_ENGINES=chromium node tests/fast-pan.mjs
+WRITE_ENGINES=chromium node tests/fast-pan.mjs
+WRITE_ENGINES=chromium WRITE_GLASS_BACKEND=webgpu node tests/fast-pan.mjs
+WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/renderers.mjs
+WRITE_BROWSER=webkit WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/renderers.mjs
+node tests/glass-transition-pixels.mjs
+WRITE_GLASS_BACKEND=webgpu node tests/glass-transitions.mjs
+WRITE_GLASS_FALLBACK=1 node tests/glass-transitions.mjs
+```
