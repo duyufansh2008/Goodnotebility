@@ -66,7 +66,8 @@ export class Drawing {
   private waiting=false;
   private pencilPreview:PencilPreview;
   private immediatePencil=false;
-  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number};
+  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number;presented?:()=>void};
+  private nextPresentation?:()=>void;
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
   private gesture?: {pos:XY; distance:number; camera:Camera};
@@ -168,6 +169,7 @@ export class Drawing {
           this.clearNavigationPaper();
           this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
           paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
+          this.presented(frame.presented);
         }
         this.submitted=undefined;
         if(this.waiting){
@@ -228,6 +230,14 @@ export class Drawing {
     if(this.cancelCameraFrame){this.cancelCameraFrame();this.cancelCameraFrame=undefined;this.paintNavigation();}
     this.interactiveNavigation=this.navigating=false;
     this.quality=1;this.sizeDirty=true;this.full=true;this.schedule();
+  }
+  afterNextPaint(callback:()=>void){
+    this.nextPresentation=callback;
+  }
+  private presented(callback?:()=>void){
+    if(!callback || this.nextPresentation!==callback)return;
+    this.nextPresentation=undefined;
+    callback();
   }
   changed(interactive=false) {
     const starting=interactive && !this.interactiveNavigation;
@@ -315,14 +325,16 @@ export class Drawing {
       warmGlass(this.navigationPaper);
     }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
+    const presented=this.nextPresentation;
     let area:Box|undefined;
     try { area=this.paint(); }
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
-      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence};
+      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented};
       else{
         this.clearNavigationPaper();
         paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,undefined,!!this.active);
+        this.presented(presented);
       }
     }
     if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();

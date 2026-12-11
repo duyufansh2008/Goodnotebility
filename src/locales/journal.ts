@@ -457,4 +457,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "進出設定時加入平滑過場。個人畫板可獨立選擇點陣、橫線或空白，以及白色、黑色或奶黃護眼紙色，設定會保存在目前瀏覽器。",
     "Settings now opens and closes with a smooth transition. Choose dots, lines or blank paper and pair them with white, black or soft cream. Your browser remembers your choice."
   ],
+  "2026-12-11-board-reveal-title": [
+    "畫板平滑顯現",
+    "Smooth board opening"
+  ],
+  "2026-12-11-board-reveal-body": [
+    "開啟或切換個人畫板時，紙面和筆跡在第一幀繪製後淡入，工具列隨後顯現。動畫期間可直接書寫。",
+    "When you open or switch personal boards, the paper and ink fade in after the first frame, followed by the tools. You can start writing during the animation."
+  ],
 };

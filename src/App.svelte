@@ -39,10 +39,10 @@
 
   import {genericName,previewPages} from './assistant-media';
   type WorkspaceProps={cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
-    selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
+    onBoardPresented:()=>void;selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
   type Demo={title:string;items:(width:number,height:number)=>Item[]};
   type PublicProps=({policy:Policy;demo?:never} | {demo:Demo;policy?:never}) & Partial<Record<keyof WorkspaceProps,never>>;
-  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
+  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',onBoardPresented,selectBoard,createBoard}:
     (WorkspaceProps & {policy?:never;demo?:never}) | PublicProps=$props();
   const policyCopy=$derived(policy?.copy[language]);
   const temporary=$derived(!!(policy || demo));
@@ -62,6 +62,11 @@
   $effect(()=>controls?.render({titles:{...titles},board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
   // The workspace keys this editor by board; each instance owns one notebook.
   const log=$derived(board===0);
+  const personalPaper=$derived(!temporary && !log);
+  let boardReveal=$state<'loading'|'entering'|'shown'>('loading');
+  function finishReveal(){
+    if(personalPaper && loaded && boardReveal!=='shown')boardReveal='shown';
+  }
   const readonly=$derived(log && role!=='admin');
   let journal:SharedJournal|undefined;
   let resumeGlass=()=>{};
@@ -664,7 +669,12 @@
     if(!temporary)try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const paper=canvas.parentElement!;
-    const dismiss=(e:Event)=>{if(e.target===canvas || (e.target instanceof Element && e.target.classList.contains('paper-grid')))closePanels();};
+    const dismiss=(e:Event)=>{
+      if(e.target===canvas || (e.target instanceof Element && e.target.classList.contains('paper-grid'))){
+        closePanels();
+        finishReveal();
+      }
+    };
     paper.addEventListener('pointerdown',dismiss,true);paper.addEventListener('wheel',dismiss,true);
     const online=()=>{attempted.clear();scheduleNames();};
     if(!log && !temporary)window.addEventListener('online',online);
@@ -719,7 +729,12 @@
       if(gone)return;
       for(const s of rows)engine.setStroke(s,true);
       reopenHistory(rows);
-      refreshDocuments();loaded=true;engine.changed();if(initialDoc){needsName();const file=documents.find(d=>d.id===initialDoc);if(file && unnamedFile(file))newFiles.add(file.id);}
+      refreshDocuments();loaded=true;
+      if(personalPaper)engine.afterNextPaint(()=>{
+        if(boardReveal==='loading')boardReveal=document.documentElement.dataset.settingsTransition==='leave'?'shown':'entering';
+        onBoardPresented?.();
+      });
+      engine.changed();if(initialDoc){needsName();const file=documents.find(d=>d.id===initialDoc);if(file && unnamedFile(file))newFiles.add(file.id);}
       try{namingEligible=localStorage.getItem(namingKey())==='yes';}catch{}
       scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
@@ -735,12 +750,12 @@
     const timer=journal?setInterval(refresh,2000):undefined;
     return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',refresh);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
-      engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
+      engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);onBoardPresented?.();};
   });
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={!demo && !policyCopy && !log} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
     style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>
