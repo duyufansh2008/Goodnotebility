@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview, enter } from './invites.mjs';
+import { preview, enter } from './accounts.mjs';
 import { PDFDocument } from 'pdf-lib';
 
 const pdf=await PDFDocument.create();

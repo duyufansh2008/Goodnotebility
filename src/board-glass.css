@@ -7,7 +7,7 @@
   :where([data-slot="alert-dialog-content"]) :where(h2,p){margin:0}
 }
 @source "./components/liquid-glass";
-@source "./Invite.tsx";
+@source "./Login.tsx";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* The positioner and glass calculate the anchor-width on the frame after mounting. */

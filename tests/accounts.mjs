@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { preview as vitePreview } from 'vite';
-import { makeInvites } from '../server/invites.mjs';
+import { makeAccounts } from '../server/accounts.mjs';
 import { openAccess } from '../server/access.mjs';
 
-export const codes={user:process.env.WRITE_USER_INVITE || randomUUID(),admin:process.env.WRITE_ADMIN_INVITE || randomUUID()};
+export const accounts={
+  user:{username:process.env.WRITE_USER_USERNAME || 'fixture-user',password:process.env.WRITE_USER_PASSWORD || randomUUID()},
+  admin:{username:process.env.WRITE_ADMIN_USERNAME || 'fixture-admin',password:process.env.WRITE_ADMIN_PASSWORD || randomUUID()}
+};
 export function preview(config){
-  const {credentials,publicKey}=makeInvites(codes.user,codes.admin);
+  const {credentials,publicKey}=makeAccounts(accounts);
   let access;
   return vitePreview({...config,plugins:[...(config.plugins || []),{name:'isolated-journal',configurePreviewServer(server){
     server.httpServer.on('close',()=>access?.close());
@@ -60,8 +63,9 @@ export async function installPaperReader(page){
 }
 export async function enter(page,url,role='user'){
   await installPaperReader(page);
-  assert(!process.env.WRITE_URL || process.env[role==='admin'?'WRITE_ADMIN_INVITE':'WRITE_USER_INVITE'],'Set the test invitation for a remote URL');
-  const res=await page.request.post(new URL('api/session',url).href,{headers:{Origin:new URL(url).origin},data:{code:codes[role]}});
+  const env='WRITE_'+role.toUpperCase();
+  assert(!process.env.WRITE_URL || (process.env[env+'_USERNAME'] && process.env[env+'_PASSWORD']),'Set the test account for a remote URL');
+  const res=await page.request.post(new URL('api/session',url).href,{headers:{Origin:new URL(url).origin},data:accounts[role]});
   assert.equal(res.status(),200);
   await page.goto(url);
   await page.waitForFunction(()=>{

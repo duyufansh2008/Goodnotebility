@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
-import { preview, enter } from './invites.mjs';
+import { preview, enter } from './accounts.mjs';
 import { PDFDocument, degrees, PDFName } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableCell, TableRow } from 'docx';
 

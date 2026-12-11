@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview, enter } from './invites.mjs';
+import { preview, enter } from './accounts.mjs';
 
 async function run(engine,name){
   // This test edits and deletes published notes, so each engine gets an isolated journal.

@@ -123,23 +123,41 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 @keyframes place-content{from{opacity:.1}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.document-page.arriving{animation:none}}
 
-.invite-screen{display:grid;place-items:center;background-size:24px 24px;background-position:12px 12px;overflow:auto}
-.invite-form{width:min(320px,calc(100vw - 52px));display:grid;gap:18px;padding:30px 0;color:#1f2b39}
-.invite-nib{display:block;margin-bottom:-6px}.invite-form h1{margin:0 0 8px;font-size:34px;letter-spacing:-.04em;font-weight:650}
-.invite-form label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}
-.invite-row{display:flex;align-items:flex-end;gap:8px}.invite-field{position:relative;flex:1;min-width:0;isolation:isolate}
-.invite-grid{position:absolute;z-index:-1;pointer-events:none;left:50%;bottom:24px;transform:translate(-50%,50%);display:grid;grid-template-columns:repeat(13,32px)}
-.invite-grid i{width:32px;height:32px;border-top:1px solid #93a4b248;border-left:1px solid #93a4b248}
-.invite-submit-slot{position:relative}
-@media(min-width:640px){.invite-form{width:min(440px,calc(100vw - 52px))}}
-@media(max-width:639px){.invite-screen{overflow-x:clip}.invite-row{flex-direction:column;align-items:stretch}.invite-submit-slot{align-self:center;transition:transform .25s cubic-bezier(.2,.8,.2,1)}.invite-submit-slot.with-error{transform:translateY(44px)}}
-@media(prefers-reduced-motion:reduce){.invite-submit-slot{transition:none}}
+.login-screen{
+  display:grid;
+  place-items:safe center;
+  overflow:auto;
+  padding:max(24px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+  background:
+    radial-gradient(circle,#61768d31 .7px,transparent 1px) center/24px 24px,
+    radial-gradient(ellipse at 18% 10%,#e3edf9,transparent 54%),
+    radial-gradient(ellipse at 86% 90%,#f3eadd,transparent 57%),
+    #edf0f4;
+}
+.login-panel{
+  width:min(100%,28rem);
+  padding:clamp(24px,6vw,48px);
+  border:1px solid #fff;
+  border-radius:28px;
+  background:
+    linear-gradient(90deg,transparent calc(100% - 1px),#526e9710 0) right top/24px 24px,
+    linear-gradient(transparent calc(100% - 1px),#526e9710 0) right top/24px 24px,
+    linear-gradient(145deg,#fff 26%,#f6f9ff 72%,#e8eff9);
+  box-shadow:0 1px 2px #152b4314,0 22px 70px -34px #2a416f55;
+}
+.login-form{display:grid;gap:26px;color:#192c45}
+.login-heading{margin-bottom:4px}
+.login-brand{display:flex;align-items:center;gap:8px;font:italic 22px Georgia,serif;color:#304963}
+.login-brand img{display:block}
+.login-heading h1{margin:19px 0 0;font-size:clamp(29px,5.2vw,36px);font-weight:650;letter-spacing:-.04em;line-height:1.18}
+.login-form label{display:block;margin:0 0 7px 2px;font-size:14px;font-weight:600}
+.login-form input{border:0;outline:0;background:transparent;color:inherit;font-size:16px}
+.login-form [data-slot="field"]:has(input:focus-visible) [data-glass-host]{outline:2px solid #3167ad;outline-offset:3px}
+.login-actions{display:grid;justify-items:start;row-gap:10px;margin-top:2px}
+.login-error{min-height:1.35em;margin:0;color:#9b252c;font-size:14px;line-height:1.35}
 .session-action{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));z-index:2;padding:0 12px;font-size:13px;color:#495a6a}
 .journal-role{position:absolute;left:max(16px,env(safe-area-inset-left));top:max(70px,calc(env(safe-area-inset-top) + 60px));font-size:12px;color:#455567;pointer-events:none}
 .paper.readonly{cursor:grab}.paper.readonly:active{cursor:grabbing}
-
-.invite-form input{border:0;outline:0;background:transparent;color:inherit;font:inherit}
-.invite-form input:focus-visible{outline:0}.invite-form [data-slot="field"]:focus-within [data-glass-host]{outline:2px solid #447db2;outline-offset:3px}
 
 @media(max-height:440px){
   .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/8),48px)}

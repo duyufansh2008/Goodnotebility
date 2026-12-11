@@ -6,7 +6,9 @@ import { validateBackup } from '../src/ink.ts';
 
 const derive=promisify(scrypt);
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-const digest=value=>createHash('sha256').update(value).digest('hex');
+// Invitation-era cookies have no account identity and must go through login again.
+const sessionDigest=token=>createHash('sha256').update('account:'+token).digest('hex');
+const sessionToken=req=>/(?:^|;\s*)write_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 const lifetime=7*24*60*60*1000;
 async function body(req,limit){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))throw fail(415,'需要 JSON 请求');
@@ -15,7 +17,16 @@ async function body(req,limit){
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw fail(400,'请求格式无效');}
 }
 export function openAccess({filename,credentials,origin}){
-  const db=new DatabaseSync(filename),privateKey=createPrivateKey({key:credentials.key,format:'jwk'});
+  const privateKey=createPrivateKey({key:credentials.key,format:'jwk'});
+  const accounts=new Map(['user','admin'].map(role=>{
+    const {username,salt,hash}=credentials[role];
+    if(typeof username!=='string' || !username || username.length>128 ||
+      !/^[a-f0-9]{40}$/.test(salt) || !/^[a-f0-9]{64}$/.test(hash))throw Error('无效的帐号凭据');
+    return [username,{role,salt,hash:Buffer.from(hash,'hex')}];
+  }));
+  if(accounts.size!==2)throw Error('无效的帐号凭据');
+  const fallback=accounts.get(credentials.user.username);
+  const db=new DatabaseSync(filename);
   db.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,role TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY,value TEXT,rev INTEGER NOT NULL,edited INTEGER NOT NULL);
@@ -34,17 +45,17 @@ export function openAccess({filename,credentials,origin}){
   const failures=new Map();let activeLogins=0;
   const cookie='; Path=/write/; HttpOnly; SameSite=Strict'+(origin.startsWith('https:')?'; Secure':'');
   function session(req){
-    const token=/(?:^|;\s*)write_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
-    if(token)return db.prepare('SELECT role,expires FROM sessions WHERE token=? AND expires>?').get(digest(token),Date.now());
+    const token=sessionToken(req);
+    if(token)return db.prepare('SELECT role,expires FROM sessions WHERE token=? AND expires>?').get(sessionDigest(token),Date.now());
   }
   function describe(s){
     if(!s)return {role:null};
     // An offline receipt can unlock this device's personal boards only.
-    const proof=sign(null,Buffer.from('personal:'+s.expires),privateKey).toString('base64');
+    const proof=sign(null,Buffer.from('account-personal:'+s.expires),privateKey).toString('base64');
     return {...s,proof};
   }
   function requireSession(req){
-    const s=session(req);if(!s)throw fail(401,'请先输入邀请码');return s;
+    const s=session(req);if(!s)throw fail(401,'请先登录');return s;
   }
   async function route(req,res){
     const url=new URL(req.url,origin),path=url.pathname;
@@ -53,26 +64,28 @@ export function openAccess({filename,credentials,origin}){
     if(path==='/write/api/session'){
       if(req.method==='GET')return reply(describe(session(req)));
       if(req.method==='DELETE'){
-        const token=/(?:^|;\s*)write_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
-        if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
+        const token=sessionToken(req);
+        if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(token));
         res.setHeader('Set-Cookie','write_session=; Max-Age=0'+cookie);return reply({role:null});
       }
       if(req.method!=='POST')throw fail(405,'请求方法无效');
-      const {code}=await body(req,1024) || {};
-      if(typeof code!=='string' || !code.length || code.length>128)throw fail(400,'请输入邀请码');
+      const {username,password}=await body(req,4096) || {};
+      if(typeof username!=='string' || !username.length || username.length>128 ||
+        typeof password!=='string' || !password.length || password.length>128)throw fail(400,'请输入帐号和密码');
       const ip=req.headers['x-real-ip'] || req.socket.remoteAddress,now=Date.now();
       for(const [id,entry] of failures)if(entry.until<=now)failures.delete(id);
       const entry=failures.get(ip) || {count:0,until:now+60000};
       if(entry.count>=8 || activeLogins>=4 || failures.size>4096)throw fail(429,'尝试次数过多，请稍后再试');
       entry.count++;failures.set(ip,entry);activeLogins++;
-      let bytes;try{bytes=await derive(code,credentials.salt,32);}finally{activeLogins--;}
-      const user=timingSafeEqual(bytes,Buffer.from(credentials.user,'hex'));
-      const admin=timingSafeEqual(bytes,Buffer.from(credentials.admin,'hex'));
-      if(!user && !admin)throw fail(401,'邀请码不正确');
+      const account=accounts.get(username),verifier=account || fallback;
+      let bytes;try{bytes=await derive(password,verifier.salt,32);}finally{activeLogins--;}
+      if(!timingSafeEqual(bytes,verifier.hash) || !account)throw fail(401,'帐号或密码不正确');
       failures.delete(ip);
-      const role=admin?'admin':'user',expires=now+lifetime,token=randomBytes(32).toString('hex');
+      const {role}=account,expires=now+lifetime,token=randomBytes(32).toString('hex');
+      const previous=sessionToken(req);
       db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token),role,expires);
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionDigest(token),role,expires);
+      if(previous)db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(previous));
       res.setHeader('Set-Cookie','write_session='+token+'; Max-Age='+Math.floor(lifetime/1000)+cookie);
       return reply(describe({role,expires}));
     }

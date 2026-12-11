@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { preview, enter } from './invites.mjs';
+import { preview, enter } from './accounts.mjs';
 import { PDFDocument, rgb } from 'pdf-lib';
 
 const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';

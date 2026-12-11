@@ -20,9 +20,9 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 前端提供 `dist/` 构建产物。Nginx 路由见 `deploy/write.conf`，其别名指向独立发行软链接。首次安装离线缓存后可断网重开。旧离线脚本仍控制普通入口时，访问同源的 `/write/open.html` 可载入新版本并沿用本机笔记。离线脚本使用含内容哈希的文件名。发布更新时保留上一版静态资源及已发行的 `sw-*.js`，替换发行软链接。发布记录在 `src/releases.ts`，新条目按稳定 ID 写入共享更新日志。点击工具栏的历史图标即可打开，旧地址 `/write/changes.html` 也直接进入日志。通过左上角画板选择器回到个人画板。
 
-首次进入需要联网输入邀请码。普通用户可以查看共享更新日志，管理员可以书写、擦除、导入和修改文字。登录会话有效期为七天，个人画板仍在本机。已登录设备离线时可打开个人画板及上次读过的日志副本。管理员首次打开日志会导入该浏览器旧日志的本地编辑。通过右上角「退出登录」即可更换身份。
+首次进入需要联网输入帐号和密码。原邀请码会话需要重新登录。普通用户可以查看共享更新日志，管理员可以书写、擦除、导入和修改文字。登录会话有效期为七天，个人画板保存在当前浏览器。已登录设备离线时可打开个人画板及上次读过的日志副本。管理员首次打开日志会导入该浏览器旧日志的本地编辑。通过右上角「退出登录」即可更换身份。
 
-服务端使用与助教相同的回环监听。运行 `bun run build:server`，将单文件 `dist-server/assistant.mjs` 安装到服务的 ExecStart 路径。systemd 通过 `invites` credential 读取带盐的邀请码校验值及离线签名私钥，日志和会话保存在 `StateDirectory` 下的 SQLite 数据库。安装新环境时，用 `node server/invites.mjs <私有凭据文件> public/offline-key.json` 从标准输入读取含 user 和 admin 的 JSON，再构建静态文件。只将公钥放入构建。共享日志和身份回归使用隔离数据库运行 `node tests/shared-journal.mjs`。
+服务端使用与助教相同的回环监听。运行 `bun run build:server`，将单文件 `dist-server/assistant.mjs` 安装到服务的 ExecStart 路径。systemd 通过 `accounts` credential 读取带独立盐值的密码校验值及离线签名私钥，日志和会话保存在 `StateDirectory` 下的 SQLite 数据库。运行 `node server/accounts.mjs /etc/milesbar-write/accounts.json public/offline-key.json`，从标准输入读取含 `user` 和 `admin` 对象的 JSON，每个对象提供 `username` 和 `password`。升级时可把原私有凭据文件路径作为第三个参数以沿用签名密钥。只将公钥放入构建。运行 `node tests/shared-journal.mjs` 可在隔离数据库验证登录和共享日志。对线上运行其他浏览器测试时，通过 `WRITE_USER_USERNAME`、`WRITE_USER_PASSWORD`、`WRITE_ADMIN_USERNAME` 和 `WRITE_ADMIN_PASSWORD` 提供对应帐号。
 
 ## 画布助教
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {enter,preview} from './invites.mjs';
+import {enter,preview} from './accounts.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const baseline=process.env.WRITE_BASE_DIST && await preview({build:{outDir:process.env.WRITE_BASE_DIST},preview:{host:'127.0.0.1',port:0}});

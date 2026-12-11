@@ -1,7 +1,7 @@
 // WRITE_BASE_DIST points at a previous /write release for the same synthetic workload.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {enter,preview} from './invites.mjs';
+import {enter,preview} from './accounts.mjs';
 
 const server=await preview({build:{outDir:process.env.WRITE_BASE_DIST || 'dist'},preview:{host:'127.0.0.1',port:0}});
 const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader',

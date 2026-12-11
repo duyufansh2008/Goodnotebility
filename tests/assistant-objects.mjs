@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import {PDFDocument} from 'pdf-lib';
 import JSZip from 'jszip';
-import {enter,preview} from './invites.mjs';
+import {enter,preview} from './accounts.mjs';
 import {validProposal,validRows} from '../src/assistant-artifacts.ts';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});

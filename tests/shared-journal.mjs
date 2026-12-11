@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
-import {codes,preview,installPaperReader} from './invites.mjs';
+import {accounts,preview,installPaperReader} from './accounts.mjs';
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try{
@@ -12,15 +12,26 @@ try{
       const req=(p,path,method='GET',data)=>p.request.fetch(url+'api/'+path,{method,headers:{Origin:new URL(url).origin},data});
       assert.equal((await req(u,'journal')).status(),401);
       for(const [p,role] of [[a,'admin'],[u,'user']]){
-        await installPaperReader(p);await p.goto(url);const input=p.getByLabel('邀请码',{exact:true});
-        await input.waitFor();assert.equal(await p.locator('.paper').count(),0);
+        await installPaperReader(p);await p.goto(url);
+        const username=p.getByLabel('帐号',{exact:true}),password=p.getByLabel('密码',{exact:true});
+        const login=p.getByRole('button',{name:'登录',exact:true});
+        await username.waitFor();assert.equal(await p.locator('.paper').count(),0);
         if(p===u){
-          await input.fill('invalid');await input.press('Enter');
-          await p.getByRole('alert').filter({hasText:'邀请码不正确'}).waitFor();
+          await login.click();
+          assert.equal(await username.evaluate(input=>input.validity.valueMissing),true);
+          assert.equal(await username.evaluate(input=>document.activeElement===input),true);
+          await username.fill(accounts[role].username);
+          await password.fill(accounts.admin.password);
+          await password.press('Enter');
+          await p.getByRole('alert').filter({hasText:'帐号或密码不正确'}).waitFor();
           if(process.env.WRITE_LOGIN_SHOT){await p.waitForTimeout(650);await p.screenshot({path:process.env.WRITE_LOGIN_SHOT+'-'+name+'.png'});}
         }
-        await input.fill(codes[role]);await input.press('Enter');
+        await username.fill(accounts[role].username);
+        await password.fill(accounts[role].password);
+        if(p===u)await password.press('Enter');
+        else await login.click();
         await p.locator('.paper.ready').waitFor();
+        assert.equal((await (await req(p,'session')).json()).role,role);
         assert.equal(await p.getByRole('button',{name:'画布选项'}).count(),0);
         await p.getByRole('button',{name:'更新日志',exact:true}).click();
         await p.getByRole('main',{name:'更新日志',exact:true}).waitFor();
@@ -51,7 +62,7 @@ try{
       assert.equal(await readerInk(),0);
       await u.getByRole('combobox').click();await u.getByRole('option',{name:'画板 1',exact:true}).click();
       await u.getByRole('main',{name:'无限手写画布'}).waitFor();await u.locator('.paper.ready').waitFor();
-      await u.getByRole('button',{name:'退出登录'}).click();await u.getByLabel('邀请码',{exact:true}).waitFor();
+      await u.getByRole('button',{name:'退出登录'}).click();await u.getByLabel('帐号',{exact:true}).waitFor();
       assert.equal((await req(u,'journal')).status(),401);
       assert.deepEqual(errors,[]);console.log(name+' login, protected endpoints, live ink, undo, read-only, board return and logout passed');
     }finally{await b.close();}

@@ -1,0 +1,70 @@
+import { useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Field, FieldLabel } from '@ui-sdk/react/field';
+import { GlassActionButton } from './components/liquid-glass/glass-action-button';
+import { GlassInput, GlassInputError } from './components/liquid-glass/glass-input';
+import { authenticate, type AccountRole } from './access';
+import './board-glass.css';
+
+type Enter = (role:AccountRole)=>Promise<void>;
+
+function Login({enter}:{enter:Enter}){
+  const form=useRef<HTMLFormElement>(null);
+  const signedIn=useRef<AccountRole>(null);
+  const [error,setError]=useState('');
+
+  async function signIn(){
+    const values=new FormData(form.current!);
+    setError('');
+    signedIn.current=await authenticate(String(values.get('username')),String(values.get('password')));
+  }
+
+  return (
+    <form ref={form} className="login-form" method="post" onSubmit={event=>event.preventDefault()}>
+      <header className="login-heading">
+        <div className="login-brand">
+          <img src="./nib.svg" alt="" width="26" height="26"/>
+          <span lang="en">Miles Write</span>
+        </div>
+        <h1>登录画布</h1>
+      </header>
+      <Field name="username" className="relative">
+        <FieldLabel>帐号</FieldLabel>
+        <GlassInput size="lg" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+          required maxLength={128} placeholder="输入帐号" clearLabel="清除帐号" onValueChange={()=>setError('')} className="w-full"/>
+        <GlassInputError match="valueMissing">请输入帐号</GlassInputError>
+      </Field>
+      <Field name="password" className="relative">
+        <FieldLabel>密码</FieldLabel>
+        <GlassInput size="lg" type="password" autoComplete="current-password"
+          required maxLength={128} placeholder="输入密码" clearLabel="清除密码" onValueChange={()=>setError('')} className="w-full"/>
+        <GlassInputError match="valueMissing">请输入密码</GlassInputError>
+      </Field>
+      <div className="login-actions">
+        <GlassActionButton
+          type="submit"
+          size="lg"
+          material="tinted"
+          className="bg-[#174e9b] text-white"
+          aria-label="登录"
+          pendingLabel="登录中"
+          successLabel="已登录"
+          onClickCapture={event=>{
+            // Let the browser focus and report invalid fields before starting the glass action.
+            if(event.currentTarget.form?.matches(':invalid'))event.stopPropagation();
+          }}
+          onAction={signIn}
+          onActionError={err=>setError(err instanceof TypeError?'请联网后重试':err instanceof Error?err.message:'登录失败，请重试')}
+          sweep={{from:'center',change:()=>signedIn.current && enter(signedIn.current)}}
+        >登录</GlassActionButton>
+        <p className="login-error" role="alert">{error}</p>
+      </div>
+    </form>
+  );
+}
+
+export function mountLogin(host:HTMLElement,enter:Enter){
+  const root=createRoot(host);
+  root.render(<Login enter={enter}/>);
+  return {destroy:()=>root.unmount()};
+}
