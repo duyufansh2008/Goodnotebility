@@ -27,6 +27,12 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     return result.json();
   }
   function granted(s){return s && s.subject!=='admin' && !!db.prepare('SELECT 1 FROM drive_grants WHERE subject=?').get(s.subject);}
+  function saveGrant(subject,tokens){
+    if(!tokens.scope?.split(' ').includes(drive))return false;
+    if(typeof tokens.refresh_token==='string' && tokens.refresh_token)
+      db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(subject,seal(tokens.refresh_token));
+    return granted({subject});
+  }
   function forget(subject){db.prepare('DELETE FROM drive_grants WHERE subject=?').run(subject);}
   async function start(req,res,mode,subject){
     const s=session(req);
@@ -38,8 +44,9 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     res.setHeader('Set-Cookie','write_google_flow='+browser+'; Max-Age=600'+cookie);
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search=new URLSearchParams({client_id:web.client_id,redirect_uri:callback,response_type:'code',state,
-      code_challenge:hash(verifier),code_challenge_method:'S256',scope:mode==='drive'?'openid '+drive:'openid email',
-      ...(mode==='drive'?{access_type:'offline',prompt:'consent',login_hint:s.subject}:{prompt:'select_account'})}).toString();
+      code_challenge:hash(verifier),code_challenge_method:'S256',access_type:'offline',
+      scope:mode==='drive'?'openid '+drive:'openid email '+drive,
+      ...(mode==='drive'?{prompt:'consent',login_hint:s.subject}:{prompt:'select_account consent'})}).toString();
     return {url:url.href};
   }
   async function finish(req,res,url){
@@ -62,17 +69,18 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         if(flow.owner){
           const s=session(req);
           if(flow.owner!==sub || s?.id!==flow.session_id || s.subject!==sub)result='account';
-          else if(!tokens.scope?.split(' ').includes(drive) || !tokens.refresh_token)result='permission';
-          else{db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(s.subject,seal(tokens.refresh_token));result='drive';}
+          else result=saveGrant(sub,tokens)?'drive':'permission';
         }else{
           const admin=adminEmail && identity.email_verified===true && typeof identity.email==='string' &&
             identity.email.toLowerCase()===adminEmail;
-          issue(req,res,admin?'admin':'user',sub,clear);result='login';
+          const sync=saveGrant(sub,tokens);
+          issue(req,res,admin?'admin':'user',sub,clear);
+          result=sync?'login-drive':'login-local';
         }
       }
     }catch{/* Keep authorization codes, tokens and Google responses out of logs and URLs. */}
-    const landing=flow?.owner?settingsPath:result==='login'?workspacePath:homePath;
-    res.writeHead(303,{Location:landing+(result==='login'?'':'?google='+result)});res.end();
+    const landing=flow?.owner?settingsPath:result.startsWith('login-')?workspacePath:homePath;
+    res.writeHead(303,{Location:landing+'?google='+result});res.end();
   }
   async function token(s){
     const row=db.prepare('SELECT refresh FROM drive_grants WHERE subject=?').get(s.subject);

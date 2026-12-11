@@ -7,7 +7,7 @@ const origin='http://127.0.0.1:'+server.httpServer.address().port,url=origin+'/w
 const name=process.env.WRITE_BROWSER || 'chromium';
 const browser=await ({chromium,webkit})[name].launch(name==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
 const files=[],sessions=new Map();
-async function device(subject){
+async function device(subject,loginGrant='drive'){
   const ctx=await browser.newContext({locale:'zh-CN',serviceWorkers:'block',viewport:{width:900,height:700},reducedMotion:'reduce'});
   const p=await ctx.newPage();p.setDefaultTimeout(18000);
   p.on('pageerror',e=>console.error('page error',e.message));
@@ -16,8 +16,11 @@ async function device(subject){
   await ctx.route('https://accounts.google.com/**',r=>{
     const u=new URL(r.request().url()),s=u.searchParams.get('scope');
     assert.equal(u.searchParams.get('code_challenge_method'),'S256');
-    assert.equal(s,s==='openid email'?'openid email':'openid https://www.googleapis.com/auth/drive.appdata');
-    const callback=u.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:u.searchParams.get('state'),code:subject+(s==='openid email'?'.login':'.drive')});
+    const isLogin=s.startsWith('openid email ');
+    assert.equal(s,(isLogin?'openid email ':'openid ')+'https://www.googleapis.com/auth/drive.appdata');
+    assert.equal(u.searchParams.get('access_type'),'offline');
+    const code=subject+'.'+(isLogin?loginGrant:'drive');
+    const callback=u.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:u.searchParams.get('state'),code});
     return r.fulfill({contentType:'text/html',body:'<meta http-equiv="refresh" content="0;url='+callback.replaceAll('&','&amp;')+'">'});
   });
   await ctx.route('https://www.googleapis.com/**',async r=>{
@@ -39,9 +42,12 @@ async function device(subject){
     }
     assert(path.startsWith('/drive/v3/files/'));const f=files.find(x=>x.id===id && x.owner===subject);assert(f);return reply({json:f.body});
   });
-  await p.goto(url);assert.equal(await p.locator('input').count(),0);
-  await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
-  await p.locator('canvas.paper.ready').waitFor();
+  async function login(){
+    await p.goto(url);assert.equal(await p.locator('input').count(),0);
+    await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
+    await p.locator('canvas.paper.ready').waitFor();
+  }
+  await login();
   const button=n=>p.getByRole('button',{name:n,exact:true});
   async function settings(){if(!await p.getByRole('button',{name:'退出登录',exact:true}).isVisible())await button('设置').click();}
   async function enable(){
@@ -60,25 +66,28 @@ async function device(subject){
     await p.getByRole('menuitem',{name:'导出整个画布',exact:true}).click();
     return JSON.parse(await readFile(await (await wait).path()));
   }
-  return {ctx,p,button,settings,enable,synced,exportBoard,names:()=>names};
+  return {ctx,p,button,login,settings,enable,synced,exportBoard,names:()=>names};
 }
 try{
   const a=await device('fixture-owner');
+  await a.synced();
+  await a.settings();
+  assert.equal(await a.p.getByRole('switch').getAttribute('aria-checked'),'true');
+  await a.button('返回画板').click();
   const local={id:'math-text',tool:'text',text:'三角形面积练习',size:18,x:110,y:100,width:240,color:'#222222'};
   const input=a.p.getByLabel('导入本机文件',{exact:true});
   await input.setInputFiles({name:'math.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:2,strokes:[local]}))});
   // Imported board files are already editable. Add actual writing to request its first title.
   await a.p.mouse.move(200,230);await a.p.mouse.down();await a.p.mouse.move(255,260,{steps:6});await a.p.mouse.up();
   await a.p.getByRole('combobox').getByText('几何练习',{exact:true}).waitFor();assert.equal(a.names(),1);
-  assert.equal(files.length,0);
   await a.settings();await a.button('重命名').click();await a.p.getByRole('textbox',{name:'画板名称',exact:true}).fill('我的数学课');await a.button('保存名称').click();
   await a.p.getByText('我的数学课',{exact:true}).waitFor();
   await a.button('返回画板').click();
   await a.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
   await input.setInputFiles({name:'lesson.txt',mimeType:'text/plain',buffer:Buffer.from('geometry worksheet')});
   await a.p.locator('img[alt="lesson.txt · 1"]').waitFor();
-  await a.enable();
-  const b=await device('fixture-owner');
+  await a.synced();
+  const b=await device('fixture-owner','existing');
   await b.synced();
   await b.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
   const recovered=(await b.exportBoard()).strokes;
@@ -121,5 +130,27 @@ try{
   await fixtureSession(b.p,url,'owner-c');await b.p.reload();await b.p.locator('canvas.paper.ready').waitFor();await b.settings();
   assert.equal(await b.button('取回本机旧画板').count(),0);
   assert.equal((await b.p.request.patch(url+'api/journal',{headers:{Origin:origin},data:{changes:[]}})).status(),403);
-  console.log(name,'separate Google login and Drive consent, durable edits, cross-device restore, offline catchup, one-time naming, manual rename, account isolation and admin rejection passed');
+  // The browser stays local if Google only grants identity, including a repeat login for a
+  // subject with a previously saved grant. An explicit enable can reconnect from Settings.
+  const c=await device('fixture-owner','login');
+  await c.settings();
+  assert.equal(await c.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  await c.p.getByText('尚未获得 Drive 权限',{exact:true}).waitFor();
+  await c.p.reload();
+  assert.equal(await c.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  await c.enable();
+  await c.ctx.close();
+
+  // An explicit local choice to turn off sync survives signing in again.
+  await a.settings();
+  const revoked=a.p.waitForResponse(res=>res.url().endsWith('/drive-token') && res.request().method()==='DELETE');
+  await a.p.getByRole('switch').click();
+  assert.equal((await revoked).status(),200);
+  await a.button('退出登录').click();
+  await a.p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
+  await a.login();
+  await a.settings();
+  assert.equal(await a.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  await a.p.getByText('同步已关闭',{exact:true}).waitFor();
+  console.log(name,'Drive consent on login, default sync, declined consent, persistent opt-out, cross-device restore, offline catchup, rename and account isolation passed');
 }finally{await browser.close();await server.close();}

@@ -401,4 +401,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "右側齒輪集中開啟更新日誌、Drive 同步、畫板重新命名和帳戶操作。共用日誌僅限授權管理員編輯。首頁移除了頂部捷徑和試寫邊框的提示文字，保留公開介紹和試寫。網頁資源採用 Brotli 預先壓縮，減少首次載入的傳輸量。",
     "The gear opens settings for release notes, Drive sync, renaming and account actions. Only the authorized administrator can edit shared release notes. The home page removes the header shortcuts and practice captions while keeping the product overview and drawing demo. Precompressed Brotli resources reduce transfer size on the first load."
   ],
+  "2026-12-11-drive-on-login-title": [
+    "Google 登入時啟用 Drive 同步",
+    "Drive sync during Google sign-in"
+  ],
+  "2026-12-11-drive-on-login-body": [
+    "登入時同時要求 Google Drive 應用程式資料權限，取得授權後預設同步個人畫板。只授權登入仍可使用本機畫板，可在設定中隨時啟用或關閉同步。",
+    "Google sign-in also requests Drive app data access. If granted, personal boards sync by default. If you grant only sign-in access, you can still use local boards and manage sync in Settings."
+  ],
 };

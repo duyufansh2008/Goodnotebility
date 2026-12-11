@@ -7,7 +7,6 @@
   import type { DocumentItem } from './documents';
 
   import {activeSubject,scoped,googleLogin,api,type Role} from './access';
-  import {request} from './personal-store';
   import {DriveSync} from './drive-sync';
   import {copyLegacy,legacyAvailable} from './legacy-boards';
   import {journalPath,settingsPath,workspacePath} from './routes';
@@ -21,9 +20,13 @@
   }
   function configure(){
     drive?.stop();drive=undefined;
-    enabled=google && localStorage.getItem(enabledKey)==='yes';
-    if(!enabled){cloudStatus=tr('同步已关闭');return;}
-    if(!driveGranted){enabled=false;cloudStatus=tr('请重新授权 Google Drive');return;}
+    const preference=localStorage.getItem(enabledKey);
+    enabled=google && driveGranted && preference!=='no' && preference!=='local';
+    if(!enabled){
+      cloudStatus=google && preference==='yes'?tr('请重新授权 Google Drive'):
+        preference==='local'?tr('尚未获得 Drive 权限'):tr('同步已关闭');
+      return;
+    }
     if(catalog){drive=new DriveSync(catalog,activeSubject(),v=>cloudStatus=v,remoteChanged);drive.start();}
   }
   async function toggleDrive(value:boolean){
@@ -103,10 +106,10 @@
         if(google){
           if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
           sessionStorage.removeItem(enabledKey);
-          // A new device can restore an already opted-in account immediately. A device
-          // with local edits still needs explicit permission before it sends those edits.
-          if(driveGranted && !localStorage.getItem(enabledKey) && !(await request(catalog.transaction('pending').objectStore('pending').count())))
-            localStorage.setItem(enabledKey,'yes');
+          if(localStorage.getItem(enabledKey)!=='no'){
+            if(authResult==='login-drive' && driveGranted)localStorage.setItem(enabledKey,'yes');
+            if(authResult==='login-local')localStorage.setItem(enabledKey,'local');
+          }
           configure();
           if(errorMessages[authResult])cloudStatus=errorMessages[authResult];
           if(authResult)history.replaceState(null,'',location.pathname);

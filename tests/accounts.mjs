@@ -23,7 +23,9 @@ export function testGoogle(origin){
     assert.equal(url,'https://oauth2.googleapis.com/token');
     const code=init.body.get('code') || init.body.get('refresh_token');
     assert(code);
-    return Response.json({access_token:code,refresh_token:code,expires_in:3600,scope:code.endsWith('.drive')?'openid '+driveScope:'openid'});
+    const allowed=!code.endsWith('.login');
+    const refresh=code.endsWith('.existing')?undefined:allowed?code.split('.')[0]+'.drive':undefined;
+    return Response.json({access_token:code,refresh_token:refresh,expires_in:3600,scope:allowed?'openid email '+driveScope:'openid email'});
   }
   return {google,googleRequest};
 }
@@ -32,9 +34,9 @@ export async function fixtureSession(page,url,subject='fixture-person'){
   const start=await page.request.post(url+'api/auth/google/start',{headers:{Origin:new URL(url).origin},data:{mode:'login'}});
   assert.equal(start.status(),200);
   const auth=new URL((await start.json()).url);
-  assert.equal(auth.searchParams.get('scope'),'openid email');
+  assert.equal(auth.searchParams.get('scope'),'openid email '+driveScope);
   const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
-  assert.equal(result.headers().location,workspacePath);
+  assert.equal(result.headers().location,workspacePath+'?google=login-local');
 }
 export function preview(config,googleAdminEmail){
   const {credentials,publicKey}=makeAccounts(accounts);
