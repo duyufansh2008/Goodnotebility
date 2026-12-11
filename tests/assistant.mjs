@@ -3,7 +3,7 @@ import { chromium, webkit } from 'playwright';
 import { preview, enter } from './accounts.mjs';
 import { PDFDocument, rgb } from 'pdf-lib';
 
-const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';
+import {frame} from './chatkit-events.mjs';
 let reply;
 const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0},plugins:[{
   name:'controlled-assistant-stream',

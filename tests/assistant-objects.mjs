@@ -8,7 +8,7 @@ import {validProposal,validRows} from '../src/assistant-artifacts.ts';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
-const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';
+import {frame} from './chatkit-events.mjs';
 async function makePdf(n){
   const pdf=await PDFDocument.create();for(let i=0;i<n;i++)pdf.addPage([220,160]).drawText('Project '+(i+1),{x:22,y:100});
   return Buffer.from(await pdf.save());
@@ -128,6 +128,7 @@ async function exercise(engine){
     await page.keyboard.press('Escape');
     await btn('助教历史对话').click();
     await btn('删除对话 总结附件').click();
+    await btn('删除对话 总结附件').waitFor({state:'detached'});
     await page.getByRole('button',{name:/把总结写到画板上/}).first().waitFor();
     assert.equal(await btn('删除对话 总结附件').count(),0);
     await close();

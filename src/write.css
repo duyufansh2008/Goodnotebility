@@ -168,3 +168,5 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
   .tools.personal .tool{height:var(--tool-step)}
   .tools.personal .selection{height:var(--tool-step);transform:translateY(calc(var(--slot)*var(--tool-step)))}
 }
+
+.editor-formats{position:absolute;left:0;bottom:100%;background:#f9fafbf5;border:1px solid #adb6c24d;border-radius:8px;margin-bottom:4px;white-space:nowrap}

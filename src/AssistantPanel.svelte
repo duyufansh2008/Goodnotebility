@@ -1,15 +1,17 @@
 <script lang="ts">
-  import {onMount,tick} from 'svelte';
-  import {menuMotion} from './menu-motion';
-  import {glass} from './glass';
+  import {onMount,tick,untrack} from 'svelte';
+  import AssistantFrame from './AssistantFrame.svelte';
+  import TextFormats from './TextFormats.svelte';
+  import type {Camera} from './ink';
   import type {Anchor} from './ai-gesture';
-  import AssistantMark from './AssistantMark.svelte';
   import Icon from './Icon.svelte';
   import MathText from './MathText.svelte';
+  import IntelligentAnswer from './IntelligentAnswer.svelte';
+  import {splitAnswer} from './intelligent-answer';
   import {readReply} from './assistant-stream';
   import {readAttachment} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import {deleteConversation,loadConversations,saveTurn,type Conversation,type Turn} from './assistant-history';
+  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Turn} from './assistant-history';
   import {documentAccept,type DocumentItem} from './documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -27,7 +29,7 @@
     try{
       await insertOutput(turn.output);
       added=new Set([...added,turn.id]);
-      try{image=await captureBoard();}catch{fileError='内容已加入。重新打开助教可刷新画面。';}
+      try{capturedVersion=captureVersion();image=await captureBoard();}catch{fileError='内容已加入。重新打开助教可刷新画面。';}
     }catch(e){fileError=(e as Error).message;}
     finally{applying=false;}
   }
@@ -35,8 +37,8 @@
     try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
     catch{fileError='Excel 下载失败，请重试';}
   }
-  let {anchor,capture,auto,historyOnly,closed,captureBoard,insertOutput}:{captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
-  const chatId=crypto.randomUUID();
+  let {anchor,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,board,chatId,restore,captureVersion}:{chatId:string;restore:boolean;captureVersion:()=>string;camera:Camera;board:number;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  let restoring=$state(false),capturedVersion=untrack(()=>captureVersion());
   let added=$state.raw(new Set<string>());
   let showHistory=$state(false),conversations=$state.raw<Conversation[]>([]),activeChat=$state.raw<Conversation>();
   let historyBusy=$state(false),historyError=$state('');
@@ -63,23 +65,19 @@
     finally{historyBusy=false;}
   }
   function returnToChat(){showHistory=false;activeChat=undefined;void bottom();}
-  let dialog:HTMLDialogElement,context:HTMLSpanElement,surface:HTMLDivElement,card:HTMLDivElement,trigger:HTMLDivElement,lens:HTMLDivElement,scroll:HTMLDivElement;
-  let motion:ReturnType<typeof menuMotion>;
+  let shell:ReturnType<typeof AssistantFrame>,scroll:HTMLDivElement;
+  let composer=$state<HTMLTextAreaElement>(null!);
+  export function recall(at:Anchor){shell?.recall(at);}
   let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state<''|'上传中'|'思考中'|'回答中'>(''),error=$state(''),closing=$state(false);
   const pending=$derived(!!phase);
   let partial=$state(''),current=$state(''),lastQuestion='',request:AbortController|undefined;
-  let viewport=$state({x:0,y:0,w:innerWidth,h:innerHeight});
-  const width=$derived(Math.min(448,viewport.w-24)),height=$derived(Math.min(500,viewport.h-24));
-  const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n));
-  const left=$derived(viewport.x+clamp(anchor.x+(anchor.x+width+30<=viewport.w?18:-width-18),12,viewport.w-width-12));
-  const top=$derived(viewport.y+clamp(anchor.y-height*.4,12,viewport.h-height-12));
   function close(){
     if(closing)return;
-    closing=true;request?.abort();motion.target(false);
+    closing=true;request?.abort();closed();
   }
   async function bottom(){await tick();if(scroll)scroll.scrollTop=scroll.scrollHeight;}
   async function ask(text:string){
-    if(!image || pending || applying || reading || closing)return;
+    if(!image || restoring || pending || applying || reading || closing)return;
     current=text.trim() || (attachment?'请总结附件内容':'');lastQuestion=current;question='';partial='';phase='上传中';error='';void bottom();
     const controller=new AbortController();request=controller;
     let answer='',frame=0;
@@ -90,18 +88,24 @@
       if(follow)void bottom();
     }
     try{
+      const latest=captureVersion();
+      if(latest!==capturedVersion){
+        const next=await captureBoard();if(controller.signal.aborted)return;
+        image=next;capturedVersion=latest;
+      }
       const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || '解释这张画布'},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
       const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
-        body:JSON.stringify({image,question:current,history,canvasActions:true,...(attachment && {pages:attachment.pages})})});
+        body:JSON.stringify({image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,...(attachment && {pages:attachment.pages})})});
       const proposal=await readReply(response,()=>{phase='思考中';},text=>{
         phase='回答中';answer+=text;if(!frame)frame=requestAnimationFrame(show);
       });
+      if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?'上一条回答已准备好。':proposal.title;
       if(!answer.trim())throw Error('没有收到回答，请重试');
       const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
       if(controller.signal.aborted || closing)return;
       const prior=turns.at(-1);
       if(proposal?.kind==='previous' && !prior)throw Error('没有可加入画板的上一条回答');
-      const output=!proposal?answer:proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
+      const output=!proposal?(splitAnswer(answer).text || '互动练习'):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
       const turn={id:crypto.randomUUID(),question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
       cancelAnimationFrame(frame);frame=0;
       turns=[...turns,turn];current='';partial='';
@@ -124,24 +128,20 @@
   }
   onMount(()=>{
     let alive=true;
-    const v=window.visualViewport;
-    const resize=()=>{viewport={x:v?.offsetLeft??0,y:v?.offsetTop??0,w:v?.width??innerWidth,h:v?.height??innerHeight};};
-    resize();
-    // Land on the context label without activating a button or opening the touch keyboard.
-    context.setAttribute('autofocus','');
-    dialog.showModal();
-    if(document.activeElement!==context)context.focus({preventScroll:true});
-    motion=menuMotion(surface,card,lens,trigger,()=>{dialog.close();closed();});motion.target(true);
-    v?.addEventListener('resize',resize);v?.addEventListener('scroll',resize);
+    if(restore){
+      restoring=true;
+      void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
+        .catch(()=>{if(alive)fileError='历史对话读取失败';}).finally(()=>{if(alive){restoring=false;void bottom();}});
+    }
     if(historyOnly)void openHistory();
     else capture?.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error='当前画面读取失败，请关闭后再试';});
-    return ()=>{alive=false;motion.dispose();request?.abort();v?.removeEventListener('resize',resize);v?.removeEventListener('scroll',resize);};
+    return ()=>{alive=false;request?.abort();};
   });
 </script>
 {#snippet messages(entries:Turn[],canAdd:boolean)}
   {#each entries as turn (turn.id)}
-    {#if turn.question}<p class="question"><MathText text={turn.question}/></p>{/if}
-    <div class="answer"><MathText text={turn.answer}/></div>
+    {#if turn.question}<div class="question"><MathText text={turn.question}/></div>{/if}
+    <div class="answer"><IntelligentAnswer answer={turn.answer}/></div>
     {#if typeof turn.output!=='string'}
       {#each turn.output.pages as page}<img class="output" src={page.image} alt={turn.output.name}/>{/each}
     {/if}
@@ -155,14 +155,13 @@
     </div>
   {/each}
 {/snippet}
-<dialog bind:this={dialog} aria-label={historyOnly?'历史对话':'画布问答'} oncancel={e=>{e.preventDefault();void close();}}>
-  <div class="burst" bind:this={trigger} aria-hidden="true" style:left={anchor.x+'px'} style:top={anchor.y+'px'}>{#if auto}<AssistantMark scatter/>{/if}</div>
-  <div class="surface" bind:this={surface} style:left={left+'px'} style:top={top+'px'} style:width={width+'px'} style:height={height+'px'}>
-    <div class="lens menu-skin material" bind:this={lens} use:glass aria-hidden="true"></div>
-    <div class="card" bind:this={card}>
+<AssistantFrame bind:this={shell} {anchor} {camera} {auto} {board} {restore} label={historyOnly?'历史对话':'画布问答'} {close}>
+  {#snippet children(drag)}
     <header>
-      {#if image && !showHistory}<img src={image} alt="本次提问使用的可见画布截图"/>{/if}
-      <span class="context" bind:this={context} tabindex="-1">{showHistory || historyOnly?'历史对话':image?'本次画面':'当前画面'}</span>
+      <button type="button" class="move-chat" aria-label="移动聊天框" title="拖动移动聊天框，方向键可微调" {...drag}>
+        {#if image && !showHistory}<img src={image} alt="本次提问使用的可见画布截图"/>{/if}
+        <span class="context">{showHistory || historyOnly?'历史对话':image?'本次画面':'当前画面'}</span>
+      </button>
       {#if !showHistory && !historyOnly}<span class="status" role="status" aria-atomic="true">{phase || (!image && !error?'正在截取…':'')}</span>{/if}
       <div class="header-actions">
         {#if !historyOnly}
@@ -198,14 +197,15 @@
       <div role="log" aria-label="助教对话" aria-live="polite">
         {@render messages(turns,true)}
       </div>
-      {#if current}<p class="question"><MathText text={current}/></p>{/if}
-      {#if partial}<div class="answer" aria-live="off"><MathText text={partial}/></div>{/if}
+      {#if current}<div class="question"><MathText text={current}/></div>{/if}
+      {#if partial}<div class="answer" aria-live="off"><IntelligentAnswer answer={partial} streaming={pending}/></div>{/if}
       {#if error}<p class="status" role="alert">{error}</p>{#if image}<button class="read" onclick={()=>ask(lastQuestion)}>重试</button>{/if}
       {:else if !auto && !turns.length && !pending && image}<button class="read" onclick={()=>ask('')}>讲解当前画面 <span aria-hidden="true">↗</span></button>{/if}
     {/if}
     </div>
     {#if !showHistory && !historyOnly}
     <footer>
+      <TextFormats field={()=>composer}/>
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
       {#if attachment || reading}<div class="attachment">
         <span>{reading?'正在读取附件…':attachment?.name+' · '+attachment?.pages.length+' 页预览'}</span>
@@ -214,22 +214,14 @@
       <input class="file" type="file" bind:this={picker} onchange={attach} aria-label="选择助教附件" accept={documentAccept}/>
       <form onsubmit={e=>{e.preventDefault();if(question.trim() || attachment)void ask(question);}}>
       <button type="button" aria-label="上传文档或图片" title="上传文档或图片" disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
-      <textarea aria-label="向画布助教提问" placeholder={turns.length?'继续追问…':'想问这张画布什么？'} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
-      <button class="send" aria-label="发送提问" disabled={!image || (!question.trim() && !attachment) || pending || applying || reading || closing}><span aria-hidden="true">↑</span></button>
+      <textarea bind:this={composer} aria-label="向画布助教提问" placeholder={turns.length?'继续追问…':'想问这张画布什么？'} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
+      <button class="send" aria-label="发送提问" disabled={restoring || !image || (!question.trim() && !attachment) || pending || applying || reading || closing}><span aria-hidden="true">↑</span></button>
     </form></footer>
     {/if}
-    </div>
-  </div>
-</dialog>
+  {/snippet}
+</AssistantFrame>
 <style>
-  dialog{position:fixed;inset:0;margin:0;padding:0;border:0;max-width:none;max-height:none;width:100%;height:100%;background:transparent;color:#302e2b;font:inherit;overflow:hidden}
-  dialog::backdrop{background:#393b4020}
-  .context:focus{outline:none}
-  .surface{position:fixed;isolation:isolate;border-radius:24px}
-  .lens{pointer-events:none}
-  .card{position:absolute;inset:0;border-radius:24px;display:flex;flex-direction:column;overflow:hidden;opacity:0}
-  .card::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(145deg,#fffdf6ae,#f7f6f2b0)}
-  .burst{position:fixed;z-index:1;width:50px;height:50px;transform:translate(-50%,-50%);pointer-events:none;color:#493e39}
+  .move-chat{min-width:0;width:auto;justify-content:start;display:flex;gap:9px;align-items:center;touch-action:none;cursor:grab;padding:0 4px;border-radius:8px;user-select:none}.move-chat:active{cursor:grabbing}.move-chat img{pointer-events:none}
   header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719}
   header img{width:44px;height:34px;object-fit:contain;border:1px solid #51453428;border-radius:6px;background:#f6f7f9}
   .context,.status{font-size:13px;color:#515863}.context{font-weight:550}.status{font-size:12px}
@@ -255,5 +247,4 @@
   footer{padding:8px 12px 12px}
   form{display:flex;align-items:center;gap:6px;background:#fffdfae6;border:1px solid #5c49382e;border-radius:19px;padding:4px 5px 4px 12px}form:focus-within{outline:2px solid #96685966}
   textarea{min-width:0;flex:1;border:0;background:transparent;font:inherit;font-size:16px;line-height:1.5;color:inherit;resize:none;outline:none}.send{background:#343d46;color:white;width:38px;min-width:38px;height:38px;border-radius:15px;font:24px/1 sans-serif}
-  @media(prefers-reduced-motion:reduce){.burst :global(svg){visibility:hidden}}
 </style>

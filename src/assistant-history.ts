@@ -27,6 +27,13 @@ export function loadConversations(){
   });
 }
 
+export function loadConversation(id:string){
+  return historyStore('readonly',store=>{
+    const request=store.get(id);
+    return ()=>request.result as Conversation|undefined;
+  });
+}
+
 export function saveTurn(id:string,turn:Turn){
   return historyStore('readwrite',store=>{
     const request=store.get(id);

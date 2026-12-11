@@ -7,7 +7,7 @@ import {mathSpans} from '../src/math-syntax.ts';
 
 const fraction=String.raw`\[\frac{123}{456}\]`;
 const reply=`分数和根号\n${fraction}\n${String.raw`其中 \(x^2\) 和 $\sqrt{4}$ 都可编辑。`}`;
-const frame=(type,value)=>`event: ${type}\ndata: ${JSON.stringify(value)}\n\n`;
+import {frame} from './chatkit-events.mjs';
 const response=frame('delta',reply)+frame('done',null);
 assert.deepEqual([...mathSpans(reply+'\n$$y=2$$')].map(({tex,display})=>[tex,display]),[
   [String.raw`\frac{123}{456}`,true],['x^2',false],[String.raw`\sqrt{4}`,false],['y=2',true]

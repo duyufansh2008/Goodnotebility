@@ -10,7 +10,11 @@ export default defineConfig({
   build:{
     // Production's font policy permits same-origin files. Keep even the smallest KaTeX face on that origin.
     assetsInlineLimit:file=>/\/KaTeX_[^/]+\.woff2$/.test(file)?false:undefined,
-    rolldownOptions:{input:{index:'index.html',word:'word.html'},output:{assetFileNames:asset=>asset.names.some(n=>n.endsWith('.mjs'))?'assets/[name]-[hash].js':'assets/[name]-[hash][extname]'}}
+    rolldownOptions:{input:{index:'index.html',word:'word.html'},output:{
+      // The Thesys chart library exposes Lucide's icon catalog as dynamic modules.
+      // Group the catalog so offline installation needs one request for the icons.
+      codeSplitting:{groups:[{name:'intelligent-icons',test:/[/\\]lucide-react[/\\]dist[/\\]esm[/\\]icons[/\\]/}]},
+      assetFileNames:asset=>asset.names.some(n=>n.endsWith('.mjs'))?'assets/[name]-[hash].js':'assets/[name]-[hash][extname]'}}
   },
   plugins: [svelte(), tailwindcss(), {
     name: 'write-offline', apply: 'build',

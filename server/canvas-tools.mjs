@@ -7,7 +7,7 @@ const place={type:'boolean',description:'仅在用户的对话指令明确要求
 const tool=(name,description,properties)=>({type:'function',function:{name,description,parameters:object({place,...properties})}});
 export const tools=[
   tool('previous','用户要求把上一轮已经生成的内容原样放到画板时使用这个工具，无须重新生成。',{}),
-  tool('text','把用户明确要求写到画板上的文字排成自然段。保留 LaTeX 源码，行内公式用 \\( 和 \\)，独立公式用 \\[ 和 \\]。普通问答直接输出正文。',{text:string}),
+  tool('text','把用户要求写入画板的内容以 Markdown 返回，保留表格、粗斜体、列表和代码格式。保留 LaTeX 源码，行内公式用 \\( 和 \\)，独立公式用 \\[ 和 \\]。普通问答直接输出正文。',{text:string}),
   tool('diagram','生成图像，包括坐标图、几何图、示意图、流程图。坐标是 640×400 的绘图区，左上角为原点，保留边距。用彩色折线表达轴线、刻度、函数、箭头、轮廓，用标签说明。用足够的采样点画平滑曲线。',{title:string,diagram:object({
     lines:array(object({points:array(array(number)),color:{type:'string',description:'#RRGGBB'}})),
     labels:array(object({x:number,y:number,text:string}))})}),

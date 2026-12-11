@@ -20,6 +20,7 @@
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
   import { documentAccept, download, isImage, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
+  import TextFormats from './TextFormats.svelte';
   import AssistantCue from './AssistantCue.svelte';
   const loadAssistant=()=>import('./AssistantPanel.svelte');
   import { snapshot } from './ai-snapshot';
@@ -84,7 +85,15 @@
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+1:tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
-  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean}|null>(null);
+  let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
+  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;chatId:string;restore:boolean}|null>(null);
+  const openChatKey=()=> 'miles-write-open-chat-'+board;
+  function captureVersion(){return [revision,camera.x,camera.y,camera.zoom].join('/');}
+  function closeAssistant(){
+    assistant=null;
+    if(!log)try{localStorage.removeItem(openChatKey());}catch{}
+    assistButton?.focus({preventScroll:true});
+  }
   function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
   function chooseSelection(){
     finishText();closePanels();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
@@ -116,7 +125,7 @@
       const item=selected;startText(item,item);
     }else blockControls?.edit();
   }
-  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke){
+  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:string){
     if(!loaded || assistant || busy || placement || switching || previewing)return;
     finishText();clearSelection();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
@@ -127,7 +136,9 @@
     }
     const capture=log?undefined:captureBoard();
     void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
-    assistant={anchor,auto,capture};
+    const chatId=existing || crypto.randomUUID();
+    assistant={anchor,auto,capture,chatId,restore:!!existing};
+    if(!log && !existing)try{localStorage.setItem(openChatKey(),chatId);}catch{}
   }
   async function insertOutput(output:string|DocumentItem){
     const {placeOutput,outputBounds}=await import('./assistant-output');
@@ -158,7 +169,8 @@
     if(editableBlock(item)){selecting=true;selected=item;}else selected=null;
   }
   function openFromToolbar(){
-    const r=assistButton.getBoundingClientRect();openAssistant({x:r.left+r.width/2,y:r.top+r.height/2},false);
+    const r=assistButton.getBoundingClientRect();const at={x:r.left+r.width/2,y:r.top+r.height/2};
+    if(assistant)assistantPanel?.recall(at);else openAssistant(at,false);
   }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
@@ -432,7 +444,7 @@
     finally{busy='';}
   }
   async function pasteFile(e:ClipboardEvent) {
-    if(readonly || assistant || !loaded || busy || placement || switching || e.defaultPrevented || !e.clipboardData)return;
+    if(readonly || (e.target instanceof Element && e.target.closest('.assistant-frame')) || !loaded || busy || placement || switching || e.defaultPrevented || !e.clipboardData)return;
     const target=e.target,slot=target===clipboardTarget;
     if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
     const {types}=e.clipboardData;
@@ -539,7 +551,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(readonly || assistant || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
@@ -639,6 +651,10 @@
       reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
+      if(!log)try{
+        const id=localStorage.getItem(openChatKey());
+        if(id && /^[a-f0-9-]{36}$/.test(id))openAssistant({x:canvas.clientWidth-72,y:80},false,undefined,id);
+      }catch{}
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     }
@@ -657,13 +673,14 @@
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
-  {#if selecting && selected && !editing && !assistant && !filesOpen && !placement}
+  {#if selecting && selected && !editing && !filesOpen && !placement}
     {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} {mathReady} change={changeBlock} preview={previewBlock}
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
   {/if}
   {#if editing}
-    <div class="editor" style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
-      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} onblur={()=>finishText()} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
+    <div class="editor" onfocusout={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))finishText();}} style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
+      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
+      <div class="editor-formats"><TextFormats field={()=>editor}/></div>
       <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>
   {/if}
@@ -728,7 +745,7 @@
   {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
   {#if assistant}
-    {#await loadAssistant() then module}<module.default {...assistant} historyOnly={log} {captureBoard} {insertOutput} closed={()=>{assistant=null;assistButton?.focus({preventScroll:true});}}/>
-    {:catch}<button class="notice material" style:pointer-events="auto" onclick={()=>{assistant=null;}}>助教未能载入，点此返回画布</button>{/await}
+    {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {board} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
+    {:catch}<button class="notice material" style:pointer-events="auto" onclick={closeAssistant}>助教未能载入，点此返回画布</button>{/await}
   {/if}
 </main>
