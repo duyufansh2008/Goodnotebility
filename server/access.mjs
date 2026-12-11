@@ -97,7 +97,7 @@ export function openAccess({filename,credentials,origin}){
           (item!==null && item?.id!==id) || !Number.isSafeInteger(base) || base<0)throw Error();
         ids.add(id);
       }
-      validateBackup({format:'miles-write',version:3,strokes:batch.map(r=>r[1]).filter(i=>i!==null)});
+      validateBackup({format:'miles-write',version:4,strokes:batch.map(r=>r[1]).filter(i=>i!==null)});
     }catch{throw fail(400,'画布对象无效');}
     db.exec('BEGIN IMMEDIATE');
     try{

@@ -1,5 +1,6 @@
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
+import { PencilPreview } from './render/pencil-preview';
 import { paperPainted } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -52,16 +53,21 @@ export class Drawing {
   private pendingInk?: Box;
   private maskPixels?: Box;
   private predictionExpiry = -Infinity;
+  private predictionTimer?:ReturnType<typeof setTimeout>;
   private mask = surface();
   private scratch = surface();
   private waiting=false;
-  private submitted?:{camera:Camera;ratio:number;area:Box};
+  private pencilPreview:PencilPreview;
+  private immediatePencil=false;
+  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number};
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
   private gesture?: {pos:XY; distance:number; camera:Camera; moving:boolean};
 
   private full = true;
   private quality = 1;
+  private workerCost = 0;
+  private navigating = false;
   private sizeDirty = true;
   private nextPaint = 0;
   private lastPaint = -Infinity;
@@ -77,6 +83,7 @@ export class Drawing {
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
     private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void,
     private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void}) {
+    this.pencilPreview=new PencilPreview(canvas);
     this.rect=canvas.getBoundingClientRect();
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
@@ -101,11 +108,14 @@ export class Drawing {
     if(navigator.gpu){
       this.scene.cpuTiles=true;
       let lost=false;
-      void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},()=>{
+      void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},elapsed=>{
+        this.workerCost=elapsed;
         const frame=this.submitted;
         if(frame && this.gpu){
+          if(this.canvas.dataset.renderer!==this.gpu.name)this.canvas.getContext('2d')?.clearRect(0,0,this.canvas.width,this.canvas.height);
           this.canvas.dataset.renderer=this.gpu.name;
-          paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio);
+          this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
+          paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview);
         }
         this.submitted=undefined;
         if(this.waiting){
@@ -125,22 +135,24 @@ export class Drawing {
     this.schedule();
   }
   private fallback() {
+    this.pencilPreview.reset();
     this.gpu?.close();this.gpu=undefined;this.scene.cpuTiles=false;
-    this.submitted=undefined;this.waiting=false;
+    this.submitted=undefined;this.waiting=false;this.workerCost=0;
     this.canvas.dataset.renderer='canvas2d';
     this.mask.width=this.canvas.width;this.mask.height=this.canvas.height;this.maskPixels=undefined;
     this.full=true;this.rendered=0;
     if(!this.events.signal.aborted)this.schedule();
   }
-  dispose() { this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
     // Bound individual backing stores on iPad while supersampling fine ink at rest.
     const ceiling=Math.min((window.devicePixelRatio || 1)*1.5,4,4096/Math.max(width,height),Math.sqrt(9*1024*1024/(width*height)));
-    const ratio=Math.min(ceiling,Math.max(1,ceiling*this.quality));
+    const ratio=this.navigating && !this.active ? Math.min(ceiling,Math.max(1,ceiling*this.quality)) : ceiling;
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
+    this.pencilPreview.reset();
     this.ratio=ratio;
     this.canvas.width=w;this.canvas.height=h;
     if(!this.gpu){this.mask.width=w;this.mask.height=h;}
@@ -148,6 +160,9 @@ export class Drawing {
     this.full=true;
   }
   changed() {
+    this.pencilPreview.reset();
+    if(!this.navigating && this.quality<1)this.sizeDirty=true;
+    this.navigating=true;
     this.full=true;
     this.rendered=0;
     this.moved({...this.camera}); this.schedule(true);
@@ -157,7 +172,18 @@ export class Drawing {
     if(area){this.pendingInk=union(this.pendingInk,area);this.schedule();}
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
+  private localPencil(){
+    return this.immediatePencil && this.gpu?.name==='webgpu-worker' &&
+      this.active?.tool==='pencil' && !this.active.shape && !this.aiCue && !this.consumed;
+  }
   private schedule(input=false) {
+    if(this.localPencil()){
+      if(this.sizeDirty){this.resize();this.sizeDirty=false;}
+      const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
+      if(area)paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview);
+      if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();
+      if(!this.full && !this.pendingInk)return;
+    }
     if(this.gpu?.busy){this.waiting=true;return;}
     const requested=performance.now();
     // Submit input before the next window animation frame when the worker is free.
@@ -178,21 +204,26 @@ export class Drawing {
     const interval=now-this.lastPaint, waiting=requested-this.lastPaint;
     this.lastPaint=now;
     if(interval>=7 && interval<=18) this.cadence=Math.min(this.cadence,Math.max(framePeriod,interval));
-    const resized=this.sizeDirty;
+    const previousRatio=this.ratio;
     const start=performance.now();
-    if(resized){this.resize();this.sizeDirty=false;}
+    if(this.sizeDirty){this.resize();this.sizeDirty=false;}
+    if(this.full || !this.navigating && !this.active && this.quality!==this.scene.tileQuality){
+      this.full=true;this.scene.tileQuality=this.navigating ? 1 : this.quality;
+    }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
     let area:Box|undefined;
     try { area=this.paint(); }
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
-      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area};
+      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence};
       else paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio);
     }
-    if(this.predicted.length)this.schedule();
-    const cost=performance.now()-start;
+    if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();
+    else if(!this.predicted.length){clearTimeout(this.predictionTimer);this.predictionTimer=undefined;}
+    const cost=Math.max(performance.now()-start,this.workerCost);
+    this.workerCost=0;
     const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
-    if(!resized){
+    if(this.ratio===previousRatio){
       this.slowFrames=cost>this.cadence*0.85 || missed ? this.slowFrames+1 : 0;
       this.fastFrames=!missed && cost<this.cadence*0.45 ? this.fastFrames+1 : 0;
       if(now-this.lastScaleChange>250){
@@ -203,9 +234,21 @@ export class Drawing {
     clearTimeout(this.settleTimer);
     if(this.quality<1) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
   }
+  // A stationary forecast only needs one redraw, when it expires or a real sample replaces it.
+  private expirePrediction=()=>{
+    this.predictionTimer=undefined;
+    if(!this.predicted.length)return;
+    const remaining=this.predictionExpiry-performance.now();
+    if(remaining>0){this.predictionTimer=setTimeout(this.expirePrediction,Math.ceil(remaining));return;}
+    this.predicted=[];this.schedule();
+  };
   private setQuality(value:number) {
     this.quality=value; this.lastScaleChange=performance.now();
-    this.slowFrames=this.fastFrames=0; this.sizeDirty=true; this.schedule();
+    this.slowFrames=this.fastFrames=0;
+    if(!this.active){
+      if(this.navigating)this.sizeDirty=true;
+      this.schedule();
+    }
   }
   private local(e: {clientX:number; clientY:number}): XY {
     return {x:e.clientX-this.rect.left,y:e.clientY-this.rect.top};
@@ -303,6 +346,9 @@ export class Drawing {
     if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
     this.touches.clear(); this.gesture=undefined;
     this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
+    if(this.navigating && this.quality<1)this.sizeDirty=true;
+    this.navigating=false;
+    this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer==='webgpu-worker';
     this.active={...settings,id:newId(),points:[p]};
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
@@ -415,7 +461,7 @@ export class Drawing {
       const knot=inkKnot(source,this.camera.zoom);
       if(!knot)return;
       const cue=cueAt(source,knot,this.camera);
-      this.aiCue=cue;this.full=true;this.predicted=[];this.hide();this.schedule();assist.cue(cue);
+      this.aiCue=cue;this.pencilPreview.reset();this.full=true;this.predicted=[];this.hide();this.schedule();assist.cue(cue);
       this.aiTimer=setTimeout(()=>{
         if(this.active!==active || this.aiCue!==cue)return;
         this.consumed=true;this.aiCue=undefined;
@@ -442,7 +488,7 @@ export class Drawing {
       const shape=fitShape(s.points,this.camera.zoom);
       if(!shape)return;
       this.pendingInk=union(this.pendingInk,bounds(s.points,s.size));
-      this.heldShape={shape,anchor:s.points.at(-1)!};s.shape=shape;
+      this.pencilPreview.finish(s,this.camera,this.ratio);this.heldShape={shape,anchor:s.points.at(-1)!};s.shape=shape;
       this.predicted=[];this.schedule();
     },450);
   }
@@ -483,8 +529,8 @@ export class Drawing {
     if (e.pointerId===this.pointer && this.active && p.t>=this.active.points[0].t) {
       if(!contact){this.lastEnd=p.t;this.finish();this.pointerPreview(e,false);return;}
       const samples=e.getCoalescedEvents?.() ?? [];
-      this.pointerPreview(e,true,samples);
       this.pointerSampleTime=p.t;this.append(e,false,samples);this.schedule(true);
+      this.pointerPreview(e,true,samples);
     } else if (!this.active) this.pointerPreview(e,false);
   };
   private up = (e:PointerEvent) => {
@@ -515,7 +561,10 @@ export class Drawing {
     const end=this.active.points.at(-1)!;
     this.placeCursor({x:(end.x-this.camera.x)*this.camera.zoom,y:(end.y-this.camera.y)*this.camera.zoom},Math.max(end.t,this.positionTime));
     if(this.lastPreview)this.pendingInk=union(this.pendingInk,this.lastPreview);
-    const s=this.active; this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
+    const s=this.active;
+    if(!consumed)this.pencilPreview.finish(s,this.camera,this.ratio);
+    else this.pencilPreview.reset();
+    this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
 
     if(!consumed){
       this.commit(s);
@@ -573,7 +622,7 @@ export class Drawing {
   private paint() {
     if(this.gpu){
       const full=this.full,screen={x:0,y:0,right:this.canvas.width,bottom:this.canvas.height};
-      const stroke=this.aiCue || this.consumed ? undefined : this.active;
+      const stroke=this.aiCue || this.consumed || this.localPencil() ? undefined : this.active;
       const baseArea=full ? screen : this.pendingInk && this.pixels(this.pendingInk);
       if(!stroke && !baseArea && !this.lastPreview)return;
       const start=this.rendered;

@@ -34,7 +34,7 @@ export async function installPaperReader(page){
           post(message,...args);
         };
         const drop=()=>{pending-=outstanding;outstanding=0;};
-        this.addEventListener('message',e=>{if(typeof e.data==='object' && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
+        this.addEventListener('message',e=>{if((e.data==='drawn' || typeof e.data==='object') && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
         this.addEventListener('error',drop);
         const terminate=this.terminate.bind(this);
         this.terminate=()=>{drop();terminate();};
@@ -48,7 +48,13 @@ export async function installPaperReader(page){
     window.paperPixels=(paper)=>{
       const source=paper.dataset.renderer?.startsWith('webgpu') ? document.querySelector('.gpu-paper') : paper;
       const copy=document.createElement('canvas');copy.width=source.width;copy.height=source.height;
-      const ctx=copy.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0);return ctx;
+      const ctx=copy.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0);
+      if(source!==paper && paper.hasAttribute('data-pencil-preview')){
+        ctx.drawImage(paper,0,0);
+        const tip=document.querySelector('.pencil-tip'),k=paper.width/paper.clientWidth;
+        if(tip && !tip.hidden){const r=tip.getBoundingClientRect();ctx.drawImage(tip,Math.round(r.x*k),Math.round(r.y*k));}
+      }
+      return ctx;
     };
   });
 }

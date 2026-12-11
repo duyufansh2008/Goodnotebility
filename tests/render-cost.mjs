@@ -40,12 +40,26 @@ try{
       const visible=(x,y)=>{
         const source=c.dataset.renderer?.startsWith('webgpu')?document.querySelector('.gpu-paper'):c;
         const k=source.width/source.clientWidth;
-        sample.clearRect(0,0,1,1);sample.drawImage(source,Math.floor(x*k),Math.floor(y*k),1,1,0,0,1,1);
+        sample.clearRect(0,0,1,1);
+        const read=(layer,px=x,py=y)=>{sample.drawImage(layer,Math.floor(px*k),Math.floor(py*k),1,1,0,0,1,1);probes++;};
+        if(c.hasAttribute('data-pencil-preview')){
+          const tip=document.querySelector('.pencil-tip');
+          if(tip && !tip.hidden){
+            const r=tip.getBoundingClientRect();
+            if(x>=r.x && x<r.right && y>=r.y && y<r.bottom){
+              read(tip,x-r.x,y-r.y);
+              if(sample.getImageData(0,0,1,1).data[3]>30)return true;
+            }
+          }
+          read(c);
+          if(sample.getImageData(0,0,1,1).data[3]>30)return true;
+        }
+        read(source);
         return sample.getImageData(0,0,1,1).data[3]>30;
       };
       // Both backends must present the same new pixel. Count the probe blits separately.
       let probes=0;
-      const next=async(x,y)=>{const start=performance.now();do{await frame();probes++;if(visible(x,y))return;}while(performance.now()-start<5000);throw Error('Expected '+mode+' ink at '+x+','+y);};
+      const next=async(x,y)=>{const start=performance.now();do{await frame();if(visible(x,y))return;}while(performance.now()-start<5000);throw Error('Expected '+mode+' ink at '+x+','+y);};
       if(mode==='write'){pen('pointerdown',0);await next(100,585);}
       probes=0;
       const startMs=m.ms,startCopies=m.copies,times=[];

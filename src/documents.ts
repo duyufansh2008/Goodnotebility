@@ -2,7 +2,7 @@ import {validRows,type Rows} from './assistant-artifacts.ts';
 import type { Box } from './ink';
 
 export type DocumentPage = {
-  width:number; height:number; image:string;
+  width:number; height:number; image?:string;
   /** Unit image coordinates (bottom-left origin) to original PDF user space. */
   pdfMatrix?: [number,number,number,number,number,number];
 };
@@ -13,22 +13,22 @@ export type DocumentItem = {
 export const pageLimit=120, previewLimit=72*1024*1024;
 export function pageFrames(item:DocumentItem) {
   let y=item.y;
-  return item.pages.map(page=>{
+  return item.pages.map((page,index)=>{
     const box:Box={x:item.x,y,right:item.x+page.width,bottom:y+page.height};
     y=box.bottom+16;
-    return {page,box};
+    return {page,box,doc:item,index};
   });
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
-export function validDocument(d:DocumentItem) {
+export function validDocument(d:DocumentItem,lazyPdf=true) {
   if(!['pdf','image','word','text','sheet'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>pageLimit)return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
   if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=64*1024*1024 && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   let length=0;
   return d.pages.every(p=>p && inRange(p.width,0.01,32768) && inRange(p.height,0.01,32768) &&
-    typeof p.image==='string' && (length+=p.image.length)<=previewLimit &&
-    /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(p.image) &&
+    ((lazyPdf && d.kind==='pdf' && p.image===undefined) || (typeof p.image==='string' && (length+=p.image.length)<=previewLimit &&
+      /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(p.image))) &&
     (d.kind!=='pdf' || (Array.isArray(p.pdfMatrix) && p.pdfMatrix.length===6 && p.pdfMatrix.every(v=>inRange(v,-1e10,1e10)))));
 }
 export function download(blob:Blob,name:string) {

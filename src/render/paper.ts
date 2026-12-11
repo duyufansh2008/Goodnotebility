@@ -1,30 +1,33 @@
-import { rasterContext, type Raster } from './raster';
+import { raster, rasterContext, type Raster } from './raster';
 import { acquireDevice } from './device';
 import shader from './paper.wgsl?raw';
 import { graphitePixels, nib, type Box, type Camera, type Stroke, type Point } from '../ink';
 import { openBrush } from './brush';
 import type { Scene, Tile } from '../scene';
 
-declare const GPUTextureUsage: {TEXTURE_BINDING:number; COPY_SRC:number; COPY_DST:number; RENDER_ATTACHMENT:number};
+declare const GPUTextureUsage: {TEXTURE_BINDING:number; COPY_DST:number; RENDER_ATTACHMENT:number};
 declare const GPUBufferUsage: {VERTEX:number; COPY_DST:number; UNIFORM:number};
-export async function renderPaper(work:Raster,onLost:()=>void) {
+export async function renderPaper(output:Raster,onLost:()=>void) {
+  // Preserve the displayed pixels between frames. WebGPU swap-chain textures expire after presentation.
+  const display=rasterContext(output);
+  const work=raster();
   const surface=work.getContext('webgpu');
   if(!surface || !('configure' in surface))throw Error('WebGPU presentation unavailable');
   const context:GPUCanvasContext=surface;
   const {device,release}=await acquireDevice(onLost);
   const format=navigator.gpu.getPreferredCanvasFormat();
   const tiles=new Map<Tile,{texture:GPUTexture;group:GPUBindGroup;revision:number}>();
-  let composed:GPUTexture|undefined,lastStroke:Stroke|undefined;
+  let prepared:Box|undefined;
   let base:GPUTexture|undefined, mask:GPUTexture|undefined, tip:GPUTexture|undefined, group:GPUBindGroup|undefined;
   let vertices:GPUBuffer|undefined, params:GPUBuffer|undefined, blank:GPUTexture|undefined;
   let brush:ReturnType<typeof openBrush>|undefined,grain:GPUTexture|undefined;
   const close=()=>{
     for(const t of tiles.values())t.texture.destroy();
-    composed?.destroy();brush?.close();tip?.destroy();grain?.destroy();tiles.clear();base?.destroy();mask?.destroy();blank?.destroy();vertices?.destroy();params?.destroy();
+    brush?.close();tip?.destroy();grain?.destroy();tiles.clear();base?.destroy();mask?.destroy();blank?.destroy();vertices?.destroy();params?.destroy();
     context.unconfigure();release();
   };
   try {
-    context.configure({device,format,alphaMode:'premultiplied',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST});
+    context.configure({device,format,alphaMode:'premultiplied'});
     const module=device.createShaderModule({code:shader});
     const [tilePipeline,inkPipeline,brushPipeline]=await Promise.all([
       device.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'tileVertex',buffers:[{
@@ -38,8 +41,8 @@ export async function renderPaper(work:Raster,onLost:()=>void) {
         color:{operation:'max',srcFactor:'one',dstFactor:'one'},alpha:{operation:'max',srcFactor:'one',dstFactor:'one'}
       }}]},primitive:{topology:'triangle-strip'}})
     ]);
-    const texture=(w:number,h:number,format:GPUTextureFormat='rgba8unorm',extraUsage=0)=>device.createTexture({size:[w,h],format,
-      usage:extraUsage|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    const texture=(w:number,h:number,format:GPUTextureFormat='rgba8unorm')=>device.createTexture({size:[w,h],format,
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
     const tileGroup=(t:GPUTexture)=>device.createBindGroup({layout:tilePipeline.getBindGroupLayout(0),
       entries:[{binding:1,resource:t.createView()}]});
     blank=texture(1,1);
@@ -56,18 +59,40 @@ export async function renderPaper(work:Raster,onLost:()=>void) {
     }
     function draw(scene:Scene,camera:Camera,dpr:number,w:number,h:number,dirty:Box|undefined,damage:Box,
       stroke:Stroke|undefined,predicted:Point[],reset:boolean) {
-      if(!base || w!==work.width || h!==work.height){
-        base?.destroy();mask?.destroy();tip?.destroy();base=texture(w,h,format,GPUTextureUsage.COPY_SRC);composed?.destroy();composed=undefined;mask=texture(w,h,'r8unorm');tip=texture(w,h,'r8unorm');
+      if(output.width!==w || output.height!==h){
+        output.width=w;output.height=h;damage={x:0,y:0,right:w,bottom:h};reset=true;
+      }
+      for(const [tile,cached] of tiles)if(tile.canvas.width===1){cached.texture.destroy();tiles.delete(tile);}
+      // Committed tiles already have their final colors. Place them on the retained display without
+      // uploading them to the GPU and copying the whole viewport back during a pan or zoom.
+      if(!stroke){
+        prepared=undefined;
+        scene.paint(display,camera,dpr,damage,'low'); // Match the tile shader’s bilinear interpolation.
+        return;
+      }
+      const x=Math.max(0,damage.x),y=Math.max(0,damage.y);
+      const width=Math.min(w,damage.right)-x,height=Math.min(h,damage.bottom)-y;
+      if(width<=0 || height<=0)return;
+      if(dirty || reset)prepared=undefined;
+      if(!base || base.width!==w || base.height!==h){
+        base?.destroy();mask?.destroy();tip?.destroy();
+        base=texture(w,h,format);mask=texture(w,h,'r8unorm');tip=texture(w,h,'r8unorm');
         group=device.createBindGroup({layout:inkPipeline.getBindGroupLayout(0),entries:[
           {binding:2,resource:base.createView()},{binding:3,resource:mask.createView()},{binding:4,resource:{buffer:params!}},
           {binding:5,resource:tip.createView()},{binding:6,resource:grain!.createView()},{binding:7,resource:repeat}]});
-        work.width=w;work.height=h;dirty={x:0,y:0,right:w,bottom:h};reset=true;
+        reset=true;
       }
       const encoder=device.createCommandEncoder();
-      if(dirty && dirty.right>dirty.x && dirty.bottom>dirty.y){
+      // Adjacent pen samples normally share the same paper. Refresh the underlying tiles only
+      // after a scene edit, a camera change, or when the nib leaves the prepared rectangle.
+      if(!prepared || x<prepared.x || y<prepared.y || x+width>prepared.right || y+height>prepared.bottom){
+        const block=128;
+        prepared={x:Math.floor(x/block)*block,y:Math.floor(y/block)*block,
+          right:Math.min(w,Math.ceil((x+width)/block)*block),bottom:Math.min(h,Math.ceil((y+height)/block)*block)};
+        const region=prepared;
         const groups:GPUBindGroup[]=[],rects:number[]=[];
-        const full=dirty.x===0 && dirty.y===0 && dirty.right===w && dirty.bottom===h;
-        scene.eachTile(camera,dpr,dirty,(tile,x,y,width,height)=>{
+        const full=region.x===0 && region.y===0 && region.right===w && region.bottom===h;
+        scene.eachTile(camera,dpr,region,(tile,x,y,width,height)=>{
           if(!tile && full)return;
           let binding=empty;
           if(tile){
@@ -91,40 +116,38 @@ export async function renderPaper(work:Raster,onLost:()=>void) {
           const bytes=rects.length*4;
           if(!vertices || vertices.size<bytes){vertices?.destroy();vertices=device.createBuffer({size:Math.max(256,bytes),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});}
           device.queue.writeBuffer(vertices,0,new Float32Array(rects));
-          pass.setScissorRect(dirty.x,dirty.y,dirty.right-dirty.x,dirty.bottom-dirty.y);
+          pass.setScissorRect(region.x,region.y,region.right-region.x,region.bottom-region.y);
           pass.setPipeline(tilePipeline);pass.setVertexBuffer(0,vertices);
           groups.forEach((g,i)=>{pass.setBindGroup(0,g);pass.draw(4,1,0,i);});
         }
         pass.end();
       }
-      if(stroke){
-        composed??=texture(w,h,format,GPUTextureUsage.COPY_SRC);
-        // Only the moving tip is shaded. Keep the rest of the presented stroke on the GPU.
-        if(reset || lastStroke!==stroke)encoder.copyTextureToTexture({texture:base},{texture:composed},[w,h]);
-        const tool={pencil:1,marker:2,eraser:3}[stroke.tool];
-        const hex=stroke.color ?? (tool===2?'#f1d53c':'#282828');
-        const color=parseInt(hex.slice(1),16),k=camera.zoom*dpr;
-        if(tool===1 && graphiteColor!==hex){
-          device.queue.writeTexture({texture:grain!},graphitePixels(hex),{bytesPerRow:128},[32,32]);graphiteColor=hex;
-        }
-        const values=new Float32Array([w,h,k,tool,((color>>16)&255)/255,((color>>8)&255)/255,(color&255)/255,0,
-          camera.x%32,camera.y%32,0,0,0,0,0,0,0,0,0,0]);
-        if(stroke.shape){
-          const s=stroke.shape,n=nib(stroke.points[Math.floor(stroke.points.length/2)],stroke);
-          values.set([(s.x-camera.x)*k,(s.y-camera.y)*k,s.rx*k,s.ry*k,Math.cos(s.angle),Math.sin(s.angle),
-            Math.sqrt(n.a*n.b)*k,s.kind==='line'?1:s.kind==='circle'?2:3],12);
-        }
-        device.queue.writeBuffer(params!,0,values);
-        brush!.draw(encoder,mask!,tip!,stroke,predicted,camera,dpr,reset);
-        const pass=encoder.beginRenderPass({colorAttachments:[{view:composed.createView(),loadOp:'load',storeOp:'store'}]});
-        pass.setScissorRect(Math.min(w,damage.x),Math.min(h,damage.y),Math.max(0,damage.right-damage.x),Math.max(0,damage.bottom-damage.y));
-        pass.setPipeline(inkPipeline);pass.setBindGroup(0,group!);pass.draw(3);pass.end();
+      // Rounded allocations let adjacent pen samples reuse the same small presentation surface.
+      const patchWidth=Math.min(w,Math.ceil(width/64)*64),patchHeight=Math.min(h,Math.ceil(height/64)*64);
+      if(work.width!==patchWidth)work.width=patchWidth;
+      if(work.height!==patchHeight)work.height=patchHeight;
+      const target=context.getCurrentTexture();
+      const tool={pencil:1,marker:2,eraser:3}[stroke.tool];
+      const hex=stroke.color ?? (tool===2?'#f1d53c':'#282828');
+      const color=parseInt(hex.slice(1),16),k=camera.zoom*dpr;
+      if(tool===1 && graphiteColor!==hex){
+        device.queue.writeTexture({texture:grain!},graphitePixels(hex),{bytesPerRow:128},[32,32]);graphiteColor=hex;
       }
-      lastStroke=stroke;
-      encoder.copyTextureToTexture({texture:stroke?composed!:base},{texture:context.getCurrentTexture()},[w,h]);
+      const values=new Float32Array([w,h,k,tool,((color>>16)&255)/255,((color>>8)&255)/255,(color&255)/255,0,
+        camera.x%32,camera.y%32,x,y,0,0,0,0,0,0,0,0]);
+      if(stroke.shape){
+        const s=stroke.shape,n=nib(stroke.points[Math.floor(stroke.points.length/2)],stroke);
+        values.set([(s.x-camera.x)*k,(s.y-camera.y)*k,s.rx*k,s.ry*k,Math.cos(s.angle),Math.sin(s.angle),
+          Math.sqrt(n.a*n.b)*k,s.kind==='line'?1:s.kind==='circle'?2:3],12);
+      }
+      device.queue.writeBuffer(params!,0,values);
+      brush!.draw(encoder,mask!,tip!,stroke,predicted,camera,dpr,reset);
+      const pass=encoder.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
+      pass.setScissorRect(0,0,width,height);
+      pass.setPipeline(inkPipeline);pass.setBindGroup(0,group!);pass.draw(3);pass.end();
       device.queue.submit([encoder.finish()]);
-      // Scene evicts and releases each underlying tile as soon as it leaves its bounded LRU.
-      if(dirty)for(const [tile,cached] of tiles)if(tile.canvas.width===1){cached.texture.destroy();tiles.delete(tile);}
+      display.clearRect(x,y,width,height);
+      display.drawImage(work,0,0,width,height,x,y,width,height);
     }
     return {draw,close};
   }catch(error){close();throw error;}

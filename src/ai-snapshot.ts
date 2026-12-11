@@ -1,5 +1,6 @@
 import { overlap, type Camera } from './ink';
 import { pageFrames } from './documents';
+import { pageImage,imageOf } from './local-media';
 import { Scene, surface } from './scene';
 
 // Freeze the visible document frames and committed ink before the dialog or on-screen keyboard can resize the view.
@@ -21,8 +22,8 @@ export async function snapshot(scene:Scene,camera:Camera,width:number,height:num
     for(let y=Math.floor(box.y/24)*24+12;y<box.bottom;y+=24)
       for(let x=Math.floor(box.x/24)*24+12;x<box.right;x+=24){ctx.moveTo(x+.7/camera.zoom,y);ctx.arc(x,y,.7/camera.zoom,0,Math.PI*2);}
     ctx.fill();
-    for(const {page,box:b} of frames){
-      const img=new Image();img.src=page.image;await img.decode();
+    for(const {doc,index,page,box:b} of frames){
+      const img=await imageOf(await pageImage(doc,index));
       ctx.drawImage(img,b.x,b.y,page.width,page.height);
     }
     ctx.resetTransform();ctx.drawImage(ink,0,0);

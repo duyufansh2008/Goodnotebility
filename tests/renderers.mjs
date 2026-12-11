@@ -68,6 +68,24 @@ try{
         button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:y,pressure:.65,altitudeAngle:.65,azimuthAngle:.4,twist:22}));
     },[type,x,y]);
     const line=async(y,dy=0)=>{await pen('pointerdown',92,y);await pen('pointermove',250,y+dy);await pen('pointerup',250,y+dy);await still();};
+    if(mode==='webgpu-worker'){
+      const worker=page.workers().find(w=>w.url().includes('paper.worker'));
+      await worker.evaluate(()=>{
+        self.writingFrames=0;
+        self.addEventListener('message',({data})=>{if(data.frame?.stroke)self.writingFrames++;});
+      });
+      await pen('pointerdown',400,290);
+      assert(await page.evaluate(()=>{
+        const c=document.querySelector('.paper'),k=c.width/c.clientWidth;
+        return c.hasAttribute('data-pencil-preview') && c.getContext('2d').getImageData(400*k,290*k,1,1).data[3]>30;
+      }),'the contact event draws the first dot before a worker reply');
+      await pen('pointermove',404,290);await still();
+      const tip=await page.locator('.pencil-tip').evaluate(c=>({w:c.width,h:c.height,visible:!c.hidden}));
+      assert(tip.visible && tip.w*tip.h<1080*780*.02,'the revisable tip occupies a small surface');
+      assert.equal(await worker.evaluate(()=>self.writingFrames),0,'ordinary pencil samples need no worker frames');
+      console.log('first contact visible on input canvas; tip backing',tip,'worker stroke frames 0');
+      await pen('pointerup',404,290);await still();await button('撤销').click();await still();
+    }
     await pen('pointerdown',92,140);await pen('pointermove',250,146);await still();
     await capture('active graphite','.paper');await pen('pointerup',250,146);await still();
     await button('荧光笔').click();await line(138,20);
@@ -81,6 +99,27 @@ try{
     await page.mouse.move(45,460);await page.waitForTimeout(550);await still();
     await capture('slider','.glass-slider.ready canvas');
     await capture('toolbar','[data-glass-ready] > canvas.glass-surface');
+    if(mode==='webgpu-worker'){
+      const worker=page.workers().find(w=>w.url().includes('paper.worker'));
+      await page.waitForTimeout(500);
+      await worker.evaluate(()=>{
+        self.frameQuality=[];
+        self.addEventListener('message',({data})=>{
+          if(data.frame)self.frameQuality.push({writing:!!data.frame.stroke,quality:data.frame.quality,width:data.frame.w});
+        });
+        const post=self.postMessage.bind(self);
+        self.postMessage=(value,...args)=>value==='drawn'?setTimeout(()=>post(value,...args),36):post(value,...args);
+      });
+      await button('荧光笔').click();
+      await pen('pointerdown',420,240);
+      for(let i=1;i<=12;i++){await pen('pointermove',420+i*2,240);await page.waitForTimeout(48);}
+      await pen('pointerup',444,240);await still();await page.waitForTimeout(650);await still();
+      const frames=await worker.evaluate(()=>self.frameQuality);
+      const ink=frames.filter(f=>f.writing);
+      assert(ink.length>=4 && new Set(ink.map(f=>f.width)).size===1,'ink resolution is stable under worker pressure');
+      assert(frames.some(f=>!f.writing && f.quality<1) && frames.at(-1).quality===1,'background adapts to delayed worker replies and recovers at rest');
+      await button('铅笔').click();
+    }
     if(mode!=='legacy'){
       assert.deepEqual(await page.evaluate(()=>window.writeErrors||[]),[]);
       await pen('pointerdown',100,205);await pen('pointermove',170,205);await still();

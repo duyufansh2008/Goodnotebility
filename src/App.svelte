@@ -160,7 +160,7 @@
     const files=documents.filter(d=>!genericName(d.name)).map(d=>d.name).join('、').slice(0,500);
     const context=[files && '画板资料：'+files,...notes,doc && '本次资料：'+doc.name].filter(Boolean).join('\n').slice(0,2400);
     let pages:string[]=[];
-    if(doc)pages=await previewPages(doc.pages);
+    if(doc)pages=await previewPages(doc);
     else if(!notes.length){
       let bounds:import('./ink').Box|undefined;
       for(const {stroke,box} of engine.scene.entries.values())if(stroke.tool!=='eraser')bounds=union(bounds,box);

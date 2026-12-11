@@ -1,7 +1,7 @@
 import type { Box, Camera, InkItem, Point, Stroke } from '../ink';
 export type PaperFrame = {
   camera:Camera; dpr:number; w:number; h:number; dirty?:Box; damage:Box; reset:boolean;
-  edits:[string,InkItem|null][]; stroke?:Stroke; predicted:Point[]; offset:number;
+  edits:[string,InkItem|null][]; stroke?:Stroke; predicted:Point[]; offset:number; quality:number;
 };
-export type PaperRequest='init'|{frame:PaperFrame};
-export type PaperReply='ready'|ImageBitmap|'failed';
+export type PaperRequest={output:OffscreenCanvas}|{frame:PaperFrame};
+export type PaperReply='ready'|'drawn'|'failed';

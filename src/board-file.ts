@@ -24,7 +24,8 @@ export function checkFileSize(bytes:number){
 }
 
 export function boardFile(strokes:Item[],view:BoardView):Blob{
-  const version=strokes.some(s=>s.tool==='document')?3:strokes.some(s=>s.tool==='text')?2:1;
+  const lazyPdf=strokes.some(s=>s.tool==='document' && s.kind==='pdf' && s.pages.some(p=>!p.image));
+  const version=lazyPdf?4:strokes.some(s=>s.tool==='document')?3:strokes.some(s=>s.tool==='text')?2:1;
   const payload={format:'miles-write',version,strokes,view:readView(view)};
   // Apply the reader's limits before offering a file as a recoverable backup.
   validateBackup(payload);

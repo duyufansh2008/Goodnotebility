@@ -1,7 +1,7 @@
 import { drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { layoutText, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
-import { bitmap } from './local-media';
+import { bitmap,pdfBytes } from './local-media';
 
 function inkEntries(items:Item[]) {
   return items.flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?layoutText(s).box:strokeBounds(s)}]);
@@ -24,7 +24,7 @@ async function encoded(c:HTMLCanvasElement):Promise<Uint8Array<ArrayBuffer>> {
 type Progress=(message:string)=>void;
 export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progress) {
   const {PDFDocument,pushGraphicsState,popGraphicsState,concatTransformationMatrix}=await import('pdf-lib');
-  const bytes=Uint8Array.from(atob(item.original!.split(',')[1]),ch=>ch.charCodeAt(0));
+  const bytes=pdfBytes(item.original!);
   const pdf=await PDFDocument.load(bytes);
   const pages=pdf.getPages(),ink=inkEntries(items);
   if(pages.length!==item.pages.length)throw Error('保存的页数与原 PDF 不符');

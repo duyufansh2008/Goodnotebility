@@ -1,10 +1,10 @@
-import {imageOf,importDocument} from './local-media';
-import type {DocumentPage} from './documents';
+import {imageOf,importDocument,pageImage} from './local-media';
+import type {DocumentItem} from './documents';
 
-export async function previewPages(pages:DocumentPage[]) {
+export async function previewPages(doc:DocumentItem) {
   const result:string[]=[];
-  for(const page of pages.slice(0,2)){
-    const img=await imageOf(page.image);
+  for(let index=0;index<Math.min(2,doc.pages.length);index++){
+    const img=await imageOf(await pageImage(doc,index));
     const scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
     const c=document.createElement('canvas');
     c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
@@ -18,7 +18,7 @@ export async function previewPages(pages:DocumentPage[]) {
 }
 export async function readAttachment(file:File){
   const doc=await importDocument(file,()=>{},true);
-  return {name:doc.name,pages:await previewPages(doc.pages)};
+  return {name:doc.name,pages:await previewPages(doc)};
 }
 
 export function genericName(name:string){

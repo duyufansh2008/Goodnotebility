@@ -8,6 +8,14 @@ export function readData(blob:Blob):Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
+export function pdfBytes(original:string):Uint8Array<ArrayBuffer>{
+  const encoded=original.slice(original.indexOf(',')+1);
+  const native=Uint8Array as Uint8ArrayConstructor & {fromBase64?:(value:string)=>Uint8Array<ArrayBuffer>};
+  if(native.fromBase64)return native.fromBase64(encoded);
+  const binary=atob(encoded),bytes=new Uint8Array(binary.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
+  return bytes;
+}
 export async function imageOf(data:string) {
   const image=new Image();
   image.src=data;
@@ -76,6 +84,14 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
       item.pages=[{width,height,image:c.toDataURL(/jpe?g|heic|heif/i.test(file.type || name)?'image/jpeg':'image/png',.95)}];
     } finally {c.width=c.height=1;}
   } else throw Error('支持照片、PDF、Word（.docx）和纯文本（.txt）');
-  if(item.pages.reduce((n,p)=>n+p.image.length,0)>previewLimit)throw Error('文档图像过大，请拆分后导入');
+  if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error('文档图像过大，请拆分后导入');
   return item;
+}
+
+export async function pageImage(doc:DocumentItem,index:number,signal?:AbortSignal):Promise<string>{
+  const saved=doc.pages[index].image;
+  if(saved)return saved;
+  if(doc.kind!=='pdf' || !doc.original)throw Error('缺少文档页面');
+  const {renderPdfPage}=await import('./pdf-import');
+  return renderPdfPage(doc.original,index,signal);
 }

@@ -59,7 +59,8 @@ fn local(p:vec2f,rotation:vec2f)->vec2f {
   }
   return vec4f(clamp(inside+.5,0,1));
 }
-@fragment fn inkPixel(@builtin(position) point:vec4f) -> @location(0) vec4f {
+@fragment fn inkPixel(@builtin(position) fragmentPosition:vec4f) -> @location(0) vec4f {
+  let point=fragmentPosition.xy+u.paper.zw;
   let p=vec2i(point.xy);let dst=textureLoad(base,p,0);
   let tool=u32(u.screen.w);
   if(tool==0u){return dst;}

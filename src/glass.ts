@@ -1,7 +1,8 @@
 import type { Box, Camera } from './ink';
+import type { PencilPreview } from './render/pencil-preview';
 import type { GlassView } from './vendor/liquid-glass/engine';
 
-let paper:HTMLCanvasElement|undefined, camera:Camera={x:0,y:0,zoom:1};
+let paper:HTMLCanvasElement|undefined, liveInk:PencilPreview|undefined, camera:Camera={x:0,y:0,zoom:1};
 let intro:Promise<void>|undefined;
 export function deferGlassDuringIntro(){
   let resume!:()=>void;
@@ -9,8 +10,8 @@ export function deferGlassDuringIntro(){
   return ()=>{intro=undefined;resume();};
 }
 const surfaces=new Set<(area?:Box)=>void>();
-export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number) {
-  paper=canvas;camera=view;
+export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number,overlay?:PencilPreview) {
+  paper=canvas;liveInk=overlay;camera=view;
   const css={x:area.x/ratio,y:area.y/ratio,right:area.right/ratio,bottom:area.bottom/ratio};
   for(const refresh of surfaces)refresh(css);
 }
@@ -19,7 +20,7 @@ const pages=new Map<HTMLImageElement,Box>();
 export function glassPage(img:HTMLImageElement,box:Box) {
   const refresh=()=>{for(const update of surfaces)update();};
   pages.set(img,box);img.addEventListener('load',refresh);
-  return {destroy(){pages.delete(img);img.removeEventListener('load',refresh);refresh();}};
+  return {update(next:Box){pages.set(img,next);},destroy(){pages.delete(img);img.removeEventListener('load',refresh);refresh();}};
 }
 
 // Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
@@ -85,6 +86,7 @@ export function glass(host:HTMLElement,offset=0) {
               if(paper && paper.clientWidth){
                 const sx=paper.width/paper.clientWidth,sy=paper.height/paper.clientHeight;
                 back.drawImage(paper,ox*sx,oy*sy,W*sx,H*sy,0,0,W,H);
+                liveInk?.paintPatch(back,ox,oy,W,H,sx,sy);
               }
             }}
         };

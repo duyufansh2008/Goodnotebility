@@ -19,6 +19,7 @@ function cells(box: Box): string[] | null {
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
   cpuTiles = false;
+  tileQuality = 1;
   onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
   entries = new Map<string,Entry>();
@@ -104,7 +105,7 @@ export class Scene {
     return tile;
   }
   eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void) {
-    const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k)*4)/4), span = tileSize/scale;
+    const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*this.tileQuality)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);
     const right = Math.ceil((area.right/dpr/camera.zoom+camera.x)/span);
@@ -115,8 +116,8 @@ export class Scene {
       visit(this.tile(x,y,scale),dx,dy,w,h);
     }
   }
-  paint(ctx: CanvasRenderingContext2D, camera: Camera, dpr: number, area: Box) {
-    ctx.save(); ctx.imageSmoothingQuality='high'; ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
+  paint(ctx: RasterContext, camera: Camera, dpr: number, area: Box, smoothing:ImageSmoothingQuality='high') {
+    ctx.save(); ctx.imageSmoothingQuality=smoothing; ctx.beginPath(); ctx.rect(area.x,area.y,area.right-area.x,area.bottom-area.y); ctx.clip();
     ctx.clearRect(area.x,area.y,area.right-area.x,area.bottom-area.y);
     this.eachTile(camera,dpr,area,(tile,x,y,w,h)=>{if(tile)ctx.drawImage(tile.canvas,x,y,w,h);});
     ctx.restore();

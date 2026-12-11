@@ -171,7 +171,11 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await page.waitForFunction(()=>document.querySelector('main').style.getPropertyValue('--grid')!=='24px');
     await button('文档').click();
     const boardBytes=await readDownload('导出整个画布'),backup=JSON.parse(boardBytes);
-    assert.equal(backup.version,3);
+    assert.equal(backup.version,4);
+    for(const doc of backup.strokes.filter(s=>s.kind==='pdf')){
+      assert(doc.original.startsWith('data:application/pdf;base64,'));
+      assert(doc.pages.every(p=>p.pdfMatrix.length===6 && p.image===undefined));
+    }
     assert.equal(backup.strokes.filter(s=>s.tool==='document').length,5);
     assert(backup.strokes.some(s=>s.tool==='pencil') && backup.strokes.some(s=>s.text==='可继续编辑的文字'));
     // A separate context has fresh IndexedDB, localStorage, Cache Storage and service workers.
@@ -207,11 +211,43 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       await restored.getByRole('status').filter({hasText:'设置无效'}).waitFor();
       assert.deepEqual(await exportBoard(),backup);
     }finally{await fresh.close();}
-    const copy={...backup.strokes.find(s=>s.tool==='document' && s.kind==='pdf'),id:'local-doc-restore'};
+    const savedPdf=backup.strokes.find(s=>s.kind==='pdf');
+    const copy={...savedPdf,id:'local-doc-restore',name:'Legacy.pdf',
+      pages:savedPdf.pages.map(p=>({...p,image:'data:image/png;base64,'+photo}))};
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'restore.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:3,strokes:[copy]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();
     await button('文档').click();
     assert.equal(await page.getByLabel('选择原 PDF').locator('option').count(),3);
+    await item('Legacy.pdf').click();await centered('Legacy.pdf · 1');
+    assert.equal(await page.locator('img[alt="Legacy.pdf · 1"]').getAttribute('src'),'data:image/png;base64,'+photo);
+    // Give every page a distinct raster width, so the test observes exactly which pages were painted.
+    const book=await PDFDocument.create();
+    for(let i=0;i<32;i++){
+      const sheet=book.addPage([401+i,700]);
+      sheet.drawText('Page '+(i+1),{x:30,y:50,size:24});
+    }
+    await page.evaluate(()=>{
+      window.pdfPaints=[];
+      const encode=HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob=function(cb,mime,...rest){
+        if(mime==='image/jpeg' && this.height===1400)window.pdfPaints.push(this.width);
+        return encode.call(this,cb,mime,...rest);
+      };
+    });
+    await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'Geometry.pdf',mimeType:'application/pdf',buffer:Buffer.from(await book.save())});
+    await button('添加到当前画板').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.pdfPaints),[],'import only reads page geometry');
+    await confirmPlacement();
+    const loaded=n=>page.waitForFunction(n=>Array.from(document.querySelectorAll('img.document-page')).some(img=>img.alt==='Geometry.pdf · '+n && img.naturalWidth),n);
+    await loaded(1);
+    await page.waitForFunction(()=>window.pdfPaints.includes(804));
+    const early=await page.evaluate(()=>[...window.pdfPaints]);
+    assert(early.length<=3 && early.includes(802),'only the first visible pages and neighbor are rasterized');
+    await page.locator('.page-badge').press('End');
+    await loaded(32);
+    const painted=await page.evaluate(()=>window.pdfPaints);
+    assert(painted.includes(864) && !painted.includes(832),'jump skips intervening pages offline');
+    console.log(name,'32-page PDF painted widths before jump',early,'after jump',painted);
     assert.deepEqual(errors,[]);
     assert.deepEqual(forbidden.filter(req=>!req.failure()?.errorText.toLowerCase().includes('csp')).map(req=>[req.method(),req.url()]),[]);
     console.log(name+' offline documents, file centering, bidirectional PDF scrubbing, exports and reload passed');
