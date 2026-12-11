@@ -40,10 +40,6 @@
   <div class="home-aurora" aria-hidden="true"></div>
   <header class="home-masthead">
     <a class="home-brand" href={homePath} lang="en"><img src="/write/nib.svg" alt="" width="30" height="30">{appName}</a>
-    <nav>
-      <a href="#features">{copy.features}</a>
-      <a href="#sign-in">{copy.signIn}</a>
-    </nav>
   </header>
   <div class="home-content">
     <section class="home-hero">
@@ -51,14 +47,13 @@
         <h1 lang="en">{appName}</h1>
         <p class="home-tagline">{copy.headline}</p>
         <p class="home-lede">{copy.intro}</p>
-        <section class="home-login" id="sign-in" aria-labelledby="home-login-title">
+        <section class="home-login" aria-labelledby="home-login-title">
           <h2 id="home-login-title">{tr('打开你的画板')}</h2>
           {#if signedIn}
             <a class="home-open" href={workspacePath}>{copy.openWorkspace}</a>
           {:else}
             <div use:login></div>
           {/if}
-          <p>{copy.account}</p>
           <nav class="policy-links">
             {#each policies as policy}
               <a href={policy.path}>{policy.copy[language].title}</a>
@@ -66,16 +61,11 @@
           </nav>
         </section>
       </div>
-      <section id="try-write" class="home-practice" tabindex="-1" bind:this={practice} class:highlighted aria-labelledby="home-practice-title">
-        <header class="home-practice-cap">
-          <h2 id="home-practice-title">{copy.demo}</h2>
-          <span aria-hidden="true"></span>
-        </header>
+      <section id="try-write" class="home-practice" tabindex="-1" bind:this={practice} class:highlighted aria-label={copy.demo}>
         <div class="home-demo">
           <App demo={{title:copy.demo,items:homeSample}}/>
           <div class="home-paper-reveal" aria-hidden="true"></div>
         </div>
-        <p class="home-demo-hint">{copy.hint}</p>
       </section>
     </section>
     <section class="home-features" id="features" aria-labelledby="home-features-title">

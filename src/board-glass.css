@@ -8,6 +8,7 @@
 }
 @source "./components/liquid-glass";
 @source "./Login.tsx";
+@source "./SettingsBoard.tsx";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* UI SDK portals the menu to the body. Both boxes need the same width before placement. */

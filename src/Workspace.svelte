@@ -2,6 +2,7 @@
   import {tr} from './i18n';
   import { onMount } from 'svelte';
   import App from './App.svelte';
+  import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
 
@@ -9,7 +10,7 @@
   import {request} from './personal-store';
   import {DriveSync} from './drive-sync';
   import {copyLegacy,legacyAvailable} from './legacy-boards';
-  import {workspacePath} from './routes';
+  import {journalPath,settingsPath,workspacePath} from './routes';
   let {role,logout,driveGranted,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;authResult:string}=$props();
   const google=activeSubject()!=='admin', enabledKey=scoped('miles-write-drive-enabled');
   let enabled=$state(false),legacy=$state(false),cloudStatus=$state(tr('同步已关闭'));
@@ -35,9 +36,9 @@
     const id=await copyLegacy(catalog);await refresh();legacy=false;
     channel?.postMessage('created');if(id)select(id);
   }
-  const directJournal=location.pathname.endsWith('/changes.html');
+  const entryPath=location.pathname;
   const activeKey=scoped('miles-write-active-board');
-  let board=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
+  let view=$state<number|'settings'>(1), lastPersonal=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
   let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   async function refresh(){
@@ -47,14 +48,36 @@
     if(!catalog || id<=0)throw Error('本机存储未就绪');
     await titleBoard(catalog,id,title,manual);await refresh();channel?.postMessage('renamed');
   }
-  function select(id:number,doc=''){
-    initialDoc=doc;board=id;
-    if(id>0)try{localStorage.setItem(activeKey,String(id));}catch{}
+  function select(id:number|'settings',doc=''){
+    initialDoc=doc;view=id;
+    const personal=typeof id==='number' && id>0;
+    if(personal){
+      lastPersonal=id;
+      try{localStorage.setItem(activeKey,String(id));}catch{}
+    }
     const url=new URL(location.href);
-    url.pathname=id===0?'/write/changes.html':workspacePath;
+    url.pathname=id==='settings'?settingsPath:personal?workspacePath:journalPath;
     history.replaceState(null,'',url);
-    document.title=tr(id===0?'画布更新记录 · Miles':'手写画布 · Miles');
+    document.title=tr(id==='settings'?'设置 · Miles':id===0?'画布更新记录 · Miles':'手写画布 · Miles');
   }
+  let settings=$state.raw<ReturnType<typeof settingsBoard>>();
+  function mountSettings(host:HTMLElement){
+    let mounted=true,control:ReturnType<typeof settingsBoard>|undefined;
+    void import('./SettingsBoard').then(module=>{
+      if(mounted)settings=control=module.settingsBoard(host);
+    }).catch(()=>{
+      if(!mounted)return;
+      const back=document.createElement('a');
+      back.href=workspacePath;back.textContent=tr('返回画板');host.append(back);
+    });
+    return {destroy:()=>{mounted=false;control?.destroy();settings=undefined;}};
+  }
+  $effect(()=>{
+    const id=lastPersonal;
+    settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
+      title:titles[id] || tr('画板 ')+id, name:titles[id] || '', rename:title=>renameBoard(id,title,true),
+      toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),back:()=>select(id)});
+  });
   async function create(doc?:DocumentItem){
     if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
     const id=await createBoard(catalog,doc);
@@ -90,14 +113,19 @@
           void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
         }
         const last=Number(localStorage.getItem(activeKey));
-        if(boards.includes(last))board=last;
+        if(boards.includes(last))view=lastPersonal=last;
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}
-      if(directJournal)board=0;
+      if(entryPath===settingsPath)select('settings');
+      if(entryPath===journalPath)select(0);
       ready=true;
     })();
     return ()=>{gone=true;drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
   });
 </script>
 {#if ready}
-  {#key board}<App {cloudStatus} {enabled} {legacy} {google} {migrate} {toggleDrive} {titles} {renameBoard} {role} {logout} {board} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+  {#if view==='settings'}
+    <main class="settings-board" aria-label={tr('设置')} use:mountSettings></main>
+  {:else}
+    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+  {/if}
 {/if}

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
-import {preview,fixtureSession} from './accounts.mjs';
+import {preview,fixtureAdminEmail,fixtureSession} from './accounts.mjs';
 import {readFile} from 'node:fs/promises';
-const server=await preview({preview:{host:'127.0.0.1',port:0}});
+const server=await preview({preview:{host:'127.0.0.1',port:0}},fixtureAdminEmail);
 const origin='http://127.0.0.1:'+server.httpServer.address().port,url=origin+'/write/';
 const name=process.env.WRITE_BROWSER || 'chromium';
 const browser=await ({chromium,webkit})[name].launch(name==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
@@ -16,8 +16,8 @@ async function device(subject){
   await ctx.route('https://accounts.google.com/**',r=>{
     const u=new URL(r.request().url()),s=u.searchParams.get('scope');
     assert.equal(u.searchParams.get('code_challenge_method'),'S256');
-    assert.equal(s,s==='openid'?'openid':'openid https://www.googleapis.com/auth/drive.appdata');
-    const callback=u.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:u.searchParams.get('state'),code:subject+(s==='openid'?'.login':'.drive')});
+    assert.equal(s,s==='openid email'?'openid email':'openid https://www.googleapis.com/auth/drive.appdata');
+    const callback=u.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:u.searchParams.get('state'),code:subject+(s==='openid email'?'.login':'.drive')});
     return r.fulfill({contentType:'text/html',body:'<meta http-equiv="refresh" content="0;url='+callback.replaceAll('&','&amp;')+'">'});
   });
   await ctx.route('https://www.googleapis.com/**',async r=>{
@@ -43,18 +43,19 @@ async function device(subject){
   await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
   await p.locator('canvas.paper.ready').waitFor();
   const button=n=>p.getByRole('button',{name:n,exact:true});
-  async function settings(){if(!await p.getByRole('button',{name:'退出登录',exact:true}).isVisible())await button('画板与账户').click();}
+  async function settings(){if(!await p.getByRole('button',{name:'退出登录',exact:true}).isVisible())await button('设置').click();}
   async function enable(){
     await settings();await p.getByRole('switch').click();
     await button('同意并授权 Google Drive').click();
-    await p.locator('canvas.paper.ready').waitFor();await synced();
+    await p.waitForURL('**/write/settings.html');
+    await button('返回画板').click();await synced();
   }
   async function synced(){
     try{await p.waitForFunction(()=>document.querySelector('.account-save-status')?.textContent.includes('已同步到 Google Drive'));}
     catch(e){throw Error('Sync state: '+await p.locator('body').innerText()+'; '+JSON.stringify(await p.evaluate(()=>({enabled:localStorage.getItem('miles-write-drive-enabled:'+JSON.parse(localStorage.getItem('miles-write-google-session'))?.subject),drive:JSON.parse(localStorage.getItem('miles-write-google-session'))?.drive}))),{cause:e});}
   }
   async function exportBoard(){
-    if(await button('退出登录').isVisible())await button('画板与账户').click();
+    if(await button('退出登录').isVisible())await button('返回画板').click();
     await button('文档').click();const wait=p.waitForEvent('download');
     await p.getByRole('menuitem',{name:'导出整个画布',exact:true}).click();
     return JSON.parse(await readFile(await (await wait).path()));
@@ -62,7 +63,7 @@ async function device(subject){
   return {ctx,p,button,settings,enable,synced,exportBoard,names:()=>names};
 }
 try{
-  const a=await device('owner-a');
+  const a=await device('fixture-owner');
   const local={id:'math-text',tool:'text',text:'三角形面积练习',size:18,x:110,y:100,width:240,color:'#222222'};
   const input=a.p.getByLabel('导入本机文件',{exact:true});
   await input.setInputFiles({name:'math.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'miles-write',version:2,strokes:[local]}))});
@@ -70,12 +71,14 @@ try{
   await a.p.mouse.move(200,230);await a.p.mouse.down();await a.p.mouse.move(255,260,{steps:6});await a.p.mouse.up();
   await a.p.getByRole('combobox').getByText('几何练习',{exact:true}).waitFor();assert.equal(a.names(),1);
   assert.equal(files.length,0);
-  await a.settings();await a.button('重命名').click();await a.p.getByLabel('画板名称').fill('我的数学课');await a.button('保存名称').click();
+  await a.settings();await a.button('重命名').click();await a.p.getByRole('textbox',{name:'画板名称',exact:true}).fill('我的数学课');await a.button('保存名称').click();
+  await a.p.getByText('我的数学课',{exact:true}).waitFor();
+  await a.button('返回画板').click();
   await a.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
   await input.setInputFiles({name:'lesson.txt',mimeType:'text/plain',buffer:Buffer.from('geometry worksheet')});
   await a.p.locator('img[alt="lesson.txt · 1"]').waitFor();
   await a.enable();
-  const b=await device('owner-a');
+  const b=await device('fixture-owner');
   await b.synced();
   await b.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
   const recovered=(await b.exportBoard()).strokes;

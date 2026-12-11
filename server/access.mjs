@@ -20,6 +20,9 @@ async function body(req,limit){
 export function openAccess({filename,credentials,origin,google,googleRequest}){
   const privateKey=createPrivateKey({key:credentials.key,format:'jwk'});
   const admin=credentials.admin;
+  const googleAdminEmail=credentials.googleAdminEmail?.trim().toLowerCase();
+  if(credentials.googleAdminEmail!==undefined && !/^[^\s@]+@[^\s@]+$/.test(googleAdminEmail || ''))
+    throw Error('无效的 Google 管理员邮箱');
   if(!admin?.username || !/^[a-f0-9]{40}$/.test(admin.salt) || !/^[a-f0-9]{64}$/.test(admin.hash))throw Error('无效的管理员凭据');
   const db=new DatabaseSync(filename);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -42,7 +45,10 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
   const cookie='; Path=/write/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
   function session(req){
     const token=sessionToken(req);
-    if(token)return db.prepare("SELECT token AS id,role,expires,coalesce(subject,'admin') AS subject FROM sessions LEFT JOIN google_identities USING(token) WHERE token=? AND expires>? AND (role='admin' OR subject IS NOT NULL)").get(sessionDigest(token),Date.now());
+    if(!token)return;
+    const s=db.prepare("SELECT token AS id,role,expires,coalesce(subject,'admin') AS subject FROM sessions LEFT JOIN google_identities USING(token) WHERE token=? AND expires>? AND (role='admin' OR subject IS NOT NULL)").get(sessionDigest(token),Date.now());
+    if(s?.subject==='admin' && googleAdminEmail)s.role='user';
+    return s;
   }
   function describe(s){
     if(!s)return {role:null};
@@ -57,12 +63,12 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
     if(previous){db.prepare('DELETE FROM sessions WHERE token=?').run(sessionDigest(previous));}
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(id,role,expires);
-    if(role==='user')db.prepare('INSERT INTO google_identities VALUES(?,?)').run(id,subject);
+    if(subject!=='admin')db.prepare('INSERT INTO google_identities VALUES(?,?)').run(id,subject);
     const header='write_session='+token+'; Max-Age='+Math.floor(lifetime/1000)+cookie;
     res.setHeader('Set-Cookie',clear?[clear,header]:header);
-    return {id,role,subject,expires};
+    return {id,role:subject==='admin' && googleAdminEmail?'user':role,subject,expires};
   }
-  const auth=google && googleAuth({db,web:google,origin,session,issue,request:googleRequest});
+  const auth=google && googleAuth({db,web:google,origin,session,issue,adminEmail:googleAdminEmail,request:googleRequest});
   function requireSession(req){
     const s=session(req);if(!s)throw fail(401,'请先登录');return s;
   }
@@ -76,7 +82,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     }
     if(path==='/write/api/drive-token' && auth){
       const s=requireSession(req);
-      if(s.role!=='user' || s.subject!==req.headers['x-write-subject'])throw fail(403,'Google 账户已经切换');
+      if(s.subject==='admin' || s.subject!==req.headers['x-write-subject'])throw fail(403,'Google 账户已经切换');
       if(req.method==='DELETE'){auth.forget(s.subject);return reply({ok:true});}
       if(req.method!=='POST')throw fail(405,'请求方法无效');
       return reply(await auth.token(s));

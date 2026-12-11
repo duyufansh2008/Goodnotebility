@@ -20,7 +20,6 @@
   import DocumentLayer from './DocumentLayer.svelte';
   import { SharedJournal } from './journal';
   import {scoped,type Role} from './access';
-  import type {accountControls} from './AccountControls';
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
@@ -39,25 +38,15 @@
   import './write.css';
 
   import {genericName,previewPages} from './assistant-media';
-  type WorkspaceProps={cloudStatus:string;enabled:boolean;legacy:boolean;google:boolean;migrate:()=>Promise<void>;toggleDrive:(v:boolean)=>Promise<void>;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
-    selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
+  type WorkspaceProps={cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
+    selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
   type Demo={title:string;items:(width:number,height:number)=>Item[]};
   type PublicProps=({policy:Policy;demo?:never} | {demo:Demo;policy?:never}) & Partial<Record<keyof WorkspaceProps,never>>;
-  let {policy,demo,cloudStatus='',enabled=false,legacy=false,google=false,migrate,toggleDrive,titles={},renameBoard,role='offline',logout,board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
+  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
     (WorkspaceProps & {policy?:never;demo?:never}) | PublicProps=$props();
   const policyCopy=$derived(policy?.copy[language]);
   const temporary=$derived(!!(policy || demo));
   let policyHeader=$state<HTMLElement>(null!);
-  let account=$state.raw<ReturnType<typeof accountControls>>();
-  function mountAccount(host:HTMLElement){
-    let mounted=true;void import('./AccountControls').then(m=>{if(mounted)account=m.accountControls(host);});
-    return {destroy:()=>{mounted=false;account?.destroy();}};
-  }
-  $effect(()=>{
-    const rename=renameBoard;
-    if(rename && toggleDrive && migrate)account?.render({google,personal:!log,online:role!=='offline',enabled,legacy,status:cloudStatus,local:status,
-      title:titles[board] || '',rename:title=>rename(board,title,true),toggle:toggleDrive,migrate,logout:leave});
-  });
   let controls=$state.raw<ReturnType<typeof boardControls>>();
   let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
   function mountBoards(host:HTMLElement){
@@ -526,23 +515,17 @@
   function toggleFiles(){
     finishText();clearSelection();stopReveal();panel=false;filesOpen=!filesOpen;
   }
-  async function switchTo(target:number|'new'|DocumentItem){
+  async function switchTo(target:number|'new'|'settings'|DocumentItem){
     if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
     switching=true;
     try{
       finishText();engine.finish();await flush();
       if(dirty.size)throw Error(tr("当前画板尚未保存，请先导出备份"));
       closePanels();saveView();
-      if(typeof target==='number')selectBoard?.(target);
+      if(typeof target==='number' || target==='settings')selectBoard?.(target);
       else await createBoard?.(target==='new'?undefined:target);
     }catch(err){message((err as Error).message || tr("无法打开画板"));}
     finally{switching=false;}
-  }
-  async function leave(){
-    if(switching || busy || placement)return;
-    finishText();engine.finish();await flush();
-    if(dirty.size){message(tr("请先保存或导出当前更改"));return;}
-    try{await logout?.();}catch{message(tr("请联网退出登录"));}
   }
   function cancelPlacement(){
     if(!placement)return;
@@ -598,7 +581,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,.account-area,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
@@ -796,10 +779,10 @@
     </article>
   {:else if !demo}
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
-    <div class="session-action" use:mountAccount></div>
     {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {/if}
   {#if log}
+    <button class="journal-settings material" use:glass disabled={!loaded} aria-label={tr("设置")} title={tr("设置")} onclick={()=>switchTo('settings')}><Icon name="settings"/></button>
     <span class="journal-role" role="status">{!loaded || status!==tr("已同步")?status:readonly?tr("共享日志 · 只读"):tr("共享日志 · 管理员可编辑")}</span>
     <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label={tr("助教历史对话")}
       title={tr("助教历史对话")} onclick={openFromToolbar}><Icon name="history"/></button>
@@ -818,7 +801,7 @@
         <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label={tr("选择对象")} title={tr("选择对象（V）")} aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
         {#if !temporary}
           <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label={tr("搜索 · 询问画布助教")} title={tr("搜索 · 询问画布助教")} onclick={openFromToolbar}><Icon name="search"/></button>
-          <button class="tool" disabled={!loaded} aria-label={tr("更新日志")} title={tr("更新日志")} onclick={()=>switchTo(0)}><Icon name="history"/></button>
+          <button class="tool" disabled={!loaded} aria-label={tr("设置")} title={tr("设置")} onclick={()=>switchTo('settings')}><Icon name="settings"/></button>
         {/if}
       {/if}
     </div>

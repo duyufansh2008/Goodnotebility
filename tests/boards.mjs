@@ -177,7 +177,8 @@ try{
       const assigned=await Promise.all([page,other].map(tab=>tab.getByRole('combobox').innerText()));
       assert.deepEqual(assigned.sort(),['画板 3','画板 4']);
       await other.close();
-      await select.click();await page.getByRole('option',{name:'更新日志',exact:true}).click();
+      await select.click();await page.getByRole('option',{name:'设置',exact:true}).click();
+      await page.getByRole('button',{name:'查看更新日志',exact:true}).click();
       await page.getByRole('main',{name:'更新日志',exact:true}).waitFor();
       await select.click();await page.getByRole('option',{name:'+新画板',exact:true}).click();
       await page.waitForFunction(()=>document.querySelector('[role=combobox]')?.textContent==='画板 5');

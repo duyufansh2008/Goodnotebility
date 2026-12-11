@@ -10,10 +10,16 @@ export const accounts={
   admin:{username:process.env.WRITE_ADMIN_USERNAME || 'fixture-admin',password:process.env.WRITE_ADMIN_PASSWORD || randomUUID()}
 };
 const driveScope='https://www.googleapis.com/auth/drive.appdata';
+export const fixtureAdminEmail='owner@example.test';
 export function testGoogle(origin){
   const google={client_id:'fixture-web',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']};
   async function googleRequest(url,init){
-    if(url.endsWith('/userinfo'))return Response.json({sub:init.headers.Authorization.split(' ').at(-1).split('.')[0]});
+    if(url.endsWith('/userinfo')){
+      const sub=init.headers.Authorization.split(' ').at(-1).split('.')[0];
+      const email=sub==='fixture-owner'?fixtureAdminEmail.toUpperCase():
+        sub==='fixture-unverified'?fixtureAdminEmail:'other@example.test';
+      return Response.json({sub,email,email_verified:sub!=='fixture-unverified'});
+    }
     assert.equal(url,'https://oauth2.googleapis.com/token');
     const code=init.body.get('code') || init.body.get('refresh_token');
     assert(code);
@@ -26,11 +32,13 @@ export async function fixtureSession(page,url,subject='fixture-person'){
   const start=await page.request.post(url+'api/auth/google/start',{headers:{Origin:new URL(url).origin},data:{mode:'login'}});
   assert.equal(start.status(),200);
   const auth=new URL((await start.json()).url);
+  assert.equal(auth.searchParams.get('scope'),'openid email');
   const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
   assert.equal(result.headers().location,workspacePath);
 }
-export function preview(config){
+export function preview(config,googleAdminEmail){
   const {credentials,publicKey}=makeAccounts(accounts);
+  if(googleAdminEmail)credentials.googleAdminEmail=googleAdminEmail;
   let access;
   return vitePreview({...config,plugins:[...(config.plugins || []),{name:'isolated-journal',configurePreviewServer(server){
     server.httpServer.on('close',()=>access?.close());

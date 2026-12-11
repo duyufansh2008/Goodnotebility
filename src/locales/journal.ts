@@ -392,5 +392,13 @@ export const journalMessages:Record<string,readonly [string,string]>={
   "2026-12-11-browser-language-body": [
     "畫板會自動使用瀏覽器首選的簡體中文、繁體中文或英語。遇到外語試卷時，助教用你的語言講解，並保留題目裡的原文術語和關鍵句。",
     "The board follows your browser’s preferred Simplified Chinese, Traditional Chinese or English. The tutor explains in that language and keeps original terms and key phrases when you study a worksheet in another language."
-  ]
+  ],
+  "2026-12-11-settings-board-title": [
+    "統一設定畫板與載入優化",
+    "Settings board and faster loading"
+  ],
+  "2026-12-11-settings-board-body": [
+    "右側齒輪集中開啟更新日誌、Drive 同步、畫板重新命名和帳戶操作。共用日誌僅限授權管理員編輯。首頁移除了頂部捷徑和試寫邊框的提示文字，保留公開介紹和試寫。網頁資源採用 Brotli 預先壓縮，減少首次載入的傳輸量。",
+    "The gear opens settings for release notes, Drive sync, renaming and account actions. Only the authorized administrator can edit shared release notes. The home page removes the header shortcuts and practice captions while keeping the product overview and drawing demo. Precompressed Brotli resources reduce transfer size on the first load."
+  ],
 };

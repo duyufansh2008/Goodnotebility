@@ -27,7 +27,7 @@ function Login({enter}:{enter:Enter}){
           <img src="./nib.svg" alt="" width="26" height="26"/>
           <span lang="en">Miles Write</span>
         </div>
-        <h1>{tr("管理员登录")}</h1>
+        <h1>{tr("旧版账户登录")}</h1>
       </header>
       <Field name="username" className="relative">
         <FieldLabel>{tr("帐号")}</FieldLabel>
