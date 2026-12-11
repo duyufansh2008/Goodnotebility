@@ -60,6 +60,7 @@ export async function openWave(canvas:HTMLCanvasElement,lost:()=>void){
     let dotBuffer:GPUBuffer|undefined;
     let width=1,height=1,far=-1,farDirty=false;
     const freshScreens=new Set<ScreenSlot>();
+    const retired:GPUTexture[]=[];
     const drop=(screen:Screen|undefined)=>{
       screen?.sharp.texture.destroy();screen?.near?.texture.destroy();screen?.far?.texture.destroy();
     };
@@ -70,6 +71,7 @@ export async function openWave(canvas:HTMLCanvasElement,lost:()=>void){
       for(const p of passes){p.copy.destroy();p.x.destroy();p.y.destroy();}
       for(const p of surfaces.values())p.texture.destroy();
       for(const screen of Object.values(screens))drop(screen);
+      for(const tex of retired)tex.destroy();
       release();
     };
     const setSize=(w:number,h:number)=>{width=Math.max(w,1);height=Math.max(h,1);};
@@ -112,7 +114,6 @@ export async function openWave(canvas:HTMLCanvasElement,lost:()=>void){
         p.y.set('uSigma',Math.max(sigma/factor,.01));p.y.set('uStep',0,1/h);draw(small,scratch,p.y);
       }
     };
-    const retired:GPUTexture[]=[];
     const submit=(encoder:GPUCommandEncoder)=>{
       device.queue.submit([encoder.finish()]);
       for(const tex of retired)tex.destroy();

@@ -74,8 +74,9 @@ try{
       await eraser.press('End');
       const eraserSize=Number(await eraser.inputValue());
       assert.equal(await sample.evaluate(el=>el.offsetWidth),eraserSize);
-      await page.locator('.paper').evaluate(canvas=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-Math.log(2)/.012,ctrlKey:true,clientX:200,clientY:200,cancelable:true})));
+      await page.locator('.paper').evaluate(canvas=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-Math.log(2)/.012,ctrlKey:true,clientX:200,clientY:200,bubbles:true,cancelable:true})));
       await sample.waitFor({state:'detached'});
+      await page.waitForFunction(()=>!document.querySelector('main[data-navigating]'));
       await button('橡皮').click();
       await page.waitForFunction(width=>document.querySelector('.nib-sample i')?.offsetWidth===width,eraserSize*2);
       await button('文字').click();

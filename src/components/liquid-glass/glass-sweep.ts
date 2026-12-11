@@ -583,6 +583,7 @@ export function prepareTransitions(){
       canvas.remove();
       for(const picture of wave.pictures)picture.remove();
       wave=legacyWave();
+      if(wave)wave.canvas.dataset.rendererReason='webgpu-device-lost';
     };
     let fallbackReason='webgpu-unavailable';
     const renderer=import('../../render/device').then(({acquireDevice})=>acquireDevice(()=>{})).then(async lease=>{
@@ -593,9 +594,9 @@ export function prepareTransitions(){
       }finally{lease.release();}
     });
     loadingWave=Promise.all([prepareGather(),renderer]).then(([,gpu])=>{
-      if(unavailable){gpu?.dispose();wave=legacyWave();return;}
-      wave=gpu?mountWave(canvas,gpu):legacyWave();
-      if(wave && !gpu)wave.canvas.dataset.rendererReason=fallbackReason;
+      if(unavailable){gpu?.dispose();fallbackReason='webgpu-device-lost';}
+      wave=gpu && !unavailable?mountWave(canvas,gpu):legacyWave();
+      if(wave && (!gpu || unavailable))wave.canvas.dataset.rendererReason=fallbackReason;
     },()=>{wave=legacyWave();});
   }
   return loadingWave;
@@ -1176,7 +1177,7 @@ export function sweepPage(options:SweepOptions): boolean {
   const taken = pulled
   pulled = null
   const engine = canSweep() && !playing ? getGlassEngine() : null
-  // The wave, where it can be drawn (WebGL2); the band where it cannot.
+  // Prefer the optical wave and keep the simpler band for compatibility.
   const w = engine && S.look === 'wave' ? waveOf() : null
   if (engine && w) return turnBehindWave({ point, keep, under, span, above, work, change, S, from, colors: given?.length ? given : null, taken, engine, w })
   const b = engine && bandOf()
