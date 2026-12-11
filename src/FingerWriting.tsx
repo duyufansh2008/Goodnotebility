@@ -1,0 +1,11 @@
+import {createRoot} from 'react-dom/client';
+import {Switch} from './components/liquid-glass/controls/Switch';
+import './board-glass.css';
+
+export function fingerWritingSwitch(host:HTMLElement,onChange:(checked:boolean)=>void){
+  const root=createRoot(host);
+  return {
+    render(checked:boolean){root.render(<Switch label="手指书写" labelSide="left" checked={checked} onChange={onChange}/>);},
+    destroy(){root.unmount();}
+  };
+}

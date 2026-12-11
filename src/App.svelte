@@ -56,6 +56,22 @@
   const uprightTip={p:0.5,alt:Math.PI/2,az:0,roll:0};
   let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
+  const fingerWritingKey='miles-write-finger-writing';
+  let fingerWriting=$state(false);
+  function setFingerWriting(checked:boolean){
+    engine.fingerWriting=fingerWriting=checked;
+    try{localStorage.setItem(fingerWritingKey,String(checked));}catch{}
+  }
+  function mountFingerWriting(host:HTMLElement,value:boolean){
+    let mounted=true,control:ReturnType<typeof import('./FingerWriting').fingerWritingSwitch>|undefined;
+    void import('./FingerWriting').then(({fingerWritingSwitch})=>{
+      if(mounted){control=fingerWritingSwitch(host,setFingerWriting);control.render(value);}
+    }).catch(()=>{if(mounted)message('手指书写开关未能载入，请重新打开画布');});
+    return {
+      update(next:boolean){value=next;control?.render(value);},
+      destroy(){mounted=false;control?.destroy();}
+    };
+  }
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment=$state<HTMLInputElement>(null!);
   let filePanel=$state.raw<ReturnType<typeof FilePanel>>();
@@ -556,6 +572,7 @@
     engine=new Drawing(canvas,cursor,()=>readonly || selecting || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},s=>add([s]),moved,editAt,
       log?undefined:{cue:v=>{cue=v;if(v)void loadAssistant().catch(()=>{});},open:(v,mark)=>openAssistant(v,true,mark)});
     engine.readonly=readonly;
+    try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const dismiss=()=>closePanels();
     canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
@@ -658,6 +675,7 @@
             <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)} onchange={e=>{chooseColor(e.currentTarget.value);finishSettings();}}/></label>
           </div>
         {/if}
+        {#if tool==='pencil'}<div class="finger-writing" use:mountFingerWriting={fingerWriting}></div>{/if}
         {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember} oncommit={finishSettings}/></div>{/if}
       </div>
     {/if}

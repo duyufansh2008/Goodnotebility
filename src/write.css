@@ -42,7 +42,7 @@ aside>*{pointer-events:auto}
 @media(max-height:360px){aside{gap:2px}.more{min-height:40px;height:40px}}
 @media(prefers-reduced-motion:reduce){.icon{transition:none}}
 
-.nib-cursor[data-device=mouse] .barrel-shadow{display:none}
+.nib-cursor:is([data-device=mouse],[data-device=touch]) .barrel-shadow{display:none}
 .paper.selecting{cursor:default}.paper.selecting:focus{outline:none}
 .paper.typing{cursor:text}
 .type-reveal{position:absolute;inset:0;background:inherit;pointer-events:none;will-change:clip-path}
@@ -53,6 +53,8 @@ aside>*{pointer-events:auto}
 .nib-sample[data-tool=eraser] i{background:transparent;box-shadow:inset 0 0 0 1px #52677e}
 @media(max-width:600px) and (orientation:portrait){.nib-sample{right:auto;top:auto;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%)}}
 .swatches{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #76849c24}
+.finger-writing{display:flex;align-items:center;justify-content:center;min-height:48px;border-top:1px solid #76849c24}
+.finger-writing [role=switch]{touch-action:none}
 .swatches button,.custom-color{height:44px;min-width:0;display:grid;place-items:center;position:relative}
 .swatches i{width:20px;height:20px;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px #0001,inset 0 1px 1px #fff8}
 .swatches button[aria-pressed=true] i{outline:2px solid #52677e;outline-offset:3px}
