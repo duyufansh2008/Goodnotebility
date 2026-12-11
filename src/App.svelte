@@ -740,7 +740,7 @@
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={!demo && !policyCopy && !log} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
     style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>

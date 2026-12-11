@@ -13,24 +13,25 @@
   --tutor-compose: #292d36;
   --tutor-message: #3b3441;
   --tutor-action: #ffd1c7;
-  /* The same display transform keeps ink and its underlying document legible together.
-     Canvas pixels, imported files and exported documents keep their original colors. */
-  --write-night-colors: invert(.87) hue-rotate(180deg);
+
   color: var(--write-text);
   background: var(--write-background);
 }
 
 :root.dark :is(main:not(.write-home, .settings-board, .tutorial-screen, .login-screen), .home-demo) {
   color: var(--write-text);
-  background: #272729;
+  background: var(--paper-visible,#272729);
 }
+/* Change the displayed ink and document together while preserving stored colors. */
+:root { --write-night-filter: invert(.87) hue-rotate(180deg) }
+:root.dark { --write-night-colors: var(--write-night-filter) }
 :root.dark .paper-grid {
   background-image: radial-gradient(circle,#46494e .65px,transparent .95px);
 }
-:root.dark :is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page,.placement-page,.editor textarea,.nib-sample) {
+:is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page,.placement-page,.editor textarea,.nib-sample) {
   filter: var(--write-night-colors);
 }
-:root.dark :is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }
+:is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }
 :root.dark .material:not([data-glass-ready]),
 :root.dark .menu-skin[data-card] {
   background: #2f3946df;
@@ -64,3 +65,62 @@
 :root.dark .tutorial-screen { color: var(--write-text); background: var(--write-background) }
 :root.dark :is(.tutorial-step,.tutorial-copy p) { color: var(--write-muted) }
 :root.dark .tutorial-paper { filter: var(--write-night-colors) }
+
+main.personal-paper {
+  --paper-base: #f6f7f9;
+  --paper-mark: #c9cdd3;
+  --paper-visible: var(--paper-base);
+  --paper-visible-mark: var(--paper-mark);
+  background: var(--paper-visible);
+}
+:root[data-paper-color="white"] main.personal-paper {
+  --paper-base: #fff;
+  --paper-mark: #c6cbd3;
+  --write-night-colors: none;
+}
+:root[data-paper-color="cream"] main.personal-paper {
+  --paper-base: #fbf0d1;
+  --paper-mark: #cabe9f;
+  --write-night-colors: none;
+}
+:root[data-paper-color="black"] main.personal-paper,
+:root.dark:is(:not([data-paper-color]),[data-paper-color="auto"]) main.personal-paper {
+  --paper-visible: #252528;
+  --paper-visible-mark: #47484d;
+  --write-night-colors: var(--write-night-filter);
+}
+main.personal-paper .paper-grid {
+  background-image: radial-gradient(circle,var(--paper-visible-mark) .65px,transparent .95px);
+}
+:root[data-paper-pattern="lines"] main.personal-paper .paper-grid {
+  background-image: linear-gradient(to bottom,transparent calc(50% - .55px),var(--paper-visible-mark) calc(50% - .55px),var(--paper-visible-mark) calc(50% + .55px),transparent calc(50% + .55px));
+}
+:root[data-paper-pattern="blank"] main.personal-paper .paper-grid { background-image: none }
+:root[data-paper-color="black"] main.personal-paper { color: #edf0f3 }
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper {
+  --write-text: #252831;
+  color: var(--write-text);
+}
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .assistant-frame {
+  --write-text: #edf0f3;
+}
+
+/* The outgoing canvas stays readable as settings slides in. */
+:root[data-settings-transition]::view-transition-group(root) { animation-duration: 260ms }
+:root[data-settings-transition]::view-transition-old(root) { animation: 190ms ease-out both settings-old }
+:root[data-settings-transition]::view-transition-new(root) {
+  animation: 260ms cubic-bezier(.2,.75,.24,1) both settings-in;
+}
+:root[data-settings-transition="enter"], .settings-enter { --settings-offset: 24px }
+:root[data-settings-transition="leave"], .settings-leave { --settings-offset: -16px }
+.workspace.settings-enter .settings-board,
+.workspace.settings-leave > main { animation: 220ms cubic-bezier(.2,.75,.24,1) both settings-in }
+
+@keyframes settings-old { to { opacity: .68 } }
+@keyframes settings-in { from { opacity: 0; transform: translateX(var(--settings-offset,24px)) } }
+
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .material:not([data-glass-ready]),
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .menu-skin[data-card] {
+  background: #f6f7f9df;
+  box-shadow: inset 0 0 0 1px #7c9abc30, 0 8px 22px #4673ad1f;
+}

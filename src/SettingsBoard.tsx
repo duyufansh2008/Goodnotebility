@@ -26,6 +26,7 @@ type Props = {
   logout: () => Promise<void>;
   openJournal: () => void;
   tutorial: () => void;
+  ready: () => void;
   back?: () => void;
 };
 
@@ -34,17 +35,40 @@ const appearanceOptions = [
   {value: 'light', label: tr('浅色')},
   {value: 'dark', label: tr('深色')},
 ];
-const appearance = () => document.documentElement.dataset.appearance ?? 'system';
-function observeAppearance(update: () => void) {
+const patternOptions = [
+  {value: 'dots', label: tr('点')},
+  {value: 'lines', label: tr('线')},
+  {value: 'blank', label: tr('空白')},
+];
+const colorOptions = [
+  {value: 'auto', label: tr('跟随外观')},
+  {value: 'white', label: tr('白色')},
+  {value: 'black', label: tr('黑色')},
+  {value: 'cream', label: tr('奶黄护眼色')},
+];
+const preferenceNames = ['appearance','paperPattern','paperColor'] as const;
+const preferenceSnapshot = () => preferenceNames.map(name => document.documentElement.dataset[name] ?? '').join('/');
+function observePreferences(update: () => void) {
   const observer = new MutationObserver(update);
-  observer.observe(document.documentElement, {attributeFilter: ['data-appearance']});
+  observer.observe(document.documentElement,{attributeFilter:['data-appearance','data-paper-pattern','data-paper-color']});
   return () => observer.disconnect();
+}
+
+function PreferenceSelect({name,label,options,value}: {
+  name: typeof preferenceNames[number]; label: string; options: typeof appearanceOptions; value: string;
+}) {
+  return <div className="settings-row appearance-row">
+    <span>{label}</span>
+    <GlassSelect className="appearance-select" label={<span className="sr">{label}</span>}
+      options={options} value={value || options[0].value}
+      onValueChange={next => { if (next) document.documentElement.dataset[name] = next; }}/>
+  </div>;
 }
 
 type Action = '' | 'drive' | 'legacy';
 
 function SettingsBoard(p: Props) {
-  const theme = useSyncExternalStore(observeAppearance, appearance);
+  const [theme, pattern, paperColor] = useSyncExternalStore(observePreferences, preferenceSnapshot).split('/');
   const [action, setAction] = useState<Action>('');
   const [renaming, setRenaming] = useState<number>();
   const [name, setName] = useState('');
@@ -54,7 +78,7 @@ function SettingsBoard(p: Props) {
   const [boardError, setBoardError] = useState('');
   const [busy, working] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus({preventScroll:true}); }, []);
+  useLayoutEffect(() => { heading.current?.focus({preventScroll:true}); p.ready(); }, []);
 
   async function run(fn: () => Promise<void>, report = setError) {
     working(true);
@@ -78,12 +102,9 @@ function SettingsBoard(p: Props) {
       {p.back && <GlassButton disabled={busy} onClick={p.back}>{tr('返回画板')}</GlassButton>}
     </header>
     <section className="settings-section" aria-label={tr('外观')}>
-      <div className="settings-row appearance-row">
-        <h2>{tr('外观')}</h2>
-        <GlassSelect className="appearance-select" label={<span className="sr">{tr('外观')}</span>}
-          options={appearanceOptions} value={theme}
-          onValueChange={value => { if (value) document.documentElement.dataset.appearance = value; }}/>
-      </div>
+      <PreferenceSelect name="appearance" label={tr('外观')} options={appearanceOptions} value={theme}/>
+      <PreferenceSelect name="paperPattern" label={tr('背景图案')} options={patternOptions} value={pattern}/>
+      <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
     </section>
     <section className="settings-section" aria-label={tr('更新日志')}>
       <div className="settings-row">

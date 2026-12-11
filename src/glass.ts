@@ -62,21 +62,34 @@ export function glassPage(img:HTMLImageElement,frame:PageFrame) {
 }
 
 const gridTile=document.createElement('canvas');
-let gridSpacing=0;
-function paintBackground(back:CanvasRenderingContext2D,camera:Camera,ox:number,oy:number,W:number,H:number){
-  back.fillStyle='#f6f7f9';back.fillRect(0,0,W,H);
-  const grid=24*camera.zoom;
-  if(grid!==gridSpacing){
-    gridSpacing=grid;
-    const pixels=Math.ceil(grid*2);
-    gridTile.width=gridTile.height=pixels;
-    const tile=gridTile.getContext('2d')!;
-    tile.fillStyle='#c9cdd3';tile.beginPath();tile.arc(pixels/2,pixels/2,.7*pixels/grid,0,2*Math.PI);tile.fill();
+let gridKey='';
+function paintBackground(back:CanvasRenderingContext2D,camera:Camera,ox:number,oy:number,W:number,H:number,host:Element|null){
+  const style=host && getComputedStyle(host);
+  const pattern=host ? document.documentElement.dataset.paperPattern : 'dots';
+  back.fillStyle=style?.getPropertyValue('--paper-base').trim() || '#f6f7f9';
+  back.fillRect(0,0,W,H);
+  if(pattern!=='blank'){
+    const grid=24*camera.zoom;
+    const mark=style?.getPropertyValue('--paper-mark').trim() || '#c9cdd3';
+    const key=[grid,mark,pattern].join('/');
+    if(key!==gridKey){
+      gridKey=key;
+      const pixels=Math.ceil(grid*2);
+      gridTile.width=gridTile.height=pixels;
+      const tile=gridTile.getContext('2d')!;
+      tile.fillStyle=mark;
+      if(pattern==='lines'){
+        const thickness=1.1*pixels/grid;
+        tile.fillRect(0,(pixels-thickness)/2,pixels,thickness);
+      }else{
+        tile.beginPath();tile.arc(pixels/2,pixels/2,.7*pixels/grid,0,2*Math.PI);tile.fill();
+      }
+    }
+    const tiled=back.createPattern(gridTile,'repeat')!;
+    const scale=grid/gridTile.width;
+    tiled.setTransform(new DOMMatrix([scale,0,0,scale,(-camera.x*camera.zoom-ox)%grid,(-camera.y*camera.zoom-oy)%grid]));
+    back.fillStyle=tiled;back.fillRect(0,0,W,H);
   }
-  const pattern=back.createPattern(gridTile,'repeat')!;
-  const scale=grid/gridTile.width;
-  pattern.setTransform(new DOMMatrix([scale,0,0,scale,(-camera.x*camera.zoom-ox)%grid,(-camera.y*camera.zoom-oy)%grid]));
-  back.fillStyle=pattern;back.fillRect(0,0,W,H);
   for(const [img,{doc,box:b,rect,page}] of pages){
     const x=(b.x-camera.x)*camera.zoom-ox,y=(b.y-camera.y)*camera.zoom-oy;
     const w=(b.right-b.x)*camera.zoom,h=(b.bottom-b.y)*camera.zoom;
@@ -91,6 +104,15 @@ function paintBackground(back:CanvasRenderingContext2D,camera:Camera,ox:number,o
 
 let atlas:LensAtlas|undefined,atlasRevision=-1,source:NavigationPaper|undefined,pagesRevision=0,atlasPages=-1;
 let liveViews=0,pageFrame=0;
+new MutationObserver(()=>{
+  atlasRevision=-1;
+  if(source && !liveStroke){
+    prepareGlass(source);
+    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
+  }
+  for(const update of surfaces.values())update();
+}).observe(document.documentElement,{attributeFilter:['data-paper-pattern','data-paper-color','data-theme']});
+
 export function prepareGlass(paper:NavigationPaper){
   const origin=paper.origin;
   if(source!==paper){source=paper;atlasRevision=-1;}
@@ -112,7 +134,7 @@ export function prepareGlass(paper:NavigationPaper){
   const ox=x/kx,oy=y/ky,W=pw/kx,H=ph/ky;
   ctx.setTransform(kx,0,0,ky,x,y);
   ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
-  paintBackground(ctx,origin,ox,oy,W,H);
+  paintBackground(ctx,origin,ox,oy,W,H,paper.layer.closest('main.personal-paper'));
   paper.drawInk(ctx,ox,oy,W,H);
   ctx.restore();
   const version=(atlas?.version??0)+1;
@@ -146,13 +168,14 @@ export function glass(host:HTMLElement,offset=0) {
     const selectable=host.classList.contains('selection'),menu=host.classList.contains('menu-skin');
     const spring={x:offset,v:0},pad=8;
     const embedded=host.closest('.demo-board');
+    const personal=host.closest('main.personal-paper');
     let box=host.getBoundingClientRect();
     const direct=!embedded && host.matches('.tools,.selection,.edits')?renderer.liveLens(canvas):undefined;
     if(direct)liveViews++;
     function paintPatch(back:CanvasRenderingContext2D,box:DOMRect,w:number,h:number){
       const origin=embedded?.getBoundingClientRect();
       const ox=box.left-(origin?.left ?? 0)-pad,oy=box.top-(origin?.top ?? 0)-pad,W=w+2*pad,H=h+2*pad;
-      paintBackground(back,camera,ox,oy,W,H);
+      paintBackground(back,camera,ox,oy,W,H,personal);
       if(movingPaper && source){
         const {x,y,ratio}=transform;
         back.save();back.scale(1/ratio,1/ratio);

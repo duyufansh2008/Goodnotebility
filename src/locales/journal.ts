@@ -449,4 +449,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "外觀預設跟隨系統，也可以在設定中選擇淺色或深色。畫布、資料預覽和 Liquid Glass 控制項會依所選外觀顯示。",
     "Write follows the system appearance by default. Choose Light or Dark in Settings. The board, document previews, and Liquid Glass controls adapt to your choice."
   ],
+  "2026-12-11-paper-and-settings-motion-title": [
+    "設定過場與畫布背景",
+    "Settings transitions and board backgrounds"
+  ],
+  "2026-12-11-paper-and-settings-motion-body": [
+    "進出設定時加入平滑過場。個人畫板可獨立選擇點陣、橫線或空白，以及白色、黑色或奶黃護眼紙色，設定會保存在目前瀏覽器。",
+    "Settings now opens and closes with a smooth transition. Choose dots, lines or blank paper and pair them with white, black or soft cream. Your browser remembers your choice."
+  ],
 };
