@@ -1,6 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { Select, SelectContent, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue } from '@ui-sdk/react/select';
-import { GlassLayer } from './components/liquid-glass/glass-layer';
+import { GlassSelect, type GlassSelectOption } from './components/liquid-glass/glass-select';
 import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialogContent,
   GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
 import './board-glass.css';
@@ -21,24 +20,11 @@ export function boardControls(host:HTMLElement) {
     return result;
   }
   function render({titles,board,boards,disabled,choose}:Props){
-    const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
-    options.push({value:'new',label:'+新画板'});
+    const options:GlassSelectOption[]=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
+    options.push({value:'new',label:<span data-new-board>+新画板</span>});
     root.render(<>
-      <Select value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v));}}>
-        <SelectLabel className="sr">切换画板</SelectLabel>
-        <SelectTrigger className="board-select" data-glass-host="">
-          <GlassLayer swell={false} pull={false} />
-          <SelectValue className="board-select-value" />
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </SelectTrigger>
-        <SelectContent container={host} side="bottom" align="start" sideOffset={12} className="board-menu material" data-glass-skip="">
-          <SelectList className="board-menu-list">
-            {options.map(({value,label})=><SelectItem key={value} value={value} className="board-menu-item">{label}</SelectItem>)}
-          </SelectList>
-        </SelectContent>
-      </Select>
+      <GlassSelect label={<span className="sr">切换画板</span>} options={options}
+        className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />
       <GlassDialog alert controller={destination} onOpenChangeComplete={open=>{if(!open)closed();}}>
         <GlassDialogContent>
           <GlassDialogTitle>将资料添加到哪里？</GlassDialogTitle>

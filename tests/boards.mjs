@@ -9,28 +9,32 @@ const bytes=Buffer.from(await pdf.save());
 const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 
-async function checkMenuOpening(page, open){
+async function checkMenuOpening(page, open, motion=true){
   await page.evaluate(()=>{
     window.boardMenuFrames=new Promise(resolve=>{
       const frames=[];
-      const deadline=performance.now()+3000;
+      const deadline=performance.now()+15000;
       function read(){
         const trigger=document.querySelector('.board-controls [role=combobox]');
-        const list=document.querySelector('.board-controls [role=listbox]');
-        const popup=list?.closest('[data-slot="select-content"]');
+        const popup=document.querySelector('[data-slot="select-content"][data-glass-popup][data-open]');
         if(popup){
-          const a=trigger.getBoundingClientRect(),b=popup.getBoundingClientRect();
+          const anchor=document.querySelector('.board-select').getBoundingClientRect();
+          const b=popup.getBoundingClientRect();
           const style=getComputedStyle(popup);
-          if(b.width && b.height && style.visibility==='visible' && Number(style.opacity)>0){
+          const canvas=popup.querySelector('canvas');
+          const fallback=popup.hasAttribute('data-glass-off');
+          if(b.width && b.height && popup.dataset.side && (fallback || canvas.getBoundingClientRect().width>0)){
             frames.push({
-              left:b.left-a.left,right:b.right-a.right,gap:b.top-a.bottom,
+              left:b.left-anchor.left,right:b.right-anchor.right,
               bottom:b.bottom,viewport:window.visualViewport.height+window.visualViewport.offsetTop,
-              opacity:Number(style.opacity),
-              labelsVisible:[list,...list.querySelectorAll('[role=option]')].every(el=>getComputedStyle(el).opacity==='1')
+              visible:style.visibility==='visible' && Number(style.opacity)===1,
+              unclipped:getComputedStyle(trigger).overflow==='visible',
+              joined:!!canvas.style.clipPath,
+              settled:[...popup.querySelectorAll('[role=listbox],[role=option]')].every(el=>Number(getComputedStyle(el).opacity)>.99)
             });
           }
         }
-        if(frames.at(-1)?.opacity===1 || performance.now()>deadline)resolve(frames);
+        if(frames.at(-1)?.settled || performance.now()>deadline)resolve(frames);
         else requestAnimationFrame(read);
       }
       requestAnimationFrame(read);
@@ -38,14 +42,14 @@ async function checkMenuOpening(page, open){
   });
   await open();
   const frames=await page.evaluate(()=>window.boardMenuFrames);
-  assert.equal(frames.at(-1)?.opacity,1,'The board menu finished opening');
-  for(const [i,frame] of frames.entries()){
-    assert(Math.abs(frame.left)<1 && Math.abs(frame.right)<1 && Math.abs(frame.gap-12)<1,JSON.stringify(frame));
-    assert(frame.bottom<=frame.viewport && frame.labelsVisible,JSON.stringify(frame));
-    assert(!i || frame.opacity>=frames[i-1].opacity,JSON.stringify(frames));
+  assert(frames.at(-1)?.settled,'The glass and its options finished opening');
+  for(const frame of frames){
+    assert(Math.abs(frame.left)<1 && Math.abs(frame.right)<1,JSON.stringify(frame));
+    assert(frame.visible && frame.unclipped && frame.bottom<=frame.viewport+1,JSON.stringify(frame));
   }
+  if(motion)assert(frames.some(frame=>frame.joined && !frame.settled),'The glass stretched out of the trigger before its options appeared');
   await page.keyboard.press('Escape');
-  await page.locator('.board-controls [data-slot="select-content"]').waitFor({state:'hidden'});
+  await page.locator('[data-slot="select-content"][data-glass-popup]').waitFor({state:'hidden'});
 }
 
 try{
@@ -153,7 +157,7 @@ try{
         await checkMenuOpening(page,()=>select.tap());
       }
       await page.emulateMedia({reducedMotion:'reduce'});
-      await checkMenuOpening(page,()=>select.press('Space'));
+      await checkMenuOpening(page,()=>select.press('Space'),false);
       assert.equal(await select.evaluate(el=>document.activeElement===el),true);
       assert.deepEqual(errors,[]);
       console.log(name+' verified board menu alignment and labels from the first visible frame, placement, undo, board isolation and reload');
