@@ -2,6 +2,7 @@ import { drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
 import { bitmap,pdfBytes } from './local-media';
+import { prepareMath } from './canvas-math';
 
 function inkEntries(items:Item[]) {
   return items.flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?textBounds(s):strokeBounds(s)}]);
@@ -24,6 +25,7 @@ async function encoded(c:HTMLCanvasElement):Promise<Uint8Array<ArrayBuffer>> {
 type Progress=(message:string)=>void;
 export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progress) {
   const {PDFDocument,pushGraphicsState,popGraphicsState,concatTransformationMatrix}=await import('pdf-lib');
+  await prepareMath(items)?.catch(()=>{});
   const bytes=pdfBytes(item.original!);
   const pdf=await PDFDocument.load(bytes);
   const pages=pdf.getPages(),ink=inkEntries(items);

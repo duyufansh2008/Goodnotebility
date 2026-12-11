@@ -6,14 +6,18 @@
   import type {Camera} from './ink';
   import {rotatePoint} from './rotation';
   import Icon from './Icon.svelte';
-  let {block,camera,change,preview,editText,message,focusCanvas}:{
-    block:Block;camera:Camera;change:(before:Block,after:Block|null)=>boolean;
+  let {block,camera,mathReady,change,preview,editText,message,focusCanvas}:{
+    block:Block;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
     preview:(before:Block,after:Block|null)=>void;editText:()=>void;message:(s:string)=>void;focusCanvas:()=>void
   }=$props();
   type Gesture='move'|'resize'|'rotate';
   let drag=$state.raw<{id:number;mode:Gesture;x:number;y:number;base:Block;view:Camera;value:Block;moved:boolean}|null>(null);
   const shown=$derived(drag?.value ?? block);
-  const box=$derived(blockRect(shown));
+  const box=$derived.by(()=>{
+    // Refresh geometry if the first formula finished loading while this block was selected.
+    mathReady;
+    return blockRect(shown);
+  });
   const corners=$derived({
     resize:rotatePoint(shown,box.right,box.bottom),
     rotate:rotatePoint(shown,(box.x+box.right)/2,box.y-30/camera.zoom)

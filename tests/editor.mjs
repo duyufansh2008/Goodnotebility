@@ -76,7 +76,7 @@ async function run(engine,name){
     await p.reload();await saved();assert.ok(!(await rows()).some(s=>s.id===title.id));
     await button('铅笔').click();await stroke(100,350);assert.equal((await rows()).at(-1).tool,'pencil');
     await p.getByRole('combobox').click();await p.getByRole('option',{name:'画板 1',exact:true}).click();await saved();assert.deepEqual(await rows(),mainRows);
-    await p.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.includes('rev='));
+    await p.waitForFunction(()=>/\/sw-[\da-f]+\.js$/.test(navigator.serviceWorker.controller?.scriptURL??''));
     await ctx.setOffline(true);await p.goto(new URL('changes.html',url).href);await saved();
     assert.ok(!(await rows()).some(s=>s.id===title.id));
     assert.deepEqual(errors,[]);console.log(name,'mouse, cursor, color, text editing, journal isolation, deletion, offline and animation',elapsed);

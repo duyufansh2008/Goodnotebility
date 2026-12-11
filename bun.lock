@@ -14,6 +14,7 @@
         "html2canvas": "1.4.1",
         "jszip": "3.10.2",
         "katex": "0.19.1",
+        "katex-canvas": "0.1.1",
         "pdf-lib": "1.17.1",
         "pdfjs-dist": "5.4.624",
         "react": "19.3.1",
@@ -230,6 +231,8 @@
     "jszip": ["jszip@3.10.2", "https://registry.npmmirror.com/jszip/-/jszip-3.10.2.tgz", { "dependencies": { "lie": "~3.3.0", "pako": "~1.0.2", "readable-stream": "~2.3.6", "setimmediate": "^1.0.5" } }, "sha512-3l+rb15IOWtUhU0H5MFqES/T6Kh7abYwjosBey/vD6hDt8zoEffkSC5Ws5SGtgVw3gBx2NEbhTeSW1+kWkpyTQ=="],
 
     "katex": ["katex@0.19.1", "https://registry.npmmirror.com/katex/-/katex-0.19.1.tgz", { "dependencies": { "commander": "^15.0.0" }, "bin": { "katex": "cli.js" } }, "sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA=="],
+
+    "katex-canvas": ["katex-canvas@0.1.1", "https://registry.npmmirror.com/katex-canvas/-/katex-canvas-0.1.1.tgz", { "peerDependencies": { "katex": ">=0.18.9 <0.20" } }, "sha512-x4ODZoqiwZGgqmPhKOZcINNiXoUlv0i55lGHM2/0a5XIuf5ReA6K8NBVnWm8VFMjXkHRKaAfak1d7YW5Rndu/Q=="],
 
     "lie": ["lie@3.3.0", "https://registry.npmmirror.com/lie/-/lie-3.3.0.tgz", { "dependencies": { "immediate": "~3.0.5" } }, "sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ=="],
 

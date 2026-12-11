@@ -1,15 +1,12 @@
 <script lang="ts">
   import renderMath from 'katex/contrib/auto-render';
   import 'katex/dist/katex.min.css';
+  import {mathDelimiters, safeMath} from './math-syntax';
   let {text}:{text:string}=$props();
-  const delimiters=[
-    {left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},
-    {left:'\\(',right:'\\)',display:false},{left:'$',right:'$',display:false}
-  ];
   function typeset(node:HTMLElement,value:string){
     function update(next:string){
       node.textContent=next;
-      if(/[\\$]/.test(next))renderMath(node,{delimiters,trust:false,throwOnError:false,maxExpand:200,maxSize:16});
+      if(/[\\$]/.test(next))renderMath(node,{...safeMath,delimiters:mathDelimiters,throwOnError:false});
     }
     update(value);return {update};
   }

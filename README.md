@@ -8,6 +8,10 @@
 
 点击工具可设置粗细，铅笔和荧光笔分别保存选色。文字工具支持点按插入、再次编辑、多行输入和删除。文字和墨迹按创作顺序叠加，同步支持橡皮、撤销和备份。
 
+### 2026-12-11 · 画板文字支持 LaTeX
+
+文字框中可用 `$…$` 或 `\(…\)` 输入行内公式，用 `$$…$$` 或 `\[…\]` 输入独立公式。完成编辑后，手动输入和助教导入的公式都会在画板上排版显示。再次编辑可修改原始 LaTeX。画板备份保留公式源码，PDF 批注导出保留公式外观。运行 `node tests/canvas-math.mjs` 可验证画板和助教的公式导入。
+
 ## 本地验证
 
 使用 Bun 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对笔迹和玻璃像素（设置 `WRITE_BASE_DIST` 可直接使用上一版发行包作参照），并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 在同一份 300 笔画板上各测 64 次平移和连续书写，逐次等候目标墨迹像素出现，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。

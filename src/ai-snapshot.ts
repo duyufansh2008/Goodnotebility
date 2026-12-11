@@ -3,6 +3,7 @@ import { pageFrames } from './documents';
 import { pageImage,imageOf } from './local-media';
 import { Scene, surface } from './scene';
 import { rotateCanvas } from './rotation';
+import { pendingMath } from './canvas-math';
 
 // Freeze the visible document frames and committed ink before the dialog or on-screen keyboard can resize the view.
 export async function snapshot(scene:Scene,camera:Camera,width:number,height:number) {
@@ -14,6 +15,13 @@ export async function snapshot(scene:Scene,camera:Camera,width:number,height:num
   const frames=[...scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id))
     .flatMap(pageFrames).filter(f=>overlap(f.box,box));
   try{
+    const math=pendingMath();
+    if(math){
+      const frozen=scene.all();
+      await math.catch(()=>{});
+      scene=new Scene();
+      for(const item of frozen)if(item.tool!=='document')scene.set(item,true);
+    }
     scene.paint(ink.getContext('2d')!,camera,scale,{x:0,y:0,right:out.width,bottom:out.height});
     const ctx=out.getContext('2d')!;
     ctx.fillStyle='#f6f7f9';ctx.fillRect(0,0,out.width,out.height);

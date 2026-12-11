@@ -5,7 +5,9 @@
   import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
   import { openNotebook, readNotebook, saveChange, titleDocument } from './storage';
-  import { fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
+  import { editorHeight, fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
+  import { prepareMath } from './canvas-math';
+  import { mathSpans } from './math-syntax';
   import { releasePrefix } from './releases';
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentPlacement from './DocumentPlacement.svelte';
@@ -74,6 +76,7 @@
     };
   }
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
+  let mathReady=$state(false);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment=$state<HTMLInputElement>(null!);
   let clipboardTarget=$state<HTMLDivElement>(null!),restoreClipboardFocus=()=>{};
   let clipboardTimer:ReturnType<typeof setTimeout>;
@@ -128,15 +131,22 @@
   }
   async function insertOutput(output:string|DocumentItem){
     const {placeOutput,outputBounds}=await import('./assistant-output');
+    await prepareMath([output])?.catch(()=>{});
     if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
     let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
     if(item.tool==='text' && item.text.length>16000){
       const items:TextItem[]=[];
-      let rest=item.text,y=item.y;
-      while(rest.length){
-        const end=rest.length<=16000?rest.length:rest.lastIndexOf('\n',15999)+1 || 15999;
-        const block:TextItem={...item,id:newId(),y,text:rest.slice(0,end)};
-        items.push(block);rest=rest.slice(end);y=layoutText(block).box.bottom+8;
+      const source=item.text,formulas=[...mathSpans(source)];
+      let start=0,y=item.y;
+      while(start<source.length){
+        const limit=Math.min(source.length,start+16000);
+        const newline=source.lastIndexOf('\n',limit-1)+1;
+        let end=limit===source.length || newline<=start?limit:newline;
+        const formula=formulas.find(span=>span.start<end && end<span.end);
+        if(formula && formula.end<=limit)end=formula.end;
+        else if(formula && formula.start>start)end=formula.start;
+        const block:TextItem={...item,id:newId(),y,text:source.slice(start,end)};
+        items.push(block);start=end;y=layoutText(block).box.bottom+8;
       }
       add(items);item=items[0];
     }else add([item]);
@@ -291,6 +301,7 @@
   function inputText(){
     if(!editing)return;
     draft=editor.value;
+    void prepareMath([draft])?.then(()=>{if(!disposed)mathReady=true;}).catch(()=>{});
     dirty.set(editing.id,draft.trim() ? {...editing,text:draft} : null);void flush();
   }
   function finishText(cancel=false){
@@ -358,6 +369,7 @@
     if((!db && !journal) || !loaded || editing || previewing || dirty.size || engine.active) {remotePending=true; return;}
     remotePending=false;
     const rev=revision, rows=journal?await journal.read():await readNotebook(db!,board);
+    await prepareMath(rows)?.catch(()=>{});
     if(disposed)return;
     if(rev!==revision || editing || previewing || dirty.size) {remotePending=true; if(!editing && !previewing && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
@@ -398,6 +410,8 @@
       checkFileSize(f.size);
       const data=JSON.parse(await f.text());
       const all=validateBackup(data),view=data.view===undefined?undefined:readView(data.view);
+      await prepareMath(all)?.catch(()=>{});
+      if(disposed)return;
       finishText();engine.finish();
       const empty=!engine.scene.entries.size && !engine.scene.documents.size;
       const items=all.filter(s=>!engine.scene.get(s.id));
@@ -615,6 +629,7 @@
           if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(board===1?'miles-write-updates':'miles-write-updates-'+board);channel.onmessage=()=>void sync().catch(()=>{});}
           rows=await readNotebook(db,board);status=log?'离线副本 · 只读':'已存本机';
         }
+        await prepareMath(rows)?.catch(()=>{});
       }catch(err){
         if(journal){status=(err as Error).message || '共享日志无法载入';resumeGlass();return;}
         status='仅在内存 · 请导出';
@@ -643,12 +658,12 @@
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if selecting && selected && !editing && !assistant && !filesOpen && !placement}
-    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} change={changeBlock} preview={previewBlock}
+    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} {mathReady} change={changeBlock} preview={previewBlock}
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
   {/if}
   {#if editing}
     <div class="editor" style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
-      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} onblur={()=>finishText()} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={Math.max(1,layoutText({...editing,text:draft}).lines.length)*editing.size*1.5+2+'px'}></textarea>
+      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} onblur={()=>finishText()} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
       <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>
   {/if}

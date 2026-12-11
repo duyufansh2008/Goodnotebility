@@ -8,6 +8,7 @@ import type { Shape } from './shapes';
 import { bounds, composite, drawStroke, inkPath, inkPoints, newId, nib, pigment, predictedTip, strokeBounds, union } from './ink';
 import type { Box, Camera, Item, Point, Stroke, Tool } from './ink';
 import { Scene, surface } from './scene';
+import { prepareMath } from './canvas-math';
 
 type Settings = { tool: Tool; size: number; angle: number; color?:string };
 type XY = {x:number; y:number};
@@ -212,7 +213,14 @@ export class Drawing {
   }
   setStroke(stroke:Item,visible:boolean) {
     const area=this.scene.set(stroke,visible);
-    if(area){this.navigationPaper.invalidate(area);this.pendingInk=union(this.pendingInk,area);this.schedule();}
+    if(!area)return;
+    this.navigationPaper.invalidate(area);this.pendingInk=union(this.pendingInk,area);this.schedule();
+    if(!visible || stroke.tool!=='text')return;
+    void prepareMath([stroke])?.then(()=>{
+      if(this.events.signal.aborted || this.scene.get(stroke.id)!==stroke)return;
+      // Editing commits synchronously. Reindex the same object once its final formula bounds are known.
+      this.setStroke(stroke,false);this.setStroke(stroke,true);
+    }).catch(()=>{});
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private localPencil(){

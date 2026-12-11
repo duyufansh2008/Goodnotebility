@@ -2,6 +2,7 @@ import { Scene } from '../scene';
 import type { Stroke } from '../ink';
 import { renderPaper } from './paper';
 import type { PaperReply, PaperRequest } from './paper-frame';
+import { canvasMath, prepareMath } from '../canvas-math';
 
 const scene=new Scene();
 let renderer:Awaited<ReturnType<typeof renderPaper>>,active:Stroke|undefined;
@@ -12,6 +13,11 @@ self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
       renderer=await renderPaper(data.output,()=>reply('failed'));reply('ready');return;
     }
     const f=data.frame;
+    if(!canvasMath)for(const [,item] of f.edits){
+      if(item?.tool!=='text')continue;
+      const math=prepareMath([item]);
+      if(math){await math;break;}
+    }
     for(const [id,item] of f.edits){
       const old=scene.get(id);
       if(old)scene.set(old,false);
