@@ -249,7 +249,7 @@
     const revisionAtStart=revision;
     const result=await summary(doc,signal);
     if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return;
-    if(revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
+    if(revision!==revisionAtStart){attempted.delete('board');scheduleNames();return true;}
     if(doc && db && result.file && unnamedFile(doc)){
       await flush();
       const current=engine.scene.documents.get(doc.id);
@@ -278,14 +278,19 @@
     if(doc){attempted.add(doc.id);newFiles.delete(doc.id);}
     if(needsBoard)attempted.add('board');
     const controller=new AbortController();naming=controller;
-    try{await nameFromContent(target,controller.signal);}
+    try{
+      if(await nameFromContent(target,controller.signal) && doc && engine.scene.documents.get(doc.id)?.name===doc.name){
+        attempted.delete(doc.id);
+        newFiles.add(doc.id);
+      }
+    }
     catch{/* Offline or unavailable naming never blocks editing. */}
     finally{naming=undefined;if(doc)scheduleNames();}
   }
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
-  let canvas:HTMLCanvasElement, cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
+  let canvas=$state<HTMLCanvasElement>(null!), cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
@@ -747,7 +752,7 @@
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if selecting && selected && !editing && !filesOpen && !placement}
-    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} {mathReady} change={changeBlock} preview={previewBlock}
+    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {canvas} {camera} {mathReady} change={changeBlock} preview={previewBlock}
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
   {/if}
   {#if editing}

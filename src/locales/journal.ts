@@ -425,6 +425,14 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "首次開啟個人畫板會看到可跳過的五段動畫，介紹書寫、縮放、資料批註、畫布助教和畫板管理。可在設定中重看。教學支援減少動態效果。",
     "Your first personal board opens with a skippable five-step tutorial covering writing, zooming, document annotation, the canvas tutor, and board management. Watch it again in Settings. The tutorial respects reduced motion."
   ],
+  "2026-12-11-offline-and-canvas-fixes-title": [
+    "修復離線開啟與畫板操作",
+    "Offline access and board fixes"
+  ],
+  "2026-12-11-offline-and-canvas-fixes-body": [
+    "曾完成離線快取的管理員可在斷網時重新開啟畫板。取消 Drive 授權或授權未開始時，開關繼續顯示實際的同步狀態。邊寫邊匯入圖片或 PDF 時，檔案命名會在畫板閒置後重試。首頁試寫畫板的旋轉控制點會跟隨指標轉動。",
+    "Administrators can reopen a previously cached board offline. The Drive switch reflects the current sync state if authorization is canceled or fails to start. Image and PDF naming retries when the board is idle after an intervening edit. The practice board’s rotation handle follows the pointer."
+  ],
   "2026-12-11-settings-dialog-input-title": [
     "修正設定彈窗和重新命名輸入框",
     "Clearer delete confirmation and rename field"
