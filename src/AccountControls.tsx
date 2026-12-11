@@ -1,8 +1,9 @@
-import {tr} from './i18n';
+import {language,tr} from './i18n';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {GlassButton} from './components/liquid-glass/glass-button';
 import {Switch} from './components/liquid-glass/controls/Switch';
+import {policies} from './policies';
 import './board-glass.css';
 
 type Props={online:boolean;enabled:boolean;status:string;local:string;legacy:boolean;personal:boolean;google:boolean;title:string;
@@ -34,6 +35,7 @@ function AccountControls(p:Props){
       {action && <button type="button" disabled={busy} onClick={()=>setAction('')}>{tr('取消')}</button>}
       {error && <p role="alert">{error}</p>}
       <button type="button" className="account-logout" onClick={p.logout}>{tr('退出登录')}</button>
+      <nav className="policy-links">{policies.map(policy=><a key={policy.path} href={policy.path}>{policy.copy[language].title}</a>)}</nav>
     </section>}
   </div>;
 }

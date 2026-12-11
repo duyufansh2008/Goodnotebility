@@ -1,8 +1,9 @@
-import {tr} from './i18n';
+import {language,tr} from './i18n';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {GlassButton} from './components/liquid-glass/glass-button';
 import {googleLogin} from './access';
+import {policies} from './policies';
 import './board-glass.css';
 
 function Login({initial}:{initial:string}){
@@ -17,7 +18,9 @@ function Login({initial}:{initial:string}){
     <p className="login-copy">{tr('登录后即可书写。你可以随时开启 Google Drive 同步。')}</p>
     <GlassButton size="lg" material="tinted" className="bg-[#174e9b] text-white" disabled={pending} onClick={signIn}>
       {pending?tr('正在前往 Google…'):tr('使用 Google 账户登录')}
-    </GlassButton>{error && <p className="login-error" role="alert">{error}</p>}</div>;
+    </GlassButton>{error && <p className="login-error" role="alert">{error}</p>}
+    <nav className="policy-links">{policies.map(policy=><a key={policy.path} href={policy.path}>{policy.copy[language].title}</a>)}</nav>
+  </div>;
 }
 export function mountLogin(host:HTMLElement,initial=''){
   const root=createRoot(host);root.render(<Login initial={initial}/>);return {destroy:()=>root.unmount()};
