@@ -91,10 +91,7 @@ aside{z-index:2}
 @media(max-height:430px){.page-control{right:calc(max(16px,env(safe-area-inset-right)) + 62px)}}
 .page-badge span{opacity:.48}.page-rail{position:relative;width:44px;height:min(36dvh,210px);display:grid;place-items:center}
 .page-rail input{writing-mode:vertical-lr;direction:ltr;margin:0;width:38px;height:calc(100% - 24px);accent-color:#4479be;touch-action:none}
-.paste-slot{min-height:44px}
-[data-pdf-paste]{flex:1;min-width:0;line-height:40px;white-space:nowrap;border-radius:8px;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
-[data-pdf-paste]:empty::before{content:attr(data-hint);pointer-events:none}
-[data-pdf-paste]:focus-visible{outline:2px solid #286fe1}
+.clipboard-target{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
 .file-group{border-top:1px solid #7889a42b;padding:7px 2px 0;margin-top:5px}
 .filename,.file-group select{display:block;margin:1px 8px;color:#445467;font:500 12px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-group select{max-width:calc(100% - 16px);height:32px;border:0;background:transparent}
@@ -109,6 +106,7 @@ aside{z-index:2}
 .board-select>label{position:absolute}
 .board-select button{border-style:solid}
 .board-controls~.notice{top:max(74px,calc(env(safe-area-inset-top) + 60px))}
+.journal-history{position:absolute;right:max(14px,env(safe-area-inset-right));top:max(70px,calc(env(safe-area-inset-top) + 60px))}
 .placement{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:transparent;color:inherit;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .placement::backdrop{background:transparent}
 main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}

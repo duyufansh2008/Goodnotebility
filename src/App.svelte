@@ -15,7 +15,7 @@
   import type { Role } from './access';
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
-  import { transferPdf } from './pdf-clipboard';
+  import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
   import { documentAccept, download, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import AssistantCue from './AssistantCue.svelte';
@@ -29,7 +29,7 @@
   import './write.css';
 
   import {genericName,previewPages} from './assistant-media';
-  let {titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{titles:Record<number,string>;renameBoard:(id:number,title:string,replace:boolean)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
+  let {titles,renameBoard,role,logout,board,boards,initialDoc,selectBoard,createBoard}:{titles:Record<number,string>;renameBoard:(id:number,title:string)=>Promise<void>;role:Role;logout:()=>Promise<void>;board:number;boards:number[];initialDoc:string;
     selectBoard:(id:number)=>void;createBoard:(doc?:DocumentItem)=>Promise<void>}=$props();
   let controls=$state.raw<ReturnType<typeof boardControls>>();
   let loadingControls:Promise<ReturnType<typeof boardControls>|undefined>;
@@ -43,7 +43,7 @@
   }
   let placement=$state.raw<{doc:DocumentItem;previousView:Camera;previousPdf:string}|null>(null);
   let switching=$state(false),arriving=$state(''),arrivalTimer:ReturnType<typeof setTimeout>;
-  $effect(()=>controls?.render({titles:log?{}:{...titles},board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
+  $effect(()=>controls?.render({titles:{...titles},board,boards:[...boards,0],disabled:(!loaded && !log) || !!busy || !!placement || switching,choose:id=>void switchTo(id)}));
   // The workspace keys this editor by board; each instance owns one notebook.
   const log=$derived(board===0);
   const readonly=$derived(log && role!=='admin');
@@ -74,12 +74,13 @@
   }
   let editing=$state.raw<TextItem|null>(null), previous:TextItem|null=null, draft=$state(''), editor=$state<HTMLTextAreaElement>(null!);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment=$state<HTMLInputElement>(null!);
-  let filePanel=$state.raw<ReturnType<typeof FilePanel>>();
+  let clipboardTarget=$state<HTMLDivElement>(null!),restoreClipboardFocus=()=>{};
+  let clipboardTimer:ReturnType<typeof setTimeout>;
   let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+1:tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
-  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>;auto:boolean}|null>(null);
+  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean}|null>(null);
   function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
   function chooseSelection(){
     finishText();closePanels();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
@@ -120,12 +121,12 @@
       else history.push({before:[mark],after:[]});
       future=[];counts();apply([mark],[]);
     }
-    const capture=captureBoard();
-    void capture.catch(()=>{}); // The panel handles capture errors after its module loads.
+    const capture=log?undefined:captureBoard();
+    void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
     assistant={anchor,auto,capture};
   }
   async function insertOutput(output:string|DocumentItem){
-    const {placeOutput}=await import('./assistant-output');
+    const {placeOutput,outputBounds}=await import('./assistant-output');
     if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
     let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
     if(item.tool==='text' && item.text.length>16000){
@@ -138,10 +139,11 @@
       }
       add(items);item=items[0];
     }else add([item]);
-    if(item.tool==='document')goToPage(item,0,true);
-    else if(item.tool==='text'){
-      engine.camera={x:item.x-24/camera.zoom,y:item.y-60/camera.zoom,zoom:camera.zoom};engine.changed();
-    }
+    const {x,y,right,bottom}=outputBounds(item),w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x)));
+    const showX=Math.min(x-24/zoom,Math.max(camera.x,right-(w-24)/zoom));
+    const showY=Math.min(y-60/zoom,Math.max(camera.y,bottom-(h-24)/zoom));
+    engine.camera={x:showX,y:showY,zoom};engine.changed();
     if(editableBlock(item)){selecting=true;selected=item;}else selected=null;
   }
   function openFromToolbar(){
@@ -189,11 +191,11 @@
     if(!response.ok)throw Error(data.error || '命名暂时不可用');
     return data as {board:string;file:string;summary:string};
   }
-  async function nameFromContent(doc:DocumentItem|undefined,signal:AbortSignal,manual:boolean){
+  async function nameFromContent(doc:DocumentItem|undefined,signal:AbortSignal){
     const revisionAtStart=revision;
     const result=await summary(doc,signal);
-    if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return '';
-    if(!doc && revision!==revisionAtStart){attempted.delete('board');scheduleNames();return '';}
+    if(signal.aborted || disposed || (doc && !engine.scene.documents.has(doc.id)))return;
+    if(!doc && revision!==revisionAtStart){attempted.delete('board');scheduleNames();return;}
     if(doc && db && result.file && unnamedFile(doc)){
       await flush();
       const current=engine.scene.documents.get(doc.id);
@@ -209,8 +211,7 @@
       }
     }
     const title=result.board || (documents.length===1 && doc?result.file:'');
-    if(!signal.aborted && !disposed && title && (manual || !titles[board]))await renameBoard(board,title,manual);
-    return result.summary || result.board;
+    if(!signal.aborted && !disposed && title && !titles[board])await renameBoard(board,title);
   }
   async function autoName(){
     if(naming || disposed || log || !db || !navigator.onLine)return;
@@ -219,19 +220,12 @@
     const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
     if(!doc && !needsBoard)return;
     const target=doc ?? currentDocument();
-    if(target?.kind==='presentation')return;
     if(doc)attempted.add(doc.id);
     if(needsBoard)attempted.add('board');
     const controller=new AbortController();naming=controller;
-    try{await nameFromContent(target,controller.signal,false);}
-    catch{/* Offline or unavailable naming never blocks editing. The dialog also offers a manual retry. */}
+    try{await nameFromContent(target,controller.signal);}
+    catch{/* Offline or unavailable naming never blocks editing. */}
     finally{naming=undefined;if(doc)scheduleNames();}
-  }
-  async function summarize(signal:AbortSignal){
-    if(log || disposed || (!documents.length && !engine.scene.entries.size))throw Error('画板上还没有可总结的内容');
-    naming?.abort();clearTimeout(nameTimer);
-    const target=currentDocument();
-    return (await nameFromContent(target,signal,true)) || '资料不足以命名画板';
   }
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state('正在打开'), note=$state('');
@@ -415,27 +409,27 @@
     } catch(err){message(err instanceof SyntaxError?'无法识别这个画布文件':(err as Error).message || '无法导入画板文件');}
     finally{busy='';}
   }
-  async function pastePdf(e:ClipboardEvent) {
+  async function pasteFile(e:ClipboardEvent) {
     if(readonly || assistant || !loaded || busy || placement || switching || e.defaultPrevented || !e.clipboardData)return;
-    const target=e.target,slot=target instanceof HTMLElement && !!target.closest('[data-pdf-paste]');
+    const target=e.target,slot=target===clipboardTarget;
     if(!slot && target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))return;
-    const file=transferPdf(e.clipboardData);
-    if(!file && !slot){
-      if(e.clipboardData.types.includes('text/uri-list'))message('请复制 PDF 文件本身，或从本机文件中选择');
-      return;
-    }
+    const {types}=e.clipboardData;
+    const link=clipboardLink(e.clipboardData),file=transferFile(e.clipboardData,link);
+    const pdfLink=!!link && /\.pdf$/i.test(link.pathname);
+    const clipboard=!file && e.isTrusted && (!types.length || pdfLink) && canReadClipboardPdf()?readClipboardPdf(link):undefined;
+    if(!file && !clipboard && !pdfLink && !types.includes('text/uri-list'))return;
     e.preventDefault();
+    if(slot)restoreClipboardFocus();
     try{
-      const pdf=await file;
-      if(pdf)await openFile(pdf);
-      else message('剪贴板中没有可读取的 PDF，请复制文件本身或选择「导入本机文件」');
-    }catch{message('无法读取剪贴板中的文件，请选择「导入本机文件」');}
+      const imported=await (file ?? clipboard);
+      if(imported && !disposed)await importLocalFile(imported);
+      else if(!disposed)message('剪贴板中没有可读取的文件，请复制文件本身或选择「导入本机文件」');
+    }catch{if(!disposed)message('无法读取剪贴板中的文件，请选择「导入本机文件」');}
   }
+  function importLocalFile(file:File){return /\.(mileswrite|json)$/i.test(file.name)?importBoard(file):openFile(file);}
   function attach(e:Event) {
     const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
-    if(!f)return;
-    if(/\.(mileswrite|json)$/i.test(f.name))void importBoard(f);
-    else void openFile(f);
+    if(f)void importLocalFile(f);
   }
   function goToPage(doc:DocumentItem,index:number,fit=false){
     const frame=pageFrames(doc)[index];
@@ -532,11 +526,16 @@
     if(e.key==='Escape' && filesOpen){closePanels();return;}
     if(!loaded || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, select'))))return;
     if((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='v'){
-      if(!busy){
-        // Give the native paste command an editable selection before Safari performs its default action.
-        flushSync(()=>{panel=false;filesOpen=true;});
-        filePanel?.focusPaste();
-      }
+      // Safari exposes file attachments to editable paste targets.
+      const previous=document.activeElement;
+      clipboardTarget.focus({preventScroll:true});
+      restoreClipboardFocus=()=>{
+        clearTimeout(clipboardTimer);
+        if(document.activeElement!==clipboardTarget)return;
+        if(previous instanceof HTMLElement && previous!==document.body)previous.focus({preventScroll:true});
+        if(document.activeElement===clipboardTarget)clipboardTarget.blur();
+      };
+      clipboardTimer=setTimeout(restoreClipboardFocus,750);
       return;
     }
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
@@ -621,13 +620,13 @@
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
-    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
 </script>
 
-<svelte:window onpaste={pastePdf}/>
+<svelte:window onpaste={pasteFile}/>
 <main inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
@@ -644,7 +643,11 @@
   {/if}
   <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
   <button class="session-action" onclick={leave}>退出登录</button>
-  {#if log}<span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>{/if}
+  {#if log}
+    <span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>
+    <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label="助教历史对话"
+      title="助教历史对话" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="history"/></button>
+  {/if}
   {#if !readonly}
   <aside aria-label="绘图工具">
     <div class="tools material" class:personal={!log} use:glass>
@@ -680,8 +683,10 @@
       </div>
     {/if}
   </aside>
-  <FilePanel open={filesOpen} bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
-    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument} saveBoard={exportFile}/>
+  <FilePanel open={filesOpen} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
+    visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} save={saveDocument} saveBoard={exportFile}/>
+  <div class="clipboard-target" bind:this={clipboardTarget} contenteditable="true" tabindex="-1"
+    role="textbox" aria-label="画布文件剪贴板" inputmode="none" onbeforeinput={e=>e.preventDefault()}></div>
   <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept={documentAccept+',.mileswrite,.json'} onchange={attach}/>
   <div class="edits material" use:glass role="group" aria-label="编辑历史">
     <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
@@ -697,7 +702,7 @@
   {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
   {#if assistant}
-    {#await loadAssistant() then module}<module.default {...assistant} {captureBoard} {insertOutput} {summarize} closed={()=>{assistant=null;assistButton?.focus({preventScroll:true});}}/>
+    {#await loadAssistant() then module}<module.default {...assistant} historyOnly={log} {captureBoard} {insertOutput} closed={()=>{assistant=null;assistButton?.focus({preventScroll:true});}}/>
     {:catch}<button class="notice material" style:pointer-events="auto" onclick={()=>{assistant=null;}}>助教未能载入，点此返回画布</button>{/await}
   {/if}
 </main>

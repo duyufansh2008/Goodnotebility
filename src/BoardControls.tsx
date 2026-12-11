@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { GlassSelect } from './components/liquid-glass/glass-select';
+import { GlassSelect, type GlassSelectOption } from './components/liquid-glass/glass-select';
 import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialogContent,
   GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
 import './board-glass.css';
@@ -20,8 +20,8 @@ export function boardControls(host:HTMLElement) {
     return result;
   }
   function render({titles,board,boards,disabled,choose}:Props){
-    const options=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
-    options.push({value:'new',label:'+新画板'});
+    const options:GlassSelectOption[]=boards.map(id=>({value:String(id),label:id===0?'更新日志':titles[id] || '画板 '+id}));
+    options.push({value:'new',label:<span data-new-board>+新画板</span>});
     root.render(<>
       <GlassSelect label={<span className="sr">切换画板</span>} options={options}
         className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />

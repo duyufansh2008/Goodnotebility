@@ -67,7 +67,7 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
     const {pdfPages}=await import('./pdf-import');
     item.pages=await pdfPages(file,progress,preview);
     if(!preview)item.original=await readData(new Blob([file],{type:'application/pdf'}));
-  } else if(ext==='docx'){
+  } else if(ext==='docx' || file.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'){
     item.kind='word';
     const {wordPages}=await import('./word-import');
     item.pages=await wordPages(file,progress,preview);

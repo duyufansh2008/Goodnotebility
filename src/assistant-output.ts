@@ -1,9 +1,9 @@
 import {renderedPage,sheetPages} from './sheet';
-import {newId,overlap,type Box,type Camera,type Item} from './ink';
+import {newId,overlap,type Box,type Camera} from './ink';
 import {pageFrames,type DocumentItem} from './documents';
 import type {Scene} from './scene';
 import type {Proposal} from './assistant-artifacts';
-import {fontFamily,type TextItem} from './text';
+import {fontFamily,layoutText,type TextItem} from './text';
 
 export function artifactDocument(p:Extract<Proposal,{kind:'diagram'|'sheet'}>):DocumentItem {
   const pages=p.kind==='sheet'?sheetPages(p.rows):[renderedPage(640,400,g=>{
@@ -23,7 +23,7 @@ export function artifactDocument(p:Extract<Proposal,{kind:'diagram'|'sheet'}>):D
     kind:p.kind==='sheet'?'sheet':'image',...(p.kind==='sheet' && {rows:p.rows})};
 }
 
-export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:number,color:string,output:string|DocumentItem):Item{
+export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:number,color:string,output:string|DocumentItem):TextItem|DocumentItem{
   const view={x:camera.x,y:camera.y,right:camera.x+w/camera.zoom,bottom:camera.y+h/camera.zoom};
   let nearest:TextItem|undefined, distance=Infinity;
   const occupied:Box[]=[];
@@ -35,11 +35,28 @@ export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:num
     }
   }
   for(const doc of scene.documents.values())occupied.push(...pageFrames(doc).map(f=>f.box));
-  const x= view.x+24/camera.zoom;
-  let y=view.y+60/camera.zoom;
-  const item:Item=typeof output==='string'?{id:newId(),tool:'text',x,y,text:output,width:Math.max(96,Math.min(680,(w-100)/camera.zoom)),size:nearest?.size??size,color:nearest?.color??color}:{...output,x,y};
-  const width=item.tool==='document'?Math.max(...item.pages.map(p=>p.width)):item.width;
-  // Append below occupied content in this column, including document pages outside the viewport.
-  for(const b of occupied)if(b.x<x+width+12 && b.right>x-12 && b.bottom>=y)y=b.bottom+24;
-  item.y=y;return item;
+  const x=view.x+24/camera.zoom,y=view.y+60/camera.zoom,gap=24/camera.zoom;
+  const id=newId();
+  const item:TextItem|DocumentItem=typeof output==='string'?
+    {id,tool:'text',x,y,text:output,width:Math.max(96,Math.min(680,(w-100)/camera.zoom)),size:nearest?.size??size,color:nearest?.color??color}:
+    {...output,id,x,y};
+  const {right,bottom}=outputBounds(item),width=right-x,height=bottom-y;
+  const visible=occupied.filter(box=>overlap(view,box));
+  const below=visible.reduce((next,b)=>b.x<x+width+gap && b.right>x-gap?Math.max(next,b.bottom+gap):next,y);
+  // Use room below visible content when it fits. Otherwise keep the same height on the canvas
+  // and open a column beside the visible pages, even if the PDF has many more pages below.
+  if(below+height+gap<=view.bottom && !occupied.some(b=>overlap(b,{x,y:below,right,bottom:below+height}))){
+    return {...item,y:below};
+  }
+  let beside=x;
+  for(const b of occupied.sort((a,b)=>a.x-b.x)){
+    if(b.y<bottom+gap && b.bottom>y-gap && b.x<beside+width+gap && b.right>beside-gap)beside=b.right+gap;
+  }
+  return {...item,x:beside};
+}
+
+export function outputBounds(item:TextItem|DocumentItem):Box{
+  if(item.tool==='text')return layoutText(item).box;
+  const frames=pageFrames(item);
+  return {x:item.x,y:item.y,right:Math.max(...frames.map(f=>f.box.right)),bottom:frames.at(-1)!.box.bottom};
 }

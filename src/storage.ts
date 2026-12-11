@@ -23,10 +23,10 @@ export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<n
     tx.onabort=()=>reject(tx.error);
   });
 }
-export function titleBoard(db:IDBDatabase,id:number,title:string,replace:boolean):Promise<void>{
+export function titleBoard(db:IDBDatabase,id:number,title:string):Promise<void>{
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('boards','readwrite'),store=tx.objectStore('boards'),req=store.get(id);
-    req.onsuccess=()=>{if(req.result!==undefined && (replace || req.result===true))store.put(title,id);};
+    req.onsuccess=()=>{if(req.result===true)store.put(title,id);};
     tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
   });
 }

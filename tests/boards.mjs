@@ -19,6 +19,22 @@ try{
       const pick=filename=>page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
       const doc=name=>page.locator('img[alt="'+name+' · 1"]');
       const select=page.getByRole('combobox');
+      await enter(page,url);await page.locator('.paper.ready').waitFor();
+      const frames=await select.evaluate(async trigger=>{
+        trigger.click();
+        const widths=[];
+        for(let i=0;i<14;i++){
+          await new Promise(requestAnimationFrame);
+          const popup=document.querySelector('[role=listbox]')?.closest('[data-glass-popup]');
+          if(popup && Number(getComputedStyle(popup).opacity)>.9){
+            widths.push([popup.getBoundingClientRect().width,trigger.getBoundingClientRect().width]);
+          }
+        }
+        return widths;
+      });
+      assert(frames.length,'The board menu became visible');
+      assert(frames.every(([menu,trigger])=>Math.abs(menu-trigger)<1),JSON.stringify(frames));
+      await page.keyboard.press('Escape');
       const shot=async label=>{if(process.env.WRITE_SHOTS){await page.waitForTimeout(650);await page.screenshot({path:process.env.WRITE_SHOTS+'-'+name+'-'+label+'.png'});}};
       async function switchBoard(id){
         await select.click();
@@ -26,7 +42,6 @@ try{
         await page.waitForFunction(id=>document.querySelector('[role=combobox]')?.textContent?.includes('画板 '+id),id);
         await page.locator('.paper.ready').waitFor();
       }
-      await enter(page,url);await page.locator('.paper.ready').waitFor();
       assert.match(await select.innerText(),/画板 1/);
       await pick('讲义.pdf');await page.getByRole('alertdialog').waitFor();
       assert.equal(await doc('讲义.pdf').count(),0);

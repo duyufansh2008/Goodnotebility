@@ -39,7 +39,7 @@ async function exercise(engine){
     await enter(page,url);await page.locator('.paper.ready').waitFor();
     const btn=name=>page.getByRole('button',{name,exact:true});
     const close=async()=>{await btn('关闭画布助教').click();await page.getByRole('dialog').waitFor({state:'hidden'});};
-    const open=async()=>{await btn('搜索 · 询问画布助教').click();await page.getByRole('button',{name:/讲解当前画面/}).waitFor();};
+    const open=async()=>{await btn('搜索 · 询问画布助教').click();await page.getByRole('button',{name:/讲解当前画面/}).waitFor();assert.equal(await btn('总结并命名画板').count(),0);};
     const send=async text=>{const q=page.getByRole('textbox',{name:'向画布助教提问'});await q.fill(text);await q.press('Enter');};
     async function all(){
       return page.evaluate(()=>new Promise((resolve,reject)=>{
@@ -64,7 +64,12 @@ async function exercise(engine){
     const zip=await JSZip.loadAsync(await readFile(await file.path()));
     const xml=await zip.file('xl/worksheets/sheet1.xml').async('string');assert.match(xml,/<v>3<\/v>/);assert.match(xml,/t="inlineStr".*?=1\+1/);assert(!xml.includes('<f>'));
     proposal={kind:'previous',place:true};await send('把刚才的表格加到画板');
-    await page.waitForFunction(()=>document.querySelectorAll('.actions button:disabled').length===3);
+    await btn('已加入画板').nth(2).waitFor();
+    await page.waitForFunction(()=>new Promise(resolve=>{
+      const db=indexedDB.open('miles-write-notebook');
+      db.onsuccess=()=>{const req=db.result.transaction('strokes').objectStore('strokes').getAll();
+        req.onsuccess=()=>{db.result.close();resolve(req.result.some(item=>item.kind==='sheet'));};};
+    }));
     assert.deepEqual((await all()).find(i=>i.kind==='sheet').rows,rows);
     proposal=graph;await send('画一次函数并加入画板');
     await page.locator('img[alt="一次函数.png · 1"]').waitFor();
@@ -77,7 +82,11 @@ async function exercise(engine){
     await importDoc('pdf202611.pdf');await page.locator('img[alt="采购资料.pdf · 1"]').waitFor();
     assert.equal(names.at(-1).pages.length,2);
     await importDoc('新生通知.pdf');
-    await open();await btn('总结并命名画板').click();await page.getByText('这份资料列出了采购内容。').waitFor();await close();
+    await open();await btn('历史对话').click();
+    const chats=page.getByRole('list',{name:'历史对话列表'});
+    await chats.getByRole('button',{name:/总结附件/,exact:false}).first().click();
+    await page.getByText('生成采购 Excel',{exact:true}).waitFor();
+    await close();
     await page.reload();await page.locator('.paper.ready').waitFor();
     assert.match(await page.getByRole('combobox').innerText(),/采购计划笔记/);
     await btn('文档').click();const menu=page.getByRole('menu',{name:'文档'});
@@ -93,11 +102,40 @@ async function exercise(engine){
     proposal={kind:'text',place:true,text:'来自照片的笔记'};await send('把总结写到画板上');await btn('已加入画板').waitFor();
     assert.equal(asks.at(-1).pages.length,1);assert((await all()).some(i=>i.text==='来自照片的笔记'));
     await close();
+    await importDoc('长讲义.pdf');
+    await btn('文档').click();
+    await page.getByRole('menuitem',{name:'长讲义.pdf',exact:true}).click();
+    await open();
+    proposal={kind:'text',place:true,text:'长 PDF 首屏的旁注'};
+    await send('把旁注加到首屏');
+    await btn('已加入画板').waitFor();
+    const items=await all(),pdf=items.find(i=>i.name==='长讲义.pdf'),note=items.find(i=>i.text==='长 PDF 首屏的旁注');
+    assert(note.y<pdf.y+pdf.pages[0].height*2,'Output stays near the PDF page in view');
+    const box=await page.evaluate(({note,pdf})=>{
+      const ctx=document.createElement('canvas').getContext('2d');
+      ctx.font=note.size+'px '+getComputedStyle(document.documentElement).fontFamily;
+      return [note.x+ctx.measureText(note.text).width,pdf.x];
+    },{note,pdf});
+    assert(note.x>pdf.x+pdf.pages[0].width || note.y>pdf.y+pdf.pages[0].height || box && box[0]<box[1], JSON.stringify({note,pdf:{x:pdf.x,y:pdf.y,page:pdf.pages[0]},box}));
+    await close();
     await page.getByLabel('导入本机文件',{exact:true}).setInputFiles(photo);await btn('新建画板').click();
     await page.locator('img[alt="采购资料.png · 1"]').waitFor();
     assert.equal(names.at(-1).pages.length,1);
     await page.keyboard.press('Escape');await btn('更新日志').click();await page.waitForURL('**/changes.html');
-    assert.equal(await btn('搜索 · 询问画布助教').count(),0);assert.deepEqual(errors,[]);
+    assert.equal(await btn('搜索 · 询问画布助教').count(),0);
+    const select=page.getByRole('combobox');await select.click();
+    await page.getByRole('option',{name:'采购计划笔记',exact:true}).first().waitFor();
+    await page.keyboard.press('Escape');
+    await btn('助教历史对话').click();
+    await btn('删除对话 总结附件').click();
+    await page.getByRole('button',{name:/把总结写到画板上/}).first().waitFor();
+    assert.equal(await btn('删除对话 总结附件').count(),0);
+    await close();
+    await page.reload();await page.locator('.paper.ready').waitFor();
+    await btn('助教历史对话').click();
+    await btn('删除对话 把总结写到画板上').waitFor();
+    assert.equal(await btn('删除对话 总结附件').count(),0);
+    assert.deepEqual(errors,[]);
     console.log(engine,'verified PDF sampling, text placement, chart, workbook, undo/redo, naming and reload');
   }finally{await browser.close();}
 }

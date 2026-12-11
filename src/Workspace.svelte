@@ -14,9 +14,9 @@
   async function refresh(){
     if(catalog){const list=await listBoards(catalog);boards=list.ids;titles=list.titles;}
   }
-  async function renameBoard(id:number,title:string,replace:boolean){
+  async function renameBoard(id:number,title:string){
     if(!catalog || id<=0)return;
-    await titleBoard(catalog,id,title,replace);await refresh();channel?.postMessage('renamed');
+    await titleBoard(catalog,id,title);await refresh();channel?.postMessage('renamed');
   }
   function select(id:number,doc=''){
     initialDoc=doc;board=id;
