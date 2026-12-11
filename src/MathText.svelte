@@ -3,7 +3,7 @@
   import 'katex/dist/katex.min.css';
   import {safeMath} from './math-syntax';
   import {richBlocks,type Span} from './rich-text';
-  let {text}:{text:string}=$props();
+  let {text,links=true}:{text:string;links?:boolean}=$props();
   const blocks=$derived(richBlocks(text));
   function typeset(node:HTMLElement,math:NonNullable<Span['math']>){
     function update(value:typeof math){katex.render(value.tex,node,{...safeMath,displayMode:value.display,throwOnError:false});}
@@ -23,7 +23,7 @@
     {#snippet weight()}
       {#if span.bold}<strong>{@render emphasis()}</strong>{:else}{@render emphasis()}{/if}
     {/snippet}
-    {#if span.href}<a href={span.href} target="_blank" rel="noopener noreferrer" class:struck={span.strike}>{@render weight()}</a>
+    {#if links && span.href}<a href={span.href} target="_blank" rel="noopener noreferrer" class:struck={span.strike}>{@render weight()}</a>
     {:else if span.strike}<del>{@render weight()}</del>{:else}{@render weight()}{/if}
   {/each}
 {/snippet}

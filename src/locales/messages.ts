@@ -343,7 +343,7 @@ export const messages:Record<string,readonly [string,string]>={
   "轻点翻面":["輕點翻面","Tap to flip"],
   "根据所附资料取名":["根據所附資料取名","Name the attached material."],
   "工作表":["工作表","Worksheet"],
-  "图像已生成":["圖像已產生","Your image is ready."],
+  "教学图已生成":["教學圖已產生","Your educational diagram is ready."],
   "Excel 已生成":["Excel 已生成","Your spreadsheet is ready."],
   "文字已准备好":["文字已準備好","Your text is ready."],
   "上一条回答已准备好":["上一條回答已準備好","Your previous answer is ready."],

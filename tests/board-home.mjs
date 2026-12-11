@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
-import {enter,installPaperReader,preview} from './accounts.mjs';
+import {enter,fixtureSession,installPaperReader,preview} from './accounts.mjs';
 
 const live=process.env.WRITE_PUBLIC_URL;
 const server=live?undefined:await preview({preview:{host:'127.0.0.1',port:0}});
@@ -15,7 +15,7 @@ try{
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
       assert.equal((await page.goto(url)).status(),200);
-      await page.getByRole('heading',{name:/让想法.*跃然纸上。/}).waitFor();
+      await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
       await page.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
       const board=page.locator('canvas.paper.ready');
       await board.waitFor();
@@ -66,6 +66,12 @@ try{
       assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);
       assert.deepEqual(errors,[]);
       if(!live){
+        await fixtureSession(page,url);
+        await page.goto(url);
+        await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+        await page.getByRole('link',{name:'打开个人画板',exact:true}).click();
+        await page.waitForURL('**/write/open.html');
+        await page.getByRole('button',{name:'画板与账户'}).waitFor();
         await enter(page,url);
         assert.equal(await page.locator('.write-home').count(),0);
         await page.getByRole('button',{name:'画板与账户'}).waitFor();
@@ -74,7 +80,7 @@ try{
 
       const motion=await browser.newPage({locale:'en-GB',viewport:{width:1280,height:900},serviceWorkers:'block'});
       await motion.goto(url);
-      await motion.getByRole('heading',{name:/Let ideas.*take shape./}).waitFor();
+      await motion.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
       await motion.getByRole('button',{name:'Sign in with Google'}).waitFor();
       assert.equal(await motion.locator('.home-paper-reveal').evaluate(el=>getComputedStyle(el).animationName),'home-paper');
       await motion.evaluate(()=>{
@@ -98,9 +104,14 @@ try{
       await motion.waitForFunction(()=>document.querySelectorAll('.home-feature-list [data-reveal=visible]').length===3);
       await motion.close();
       const reader=await browser.newPage({javaScriptEnabled:false});
-      await reader.goto(url);
-      await reader.getByRole('heading',{name:'让想法跃然纸上。'}).waitFor();
-      await reader.getByRole('link',{name:'隐私权政策'}).waitFor();
+      const response=await reader.goto(url);
+      const markup=await response.text();
+      assert.equal(response.status(),200);
+      assert.match(markup,/<h1>Miles-write<\/h1>/);
+      assert.match(markup,/handwriting, note-taking and document annotation/);
+      assert.match(markup,/non-consensual intimate imagery/);
+      await reader.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+      await reader.getByRole('link',{name:'Privacy Policy',exact:true}).waitFor();
       await reader.close();
       console.log(name,'home content, true canvas ink, after-scroll placement, undo, redo, reload and motion passed');
     }finally{await browser.close();}

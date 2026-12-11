@@ -16,7 +16,7 @@ export function escapeHtml(text){
 export function privacyHtml(language){
   const copy=privacy[language];
   const terms=policies.find(policy=>policy.path!==privacyPath);
-  const title=copy.title+' · Miles Write';
+  const title=copy.title+' · Miles-write';
   const alternates=Object.entries(privacyPages).map(([lang,path])=>
     '<link rel="alternate" hreflang="'+lang+'" href="https://miles.bar'+path+'">').join('');
   const switcher=Object.entries(privacyPages).map(([lang,path])=>
@@ -37,7 +37,7 @@ ${alternates}<link rel="alternate" hreflang="x-default" href="https://miles.bar$
 <link rel="stylesheet" href="/write/privacy-reader.css">
 </head><body>
 <header class="privacy-header">
-  <a class="privacy-brand" href="/write/" lang="en">Miles Write</a>
+  <a class="privacy-brand" href="/write/" lang="en">Miles-write</a>
   <nav class="privacy-languages" aria-label="Languages">${switcher}</nav>
 </header>
 <main class="privacy-reading">

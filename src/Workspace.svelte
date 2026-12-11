@@ -9,6 +9,7 @@
   import {request} from './personal-store';
   import {DriveSync} from './drive-sync';
   import {copyLegacy,legacyAvailable} from './legacy-boards';
+  import {workspacePath} from './routes';
   let {role,logout,driveGranted,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;authResult:string}=$props();
   const google=activeSubject()!=='admin', enabledKey=scoped('miles-write-drive-enabled');
   let enabled=$state(false),legacy=$state(false),cloudStatus=$state(tr('同步已关闭'));
@@ -50,7 +51,7 @@
     initialDoc=doc;board=id;
     if(id>0)try{localStorage.setItem(activeKey,String(id));}catch{}
     const url=new URL(location.href);
-    url.pathname=url.pathname.replace(/[^/]*$/,'')+(id===0?'changes.html':'');
+    url.pathname=id===0?'/write/changes.html':workspacePath;
     history.replaceState(null,'',url);
     document.title=tr(id===0?'画布更新记录 · Miles':'手写画布 · Miles');
   }

@@ -1,4 +1,5 @@
 import {tr} from './i18n';
+import {homePath} from './routes';
 export type Role='user'|'admin'|'offline';
 export type AccountRole=Exclude<Role,'offline'>;
 export type Session={role:Role|null;subject?:string;expires?:number;proof?:string;drive?:boolean};
@@ -29,7 +30,7 @@ export async function googleLogin(mode:'login'|'drive'){
   if(new URL(url).origin!=='https://accounts.google.com')throw Error('Google 登录地址无效');
   location.assign(url);
 }
-export async function signOut(){await api('session','DELETE');remember({role:null});location.replace('./');}
+export async function signOut(){await api('session','DELETE');remember({role:null});location.replace(homePath);}
 export async function currentSession():Promise<Session>{
   try{return remember(await api<Session>('session'));}
   catch(err){

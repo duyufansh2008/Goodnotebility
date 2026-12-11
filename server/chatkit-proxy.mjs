@@ -2,15 +2,27 @@ import {request} from 'node:http';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {EventSourceParserStream} from 'eventsource-parser/stream';
+import {finalizeProposal} from './canvas-tools.mjs';
 
-// Older cached canvases use named SSE events or JSON. Both consume the same ChatKit run.
-async function legacyResponse(upstream,res,streaming,toolResults){
-  const send=(name,data)=>res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');
-  if(streaming)send('thinking',null);
-  let answer='',completed=false;
+async function* canvasEvents(upstream,allowTools,errorMessage){
   const events=Readable.toWeb(upstream).pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({maxBufferSize:256*1024}));
   for await(const frame of events){
     const event=JSON.parse(frame.data);
+    if(event.type==='client_effect'){
+      if(event.name!=='canvas.proposal' || !allowTools)continue;
+      try{event.data=finalizeProposal(event.data);}
+      catch{yield {type:'error',message:errorMessage,allow_retry:true};return;}
+    }
+    yield event;
+  }
+}
+
+// Older cached canvases use named SSE events or JSON. Both consume the same ChatKit run.
+async function legacyResponse(events,res,streaming,toolResults){
+  const send=(name,data)=>res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');
+  if(streaming)send('thinking',null);
+  let answer='',completed=false;
+  for await(const event of events){
     if(event.type==='error')throw Error('ChatKit response interrupted');
     if(event.update?.type==='assistant_message.content_part.text_delta'){
       answer+=event.update.delta;
@@ -26,6 +38,10 @@ async function legacyResponse(upstream,res,streaming,toolResults){
   if(!completed)throw Error('Incomplete ChatKit response');
   if(streaming){send('done',null);res.end();}
   else res.end(JSON.stringify({answer}));
+}
+
+async function* chatkitFrames(events){
+  for await(const event of events)yield 'data: '+JSON.stringify(event)+'\n\n';
 }
 
 export async function streamChatKit(context,res,signal,protocol){
@@ -46,6 +62,7 @@ export async function streamChatKit(context,res,signal,protocol){
     res.setHeader('X-Accel-Buffering','no');
     res.flushHeaders();
   }
-  if(protocol==='chatkit')await pipeline(upstream,res,{signal});
-  else await legacyResponse(upstream,res,protocol==='legacy',context.toolResults);
+  const events=canvasEvents(upstream,context.tools.length>0,context.streamError);
+  if(protocol==='chatkit')await pipeline(Readable.from(chatkitFrames(events)),res,{signal});
+  else await legacyResponse(events,res,protocol==='legacy',context.toolResults);
 }

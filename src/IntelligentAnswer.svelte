@@ -20,7 +20,7 @@
   });
   $effect(()=>{if(view && parts.program)view.render(parts.program,streaming);});
 </script>
-{#if parts.text}<MathText text={streaming?remend(parts.text,{katex:false}):parts.text}/>{/if}
+{#if parts.text}<MathText text={streaming?remend(parts.text,{katex:false}):parts.text} links={false}/>{/if}
 {#if parts.program}<div class="intelligent" bind:this={host}></div>{/if}
 {#if error}<p role="status">{error}</p>{/if}
 <style>
