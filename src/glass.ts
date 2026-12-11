@@ -119,7 +119,7 @@ export function prepareGlass(paper:NavigationPaper){
   if(!origin || !liveViews || (atlasRevision===paper.revision && atlasPages===pagesRevision))return;
   const canvas=atlas?.canvas ?? document.createElement('canvas');
   const {width,height}=paper.extent;
-  const ratio=Math.min(1,Math.sqrt(768*1024/(width*height)));
+  const ratio=Math.min(1,Math.sqrt(768*1024/(width*height)))*paper.opticalQuality;
   const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio);
   if(canvas.width!==w)canvas.width=w;
   if(canvas.height!==h)canvas.height=h;
@@ -130,16 +130,19 @@ export function prepareGlass(paper:NavigationPaper){
   const y=dirty?Math.max(0,Math.floor(dirty.y*ky)-1):0;
   const right=dirty?Math.min(w,Math.ceil(dirty.right*kx)+1):w;
   const bottom=dirty?Math.min(h,Math.ceil(dirty.bottom*ky)+1):h;
-  const pw=right-x,ph=bottom-y;
-  const ox=x/kx,oy=y/ky,W=pw/kx,H=ph/ky;
-  ctx.setTransform(kx,0,0,ky,x,y);
-  ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
-  paintBackground(ctx,origin,ox,oy,W,H,paper.layer.closest('main.personal-paper'));
-  paper.drawInk(ctx,ox,oy,W,H);
-  ctx.restore();
   const version=(atlas?.version??0)+1;
   const damage=dirty?{x,y,right,bottom}:undefined;
-  atlas={canvas,origin,width,height,version,damage};
+  // The atlas coordinates are stable, but only rasterize a patch when a lens will upload it.
+  // The same backing canvas can stage several disjoint lenses in the current browser frame.
+  const host=paper.layer.closest('main.personal-paper');
+  atlas={canvas,origin,width,height,version,damage,paint(px,py,pw,ph){
+    const ox=px/kx,oy=py/ky,W=pw/kx,H=ph/ky;
+    ctx.setTransform(kx,0,0,ky,px,py);
+    ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+    paintBackground(ctx,origin,ox,oy,W,H,host);
+    paper.drawInk(ctx,ox,oy,W,H);
+    ctx.restore();
+  }};
   source=paper;atlasRevision=paper.revision;atlasPages=pagesRevision;
 }
 export function warmGlass(paper:NavigationPaper){
@@ -197,7 +200,7 @@ export function glass(host:HTMLElement,offset=0) {
       view.repaint=true;if(geometry)view.dirty=true;engine.wake();
     };
     const view:GlassView={
-      canvas,ctx,dirty:true,visible:true,button:host.tagName==='BUTTON',
+      canvas,ctx,dirty:true,visible:true,eventBackdrop:!embedded,paperGPU:!embedded && host.matches('.tools,.edits'),button:host.tagName==='BUTTON',
       step(dt,still){
         if(!selectable)return false;
         const moving=still?false:stepSpring(spring,offset,{omega:27,zeta:.77},dt);

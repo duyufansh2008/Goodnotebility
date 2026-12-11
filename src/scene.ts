@@ -18,7 +18,6 @@ function cells(box: Box): string[] | null {
 }
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
-  tileQuality = 1;
   onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
   entries = new Map<string,Entry>();
@@ -109,7 +108,7 @@ export class Scene {
     }
     return tile;
   }
-  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=this.tileQuality) {
+  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=1) {
     const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*quality)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);

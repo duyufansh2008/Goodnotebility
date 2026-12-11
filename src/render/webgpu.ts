@@ -1,3 +1,5 @@
+import { gpuWork, type GPUStats } from './gpu-work';
+import { detailedRendering } from './pacing';
 import { acquireDevice } from './device';
 import glassFragment from './generated/glass.wgsl?raw';
 import glassLayout from './generated/layout.json';
@@ -24,23 +26,34 @@ type View = { canvas: Surface; surface: GPUCanvasContext; textures: GlassImages<
 const format: GPUTextureFormat = 'rgba8unorm';
 
 export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
-  fragment = glassFragment, layout: {uniforms: Record<string, number>; bindings: string[]} = glassLayout) {
+  fragment = glassFragment, layout: {uniforms: Record<string, number>; bindings: string[]} = glassLayout, detailed=detailedRendering) {
   const {device, release} = await acquireDevice(onLost);
+  const work=gpuWork(device,detailed,()=>{});
+  let uploads=0,allocated=0,resident=0;
+  const sizes=new WeakMap<GPUTexture,number>();
+  function releaseTexture(texture?:GPUTexture){
+    if(!texture)return;
+    if(detailed)resident-=sizes.get(texture)??0;
+    texture.destroy();
+  }
   const views = new Map<number, View>();
-  const shared: (GPUTexture | GPUBuffer)[] = [];
+  const shared: GPUBuffer[] = [];
   const remove = (id: number) => {
     const view = views.get(id);
     if (!view) return;
-    for (const tex of Object.values(view.textures)) tex.destroy();
-    view.frost?.destroy();
+    for (const tex of Object.values(view.textures)) releaseTexture(tex);
+    releaseTexture(view.frost);
     view.surface.unconfigure();
     views.delete(id);
   };
+  let blank:GPUTexture|undefined;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
+    work.close();
     for (const id of views.keys()) remove(id);
+    releaseTexture(blank);
     for (const resource of shared) resource.destroy();
     release();
   };
@@ -67,17 +80,23 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
         size: [width, height], format: pixelFormat, mipLevelCount,
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
+      if(detailed){
+        let bytes=0;
+        for(let level=0;level<mipLevelCount;level++)bytes+=Math.max(1,width>>level)*Math.max(1,height>>level)*4;
+        sizes.set(result,bytes);allocated+=bytes;resident+=bytes;
+      }
       return result;
     };
-    const blank = texture(1, 1);
+    const empty = blank = texture(1, 1);
     const buffer = () => device.createBuffer({
       size: Object.keys(layout.uniforms).length * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const finalParams = buffer(), frostParams = buffer();
-    shared.push(blank, finalParams, frostParams);
-    const passFor = (encoder: GPUCommandEncoder, target: GPUTextureView) => encoder.beginRenderPass({
+    shared.push(finalParams, frostParams);
+    type WorkFrame=ReturnType<typeof work.frame>;
+    const passFor = (workFrame: WorkFrame, target: GPUTextureView,last=false) => workFrame.pass({
       colorAttachments: [{ view: target, loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }],
-    });
+    },last);
     const mipLayout = mip.getBindGroupLayout(0), glassLayout = glass.getBindGroupLayout(0);
     const textureViews = new WeakMap<GPUTexture, GPUTextureView>();
     const mipChains = new WeakMap<GPUTexture, { target: GPUTextureView; source: GPUBindGroup }[]>();
@@ -103,23 +122,24 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
       mipChains.set(texture, chain);
       return chain;
     };
-    const upload = (view: View, name: keyof View['textures'], image: HTMLCanvasElement | ImageBitmap, encoder: GPUCommandEncoder) => {
+    const upload = (view: View, name: keyof View['textures'], image: HTMLCanvasElement | ImageBitmap, workFrame: WorkFrame) => {
       const { width, height } = image;
       let tex = view.textures[name];
       if (!tex || tex.width !== width || tex.height !== height) {
-        tex?.destroy();
+        releaseTexture(tex);
         tex = view.textures[name] = texture(width, height, name === 'front' ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height))));
       }
+      if(detailed)uploads+=width*height*4;
       device.queue.copyExternalImageToTexture({ source: image, flipY: true }, { texture: tex, premultipliedAlpha: true }, [width, height]);
       for (const { target, source } of mipChain(tex)) {
-        const pass = passFor(encoder, target);
+        const pass = passFor(workFrame, target);
         pass.setPipeline(mip);
         pass.setBindGroup(0, source);
         pass.draw(3);
         pass.end();
       }
     };
-    const draw = (frame: GlassFrame, images: GlassImages<HTMLCanvasElement | ImageBitmap>) => {
+    const draw = (frame: GlassFrame, images: GlassImages<HTMLCanvasElement | ImageBitmap>, complete?:(timing:GPUStats)=>void) => {
       let v = views.get(frame.id);
       if (!v) {
         // A snapshot can trail the submitted frame on mobile WebKit. Each lens owns
@@ -136,21 +156,21 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
       const {canvas, surface} = v;
       if (canvas.width !== frame.width) canvas.width = frame.width;
       if (canvas.height !== frame.height) canvas.height = frame.height;
-      const encoder = device.createCommandEncoder();
+      const workFrame=work.frame(!!complete || detailed);
       for (const name of ['back', 'around', 'front'] as const) {
         const image = images[name];
-        if (image) upload(v, name, image, encoder);
+        if (image) upload(v, name, image, workFrame);
       }
-      const drawPass = (target: GPUTextureView, params: GPUBuffer, frostPic: GPUTexture, clip: GlassFrame['clip']) => {
+      const drawPass = (target: GPUTextureView, params: GPUBuffer, frostPic: GPUTexture, clip: GlassFrame['clip'],last=false) => {
         device.queue.writeBuffer(params, 0, frame.values);
         const textures = {
           uBack: v.textures.back, uFront: frame.front && v.textures.front,
           uAround: frame.around && v.textures.around, uFrostPic: frostPic,
         };
-        const pass = passFor(encoder, target);
+        const pass = passFor(workFrame, target,last);
         pass.setPipeline(glass);
         const key = params === finalParams ? 'finalGroup' : 'frostGroup';
-        const inputs = layout.bindings.map(name => textures[name as keyof typeof textures] || blank);
+        const inputs = layout.bindings.map(name => textures[name as keyof typeof textures] || empty);
         const previous = v[key];
         if (previous && inputs.every((texture, i) => texture === previous.inputs[i])) {
           pass.setBindGroup(0, previous.group);
@@ -169,19 +189,20 @@ export async function openWebGPU(makeCanvas: () => Surface, onLost: () => void,
       if (frame.frost >= 2) {
         const w = Math.ceil(frame.width / frame.frost) + 1, h = Math.ceil(frame.height / frame.frost) + 1;
         if (v.frost?.width !== w || v.frost.height !== h) {
-          v.frost?.destroy();
+          releaseTexture(v.frost);
           v.frost = texture(w, h, 1, displayFormat);
         }
         const offset = layout.uniforms.uFrostPass * 4;
         frame.values.set([1, frame.frost, 1 / (frame.frost * w), 1 / (frame.frost * h)], offset);
-        drawPass(viewOf(v.frost), frostParams, blank, null);
+        drawPass(viewOf(v.frost), frostParams, empty, null);
         frame.values[offset] = 2;
       }
-      drawPass(surface.getCurrentTexture().createView(), finalParams, frame.frost >= 2 && v.frost || blank, frame.clip);
-      device.queue.submit([encoder.finish()]);
+      drawPass(surface.getCurrentTexture().createView(), finalParams, frame.frost >= 2 && v.frost || empty, frame.clip,true);
+      workFrame.submit(detailed?{pending:work.pending+1,uploads,allocated,resident}:undefined,complete);
+
       return canvas;
     };
-    return { draw, remove, close };
+    return { draw, remove, close,get pending(){return work.pending;} };
   } catch (error) {
     close();
     throw error;

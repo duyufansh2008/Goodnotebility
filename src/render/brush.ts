@@ -1,3 +1,4 @@
+import type { gpuWork } from './gpu-work';
 import { inkPoints, nib, support, type Camera, type Point, type Stroke } from '../ink';
 
 declare const GPUBufferUsage:{VERTEX:number;COPY_DST:number};
@@ -26,16 +27,20 @@ export function brushGeometry(stroke:Stroke, points:Iterable<Point>, camera:Came
   }
   return new Float32Array(vertices);
 }
+type Frame=ReturnType<ReturnType<typeof gpuWork>['frame']>;
 export function openBrush(device:GPUDevice,pipeline:GPURenderPipeline,params:GPUBuffer) {
   const uniform=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:4,resource:{buffer:params}}]});
+  const views=new WeakMap<GPUTexture,GPUTextureView>();
   let buffers:(GPUBuffer|undefined)[]=[];
-  function paint(encoder:GPUCommandEncoder,target:GPUTexture,slot:number,clear:boolean,geometry:Float32Array<ArrayBuffer>){
+  function paint(frame:Frame,target:GPUTexture,slot:number,clear:boolean,geometry:Float32Array<ArrayBuffer>){
     if(!clear && !geometry.length)return;
-    const pass=encoder.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:clear?'clear':'load',storeOp:'store',clearValue:[0,0,0,0]}]});
+    let view=views.get(target);
+    if(!view)views.set(target,view=target.createView());
+    const pass=frame.pass({colorAttachments:[{view,loadOp:clear?'clear':'load',storeOp:'store',clearValue:[0,0,0,0]}]});
     if(geometry.length){
       let buffer=buffers[slot];
       if(!buffer || buffer.size<geometry.byteLength){
-        buffer?.destroy();buffers[slot]=buffer=device.createBuffer({size:Math.max(2048,geometry.byteLength),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+        buffer?.destroy();buffers[slot]=buffer=device.createBuffer({size:2**Math.ceil(Math.log2(Math.max(2048,geometry.byteLength))),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
       }
       device.queue.writeBuffer(buffer,0,geometry);pass.setPipeline(pipeline);pass.setBindGroup(0,uniform);
       pass.setVertexBuffer(0,buffer);pass.draw(4,geometry.length/20);
@@ -45,7 +50,7 @@ export function openBrush(device:GPUDevice,pipeline:GPURenderPipeline,params:GPU
   let last:Stroke|undefined,rendered=0,hadPreview=false;
   const empty=new Float32Array(0);
   return {
-    draw(encoder:GPUCommandEncoder,mask:GPUTexture,tip:GPUTexture,s:Stroke|undefined,
+    draw(frame:Frame,mask:GPUTexture,tip:GPUTexture,s:Stroke|undefined,
       predicted:Point[],camera:Camera,dpr:number,reset:boolean){
       const fresh=reset || last!==s;
       if(fresh)rendered=0;
@@ -53,10 +58,10 @@ export function openBrush(device:GPUDevice,pipeline:GPURenderPipeline,params:GPU
       if(!s || s.shape)return;
       const stable=s.stabilizeZoom?Math.max(1,s.points.length-1):s.points.length;
       const confirmed=stable>rendered?brushGeometry(s,inkPoints(s,Math.max(0,rendered-1),stable),camera,dpr):empty;
-      paint(encoder,mask,0,fresh,confirmed);rendered=stable;
+      paint(frame,mask,0,fresh,confirmed);rendered=stable;
       const preview=stable<s.points.length || predicted.length
         ? brushGeometry(s,[...inkPoints(s,stable-1),...predicted],camera,dpr):empty;
-      if(fresh || hadPreview || preview.length)paint(encoder,tip,1,true,preview);
+      if(fresh || hadPreview || preview.length)paint(frame,tip,1,true,preview);
       hadPreview=preview.length>0;
     },
     close(){for(const buffer of buffers)buffer?.destroy();buffers=[];}

@@ -386,6 +386,32 @@ void main() {
   float far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, caster(local - vec2(0.0, shadowOffset * 1.6)));
   float border = min(min(px.x, px.y), min(uSize.x - px.x, uSize.y - px.y));
   float sh = clamp((near + far) * shadowAmount * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);
+  // One glass over the other, the upper one's shadow falls across the line between the two, onto
+  // the lower one's side, and the shared place (ny) there says "above my middle: no shadow": the
+  // shadow would stop at the line. So stacked glasses each cast their own shadow whole, on both
+  // sides of the line, as two that have not melted do (see share below). stacked: 0 for glasses
+  // side by side, where nothing of this is done, to 1 for one right over the other.
+  float stacked = 0.0;
+  if (uNearCount > 0.0) {
+    for (int i = 0; i < 4; i++) {
+      if (float(i) >= uNearCount) break;
+      vec4 n = uNear[i];
+      float gapX = abs(n.x - uBodyX) - uHalf.x - n.z;
+      float gapY = abs(n.y) - uHalf.y - n.w;
+      stacked = max(stacked, smoothstep(0.0, 1.0, (gapY - gapX) / max(min(uHalf.y, n.w), 1e-3)));
+    }
+    if (stacked > 0.0) {
+      bool alone = uBlobShape.y > 0.0 && uBlobLine.z > 0.5;
+      vec2 nearAt = local - vec2(0.0, uShadowOffset);
+      vec2 farAt = local - vec2(0.0, uShadowOffset * 1.6);
+      float ownNear = 1.0 - smoothstep(-6.0, uShadowSoft, alone ? bodyShape(nearAt) : selfShape(nearAt));
+      float ownFar = 1.0 - smoothstep(-10.0, uShadowSoft * 1.5, alone ? bodyShape(farAt) : selfShape(farAt));
+      float ownFade = smoothstep(-0.1, 0.9, local.y / uHalf.y) * 0.92 + 0.08;
+      float ownOutside = mix(smoothstep(-4.0, 14.0, mine), 1.0, uShadowFlush);
+      float own = clamp((ownNear + ownFar) * uShadow * ownFade * ownOutside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);
+      sh = mix(sh, own, stacked);
+    }
+  }
   vec4 outsideCol = vec4(0.0, 0.0, 0.0, 1.0 - dim(1.0 - sh));
 
   // Glow (see below): its strength here. It stays inside the glass unless a halo is asked for
@@ -417,7 +443,7 @@ void main() {
   // as a line. cover: how much of the glass this canvas draws here.
   float cover = 1.0;
   if (uNearCount > 0.0) {
-    outsideCol *= share;
+    outsideCol *= stacked > 0.0 ? mix(share, 1.0, stacked) : share;
     float fade = 4.0 * uCssPx;
     for (int i = 0; i < 4; i++) {
       if (float(i) >= uNearCount) break;

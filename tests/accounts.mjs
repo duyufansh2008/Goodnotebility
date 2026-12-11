@@ -81,7 +81,7 @@ export async function installPaperReader(page){
           post(message,...args);
         };
         const drop=()=>{pending-=outstanding;outstanding=0;};
-        this.addEventListener('message',e=>{if((e.data==='drawn' || typeof e.data==='object') && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
+        this.addEventListener('message',e=>{if((e.data==='drawn' || e.data?.type==='drawn') && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
         this.addEventListener('error',drop);
         const terminate=this.terminate.bind(this);
         this.terminate=()=>{drop();terminate();};

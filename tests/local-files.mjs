@@ -237,7 +237,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert.equal(await page.locator('img[alt="Legacy.pdf · 1"]').getAttribute('src'),'data:image/png;base64,'+photo);
     // Give every page a distinct raster width, so the test observes exactly which pages were painted.
     const book=await PDFDocument.create();
-    for(let i=0;i<32;i++){
+    for(let i=0;i<120;i++){
       const sheet=book.addPage([401+i,700]);
       sheet.drawText('Page '+(i+1),{x:30,y:50,size:24});
     }
@@ -259,10 +259,10 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const early=await page.evaluate(()=>[...window.pdfPaints]);
     assert(early.length<=3 && early.includes(802),'only the first visible pages and neighbor are rasterized');
     await page.locator('.page-badge').press('End');
-    await loaded(32);
+    await loaded(120);
     const painted=await page.evaluate(()=>window.pdfPaints);
-    assert(painted.includes(864) && !painted.includes(832),'jump skips intervening pages offline');
-    console.log(name,'32-page PDF painted widths before jump',early,'after jump',painted);
+    assert(painted.includes(1040) && !painted.includes(920),'jump skips intervening pages offline');
+    console.log(name,'120-page PDF painted widths before jump',early,'after jump',painted);
     assert.deepEqual(errors,[]);
     assert.deepEqual(forbidden.filter(req=>!req.failure()?.errorText.toLowerCase().includes('csp')).map(req=>[req.method(),req.url()]),[]);
     console.log(name+' offline documents, file centering, bidirectional PDF scrubbing, exports and reload passed');

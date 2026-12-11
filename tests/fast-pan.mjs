@@ -56,7 +56,7 @@ try{
         }
         intervals.sort((a,b)=>a-b);
         return {samples:intervals.length,first,median:Math.round(intervals[Math.floor(intervals.length*.5)]),
-          p95:Math.round(intervals[Math.floor(intervals.length*.95)]),over33:intervals.filter(ms=>ms>33.34).length};
+          p95:Math.round(intervals[Math.floor(intervals.length*.95)]),p99:Math.round(intervals[Math.floor(intervals.length*.99)]),over33:intervals.filter(ms=>ms>33.34).length};
       });
       console.log(name,'frame timing',JSON.stringify(timing));
       const result=await page.evaluate(async()=>{
@@ -223,6 +223,16 @@ try{
         const pinch=PNG.sync.read(await page.screenshot({scale:'css'}));
         const k=(point.y*pinch.width+point.x)*4;
         assert(pinch.data[k+1]>pinch.data[k-15*pinch.width*4+1]+45,'ink stays aligned with the document under pinch zoom');
+        await page.evaluate(()=>{
+          const e=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:89,clientX:325,clientY:250});
+          document.querySelector('.paper').dispatchEvent(e);
+          const other=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:88,clientX:65,clientY:250});
+          document.querySelector('.paper').dispatchEvent(other);
+        });
+        await page.waitForFunction(()=>!document.querySelector('main[data-navigating]'));
+        await page.evaluate(()=>window.paperSettled());
+        const settled=PNG.sync.read(await page.screenshot({scale:'css'}));
+        assert(settled.data[k+1]>settled.data[k-15*settled.width*4+1]+45,'the full resolution handoff preserves ink alignment');
 
       }
     }finally{await browser.close();}

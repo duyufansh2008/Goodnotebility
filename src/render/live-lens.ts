@@ -5,6 +5,7 @@ import layout from './generated/layout.json';
 import type { Box, Camera } from '../ink';
 import type { GlassFrame } from './frame';
 
+import { detailedRendering,recordRenderLayer } from './pacing';
 import { lensTexture, type LensAtlas } from './lens-texture';
 
 const slots:Record<string,number>=layout.uniforms;
@@ -84,6 +85,7 @@ function compositor(group:HTMLElement){
       const shape=lenses.reduce((n,lens)=>n+lens.revision,0);
       if(!canvas.hidden && uploaded===atlas && lastView?.x===camera.x && lastView.y===camera.y && lastView.zoom===camera.zoom &&
          shape===lastShape && originX===lastX && originY===lastY && canvas.width===w && canvas.height===h)return;
+      const started=detailedRendering?performance.now():0;
       lastView={...camera};lastShape=shape;lastX=originX;lastY=originY;
       if(canvas.width!==w)canvas.width=w;
       if(canvas.height!==h)canvas.height=h;
@@ -115,8 +117,10 @@ function compositor(group:HTMLElement){
         display.hidden=true;
       }
       canvas.hidden=!lenses.some(lens=>lens.display.hidden);
+      if(detailedRendering)recordRenderLayer('glass-atlas',performance.now()-started);
     },
     hide,
+    get visible(){return !canvas.hidden;},
     close(){hide();canvas.remove();back.close();gl.deleteProgram(program);gl.getExtension('WEBGL_lose_context')?.loseContext();}
   };
 }
@@ -126,6 +130,7 @@ export function drawPaperLenses(atlas:LensAtlas,camera:Camera){
 }
 export function previewInk(area:Box){
   for(const [group,screen] of groups){
+    if(!screen.visible)continue;
     const box=group.getBoundingClientRect();
     if(area.right>box.left-8 && area.x<box.right+8 && area.bottom>box.top-8 && area.y<box.bottom+8)screen.hide();
   }

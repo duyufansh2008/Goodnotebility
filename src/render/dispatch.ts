@@ -1,17 +1,24 @@
+import { detailedRendering } from './pacing';
+import type { GPUStats } from './gpu-work';
 import { recordLensGPU } from './live-lens';
 import type { GlassFrame, GlassImages, WorkerReply, WorkerRequest } from './frame';
 
 export type GPUBackend = {
   name: 'webgpu-worker' | 'webgpu';
-  draw(frame: GlassFrame, images: GlassImages<HTMLCanvasElement>, present: (source: CanvasImageSource) => void, sameFrame: boolean): void;
+  available(id:number):boolean;
+  draw(frame: GlassFrame, images: GlassImages<HTMLCanvasElement>, present: (source: CanvasImageSource) => void): void;
   remove(id: number): void;
   close(): void;
 };
 
-function openWorker(lost: () => void): Promise<GPUBackend> {
+const report=(layer:string,timing:GPUStats)=>{
+  if(detailedRendering)window.dispatchEvent(new CustomEvent('write-gpu-metrics',{detail:{layer,...timing}}));
+};
+
+function openWorker(lost: () => void, capacity:()=>void): Promise<GPUBackend> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./glass.worker.ts', import.meta.url), { type: 'module', name: 'miles-glass' });
-    const pending = new Map<number, { present: (source: CanvasImageSource) => void; timeout: ReturnType<typeof setTimeout> }>();
+    const pending = new Map<number, { present?: (source: CanvasImageSource) => void; timeout: ReturnType<typeof setTimeout>; sent:boolean }>();
     let ready = false, closed = false;
     const send = (packet: WorkerRequest, transfer: Transferable[] = []) => worker.postMessage(packet, transfer);
     const forget = (id: number) => {
@@ -37,18 +44,29 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
       if (data.type === 'failed') return fail();
       if (data.type === 'frame') {
         const slot = pending.get(data.id);
+        try { slot?.present?.(data.image); } finally { data.image.close(); }
+        return;
+      }
+      if(data.type==='complete'){
         forget(data.id);
-        try { slot?.present(data.image); } finally { data.image.close(); }
+        report('glass-worker',data.timing);
+        capacity();
         return;
       }
       clearTimeout(startup);
       ready = true;
       resolve({
         name: 'webgpu-worker', close,
-        remove(id) { forget(id); send({ type: 'remove', id }); },
+        available:id=>pending.size<3 && !pending.has(id),
+        remove(id) {
+          const slot=pending.get(id);
+          if(slot?.sent)slot.present=undefined;
+          else if(slot){forget(id);capacity();}
+          send({ type: 'remove', id });
+        },
         draw(frame, images, present) {
           recordLensGPU(frame,images.back);
-          const slot = { present, timeout: setTimeout(fail, 8000) };
+          const slot = { present, timeout: setTimeout(fail, 8000),sent:false };
           pending.set(frame.id, slot);
           // createImageBitmap snapshots each shared staging canvas before the next lens paints it.
           const captured: GlassImages<ImageBitmap> = {};
@@ -60,6 +78,7 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
             try {
               if (!closed && pending.get(frame.id) === slot) {
                 if (results.some(r => r.status === 'rejected')) throw Error('Glass snapshot unavailable');
+                slot.sent=true;
                 send({ type: 'draw', frame, images: captured }, [frame.values.buffer, ...Object.values(captured)]);
               }
             } catch { fail(); } finally {
@@ -69,7 +88,7 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
         },
       });
     };
-    send({ type: 'init' });
+    send({ type: 'init',detailed:detailedRendering });
   });
 }
 
@@ -109,40 +128,31 @@ function checkWindowPresentation(device: GPUDevice) {
   } finally { context.unconfigure(); }
 }
 
-async function openWindow(lost: () => void): Promise<GPUBackend> {
+async function openWindow(lost: () => void,capacity:()=>void): Promise<GPUBackend> {
   const { openWebGPU } = await import('./webgpu');
   const { acquireDevice } = await import('./device');
   const { device, release } = await acquireDevice(lost);
   try {
     checkWindowPresentation(device);
     const gpu = await openWebGPU(windowCanvas, lost);
-    return { name: 'webgpu', remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
+    return { name: 'webgpu', available:()=>gpu.pending<3,
+      remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
       recordLensGPU(frame,images.back);
-      presentCanvas(gpu.draw(frame, images), present);
+      const complete=(timing:GPUStats)=>{
+        report('glass-window',timing);
+        capacity();
+      };
+      presentCanvas(gpu.draw(frame,images,complete),present);
     } };
   } finally { release(); }
 }
 
-export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {
+export async function selectWebGPU(lost: () => void,capacity:()=>void): Promise<GPUBackend> {
   if (!navigator.gpu) throw Error('WebGPU unavailable');
-  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') {
-    return openWindow(lost);
+  // Reflections and same-paint popup geometry belong to the synchronous glass engine.
+  // Independent paper lenses need one GPU backend, so only try the window if the worker fails.
+  if(typeof Worker!=='undefined' && typeof OffscreenCanvas!=='undefined' && typeof createImageBitmap==='function'){
+    try{return await openWorker(lost,capacity);}catch{/* Window WebGPU may still be available. */}
   }
-  // A popup uses two canvases and a DOM clip that move together in the same browser paint.
-  // Independent surfaces can still present the worker's bitmaps as they arrive.
-  const [local, remote] = await Promise.allSettled([openWindow(lost), openWorker(lost)]);
-  if (local.status === 'rejected') {
-    if (remote.status === 'fulfilled') remote.value.close();
-    throw local.reason; // The engine falls back to synchronous WebGL2.
-  }
-  if (remote.status === 'rejected') return local.value;
-  const windowGPU = local.value, workerGPU = remote.value;
-  return {
-    name: workerGPU.name,
-    draw(frame, images, present, sameFrame) {
-      (sameFrame ? windowGPU : workerGPU).draw(frame, images, present, sameFrame);
-    },
-    remove(id) { windowGPU.remove(id); workerGPU.remove(id); },
-    close() { windowGPU.close(); workerGPU.close(); },
-  };
+  return openWindow(lost,capacity);
 }

@@ -23,3 +23,30 @@ for(const raw of [
 const backup={format:'miles-write',version:1,strokes:[stroke]};
 assert.deepEqual([...inkPoints(validateBackup(JSON.parse(JSON.stringify(backup)))[0])],visible);
 assert.throws(()=>validateBackup({...backup,strokes:[{...stroke,stabilizeZoom:0}]}));
+
+// Simulate browser-provided opportunities above 120 Hz and an overloaded GPU.
+const {FramePacing}=await import('../src/render/pacing.ts');
+const callbacks=new Map();
+let nextFrame=0;
+globalThis.document={hidden:false};
+globalThis.requestAnimationFrame=cb=>{callbacks.set(++nextFrame,cb);return nextFrame;};
+globalThis.cancelAnimationFrame=id=>callbacks.delete(id);
+const pacing=new FramePacing();
+for(let i=1;i<=24;i++){
+  pacing.wake();
+  const frame=[...callbacks.values()];
+  callbacks.clear();
+  frame.forEach(cb=>cb(i*1000/144));
+}
+assert(Math.abs(pacing.period-1000/144)<.01);
+pacing.submitted(200);
+assert(pacing.early(207),'input can use the next browser opportunity above 120 Hz');
+for(let i=0;i<18;i++)pacing.feedback(1000+i*30,2,{pending:2,queueMs:24,gpuMs:13},true);
+assert(pacing.quality<1);
+const lowered=pacing.quality;
+pacing.feedback(1540,0,{pending:0,gpuMs:.2},true);
+assert.equal(pacing.quality,lowered,'one fast frame does not switch the raster scale');
+pacing.settle();
+assert.equal(pacing.quality,1);
+pacing.close();
+assert.equal(callbacks.size,0);

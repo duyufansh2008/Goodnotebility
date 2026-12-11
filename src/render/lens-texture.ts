@@ -1,6 +1,6 @@
 import type { Box, Camera } from '../ink';
 
-export type LensAtlas={canvas:HTMLCanvasElement;origin:Camera;width:number;height:number;version:number;damage?:Box};
+export type LensAtlas={canvas:HTMLCanvasElement;origin:Camera;width:number;height:number;version:number;damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void};
 
 // Keep a padded piece of the paper texture around this toolbar. A pan changes
 // the UV coordinates. New territory and edits transfer only the pixels needed here.
@@ -32,6 +32,7 @@ export function lensTexture(gl:WebGL2RenderingContext){
       const dx=Math.max(left,damage.x),dy=Math.max(top,damage.y);
       const dw=Math.min(left+width,damage.right)-dx,dh=Math.min(top+height,damage.bottom)-dy;
       if(dw>0 && dh>0){
+        atlas.paint(dx,dy,dw,dh);
         if(width!==storageWidth || height!==storageHeight){
           gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
           storageWidth=width;storageHeight=height;

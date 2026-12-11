@@ -19,9 +19,9 @@ main{position:fixed;inset:0;overflow:clip;isolation:isolate;background:#f6f7f9}
 @keyframes reveal-paper{from{opacity:0}}
 .paper-grid{position:absolute;pointer-events:none;background:radial-gradient(circle,#c9cdd3 .65px,transparent .95px);will-change:transform}
 .paper,.gpu-paper,.navigation-paper{position:absolute;inset:0;width:100%;height:100%;touch-action:none;pointer-events:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-.paper[data-renderer="webgpu"]{opacity:0}
+.paper[data-renderer="webgpu"]:not([data-pencil-preview]){opacity:0}
 :is(main,.demo-board)[data-navigating] :is(.paper,.gpu-paper){opacity:0}
-:is(main,.demo-board)[data-navigating] .paper[data-renderer='webgpu-worker'][data-pencil-preview]{opacity:1}
+:is(main,.demo-board)[data-navigating] .paper[data-renderer^='webgpu'][data-pencil-preview]{opacity:1}
 .navigation-paper{inset:0 auto auto 0;transform-origin:0 0;will-change:transform}
 :is(main,.demo-board):not([data-navigating]) .navigation-paper{visibility:hidden}
 .navigation-paper>canvas{position:absolute;display:block}

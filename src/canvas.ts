@@ -1,5 +1,7 @@
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
+import { paperQueueLimit } from './render/paper-frame';
+import { FramePacing, detailedRendering } from './render/pacing';
 import { PencilPreview } from './render/pencil-preview';
 import { NavigationPaper } from './render/navigation-paper';
 import { paperPainted, navigationPainted, cameraFrame, prepareGlass, warmGlass, releaseGlass } from './glass';
@@ -12,7 +14,6 @@ import { prepareMath } from './canvas-math';
 
 type Settings = { tool: Tool; size: number; angle: number; color?:string };
 type XY = {x:number; y:number};
-const framePeriod = 1000/120;
 const clamp = (n:number, min:number, max:number) => Math.max(min,Math.min(max,n));
 type HandPointer={pos:XY;time:number;nativeId?:number};
 export class Drawing {
@@ -73,21 +74,19 @@ export class Drawing {
   private gesture?: {pos:XY; distance:number; camera:Camera};
 
   private full = true;
-  private quality = 1;
-  private workerCost = 0;
+  private pacing=new FramePacing();
+  private recovery?:ReturnType<typeof setTimeout>;
+  private retriedGPU=false;
+  private get cadence(){return this.pacing.period;}
+  private get paperBlocked(){
+    return !!this.gpu && (this.gpu.busy || this.gpu.pending>=paperQueueLimit && !!this.active && !this.localPencil());
+  }
   private navigating = false;
   private interactiveNavigation = false;
   private navigationPaper=new NavigationPaper();
   private cancelCameraFrame?:()=>void;
   private navigationTimer?:ReturnType<typeof setTimeout>;
   private sizeDirty = true;
-  private nextPaint = 0;
-  private lastPaint = -Infinity;
-  private cadence = 1000/60;
-  private slowFrames = 0;
-  private fastFrames = 0;
-  private lastScaleChange = -Infinity;
-  private settleTimer?: ReturnType<typeof setTimeout>;
   private rect: DOMRect;
   private observer: ResizeObserver;
   private events = new AbortController();
@@ -157,53 +156,83 @@ export class Drawing {
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.rect=canvas.getBoundingClientRect();this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     canvas.dataset.renderer=navigator.gpu?'initializing':'canvas2d';
-    if(navigator.gpu){
-      let lost=false;
-      void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},elapsed=>{
-        this.workerCost=elapsed;
-        const frame=this.submitted;
-        if(frame && this.gpu && !this.interactiveNavigation && (!this.canvas.parentElement?.hasAttribute('data-navigating') ||
-          !this.full && frame.camera.x===this.camera.x && frame.camera.y===this.camera.y && frame.camera.zoom===this.camera.zoom)){
-          if(this.canvas.dataset.renderer!==this.gpu.name)this.canvas.getContext('2d')?.clearRect(0,0,this.canvas.width,this.canvas.height);
-          this.canvas.dataset.renderer=this.gpu.name;
-          this.clearNavigationPaper();
-          this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
-          paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
-          this.presented(frame.presented);
-        }
-        this.submitted=undefined;
-        if(this.waiting){
-          this.waiting=false;
-          if(performance.now()>=this.nextPaint)this.renderQueued();
-          else this.schedule();
-        }
-      })).then(gpu=>{
-        if(lost || this.events.signal.aborted){gpu.close();return;}
-        this.gpu=gpu;
-        this.mask.width=this.mask.height=1;this.maskPixels=undefined;
-        gpu.canvas.className='gpu-paper';gpu.canvas.setAttribute('aria-hidden','true');canvas.before(gpu.canvas);
-        this.full=true;this.rendered=0;this.schedule();
-      }).catch(()=>{canvas.dataset.renderer='canvas2d';});
-    }
+    if(navigator.gpu)this.connectPaper();
     this.schedule();
   }
+  private connectPaper() {
+    let lost=false,installed=false;
+    void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{
+      lost=true;
+      if(installed)this.fallback();
+    },(elapsed,cpuMs)=>{
+      const now=performance.now();
+      this.pacing.feedback(now,cpuMs,{pending:this.gpu?.pending??0},!!this.active || this.navigating,elapsed);
+      this.pacing.update('paper-worker',cpuMs);
+      if(detailedRendering)window.dispatchEvent(new CustomEvent('write-paper-worker',{detail:{roundTripMs:elapsed,cpuMs}}));
+      const frame=this.submitted;
+      if(frame && this.gpu && !this.interactiveNavigation && (!this.canvas.parentElement?.hasAttribute('data-navigating') ||
+        !this.full && frame.camera.x===this.camera.x && frame.camera.y===this.camera.y && frame.camera.zoom===this.camera.zoom)){
+        this.showPaper(this.gpu.name);
+        this.clearNavigationPaper();
+        this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
+        paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
+        this.presented(frame.presented);
+      }
+      this.submitted=undefined;
+      this.resumePaper();
+    },timing=>{
+      this.pacing.feedback(performance.now(),0,timing,!!this.active || this.navigating);
+      if(detailedRendering)window.dispatchEvent(new CustomEvent('write-gpu-metrics',{detail:{layer:'paper',...timing}}));
+      this.resumePaper();
+    })).then(gpu=>{
+      if(this.events.signal.aborted){gpu.close();return;}
+      if(lost){gpu.close();this.canvas.dataset.renderer='canvas2d';return;}
+      this.gpu=gpu;installed=true;
+      this.mask.width=this.mask.height=1;this.maskPixels=undefined;
+      gpu.canvas.className='gpu-paper';gpu.canvas.setAttribute('aria-hidden','true');this.canvas.before(gpu.canvas);
+      this.full=true;this.rendered=0;this.schedule();
+    }).catch(()=>{this.canvas.dataset.renderer='canvas2d';});
+  }
+  private showPaper(name:'webgpu'|'webgpu-worker'){
+    if(this.canvas.dataset.renderer===name)return;
+    this.canvas.getContext('2d')?.clearRect(0,0,this.canvas.width,this.canvas.height);
+    this.canvas.dataset.renderer=name;
+  }
+  private resumePaper(){
+    if(!this.waiting || this.paperBlocked)return;
+    this.waiting=false;
+    this.schedule(true);
+  }
+  private retryPaper=()=>{
+    this.recovery=undefined;
+    if(this.events.signal.aborted)return;
+    if(this.active || this.navigating || document.hidden){
+      this.recovery=setTimeout(this.retryPaper,1000);
+      return;
+    }
+    this.connectPaper();
+  };
   private fallback() {
     this.pencilPreview.reset();
     this.gpu?.close();this.gpu=undefined;
-    this.submitted=undefined;this.waiting=false;this.workerCost=0;
+    this.submitted=undefined;this.waiting=false;
     this.canvas.dataset.renderer='canvas2d';
     this.mask.width=this.canvas.width;this.mask.height=this.canvas.height;this.maskPixels=undefined;
     this.full=true;this.rendered=0;
-    if(!this.events.signal.aborted)this.schedule();
+    if(this.events.signal.aborted)return;
+    this.schedule();
+    if(!this.retriedGPU){
+      this.retriedGPU=true;
+      this.recovery=setTimeout(this.retryPaper,1200);
+    }
   }
-  dispose() { clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.settleTimer); clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
     // Bound individual backing stores on iPad while supersampling fine ink at rest.
     const ceiling=Math.min((window.devicePixelRatio || 1)*1.5,4,4096/Math.max(width,height),Math.sqrt(9*1024*1024/(width*height)));
-    const native=Math.min(ceiling,window.devicePixelRatio || 1);
-    const ratio=this.navigating && !this.active ? Math.min(ceiling,Math.max(.75,native*this.quality)) : ceiling;
+    const ratio=ceiling;
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.pencilPreview.reset();
@@ -219,17 +248,22 @@ export class Drawing {
   // Keep prepared tiles mounted between gestures so the first move only reveals the layer.
   private paintNavigation(){
     const paper=this.navigationPaper;
-    const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
+    const start=performance.now();
+    this.pacing.wake();
+    const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height),this.pacing.quality);
     if(!paper.layer.isConnected)this.canvas.before(paper.layer);
     this.canvas.parentElement?.setAttribute('data-navigating','');
     prepareGlass(paper);
     navigationPainted(this.camera,mapping);
+    const elapsed=performance.now()-start;
+    this.pacing.feedback(start,elapsed,{pending:this.gpu?.pending??0},true);
+    this.pacing.update('navigation',elapsed);
   }
   private settleNavigation(){
     clearTimeout(this.navigationTimer);
     if(this.cancelCameraFrame){this.cancelCameraFrame();this.cancelCameraFrame=undefined;this.paintNavigation();}
     this.interactiveNavigation=this.navigating=false;
-    this.quality=1;this.sizeDirty=true;this.full=true;this.schedule();
+    this.pacing.settle();this.full=true;this.schedule();
   }
   afterNextPaint(callback:()=>void){
     this.nextPresentation=callback;
@@ -242,7 +276,6 @@ export class Drawing {
   changed(interactive=false) {
     const starting=interactive && !this.interactiveNavigation;
     if(!interactive || starting)this.pencilPreview.reset();
-    if(!this.navigating)this.sizeDirty=true;
     this.navigating=true;
     this.interactiveNavigation=interactive;
     clearTimeout(this.navigationTimer);
@@ -273,10 +306,11 @@ export class Drawing {
   }
   hide() { cancelAnimationFrame(this.settlePosition);this.lastPosition=this.lastVector=undefined;cancelAnimationFrame(this.settlePose);this.realPose=undefined;clearTimeout(this.hideTimer); this.cursor.hidden = true; }
   private localPencil(){
-    return this.immediatePencil && this.gpu?.name==='webgpu-worker' &&
+    return this.immediatePencil && !!this.gpu &&
       this.active?.tool==='pencil' && !this.active.shape && !this.aiCue && !this.consumed;
   }
   private schedule(input=false) {
+    this.pacing.wake();
     if(this.interactiveNavigation){
       cancelAnimationFrame(this.frame);this.frame=0;
       this.cancelCameraFrame??=cameraFrame(()=>{
@@ -287,38 +321,30 @@ export class Drawing {
     }
     if(this.localPencil()){
       if(this.sizeDirty){this.resize();this.sizeDirty=false;}
+      const start=detailedRendering?performance.now():0;
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
-      if(area)paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
+      if(area){
+        paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
+        this.pacing.update('ink',start?performance.now()-start:0);
+      }
       if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();
       if(!this.full && !this.pendingInk)return;
     }
-    if(this.gpu?.busy){this.waiting=true;return;}
-    const requested=performance.now();
-    // Submit input before the next window animation frame when the worker is free.
-    if(input && this.gpu?.name==='webgpu-worker' && requested>=this.nextPaint && !document.hidden){
-      cancelAnimationFrame(this.frame);this.frame=0;this.renderQueued(requested);return;
+    if(this.paperBlocked){this.waiting=true;return;}
+    const now=performance.now();
+    // The first contact can reach the worker before the next browser paint.
+    if(input && this.gpu?.name==='webgpu-worker' && this.pacing.early(now) && !document.hidden){
+      cancelAnimationFrame(this.frame);this.frame=0;this.renderQueued(now);return;
     }
-    if(this.frame)return;
-    const render=(now:number)=>{
-      if(now+0.5<this.nextPaint){this.frame=requestAnimationFrame(render);return;}
-      this.frame=0;
-      this.renderQueued(now,requested);
-    };
-    this.frame=requestAnimationFrame(render);
+    if(!this.frame)this.frame=requestAnimationFrame(stamp=>{
+      this.frame=0;this.renderQueued(stamp);
+    });
   }
-  private renderQueued(now=performance.now(),requested=now){
+  private renderQueued(now:number){
     if(this.interactiveNavigation){this.paintNavigation();return;}
-    if(this.gpu?.busy){this.waiting=true;return;}
-    this.nextPaint=(now-this.nextPaint<framePeriod ? this.nextPaint : now)+framePeriod;
-    const interval=now-this.lastPaint, waiting=requested-this.lastPaint;
-    this.lastPaint=now;
-    if(interval>=7 && interval<=18) this.cadence=Math.min(this.cadence,Math.max(framePeriod,interval));
-    const previousRatio=this.ratio;
+    if(this.paperBlocked){this.waiting=true;return;}
     const start=performance.now();
     if(this.sizeDirty){this.resize();this.sizeDirty=false;}
-    if(this.full || !this.navigating && !this.active && this.quality!==this.scene.tileQuality){
-      this.full=true;this.scene.tileQuality=this.navigating ? 1 : this.quality;
-    }
     if(!this.active){
       this.navigationPaper.prepare(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
       if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);
@@ -330,28 +356,22 @@ export class Drawing {
     try { area=this.paint(); }
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
+      this.pacing.submitted(now);
       if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented};
       else{
         this.clearNavigationPaper();
-        paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,undefined,!!this.active);
+        this.pacing.update(this.active?'ink':'paper-main',performance.now()-start);
+        if(this.gpu){
+          this.showPaper(this.gpu.name);
+          this.pencilPreview.presented(this.pencilPreview.sequence,this.camera,this.ratio,()=>this.predicted);
+        }
+        paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,this.gpu?this.pencilPreview:undefined,!!this.active);
         this.presented(presented);
       }
     }
     if(this.predicted.length && this.predictionTimer===undefined)this.expirePrediction();
     else if(!this.predicted.length){clearTimeout(this.predictionTimer);this.predictionTimer=undefined;}
-    const cost=Math.max(performance.now()-start,this.workerCost);
-    this.workerCost=0;
-    const missed=waiting<this.cadence*0.8 && interval>this.cadence*1.5 && interval<100;
-    if(this.ratio===previousRatio){
-      this.slowFrames=cost>this.cadence*0.85 || missed ? this.slowFrames+1 : 0;
-      this.fastFrames=!missed && cost<this.cadence*0.45 ? this.fastFrames+1 : 0;
-      if(now-this.lastScaleChange>250){
-        if(this.slowFrames>=3 && this.quality>0.5) this.setQuality(this.quality-0.125);
-        else if(this.fastFrames>=24 && this.quality<1) this.setQuality(this.quality+0.125);
-      }
-    }
-    clearTimeout(this.settleTimer);
-    if(this.quality<1 && !this.navigating) this.settleTimer=setTimeout(()=>this.setQuality(1),250);
+    if(area)this.pacing.feedback(now,performance.now()-start,{pending:this.gpu?.pending??0},!!this.active || this.navigating);
   }
   // A stationary forecast only needs one redraw, when it expires or a real sample replaces it.
   private expirePrediction=()=>{
@@ -361,14 +381,6 @@ export class Drawing {
     if(remaining>0){this.predictionTimer=setTimeout(this.expirePrediction,Math.ceil(remaining));return;}
     this.predicted=[];this.schedule();
   };
-  private setQuality(value:number) {
-    this.quality=value; this.lastScaleChange=performance.now();
-    this.slowFrames=this.fastFrames=0;
-    if(!this.active){
-      if(this.navigating)this.sizeDirty=true;
-      this.schedule();
-    }
-  }
   private local(e: {clientX:number; clientY:number}): XY {
     return {x:e.clientX-this.rect.left,y:e.clientY-this.rect.top};
   }
@@ -474,9 +486,8 @@ export class Drawing {
     this.finger=finger;this.gesture=undefined;
     this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
     clearTimeout(this.navigationTimer);
-    if(this.navigating)this.sizeDirty=true;
     this.navigating=false;
-    this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer==='webgpu-worker';
+    this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer?.startsWith('webgpu')===true;
     this.active={...settings,id:newId(),points:[p]};
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
@@ -874,7 +885,6 @@ export class Drawing {
       const damage=full ? screen : dirty && this.pixels(dirty);
       if(!damage)return;
       this.gpu.draw(this.scene,this.camera,this.ratio,screen.right,screen.bottom,baseArea,damage,stroke,this.predicted,full);
-      if(!this.gpu.busy)this.canvas.dataset.renderer=this.gpu.name;
       this.rendered=stroke?.points.length ?? 0;
       this.full=false;this.pendingInk=undefined;
       return damage;

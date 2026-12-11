@@ -16,6 +16,11 @@
 // COPY THIS FILE VERBATIM. Do not rewrite or "simplify" the shader: the look comes
 // from the exact constants below. MIT — https://github.com/bilalgursen/liquid-glass
 
+import { selectWebGPU, type GPUBackend } from '../../render/dispatch'
+import { recordLensGL } from '../../render/live-lens'
+import { detailedRendering, recordRenderLayer } from '../../render/pacing'
+import layout from '../../render/generated/layout.json'
+
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]
 
@@ -213,6 +218,8 @@ export type GlassView = {
    * itself has not, as on scroll: the layers are painted again, sizes and colours are not re-read.
    */
   repaint?: boolean
+  eventBackdrop?: boolean
+  paperGPU?: boolean
   /**
    * What surrounds the glass, when it changes and neither the glass nor what lies behind it
    * does, as a box that scrolls beside it. `'moving'` while it changes: the picture the rim
@@ -2632,7 +2639,21 @@ function createEngine(): GlassEngine | null {
    * `kept`: nothing asked for this frame but a picture of the surroundings on its way to the next: the page's picture is kept, whatever its age.
    * `lightOnly`: only the light moved; the page's picture is kept too while the pointer is not near (POINTER_NEAR).
    */
+  let gpu: GPUBackend | undefined
+  const paperSurfaces = new Map<GlassView,{id:number;pending:boolean;redraw:boolean}>()
+  let nextPaperSurface = 0
+  const gpuSlots: Record<string,number> = layout.uniforms
+  const gpuUniforms = Object.keys(gpuSlots).length * 4
   const draw = (v: GlassView, refresh: boolean, repaint: boolean, read?: GlassLens | null, kept = false, lightOnly = false) => {
+    const surface = gpu && paperSurfaces.get(v)
+    if (surface && (surface.pending || !gpu!.available(surface.id))) {
+      surface.redraw = true
+      v.dirty ||= refresh
+      v.repaint ||= repaint
+      return
+    }
+    if (surface) surface.redraw = false
+    const started = detailedRendering ? performance.now() : 0
     const m = read !== undefined ? read : v.lens(refresh)
     let on = shown.get(v)
     if (!on) shown.set(v, (on = { sent: [], box: '' }))
@@ -2683,7 +2704,7 @@ function createEngine(): GlassEngine | null {
       const held = holds(p.held, part)
       if (pointer.active && Math.abs(pointer.x - m.screenX) <= m.width / 2 + POINTER_NEAR.reach && Math.abs(pointer.y - m.screenY) <= m.height / 2 + POINTER_NEAR.reach) p.near = now
       const away = lightOnly && now - p.near > POINTER_NEAR.after
-      fresh = !repaint && sized && held && (kept || away || now - p.at < REPAINT_EVERY)
+      fresh = !repaint && sized && held && (v.eventBackdrop || kept || away || now - p.at < REPAINT_EVERY)
       if (!fresh) {
         // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
         // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
@@ -2992,6 +3013,36 @@ function createEngine(): GlassEngine | null {
     // The same layers and the same uniforms as the frame on the canvas: nothing to draw.
     if (fresh && on.sent.length === sent.length && sent.every((value, i) => value === on.sent[i])) return
     on.sent = sent.slice()
+    const sigma = r && !blob?.material ? Math.max(0, r.blur ?? 0) * Math.min(1, Math.max(0.05, k.frostEdge ?? 1)) * dpr : 0
+    const texel = sigma >= FROST_PASS.sigma && 4 * m.hx * m.hy * dpr * dpr >= FROST_PASS.area ? Math.min(FROST_PASS.most, Math.floor(sigma / FROST_PASS.texel)) : 0
+    const only = shownOf(m, dpr, devW, devH, count, !!glow?.halo)
+    // Paper controls have an explicit backdrop and no surrounding DOM reflection.
+    // The official synchronous engine retains the reflected image crossfades and popup geometry.
+    if (surface && gpu && !m.reflection) {
+      const backend = gpu
+      const values = new Float32Array(gpuUniforms)
+      for (let i=0; i<names.length; i++) {
+        const at=gpuSlots[names[i]]*4
+        for (let j=0; j<4; j++) values[at+j]=sent[i*4+j]
+      }
+      if (p && layers) p.held = null
+      surface.pending = true
+      try {
+        backend.draw({id:surface.id,width:devW,height:devH,values,front:fronted,around:false,frost:texel,clip:only},
+          {back:layers?.back.canvas,front:fronted ? layers?.front?.canvas : undefined}, source=>{
+            if (gpu!==backend || paperSurfaces.get(v)!==surface) return
+            surface.pending = false
+            if (v.visible && v.canvas.width===devW && v.canvas.height===devH) {
+              v.ctx.clearRect(0,0,devW,devH)
+              v.ctx.drawImage(source,0,0)
+              v.drawn?.()
+            } else shown.delete(v)
+            if (surface.redraw) wake()
+          })
+        if (detailedRendering) recordRenderLayer('glass',performance.now()-started)
+        return
+      } catch { losePaperGPU(); return }
+    }
     // The shared GL canvas only grows; each view is drawn into its bottom-left corner.
     if (glCanvas.width < devW || glCanvas.height < devH) {
       glCanvas.width = Math.max(glCanvas.width, devW)
@@ -3026,8 +3077,6 @@ function createEngine(): GlassEngine | null {
     send()
     // The frost's own pass (FROST_PASS): on large, softly frosted glass the frost is drawn first,
     // into a smaller picture that the glass then reads.
-    const sigma = r && !blob?.material ? Math.max(0, r.blur ?? 0) * Math.min(1, Math.max(0.05, k.frostEdge ?? 1)) * dpr : 0
-    const texel = sigma >= FROST_PASS.sigma && 4 * m.hx * m.hy * dpr * dpr >= FROST_PASS.area ? Math.min(FROST_PASS.most, Math.floor(sigma / FROST_PASS.texel)) : 0
     const fw = texel >= 2 ? Math.ceil(devW / texel) + 1 : 0
     const fh = texel >= 2 ? Math.ceil(devH / texel) + 1 : 0
     if (texel >= 2 && frostRoom(fw, fh)) {
@@ -3052,7 +3101,6 @@ function createEngine(): GlassEngine | null {
       frostPassHeld = 0
     }
     // Only where this frame is anything but empty (see `shownOf`): the rest of the canvas is cleared.
-    const only = shownOf(m, dpr, devW, devH, count, !!glow?.halo)
     if (only) {
       gl.enable(gl.SCISSOR_TEST)
       gl.scissor(only.x, devH - only.y - only.h, only.w, only.h)
@@ -3063,7 +3111,9 @@ function createEngine(): GlassEngine | null {
       gl.disable(gl.SCISSOR_TEST)
       v.ctx.drawImage(glCanvas, only.x, glCanvas.height - devH + only.y, only.w, only.h, only.x, only.y, only.w, only.h)
     } else v.ctx.drawImage(glCanvas, 0, glCanvas.height - devH, devW, devH, 0, 0, devW, devH)
+    if(v.eventBackdrop) recordLensGL(v.canvas,names,sent)
     v.drawn?.()
+    if (detailedRendering) recordRenderLayer('glass',performance.now()-started)
   }
 
   /** Motion handed over from outside (see `drive` on GlassEngine): stepped first on every frame, until it rests. */
@@ -3158,7 +3208,7 @@ function createEngine(): GlassEngine | null {
           if (a) walked = fading = a.due = true
         }
       }
-      if (moving || glowing || v.dirty || again || relight || fading) {
+      if (moving || glowing || v.dirty || again || relight || fading || paperSurfaces.get(v)?.redraw) {
         // Nothing but that fade: the page's picture is not read again for it.
         const kept = !(moving || glowing || v.dirty || again || relight)
         const refresh = v.dirty
@@ -3490,8 +3540,37 @@ function createEngine(): GlassEngine | null {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
   // A radial bend scales with the viewport.
   window.addEventListener('resize', invalidateAll, { passive: true })
+  const losePaperGPU = () => {
+    gpu?.close()
+    gpu = undefined
+    document.documentElement.dataset.glassRenderer = 'webgl2'
+    for (const [v,surface] of paperSurfaces) {
+      surface.pending = surface.redraw = false
+      shown.delete(v)
+      const p=painted.get(v)
+      if(p) p.w=0
+      v.dirty = true
+    }
+    wake()
+  }
+  document.documentElement.dataset.glassRenderer = 'webgl2'
+  if (navigator.gpu) {
+    let failed = false
+    void selectWebGPU(()=>{failed=true;losePaperGPU()},()=>{
+      for (const surface of paperSurfaces.values()) if (surface.redraw) { wake(); break }
+    }).then(backend=>{
+      if(dead || failed){backend.close();return}
+      gpu = backend
+      document.documentElement.dataset.glassRenderer = backend.name
+      for(const v of paperSurfaces.keys())v.dirty=true
+      wake()
+    },losePaperGPU)
+  }
   glCanvas.addEventListener('webglcontextlost', () => {
     dead = true
+    gpu?.close()
+    gpu=undefined
+    document.documentElement.dataset.glassRenderer = 'css'
     for (const v of views) {
       v.lost()
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
@@ -3510,11 +3589,14 @@ function createEngine(): GlassEngine | null {
 
   return {
     add: (v) => {
+      if(v.paperGPU)paperSurfaces.set(v,{id:++nextPaperSurface,pending:false,redraw:false})
       views.add(v)
       meltsChanged = true
       wake()
     },
     remove: (v) => {
+      const surface=paperSurfaces.get(v)
+      if(surface){gpu?.remove(surface.id);paperSurfaces.delete(v)}
       views.delete(v)
       lights.delete(v)
       flashes.delete(v)
