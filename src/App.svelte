@@ -301,7 +301,7 @@
   let stopReveal=()=>{};
   let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
-  let canvas:HTMLCanvasElement, cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
+  let canvas=$state<HTMLCanvasElement>(null!), cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
