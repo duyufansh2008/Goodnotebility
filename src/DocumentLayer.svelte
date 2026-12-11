@@ -1,10 +1,11 @@
 <script lang="ts">
+  import type {Snippet} from 'svelte';
   import { pageFrames, type DocumentItem } from './documents';
   import type { Camera } from './ink';
   import PageScrubber from './PageScrubber.svelte';
   import { glassPage } from './glass';
   import { pageImage } from './local-media';
-  let {documents,camera,jump,arriving=''}:{arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
+  let {documents,camera,jump,children,arriving=''}:{children:Snippet;arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
   const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map(f=>({...f,id:doc.id+'-'+f.index,label:doc.name+' · '+(f.index+1)}))));
   // A single pass keeps the visible pages and the four nearest prefetch candidates.
@@ -70,6 +71,7 @@
       style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
       style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`0 ${f.doc.y-f.rect.y}px`}/>
   {/each}
+  {@render children()}
 </div>
 {#if current}
   {#key current.doc.id}<PageScrubber doc={current.doc} index={current.index} {jump}/>{/key}

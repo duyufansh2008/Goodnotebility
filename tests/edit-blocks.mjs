@@ -22,7 +22,7 @@ async function run(name){
     async function add(o){
       output=o;await btn('搜索 · 询问画布助教').click();
       const q=p.getByLabel('向画布助教提问');await q.fill('请加入画板');await q.press('Enter');
-      await btn('已加入画板').waitFor();await btn('关闭画布助教').click();await p.getByRole('dialog').waitFor({state:'hidden'});
+      await btn('已加入画板').waitFor();await btn('关闭画布助教').click();await p.locator('.assistant-frame').waitFor({state:'hidden'});
     }
     async function stored(tab=p){
       return tab.evaluate(()=>new Promise((resolve,reject)=>{

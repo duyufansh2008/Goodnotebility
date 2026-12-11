@@ -23,10 +23,10 @@ export function artifactDocument(p:Extract<Proposal,{kind:'diagram'|'sheet'}>):D
     kind:p.kind==='sheet'?'sheet':'image',...(p.kind==='sheet' && {rows:p.rows})};
 }
 
-export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:number,color:string,output:string|DocumentItem):TextItem|DocumentItem{
+export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:number,color:string,output:string|DocumentItem,chat?:Box|null):TextItem|DocumentItem{
   const view={x:camera.x,y:camera.y,right:camera.x+w/camera.zoom,bottom:camera.y+h/camera.zoom};
   let nearest:TextItem|undefined, distance=Infinity;
-  const occupied:Box[]=[];
+  const occupied:Box[]=chat?[chat]:[];
   for(const {stroke,box} of scene.entries.values()){
     occupied.push(box);
     if(stroke.tool==='text' && overlap(view,box)){

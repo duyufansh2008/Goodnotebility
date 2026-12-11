@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onMount,tick,untrack} from 'svelte';
+  import type {BoardChat} from './board-chat';
   import AssistantFrame from './AssistantFrame.svelte';
   import TextFormats from './TextFormats.svelte';
   import type {Camera} from './ink';
@@ -37,7 +38,8 @@
     try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
     catch{fileError='Excel 下载失败，请重试';}
   }
-  let {anchor,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,board,chatId,restore,captureVersion}:{chatId:string;restore:boolean;captureVersion:()=>string;camera:Camera;board:number;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  let {object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  const chatId=$derived(object.id);
   let restoring=$state(false),capturedVersion=untrack(()=>captureVersion());
   let added=$state.raw(new Set<string>());
   let showHistory=$state(false),conversations=$state.raw<Conversation[]>([]),activeChat=$state.raw<Conversation>();
@@ -67,7 +69,7 @@
   function returnToChat(){showHistory=false;activeChat=undefined;void bottom();}
   let shell:ReturnType<typeof AssistantFrame>,scroll:HTMLDivElement;
   let composer=$state<HTMLTextAreaElement>(null!);
-  export function recall(at:Anchor){shell?.recall(at);}
+  export function focusFrame(){shell?.focusFrame();}
   let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state<''|'上传中'|'思考中'|'回答中'>(''),error=$state(''),closing=$state(false);
   const pending=$derived(!!phase);
   let partial=$state(''),current=$state(''),lastQuestion='',request:AbortController|undefined;
@@ -155,7 +157,7 @@
     </div>
   {/each}
 {/snippet}
-<AssistantFrame bind:this={shell} {anchor} {camera} {auto} {board} {restore} label={historyOnly?'历史对话':'画布问答'} {close}>
+<AssistantFrame bind:this={shell} {object} {origin} {positionChat} {panPaper} {camera} {auto} {restore} label={historyOnly?'历史对话':'画布问答'} {close}>
   {#snippet children(drag)}
     <header>
       <button type="button" class="move-chat" aria-label="移动聊天框" title="拖动移动聊天框，方向键可微调" {...drag}>

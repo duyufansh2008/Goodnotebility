@@ -12,6 +12,7 @@
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
+  import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
   import DocumentLayer from './DocumentLayer.svelte';
   import { SharedJournal } from './journal';
   import type { Role } from './access';
@@ -86,12 +87,17 @@
   const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+1:tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
-  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;chatId:string;restore:boolean}|null>(null);
-  const openChatKey=()=> 'miles-write-open-chat-'+board;
+  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
+  const boardViewport=()=>({width:canvas.clientWidth,height:canvas.clientHeight});
+  function positionChat(object:BoardChat,commit:boolean){
+    if(!assistant || object.id!==assistant.object.id)return;
+    assistant={...assistant,object};
+    if(commit)saveChat(board,object);
+  }
   function captureVersion(){return [revision,camera.x,camera.y,camera.zoom].join('/');}
   function closeAssistant(){
     assistant=null;
-    if(!log)try{localStorage.removeItem(openChatKey());}catch{}
+    saveChat(board,null);
     assistButton?.focus({preventScroll:true});
   }
   function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
@@ -125,7 +131,7 @@
       const item=selected;startText(item,item);
     }else blockControls?.edit();
   }
-  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:string){
+  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:BoardChat){
     if(!loaded || assistant || busy || placement || switching || previewing)return;
     finishText();clearSelection();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
@@ -136,15 +142,17 @@
     }
     const capture=log?undefined:captureBoard();
     void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
-    const chatId=existing || crypto.randomUUID();
-    assistant={anchor,auto,capture,chatId,restore:!!existing};
-    if(!log && !existing)try{localStorage.setItem(openChatKey(),chatId);}catch{}
+    const c=engine.camera;
+    const object=existing ?? placeChat(c,anchor,boardViewport());
+    assistant={object,origin:{x:c.x+anchor.x/c.zoom,y:c.y+anchor.y/c.zoom,scale:1/c.zoom},auto,capture,restore:!!existing};
+    if(!existing)saveChat(board,object);
   }
   async function insertOutput(output:string|DocumentItem){
     const {placeOutput,outputBounds}=await import('./assistant-output');
     await prepareMath([output])?.catch(()=>{});
     if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
-    let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
+    const chat=assistant && chatBounds(assistant.object);
+    let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output,chat);
     if(item.tool==='text' && item.text.length>16000){
       const items:TextItem[]=[];
       const source=item.text,formulas=[...mathSpans(source)];
@@ -161,8 +169,9 @@
       }
       add(items);item=items[0];
     }else add([item]);
-    const {x,y,right,bottom}=outputBounds(item),w=canvas.clientWidth,h=canvas.clientHeight;
-    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x)));
+    const bounds=outputBounds(item);
+    const {x,y,right,bottom}=chat?union(bounds,chat):bounds,w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x),(h-84)/Math.max(1,bottom-y)));
     const showX=Math.min(x-24/zoom,Math.max(camera.x,right-(w-24)/zoom));
     const showY=Math.min(y-60/zoom,Math.max(camera.y,bottom-(h-24)/zoom));
     engine.camera={x:showX,y:showY,zoom};engine.changed();
@@ -170,7 +179,10 @@
   }
   function openFromToolbar(){
     const r=assistButton.getBoundingClientRect();const at={x:r.left+r.width/2,y:r.top+r.height/2};
-    if(assistant)assistantPanel?.recall(at);else openAssistant(at,false);
+    if(!assistant){openAssistant(at,false);return;}
+    const next=cameraForChat(assistant.object,engine.camera,boardViewport());
+    if(next!==engine.camera){engine.camera=next;engine.changed();}
+    assistantPanel?.focusFrame();
   }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
@@ -608,8 +620,9 @@
     engine.readonly=readonly;
     try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
-    const dismiss=()=>closePanels();
-    canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
+    const paper=canvas.parentElement!;
+    const dismiss=(e:Event)=>{if(e.target===canvas || (e.target instanceof Element && e.target.classList.contains('paper-grid')))closePanels();};
+    paper.addEventListener('pointerdown',dismiss,true);paper.addEventListener('wheel',dismiss,true);
     const online=()=>{attempted.clear();scheduleNames();};
     if(!log)window.addEventListener('online',online);
     window.addEventListener('pagehide',saveEditor);
@@ -651,26 +664,32 @@
       reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
-      if(!log)try{
-        const id=localStorage.getItem(openChatKey());
-        if(id && /^[a-f0-9-]{36}$/.test(id))openAssistant({x:canvas.clientWidth-72,y:80},false,undefined,id);
-      }catch{}
+      if(!log){
+        const anchor={x:canvas.clientWidth-72,y:80};
+        const object=readChat(board,engine.camera,anchor,boardViewport());
+        if(object)openAssistant(anchor,false,undefined,object);
+      }
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
     return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
-      window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
+      window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<main inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+<main class:embedded-chat={!!assistant} inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
     style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
-  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
+  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>
+    {#if assistant}
+      {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
+      {:catch}<button class="material" style:position="absolute" style:pointer-events="auto" style:left={assistant.object.x+'px'} style:top={assistant.object.y+'px'} onclick={closeAssistant}>助教未能载入，点此返回画布</button>{/await}
+    {/if}
+  </DocumentLayer>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if selecting && selected && !editing && !filesOpen && !placement}
@@ -689,7 +708,7 @@
   {#if log}
     <span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>
     <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label="助教历史对话"
-      title="助教历史对话" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="history"/></button>
+      title="助教历史对话" onclick={openFromToolbar}><Icon name="history"/></button>
   {/if}
   {#if !readonly}
   <aside aria-label="绘图工具">
@@ -701,7 +720,7 @@
       <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label="文档" aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
       {#if !log}
         <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label="选择对象" title="选择对象（V）" aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
-        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="搜索 · 询问画布助教" title="搜索 · 询问画布助教" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="search"/></button>
+        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="搜索 · 询问画布助教" title="搜索 · 询问画布助教" onclick={openFromToolbar}><Icon name="search"/></button>
         <button class="tool" disabled={!loaded} aria-label="更新日志" title="更新日志" onclick={()=>switchTo(0)}><Icon name="history"/></button>
       {/if}
     </div>
@@ -744,8 +763,5 @@
       pan={(x,y)=>{engine.camera={...camera,x:camera.x+x,y:camera.y+y};engine.changed();}}/>
   {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
-  {#if assistant}
-    {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {board} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
-    {:catch}<button class="notice material" style:pointer-events="auto" onclick={closeAssistant}>助教未能载入，点此返回画布</button>{/await}
-  {/if}
+
 </main>
