@@ -1,0 +1,270 @@
+.tutorial-screen { color: #172d4c; overscroll-behavior: contain }
+
+.tutorial-layout {
+  width: min(100%, 73rem);
+  min-height: 100%;
+  margin-inline: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(clamp(16px, 4.5vw, 60px), env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(clamp(16px, 4.5vw, 60px), env(safe-area-inset-left));
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: clamp(20px, 4vh, 48px);
+}
+
+.tutorial-header, .tutorial-footer, .tutorial-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tutorial-header, .tutorial-footer { justify-content: space-between }
+.tutorial-header h1 { margin: 0; font-size: 1.05rem; font-weight: 650; outline: none }
+.tutorial-body {
+  display: grid;
+  grid-template-columns: minmax(14rem, .85fr) minmax(0, 1.5fr);
+  gap: clamp(26px, 5vw, 78px);
+  align-items: center;
+}
+
+.tutorial-step {
+  display: block;
+  width: max-content;
+  margin-block-end: 18px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #6590d9;
+  color: #405a8b;
+  font-variant-numeric: tabular-nums;
+  font-size: .85rem;
+}
+
+.tutorial-copy h2 {
+  font: 600 clamp(2.2rem, 5vw, 4.6rem)/1.06 Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
+  letter-spacing: -.035em;
+  margin: 0;
+}
+
+.tutorial-copy p {
+  max-width: 32ch;
+  font-size: clamp(.96rem, 1.35vw, 1.12rem);
+  color: #3a526e;
+  line-height: 1.75;
+  margin: 16px 0 0;
+}
+
+.tutorial-copy-in { animation: tutorial-rise .52s cubic-bezier(.19,.76,.26,1) both }
+.tutorial-nav { flex-wrap: wrap }
+.tutorial-footer > button { flex-shrink: 0 }
+
+.tutorial-stage {
+  --scene-accent: #76ecc8;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 1.38;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #2c5482;
+  border-radius: clamp(18px, 3vw, 36px);
+  background: radial-gradient(ellipse at 18% 74%, #236194, transparent 63%), #102d55;
+  box-shadow: 0 18px 48px #183b662e;
+}
+
+.tutorial-stage[data-lesson="files"] { --scene-accent: #fae39b }
+.tutorial-stage[data-lesson="ask"] { --scene-accent: #aeb7ff }
+.tutorial-stage::before {
+  content: '';
+  position: absolute;
+  inset: -46% -25%;
+  z-index: -1;
+  background: radial-gradient(ellipse at 70% 24%, var(--scene-accent), transparent 50%);
+  opacity: .45;
+  animation: tutorial-aurora 2.3s cubic-bezier(.1,.76,.16,1) both;
+}
+
+.tutorial-paper {
+  position: relative;
+  isolation: isolate;
+  width: 82%;
+  aspect-ratio: 5/3;
+  overflow: hidden;
+  border-radius: clamp(9px, 1.8vw, 22px);
+  background: radial-gradient(circle, #7795b37a .8px, transparent 1.2px) 0 0/18px 18px, #f6f8fc;
+  box-shadow: inset 0 0 0 1px #fff, 0 12px 24px #07213d55;
+  animation: tutorial-paper-in .76s cubic-bezier(.18,.75,.22,1) both;
+}
+
+.tutorial-corner { position: absolute; top: 9%; left: 6%; height: 5%; width: 16%; border-radius: 1rem; background: #c5d8eb }
+.tutorial-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tutorial-toolstrip {
+  position: absolute;
+  top: 19%;
+  right: 6%;
+  width: 8%;
+  padding: 2% 1.5%;
+  border-radius: 1rem;
+  background: #e0eaf6;
+  display: grid;
+  justify-items: center;
+  gap: .38rem;
+  animation: tutorial-rise .45s .16s both;
+}
+.tutorial-toolstrip img { width: 100%; aspect-ratio: 1; }
+.tutorial-toolstrip i { width: 60%; aspect-ratio: 1; border-radius: 50%; background: #76cfba }
+.tutorial-toolstrip i:last-child { background: #759be2 }
+
+.tutorial-map {
+  position: absolute;
+  inset: 25% 24% 19%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 8%;
+  animation: tutorial-pan-zoom 1.8s .2s cubic-bezier(.3,.6,.2,1) both;
+}
+.tutorial-map i { border-radius: .5rem; background: #759be251 }
+.tutorial-map i:nth-child(2) { background: #94dcca9e }
+.tutorial-map i:nth-child(3) { background: #cee0f4 }
+.tutorial-map i:nth-child(4) { background: #edcd8ea8 }
+.tutorial-touch {
+  position: absolute;
+  top: 48%;
+  left: 39%;
+  width: 7%;
+  aspect-ratio: 1;
+  border: 2px solid #3373d1;
+  border-radius: 50%;
+  background: #e1eff9b5;
+  box-shadow: 0 0 0 4px #528cf535;
+  animation: tutorial-pinch 1.65s .26s ease both;
+}
+.tutorial-touch-a { --touch-start: 44%; --touch-end: -118%; --touch-y: 100% }
+.tutorial-touch-b { left: 57%; --touch-start: -38%; --touch-end: 118%; --touch-y: -90% }
+
+.tutorial-document {
+  position: absolute;
+  inset: 9% 30% 8%;
+  padding: 6% 5%;
+  border-radius: .46rem;
+  background: #fff;
+  box-shadow: 0 9px 24px #26497b3d;
+  animation: tutorial-page-drop .82s .14s cubic-bezier(.2,.7,.23,1) both;
+}
+.tutorial-document strong { display: block; color: #385d91; font-size: clamp(.64rem, 2vw, 1.1rem); letter-spacing: .07em; margin-bottom: 14% }
+.tutorial-document span { display: block; height: 3%; margin-bottom: 8%; border-radius: 3px; background: #abc1db }
+.tutorial-document span:last-of-type { width: 66% }
+.tutorial-highlight {
+  position: absolute;
+  left: 8%;
+  right: 9%;
+  height: 12%;
+  top: 47%;
+  background: #efd35ca3;
+  border-radius: 5px;
+  transform-origin: left;
+  animation: tutorial-mark .55s .97s ease-out both;
+}
+.tutorial-file-seal {
+  position: absolute;
+  bottom: -6%;
+  right: -13%;
+  display: grid;
+  place-items: center;
+  width: 33%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #187459;
+  color: #fff;
+  font-style: normal;
+  font-size: clamp(.85rem, 3vw, 1.35rem);
+  animation: tutorial-pop .44s 1.53s cubic-bezier(.2,.8,.3,1.22) both;
+}
+
+.tutorial-equation {
+  position: absolute;
+  left: 10%;
+  top: 39%;
+  color: #315da7;
+  font: italic clamp(.95rem, 4vw, 2.35rem)/1 Georgia, serif;
+  animation: tutorial-rise .6s .25s both;
+}
+.tutorial-answer {
+  position: absolute;
+  color: #31548d;
+  right: 6%;
+  top: 32%;
+  width: 45%;
+  padding: 4%;
+  background: #f9faff;
+  border: 1px solid #b6c9e5;
+  border-radius: clamp(7px, 1.25vw, 14px);
+  box-shadow: 0 12px 22px #28487925;
+  animation: tutorial-rise .64s .54s cubic-bezier(.2,.8,.3,1.1) both;
+}
+.tutorial-answer span { font-size: clamp(.65rem, 2vw, .93rem); font-weight: 650 }
+.tutorial-answer i, .tutorial-board-preview i {
+  display: block;
+  width: 100%;
+  height: clamp(3px, .48vw, 5px);
+  margin-top: 8%;
+  border-radius: .5rem;
+  background: #a7c5ea;
+}
+.tutorial-answer i { transform-origin: left; animation: tutorial-mark .42s .97s both }
+.tutorial-answer i:nth-of-type(2) { width: 80%; animation-delay: 1.17s }
+.tutorial-answer i:nth-of-type(3) { width: 67%; animation-delay: 1.36s }
+
+.tutorial-stack { position: absolute; inset: 24% 24% 18% }
+.tutorial-board-preview {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #bccde1;
+  border-radius: clamp(6px, 1.5vw, 16px);
+  padding: 8% 10%;
+  background: #fff;
+  box-shadow: 0 6px 16px #112d5523;
+  color: #2e507c;
+}
+.tutorial-board-preview:nth-child(1) { --spread: -13%; --tilt: -16deg; background: #c6e1f8 }
+.tutorial-board-preview:nth-child(2) { --spread: 15%; --tilt: 15deg; background: #b9ebdd }
+.tutorial-board-preview:nth-child(-n+2) {
+  transform: translateX(var(--spread)) rotate(var(--tilt));
+  animation: tutorial-fan .86s .28s cubic-bezier(.2,.7,.25,1.15) both;
+}
+.tutorial-board-preview strong { font-size: clamp(.65rem, 2.2vw, 1rem); }
+.tutorial-board-preview i { width: 67%; margin-top: 7% }
+.tutorial-board-preview b {
+  position: absolute;
+  right: 8%;
+  bottom: 10%;
+  color: #1a745b;
+  animation: tutorial-pop .5s 1.05s both;
+}
+
+@keyframes tutorial-rise { from { opacity: 0; transform: translateY(12px) } }
+@keyframes tutorial-aurora { from { opacity: .2; transform: translateX(-25%) rotate(-10deg) } }
+@keyframes tutorial-paper-in { from { opacity: .65; transform: translateY(8px) scale(.93) rotate(-2deg) } }
+@keyframes tutorial-pan-zoom { 0% { transform: translate(-10%,15%) scale(.82) } 37% { transform: translate(9%,-6%) scale(.82) } 100% { transform: scale(1.18) } }
+@keyframes tutorial-pinch {
+  0% { opacity: 0; transform: translateX(var(--touch-start)) }
+  25%, 75% { opacity: 1 }
+  100% { opacity: 0; transform: translate(var(--touch-end),var(--touch-y)) }
+}
+@keyframes tutorial-page-drop { from { opacity: 0; transform: translate(34%,-14%) rotate(12deg) scale(.82) } }
+@keyframes tutorial-mark { from { transform: scaleX(0) } }
+@keyframes tutorial-pop { from { opacity: 0; transform: scale(.55) } }
+@keyframes tutorial-fan { from { transform: translateX(0) rotate(0) } }
+
+@media (max-width: 720px) {
+  .tutorial-body { grid-template-columns: minmax(0,1fr); gap: 20px; align-content: center }
+  .tutorial-copy p { max-width: 48ch; margin-top: 10px }
+  .tutorial-step { margin-bottom: 12px }
+  .tutorial-stage { max-height: min(53dvh, 26rem) }
+  .tutorial-paper { width: min(82%, 70dvh) }
+  .tutorial-layout { gap: 20px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-stage::before, .tutorial-stage *, .tutorial-copy-in { animation: none }
+  .tutorial-touch { opacity: .72 }
+}

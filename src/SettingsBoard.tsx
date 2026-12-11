@@ -24,6 +24,7 @@ type Props = {
   migrate: () => Promise<void>;
   logout: () => Promise<void>;
   openJournal: () => void;
+  tutorial: () => void;
   back?: () => void;
 };
 
@@ -66,6 +67,12 @@ function SettingsBoard(p: Props) {
       <div className="settings-row">
         <h2>{tr('更新日志')}</h2>
         <GlassButton disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</GlassButton>
+      </div>
+    </section>
+    <section className="settings-section" aria-label={tr('入门教程')}>
+      <div className="settings-row">
+        <h2>{tr('入门教程')}</h2>
+        <GlassButton disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</GlassButton>
       </div>
     </section>
     <section className="settings-section" aria-labelledby="settings-boards-title">

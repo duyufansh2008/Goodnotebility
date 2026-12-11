@@ -29,7 +29,7 @@ export function testGoogle(origin){
   }
   return {google,googleRequest};
 }
-export async function fixtureSession(page,url,subject='fixture-person'){
+export async function fixtureSession(page,url,subject='fixture-person',{tutorial=false}={}){
   assert.equal(new URL(url).hostname,'127.0.0.1');
   const start=await page.request.post(url+'api/auth/google/start',{headers:{Origin:new URL(url).origin},data:{mode:'login'}});
   assert.equal(start.status(),200);
@@ -37,6 +37,9 @@ export async function fixtureSession(page,url,subject='fixture-person'){
   assert.equal(auth.searchParams.get('scope'),'openid email '+driveScope);
   const result=await page.request.get(auth.searchParams.get('redirect_uri')+'?'+new URLSearchParams({state:auth.searchParams.get('state'),code:subject+'.login'}),{maxRedirects:0});
   assert.equal(result.headers().location,workspacePath+'?google=login-local');
+  if(!tutorial)await page.addInitScript(account=>{
+    if(location.pathname.startsWith('/write/'))localStorage.setItem('miles-write-tutorial-seen:'+account,'yes');
+  },subject);
 }
 export function preview(config,googleAdminEmail){
   const {credentials,publicKey}=makeAccounts(accounts);

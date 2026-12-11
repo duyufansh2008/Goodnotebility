@@ -5,7 +5,7 @@
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
-  import {deletePersonal} from './personal-store';
+  import {deletePersonal,request} from './personal-store';
 
   import {activeSubject,scoped,googleLogin,api,type Role} from './access';
   import {DriveSync} from './drive-sync';
@@ -42,6 +42,29 @@
   }
   const entryPath=location.pathname;
   const activeKey=scoped('miles-write-active-board');
+  const tutorialKey=scoped('miles-write-tutorial-seen');
+  let tutorial=$state(false);
+  let restoreFocus:HTMLElement|undefined;
+  function openTutorial(){
+    if(document.activeElement instanceof HTMLElement)restoreFocus=document.activeElement;
+    tutorial=true;
+  }
+  function closeTutorial(){
+    try{localStorage.setItem(tutorialKey,'yes');}catch{}
+    tutorial=false;
+    const target=restoreFocus;
+    restoreFocus=undefined;
+    requestAnimationFrame(()=>{
+      if(target?.isConnected)target.focus({preventScroll:true});
+    });
+  }
+  function mountTutorial(host:HTMLElement){
+    let mounted=true, destroy:(()=>void)|undefined;
+    void import('./Tutorial').then(module=>{
+      if(mounted)destroy=module.mountTutorial(host,closeTutorial);
+    }).catch(()=>{if(mounted)tutorial=false;});
+    return {destroy:()=>{mounted=false;destroy?.();}};
+  }
   let view=$state<number|'settings'>(1), lastPersonal=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
   let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
@@ -103,7 +126,7 @@
     settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
       boards:boards.map(id=>({id,name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
       remove:deleteBoard,create:()=>create(),toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),
-      back:lastPersonal?()=>select(lastPersonal):undefined});
+      tutorial:openTutorial,back:lastPersonal?()=>select(lastPersonal):undefined});
   });
   async function create(doc?:DocumentItem){
     if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
@@ -112,8 +135,13 @@
     channel?.postMessage('created');
     select(id,doc?.id);
   }
+  async function isFirstBoard(){
+    if(entryPath!==workspacePath || !catalog || boards.length!==1 || boards[0]!==1 || titles[1])return false;
+    if(localStorage.getItem(tutorialKey) || localStorage.getItem(activeKey) || localStorage.getItem(scoped('miles-write-view-v1-1')))
+      return false;
+    return !(await request(catalog.transaction('strokes').objectStore('strokes').count()));
+  }
   onMount(()=>{
-
     let gone=false;
     const settings=(e:StorageEvent)=>{if(e.key===enabledKey)configure();};
     window.addEventListener('storage',settings);
@@ -144,15 +172,19 @@
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}
       if(entryPath===settingsPath)select('settings');
       if(entryPath===journalPath)select(0);
-      ready=true;
+      try{const first=await isFirstBoard();if(!gone)tutorial=first;}catch{}
+      if(!gone)ready=true;
     })();
     return ()=>{gone=true;drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
   });
 </script>
 {#if ready}
   {#if view==='settings'}
-    <main class="settings-board" aria-label={tr('设置')} use:mountSettings></main>
-  {:else}
+    <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
+  {:else if !tutorial}
     {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+  {/if}
+  {#if tutorial}
+    <main class="tutorial-screen" aria-label={tr('入门教程')} use:mountTutorial></main>
   {/if}
 {/if}
