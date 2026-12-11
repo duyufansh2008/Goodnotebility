@@ -94,7 +94,8 @@ export class Drawing {
   fingerWriting=false;
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
     private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void,
-    private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void}) {
+    private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void},
+    embedded=false) {
     this.pencilPreview=new PencilPreview(canvas);
     this.rect=canvas.getBoundingClientRect();
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
@@ -106,13 +107,21 @@ export class Drawing {
     const writable=(target:EventTarget|null)=>chat(target) && !target.closest('button,a,input,textarea,select,.intelligent,[contenteditable=true]');
     const ink=(e:PointerEvent)=>paper(e.target) || (e.pointerType==='pen' && writable(e.target));
     surface.addEventListener('pointerdown',e=>{
-      if(ink(e) || (e.button===1 && chat(e.target)))this.down(e);
+      if(ink(e) || (e.button===1 && chat(e.target))){
+        if(embedded)this.rect=canvas.getBoundingClientRect();
+        this.down(e);
+      }
     },opts);
     surface.addEventListener('pointermove',e=>{if(ink(e))this.move(e);},opts);
     // Capture may be rejected or lost on rapid Pencil lifts. Terminals can target another element.
     window.addEventListener('pointerup',this.up,{...opts,capture:true});
     window.addEventListener('pointercancel',this.cancel,{...opts,capture:true});
-    surface.addEventListener('pointerover',e=>{if(ink(e) && !this.active && this.canHover(e))this.pointerPreview(e,false);},opts);
+    surface.addEventListener('pointerover',e=>{
+      if(ink(e) && !this.active && this.canHover(e)){
+        if(embedded)this.rect=canvas.getBoundingClientRect();
+        this.pointerPreview(e,false);
+      }
+    },opts);
     surface.addEventListener('pointerrawupdate',event=>{
       const e=event as PointerEvent;
       if(e.pointerType==='pen' && ink(e) && !this.gesture)this.pointerPreview(e,!!this.active);
@@ -120,11 +129,18 @@ export class Drawing {
     surface.addEventListener('pointerout',e=>{if(ink(e) && this.canHover(e) && !this.active)this.hide();},opts);
     for(const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
       surface.addEventListener(type,e=>{
-        if(paper(e.target) || (writable(e.target) && Array.from(e.changedTouches).some(t=>(t as Touch & {touchType?:string}).touchType==='stylus')))this.stylusTouch(e);
+        if(paper(e.target) || (writable(e.target) && Array.from(e.changedTouches).some(t=>(t as Touch & {touchType?:string}).touchType==='stylus'))){
+          if(embedded && type==='touchstart')this.rect=canvas.getBoundingClientRect();
+          this.stylusTouch(e);
+        }
       },{...opts,passive:false});
     surface.addEventListener('gesturestart',e=>{if(paper(e.target))e.preventDefault();},{...opts,passive:false});
     surface.addEventListener('wheel',e=>{
-      if(paper(e.target)){this.wheel(e);return;}
+      if(paper(e.target)){
+        if(embedded && !e.ctrlKey && !e.metaKey)return;
+        if(embedded)this.rect=canvas.getBoundingClientRect();
+        this.wheel(e);return;
+      }
       if(!chat(e.target))return;
       if(!e.ctrlKey && !e.metaKey){
         // Check the entire scroll chain. A chart or table may be inside a longer answer.

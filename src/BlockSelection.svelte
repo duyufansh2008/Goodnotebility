@@ -7,8 +7,8 @@
   import type {Camera} from './ink';
   import {rotatePoint} from './rotation';
   import Icon from './Icon.svelte';
-  let {block,camera,mathReady,change,preview,editText,message,focusCanvas}:{
-    block:Block;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
+  let {block,canvas,camera,mathReady,change,preview,editText,message,focusCanvas}:{
+    block:Block;canvas:HTMLCanvasElement;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
     preview:(before:Block,after:Block|null)=>void;editText:()=>void;message:(s:string)=>void;focusCanvas:()=>void
   }=$props();
   type Gesture='move'|'resize'|'rotate';
@@ -97,13 +97,16 @@
     if(!finishCell())return;
     const target=e.currentTarget as HTMLElement;
     target.focus({preventScroll:true});
-    drag={id:e.pointerId,mode,x:e.clientX,y:e.clientY,base:block,view:{...camera},value:block,moved:false};
+    const {left,top}=canvas.getBoundingClientRect();
+    drag={id:e.pointerId,mode,x:e.clientX-left,y:e.clientY-top,base:block,view:{...camera},value:block,moved:false};
     target.setPointerCapture(e.pointerId);
   }
   function move(e:PointerEvent){
     if(!drag || drag.id!==e.pointerId)return;
     const {base,mode,view,x,y}=drag;
-    const dx=e.clientX-x,dy=e.clientY-y;
+    const {left,top}=canvas.getBoundingClientRect();
+    const px=e.clientX-left,py=e.clientY-top;
+    const dx=px-x,dy=py-y;
     if(!drag.moved && Math.hypot(dx,dy)<3)return;
     let value:Block=base;
     if(mode==='resize'){
@@ -114,7 +117,7 @@
       if(mode==='move')value=moveBlock(base,dx/view.zoom,dy/view.zoom);
       else{
         const center=blockCenter(base),cx=(center.x-view.x)*view.zoom,cy=(center.y-view.y)*view.zoom;
-        value=rotateBlock(base,(base.rotation??0)+Math.atan2(e.clientY-cy,e.clientX-cx)-Math.atan2(y-cy,x-cx));
+        value=rotateBlock(base,(base.rotation??0)+Math.atan2(py-cy,px-cx)-Math.atan2(y-cy,x-cx));
       }
     }
     if(drag.value!==base || value!==base)preview(base,value);

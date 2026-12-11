@@ -1,0 +1,36 @@
+* {box-sizing:border-box}
+:root {color-scheme:light;font:16px/1.7 system-ui,sans-serif;color:#23324a;background:#f6f7f9}
+body {margin:0}
+a {color:#174e9b;text-underline-offset:.2em;overflow-wrap:anywhere}
+a:hover {color:#102e5b;text-decoration-thickness:.13em}
+a:focus-visible {outline:2px solid #235db2;outline-offset:4px;border-radius:3px}
+.privacy-header,.privacy-reading {width:min(100% - 44px,1120px);margin-inline:auto}
+.privacy-header {
+  display:flex;justify-content:space-between;align-items:center;gap:16px;
+  flex-wrap:wrap;padding-block:20px;border-bottom:1px solid #cfd9e6;font-size:.875rem
+}
+.privacy-header a {text-decoration:none}
+.privacy-brand {font:italic 1.375rem Georgia,serif;white-space:nowrap}
+.privacy-languages {display:flex;flex-wrap:wrap;gap:6px 14px}
+.privacy-languages a[aria-current=page] {color:#223047;font-weight:650;text-decoration:underline}
+.privacy-reading {padding-block:clamp(32px,6vw,76px)}
+.privacy-intro {margin-bottom:clamp(28px,4vw,54px)}
+.privacy-intro h1 {margin:0;color:#122541;font:400 clamp(2.65rem,7vw,5rem)/1.12 Georgia,'Songti SC',serif;letter-spacing:-.055em}
+.privacy-intro p {max-width:58ch;font-size:1.13rem}
+.privacy-meta {display:flex;flex-wrap:wrap;gap:4px 20px;margin:14px 0;color:#4c5f78;font-size:.875rem}
+.privacy-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-top:20px}
+.privacy-edit {display:inline-block;padding:7px 15px;border:1px solid #6686af;border-radius:8px;background:#ecf4ff;font-size:.875rem;font-weight:650}
+.privacy-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(13rem,20rem);gap:clamp(28px,5vw,80px);align-items:start}
+.privacy-document {min-width:0;max-width:46rem}
+.privacy-document section {border-top:1px solid #cfd9e6;padding:20px 0 24px;scroll-margin-top:18px}
+.privacy-document h2 {margin:0 0 10px;color:#122541;font-size:clamp(1.18rem,2.4vw,1.55rem);line-height:1.35}
+.privacy-document p {margin:0 0 .8rem;overflow-wrap:anywhere}
+.privacy-document p:last-child {margin-bottom:0}
+.privacy-contents {position:sticky;top:20px;border-top:1px solid #cfd9e6;padding-top:14px;font-size:.875rem}
+.privacy-contents h2 {margin:0;font-size:1rem}
+.privacy-contents ul,.privacy-document ul {margin:8px 0 0;padding-left:20px}
+.privacy-contents li,.privacy-document li {padding-block:3px}
+@media(max-width:770px){
+  .privacy-layout {grid-template-columns:1fr;gap:24px}
+  .privacy-contents {position:static;grid-row:1;padding:12px 14px;background:#ecf2fa;border:1px solid #cfd9e6;border-radius:10px}
+}

@@ -4,7 +4,13 @@ const root=self.registration.scope;
 const files=/*FILES*/[];
 const urls=files.map(path=>new URL(path,root).href);
 const shell=new URL('index.html',root).href;
-const admin=new URL('admin.html',root).href;
+const navigation=new Map([
+  [root,shell],[shell,shell],
+  ...['open.html','admin.html','changes.html'].map(path=>{
+    const url=new URL(path,root).href;
+    return [url,url];
+  })
+]);
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
@@ -18,13 +24,13 @@ self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;
   const url=new URL(event.request.url);
   url.search='';url.hash='';
-  if(event.request.mode==='navigate' && [root,shell,admin,new URL('open.html',root).href,new URL('changes.html',root).href].includes(url.href)){
+  if(event.request.mode==='navigate' && navigation.has(url.href)){
     event.respondWith((async()=>{
       try {
         const fresh=await fetch(event.request);
         if(fresh.ok)return fresh;
       } catch {}
-      const saved=await (await caches.open(cacheName)).match(url.href===admin?admin:shell);
+      const saved=await (await caches.open(cacheName)).match(navigation.get(url.href));
       return saved || Response.error();
     })());
     return;

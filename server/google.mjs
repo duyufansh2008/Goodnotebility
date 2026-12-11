@@ -1,4 +1,5 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
+import {homePath,workspacePath} from '../src/routes.ts';
 
 const drive='https://www.googleapis.com/auth/drive.appdata';
 const fail=(status,message)=>Object.assign(Error(message),{status});
@@ -65,7 +66,8 @@ export function googleAuth({db,web,origin,session,issue,request=fetch}){
         }else{issue(req,res,'user',sub,clear);result='login';}
       }
     }catch{/* Keep authorization codes, tokens and Google responses out of logs and URLs. */}
-    res.writeHead(303,{Location:'/write/'+(result==='login'?'':'?google='+result)});res.end();
+    const landing=flow?.owner || result==='login'?workspacePath:homePath;
+    res.writeHead(303,{Location:landing+(result==='login'?'':'?google='+result)});res.end();
   }
   async function token(s){
     const row=db.prepare('SELECT refresh FROM drive_grants WHERE subject=?').get(s.subject);

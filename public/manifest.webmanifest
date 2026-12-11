@@ -1,1 +1,1 @@
-{"name":"Miles 手写画布","short_name":"手写画布","lang":"zh-Hans","display":"standalone","start_url":"./","scope":"./","background_color":"#f6f7f9","theme_color":"#f6f7f9","icons":[{"src":"nib.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name":"Miles-write","short_name":"Miles-write","lang":"zh-Hans","display":"standalone","start_url":"./open.html","scope":"./","background_color":"#f6f7f9","theme_color":"#f6f7f9","icons":[{"src":"nib.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}],"id":"/write/"}
