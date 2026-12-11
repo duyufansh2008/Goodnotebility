@@ -205,7 +205,7 @@
         const name=result.file.replace(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i,'')+ext;
         if(await titleDocument(db,board,doc,name) && !disposed && engine.scene.documents.get(doc.id)?.name===doc.name){
           const renamed={...current,name};
-          engine.scene.set(renamed,true);
+          engine.setStroke(renamed,true);
           renameInHistory(renamed);
           revision++;refreshDocuments();channel?.postMessage('changed');
         }
@@ -362,17 +362,17 @@
     if(rev!==revision || editing || previewing || dirty.size) {remotePending=true; if(!editing && !previewing && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
     const changed=new Set<string>();
-    for(const old of engine.scene.all())if(!ids.has(old.id)){engine.scene.set(old,false);changed.add(old.id);}
+    for(const old of engine.scene.all())if(!ids.has(old.id)){engine.setStroke(old,false);changed.add(old.id);}
     for(const s of rows){
       const old=engine.scene.get(s.id);
       if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
       if(!log && editableBlock(old) && editableBlock(s)){
         if(sameBlock(old,s))continue;
-        engine.scene.set(old,false);changed.add(s.id);
+        engine.setStroke(old,false);changed.add(s.id);
       }
-      else if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.scene.set(old,false);changed.add(s.id);}
+      else if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.setStroke(old,false);changed.add(s.id);}
       else if(!old)changed.add(s.id);
-      engine.scene.set(s,true);
+      engine.setStroke(s,true);
     }
     const unaffected=(c:Change)=>!c.before.concat(c.after).some(s=>changed.has(s.id));
     history=history.filter(unaffected);future=future.filter(unaffected);
@@ -620,7 +620,7 @@
         status='仅在内存 · 请导出';
       }finally{initializing=false;}
       if(gone)return;
-      for(const s of rows)engine.scene.set(s,true);
+      for(const s of rows)engine.setStroke(s,true);
       reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);

@@ -9,11 +9,59 @@ const bytes=Buffer.from(await pdf.save());
 const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 
+// Read the glass itself before input and throughout the animation. A worker bitmap
+// can lag the DOM shadow for several paints even when the menu is perfectly aligned.
+async function checkMenuGlass(page){
+  const button=page.getByRole('combobox');
+  await button.locator(':scope[data-glass-ready]').waitFor();
+  await page.evaluate(()=>{
+    const probe=document.createElement('canvas');probe.width=probe.height=1;
+    const ctx=probe.getContext('2d',{willReadFrequently:true});
+    const trigger=document.querySelector('.board-select button');
+    const trace={frames:0,opening:0,closing:0,blank:[]};
+    function alpha(canvas,x,y){
+      const r=canvas.getBoundingClientRect();
+      ctx.clearRect(0,0,1,1);
+      ctx.drawImage(canvas,Math.floor((x-r.x)*canvas.width/r.width),Math.floor((y-r.y)*canvas.height/r.height),1,1,0,0,1,1);
+      return ctx.getImageData(0,0,1,1).data[3];
+    }
+    function sample(){
+      const a=trigger.getBoundingClientRect(),x=a.x+a.width/2;
+      if(alpha(trigger.querySelector('canvas'),x,a.y+a.height/2)<32)trace.blank.push(['trigger',trace.frames]);
+      const popup=document.querySelector('[data-glass-popup]');
+      const shadow=popup?.querySelector('[data-glass-card-shadow]');
+      if(shadow && getComputedStyle(popup).visibility==='visible'){
+        const r=shadow.getBoundingClientRect(),top=Math.max(a.bottom+2,r.top+2);
+        if(Number(shadow.style.opacity)>.15 && r.bottom-top>6){
+          trace[popup.hasAttribute('data-open')?'opening':'closing']++;
+          if(alpha(popup.querySelector('canvas'),r.x+r.width/2,(top+r.bottom)/2)<32)trace.blank.push(['surface',trace.frames]);
+        }
+      }
+      trace.frames++;
+      window.menuGlassRAF=requestAnimationFrame(sample);
+    }
+    window.menuGlass=trace;sample();
+  });
+  await button.tap();
+  await page.waitForFunction(()=>window.menuGlass.opening>=3);
+  // Reverse a closing gesture before its panel has unmounted.
+  const box=await button.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  await page.touchscreen.tap(x,y);
+  await page.waitForFunction(()=>window.menuGlass.closing>0);
+  await page.touchscreen.tap(x,y);
+  await page.waitForFunction(()=>document.querySelector('[data-glass-popup][data-open]') &&
+    [...document.querySelectorAll('[role=option]')].every(el=>Number(getComputedStyle(el).opacity)>.99));
+  await page.touchscreen.tap(x,y);
+  await page.getByRole('listbox').waitFor({state:'hidden'});
+  const result=await page.evaluate(()=>{cancelAnimationFrame(window.menuGlassRAF);return window.menuGlass;});
+  assert.deepEqual(result.blank,[],JSON.stringify(result));
+}
+
 async function checkMenuOpening(page, open, motion=true){
   await page.evaluate(()=>{
     window.boardMenuFrames=new Promise(resolve=>{
       const frames=[];
-      const deadline=performance.now()+15000;
+      const deadline=performance.now()+60000;
       function read(){
         const trigger=document.querySelector('.board-controls [role=combobox]');
         const popup=document.querySelector('[data-slot="select-content"][data-glass-popup][data-open]');
@@ -47,14 +95,16 @@ async function checkMenuOpening(page, open, motion=true){
     assert(Math.abs(frame.left)<1 && Math.abs(frame.right)<1,JSON.stringify(frame));
     assert(frame.visible && frame.unclipped && frame.bottom<=frame.viewport+1,JSON.stringify(frame));
   }
-  if(motion)assert(frames.some(frame=>frame.joined && !frame.settled),'The glass stretched out of the trigger before its options appeared');
+  if(motion)assert(frames.some(frame=>frame.joined && !frame.settled),'The glass stretched before its options appeared '+JSON.stringify(frames.slice(0,2)));
   await page.keyboard.press('Escape');
   await page.locator('[data-slot="select-content"][data-glass-popup]').waitFor({state:'hidden'});
 }
 
 try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
-    const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
+    const browser=await ({chromium,webkit})[name].launch(name==='chromium'?
+      {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']}:
+      process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
       const ctx=await browser.newContext({viewport:{width:390,height:720},hasTouch:true});
       const page=await ctx.newPage();page.setDefaultTimeout(20000);
@@ -64,6 +114,7 @@ try{
       const doc=name=>page.locator('img[alt="'+name+' · 1"]');
       const select=page.getByRole('combobox');
       await enter(page,url);await page.locator('.paper.ready').waitFor();
+      await checkMenuGlass(page);
       await checkMenuOpening(page,()=>select.tap());
       const shot=async label=>{if(process.env.WRITE_SHOTS){await page.waitForTimeout(650);await page.screenshot({path:process.env.WRITE_SHOTS+'-'+name+'-'+label+'.png'});}};
       async function switchBoard(id){

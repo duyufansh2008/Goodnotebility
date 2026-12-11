@@ -1538,7 +1538,7 @@ function createEngine(): GlassEngine | null {
   let gpu: GPUBackend | undefined
   let legacy: ReturnType<typeof openWebGL2> = null
   let nextId = 0
-  const surfaces = new Map<GlassView, { id: number; pending: boolean; redraw: boolean }>()
+  const surfaces = new Map<GlassView, { id: number; pending: boolean; redraw: boolean; sameFrame: boolean }>()
   const slots: Record<string, number> = layout.uniforms
   const bufferLength = Object.keys(slots).length * 4
   const draw = (v: GlassView, refresh: boolean, repaint: boolean, read?: GlassLens | null) => {
@@ -1876,7 +1876,7 @@ function createEngine(): GlassEngine | null {
           v.drawn?.()
         } else shown.delete(v)
         if (surface.redraw) wake()
-      })
+      }, surface.sameFrame)
     } catch { fallback() }
   }
 
@@ -1911,7 +1911,8 @@ function createEngine(): GlassEngine | null {
   let last = 0
   const frame = (now: number) => {
     raf = 0
-    if (dead) return
+    // Backend initialization wakes the loop. Keep the first visible spring step for that paint.
+    if (dead || (!gpu && !legacy)) return
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const still = reduced.matches
@@ -2282,7 +2283,8 @@ function createEngine(): GlassEngine | null {
 
   return {
     add: (v) => {
-      surfaces.set(v, { id: ++nextId, pending: false, redraw: false })
+      const sameFrame = !!hostOf(v)?.matches('[data-glass-anchor], [data-glass-popup]')
+      surfaces.set(v, { id: ++nextId, pending: false, redraw: false, sameFrame })
       views.add(v)
       meltsChanged = true
       wake()

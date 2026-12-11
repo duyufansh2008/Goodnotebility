@@ -24,7 +24,7 @@ export function boardControls(host:HTMLElement) {
     options.push({value:'new',label:<span data-new-board>+新画板</span>});
     root.render(<>
       <GlassSelect label={<span className="sr">切换画板</span>} options={options}
-        className="board-select" tempo="quick" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />
+        className="board-select" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':Number(v))}} />
       <GlassDialog alert controller={destination} onOpenChangeComplete={open=>{if(!open)closed();}}>
         <GlassDialogContent>
           <GlassDialogTitle>将资料添加到哪里？</GlassDialogTitle>

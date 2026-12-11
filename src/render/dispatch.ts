@@ -3,7 +3,7 @@ import type { GlassFrame, GlassImages, WorkerReply, WorkerRequest } from './fram
 
 export type GPUBackend = {
   name: 'webgpu-worker' | 'webgpu';
-  draw(frame: GlassFrame, images: GlassImages<HTMLCanvasElement>, present: (source: CanvasImageSource) => void): void;
+  draw(frame: GlassFrame, images: GlassImages<HTMLCanvasElement>, present: (source: CanvasImageSource) => void, sameFrame: boolean): void;
   remove(id: number): void;
   close(): void;
 };
@@ -73,11 +73,7 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
   });
 }
 
-export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {
-  if (!navigator.gpu) throw Error('WebGPU unavailable');
-  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') {
-    try { return await openWorker(lost); } catch { /* Try the window's adapter before WebGL2. */ }
-  }
+async function openWindow(lost: () => void): Promise<GPUBackend> {
   const { openWebGPU } = await import('./webgpu');
   const gpu = await openWebGPU(() => typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1), lost);
   return { name: 'webgpu', remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
@@ -88,4 +84,28 @@ export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {
       try { present(image); } finally { image.close(); }
     } else present(canvas);
   } };
+}
+
+export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {
+  if (!navigator.gpu) throw Error('WebGPU unavailable');
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') {
+    return openWindow(lost);
+  }
+  // A popup uses two canvases and a DOM clip that move together in the same browser paint.
+  // Independent surfaces can still present the worker's bitmaps as they arrive.
+  const [local, remote] = await Promise.allSettled([openWindow(lost), openWorker(lost)]);
+  if (local.status === 'rejected') {
+    if (remote.status === 'fulfilled') remote.value.close();
+    throw local.reason; // The engine falls back to synchronous WebGL2.
+  }
+  if (remote.status === 'rejected') return local.value;
+  const windowGPU = local.value, workerGPU = remote.value;
+  return {
+    name: workerGPU.name,
+    draw(frame, images, present, sameFrame) {
+      (sameFrame ? windowGPU : workerGPU).draw(frame, images, present, sameFrame);
+    },
+    remove(id) { windowGPU.remove(id); workerGPU.remove(id); },
+    close() { windowGPU.close(); workerGPU.close(); },
+  };
 }
