@@ -111,13 +111,7 @@
     document.title=tr(id==='settings'?'设置 · Miles':id===0?'画布更新记录 · Miles':'手写画布 · Miles');
   }
   const settingsModule=()=>import('./SettingsBoard');
-  let finishTransitionMount=()=>{};
-  const settingsMounted=()=>{
-    if(document.documentElement.dataset.settingsTransition==='enter')finishTransitionMount();
-  };
-  const boardPresented=()=>{
-    if(document.documentElement.dataset.settingsTransition==='leave')finishTransitionMount();
-  };
+  let finishSettingsMount=()=>{};
   let movingToSettings=false;
   let fallbackMotion=$state<'enter'|'leave'>();
   async function navigate(id:number|'settings'){
@@ -138,13 +132,13 @@
       const root=document.documentElement;
       root.dataset.settingsTransition=motion;
       const transition=document.startViewTransition(async ()=>{
-        const mounted=new Promise<void>(resolve=>{finishTransitionMount=resolve;});
+        const mounted=entering?new Promise<void>(resolve=>{finishSettingsMount=resolve;}):undefined;
         select(id);
         await tick();
-        if(entering || id>0)await mounted;
+        await mounted;
       });
       try{await transition.finished;}catch{}
-      finally{finishTransitionMount=()=>{};delete root.dataset.settingsTransition;}
+      finally{delete root.dataset.settingsTransition;}
     }finally{movingToSettings=false;}
   }
   let settings=$state.raw<ReturnType<typeof settingsBoard>>();
@@ -156,15 +150,15 @@
       if(!mounted)return;
       const back=document.createElement('a');
       back.href=workspacePath;back.textContent=tr('返回画板');host.append(back);
-      settingsMounted();
+      finishSettingsMount();
     });
-    return {destroy:()=>{mounted=false;settingsMounted();control?.destroy();settings=undefined;}};
+    return {destroy:()=>{mounted=false;finishSettingsMount();control?.destroy();settings=undefined;}};
   }
   $effect(()=>{
     settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
       boards:boards.map(id=>({id,name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
       remove:deleteBoard,create:()=>create(),toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),
-      tutorial:openTutorial,ready:settingsMounted,back:lastPersonal?()=>void navigate(lastPersonal):undefined});
+      tutorial:openTutorial,ready:()=>finishSettingsMount(),back:lastPersonal?()=>void navigate(lastPersonal):undefined});
   });
   async function create(doc?:DocumentItem){
     if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
@@ -221,7 +215,7 @@
   {#if view==='settings'}
     <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
   {:else if !tutorial}
-    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} onBoardPresented={boardPresented} selectBoard={navigate} createBoard={create}/>{/key}
+    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}
   {/if}
   </div>
   {#if tutorial}

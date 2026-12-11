@@ -39,10 +39,10 @@
 
   import {genericName,previewPages} from './assistant-media';
   type WorkspaceProps={cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
-    onBoardPresented:()=>void;selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
+    selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
   type Demo={title:string;items:(width:number,height:number)=>Item[]};
   type PublicProps=({policy:Policy;demo?:never} | {demo:Demo;policy?:never}) & Partial<Record<keyof WorkspaceProps,never>>;
-  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',onBoardPresented,selectBoard,createBoard}:
+  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
     (WorkspaceProps & {policy?:never;demo?:never}) | PublicProps=$props();
   const policyCopy=$derived(policy?.copy[language]);
   const temporary=$derived(!!(policy || demo));
@@ -731,8 +731,7 @@
       reopenHistory(rows);
       refreshDocuments();loaded=true;
       if(personalPaper)engine.afterNextPaint(()=>{
-        if(boardReveal==='loading')boardReveal=document.documentElement.dataset.settingsTransition==='leave'?'shown':'entering';
-        onBoardPresented?.();
+        if(boardReveal==='loading')boardReveal='entering';
       });
       engine.changed();if(initialDoc){needsName();const file=documents.find(d=>d.id===initialDoc);if(file && unnamedFile(file))newFiles.add(file.id);}
       try{namingEligible=localStorage.getItem(namingKey())==='yes';}catch{}
@@ -750,7 +749,7 @@
     const timer=journal?setInterval(refresh,2000):undefined;
     return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',refresh);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
-      engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);onBoardPresented?.();};
+      engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
 </script>
 
