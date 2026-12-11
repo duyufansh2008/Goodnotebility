@@ -1,41 +1,60 @@
-import type {Camera} from '../ink';
-import type {Scene} from '../scene';
+import { union, type Box, type Camera } from '../ink';
+import type { Scene } from '../scene';
 
-// Keep an overscanned world region in one texture. Pans inside it only change
-// the compositor transform. Refill from the scene's tile cache before exposing an edge.
+// A bounded raster of the world around the viewport, shared by the compositor and the glass lenses.
 export class NavigationPaper {
   readonly canvas=document.createElement('canvas');
-  private origin?:Camera;
-  private cssWidth=0;
-  private cssHeight=0;
+  origin?:Camera;
+  revision=0;
+  lastPaint?:Box;
+  private damage?:Box;
+  ratio=1;
+  private width=0;
+  private height=0;
 
   constructor(){
     this.canvas.className='navigation-paper';
     this.canvas.setAttribute('aria-hidden','true');
   }
-  invalidate(){this.origin=undefined;}
+  invalidate(area:Box){this.damage=union(this.damage,area);}
 
-  present(scene:Scene,view:Camera,width:number,height:number){
+  prepare(scene:Scene,view:Camera,width:number,height:number){
+    const {canvas}=this;
     let origin=this.origin;
     const scale=origin?view.zoom/origin.zoom:1;
     const left=origin?(view.x-origin.x)*origin.zoom:0,top=origin?(view.y-origin.y)*origin.zoom:0;
-    if(!origin || scale<.8 || scale>1.35 || left<0 || top<0 ||
-       left+width/scale>this.cssWidth || top+height/scale>this.cssHeight){
-      // Leave room on all sides for reversals and cap the extra backing store on mobile.
+    let area:Box|undefined;
+    if(!origin || this.width!==width || this.height!==height || scale<.8 || scale>1.35 || left<0 || top<0 ||
+       (left+width/scale)*this.ratio>canvas.width || (top+height/scale)*this.ratio>canvas.height){
+      this.width=width;this.height=height;
       const padX=Math.ceil(width/3),padY=Math.ceil(height/2);
-      this.cssWidth=width+2*padX;this.cssHeight=height+2*padY;
-      const ratio=Math.min(window.devicePixelRatio || 1,1.5,4096/Math.max(this.cssWidth,this.cssHeight),
-        Math.sqrt(4*1024*1024/(this.cssWidth*this.cssHeight)));
-      const w=Math.ceil(this.cssWidth*ratio),h=Math.ceil(this.cssHeight*ratio);
-      if(this.canvas.width!==w)this.canvas.width=w;
-      if(this.canvas.height!==h)this.canvas.height=h;
-      this.canvas.style.width=w/ratio+'px';this.canvas.style.height=h/ratio+'px';
+      const cssWidth=width+2*padX,cssHeight=height+2*padY;
+      this.ratio=Math.min(window.devicePixelRatio || 1,1.5,4096/Math.max(cssWidth,cssHeight),
+        Math.sqrt(4*1024*1024/(cssWidth*cssHeight)));
+      const w=Math.ceil(cssWidth*this.ratio),h=Math.ceil(cssHeight*this.ratio);
+      if(canvas.width!==w)canvas.width=w;
+      if(canvas.height!==h)canvas.height=h;
+      canvas.style.width=w/this.ratio+'px';canvas.style.height=h/this.ratio+'px';
       origin=this.origin={x:view.x-padX/view.zoom,y:view.y-padY/view.zoom,zoom:view.zoom};
-      scene.paint(this.canvas.getContext('2d')!,origin,ratio,{x:0,y:0,right:w,bottom:h});
+      area={x:0,y:0,right:w,bottom:h};
+    }else if(this.damage){
+      const b=this.damage,k=origin.zoom*this.ratio;
+      area={x:Math.max(0,Math.floor((b.x-origin.x)*k)-2),y:Math.max(0,Math.floor((b.y-origin.y)*k)-2),
+        right:Math.min(canvas.width,Math.ceil((b.right-origin.x)*k)+2),bottom:Math.min(canvas.height,Math.ceil((b.bottom-origin.y)*k)+2)};
     }
-    const x=(origin.x-view.x)*view.zoom,y=(origin.y-view.y)*view.zoom;
-    this.canvas.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+view.zoom/origin.zoom+')';
+    if(area && area.right>area.x && area.bottom>area.y){
+      scene.paint(canvas.getContext('2d',{willReadFrequently:true})!,origin,this.ratio,area);
+      this.lastPaint=area;this.revision++;
+    }
+    this.damage=undefined;
   }
 
+  present(scene:Scene,view:Camera,width:number,height:number){
+    this.prepare(scene,view,width,height);
+    const origin=this.origin!,scale=view.zoom/origin.zoom;
+    const x=(origin.x-view.x)*view.zoom,y=(origin.y-view.y)*view.zoom;
+    this.canvas.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+scale+')';
+    return {x,y,ratio:this.ratio/scale};
+  }
   close(){this.canvas.remove();this.canvas.width=this.canvas.height=1;}
 }

@@ -1,3 +1,4 @@
+import { recordLensGL } from './live-lens';
 import FRAGMENT from './glass.frag?raw';
 // WebGL2 backend adapted from the MIT-licensed Liquid Glass engine.
 import type { GlassImages, Rect } from './frame';
@@ -175,6 +176,7 @@ export function openWebGL2(onLost: () => void) {
   const draw = (id: number, ctx: CanvasRenderingContext2D, images: GlassImages<HTMLCanvasElement>,
     names: string[], sizes: number[], sent: number[], fronted: boolean, mirrors: boolean,
     texel: number, only: Rect | null, part: Rect | null) => {
+    recordLensGL(ctx.canvas,names,sent);
     const devW = ctx.canvas.width, devH = ctx.canvas.height;
     let textures = pictures.get(id);
     if (!textures) pictures.set(id, textures = { back: picture(), front: picture(), around: picture() });

@@ -11,9 +11,7 @@ main{position:fixed;inset:0;overflow:clip;isolation:isolate;background:#f6f7f9}
 main[data-navigating] :is(.paper,.gpu-paper){opacity:0}
 main[data-navigating] .paper[data-renderer='webgpu-worker'][data-pencil-preview]{opacity:1}
 .navigation-paper{inset:0 auto auto 0;transform-origin:0 0;will-change:transform}
-main[data-navigating] .material{background:linear-gradient(115deg,#ffffffa6,#edf1f685 55%,#ffffffa6);box-shadow:inset 0 1px 1px #fffe,inset 0 -1px 1px #77869c47,0 2px 10px #283c581a;-webkit-backdrop-filter:none;backdrop-filter:none}
-main[data-navigating] .material.selection{background:#cbdff18c}
-main[data-navigating] .glass-surface{visibility:hidden}
+.live-lenses{position:absolute;z-index:-1;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);pointer-events:none}
 .pencil-tip{position:absolute;top:0;left:0;pointer-events:none}
 .paper.ready{pointer-events:auto}
 button,a,input{font:inherit;-webkit-tap-highlight-color:transparent}

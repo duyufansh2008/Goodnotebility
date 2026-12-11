@@ -66,6 +66,25 @@ uniform vec4 uNear[4], uNearShape[4], uNearTint[4], uNearLine[4], uNearLook[4], 
 uniform vec2 uNearPair[4];
 // How far the light of a press runs into the glass it reaches before it has faded (× its half height).
 uniform float uNearFade;
+#ifdef PAPER_LENS
+// Fixed toolbar capsules have no neighbouring blobs, front labels or reflected DOM image.
+// Specialize those absent inputs while sharing the complete refraction and lighting equations.
+  uniform vec4 uPaperUV, uPaperViewport;
+  uniform float uPaperLod;
+#define uNearCount 0.0
+#define uDrop vec3(0.0)
+#define uDropCount 0.0
+#define uBlobShape vec2(0.0)
+#define uRadial vec2(0.0)
+#define uBezel vec4(0.0)
+#define uFrostBlur 0.0
+#define uFrostPass vec4(0.0)
+#define uGlowHalo vec2(0.0)
+#define uTextured 1.0
+#define FRAGMENT_PX ((gl_FragCoord.xy - uPaperViewport.xy) * uPaperViewport.zw)
+#else
+#define FRAGMENT_PX gl_FragCoord.xy
+#endif
 out vec4 outColor;
 
 // design units -> texture uv (textures are uploaded flipped: top row at v = 1)
@@ -74,15 +93,23 @@ vec2 toUv(vec2 d) {
   return clamp(vec2(q.x / uSize.x, 1.0 - q.y / uSize.y), vec2(0.0005), vec2(0.9995));
 }
 vec3 backdrop(vec2 st, float lod) {
+#ifdef PAPER_LENS
+  vec4 c = textureLod(uBack, uPaperUV.xy + st * uPaperUV.zw, max(lod - uBackSkip + uPaperLod, 0.0));
+#else
   vec4 c = textureLod(uBack, st, max(lod - uBackSkip, 0.0));
+#endif
   return c.rgb + (1.0 - c.a) * uSurface;
 }
 // What surrounds the glass (GlassLens.reflection), at a point of the canvas in design units and
 // blurred over spread. Where the picture is empty, or there is none, it is the surface colour.
 vec3 around(vec2 d, float spread) {
   vec2 st = clamp((d - uAroundBox.xy) / uAroundBox.zw, vec2(0.002), vec2(0.998));
+#ifdef PAPER_LENS
+  return uSurface;
+#else
   vec4 c = textureLod(uAround, vec2(st.x, 1.0 - st.y), log2(max(spread * uAroundScale, 1.0)));
   return c.rgb + (1.0 - c.a) * uSurface;
+#endif
 }
 // Frosted glass: the backdrop under a gaussian blur of deviation sigma (design units),
 // gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a
@@ -232,14 +259,14 @@ float frostDeep(float d) {
   return 1.0 - smoothstep(-band, -0.5 * band, d);
 }
 vec3 frostPicture() {
-  return texture(uFrostPic, gl_FragCoord.xy * uFrostPass.zw).rgb;
+  return texture(uFrostPic, FRAGMENT_PX * uFrostPass.zw).rgb;
 }
 
 void main() {
   // The frost's own pass draws one texel for every uFrostPass.y pixels each way, and a little
   // past the rim, so that a pixel on the rim finds its neighbours in the picture.
   bool pre = uFrostPass.x > 0.5 && uFrostPass.x < 1.5;
-  vec2 fc = pre ? gl_FragCoord.xy * uFrostPass.y : gl_FragCoord.xy;
+  vec2 fc = pre ? FRAGMENT_PX * uFrostPass.y : FRAGMENT_PX;
   float frostReach = pre ? 1.0 + 2.0 * uFrostPass.y * uDevicePx : 1.0;
   vec2 px = vec2(fc.x, uSize.y - fc.y);
   vec2 local = px / uUnit - uCenter;
@@ -696,6 +723,10 @@ void main() {
   glass = mix(glass, vec3(uBlobLine.w), smoothstep(-uBlobLine.x - aa, -uBlobLine.x + aa, dist) * uBlobLine.y * own);
   vec4 col = mix(outsideCol, vec4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);
   // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.
-  vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrost * step(0.5, uTextured);
+#ifdef PAPER_LENS
+  outColor = col;
+#else
+  vec4 fg = texture(uFront, FRAGMENT_PX / uSize) * mask * cover * uFrost * step(0.5, uTextured);
   outColor = fg + col * (1.0 - fg.a);
+#endif
 }

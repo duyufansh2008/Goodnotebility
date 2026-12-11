@@ -1,3 +1,4 @@
+import { recordLensGPU } from './live-lens';
 import type { GlassFrame, GlassImages, WorkerReply, WorkerRequest } from './frame';
 
 export type GPUBackend = {
@@ -46,6 +47,7 @@ function openWorker(lost: () => void): Promise<GPUBackend> {
         name: 'webgpu-worker', close,
         remove(id) { forget(id); send({ type: 'remove', id }); },
         draw(frame, images, present) {
+          recordLensGPU(frame,images.back);
           const slot = { present, timeout: setTimeout(fail, 8000) };
           pending.set(frame.id, slot);
           // createImageBitmap snapshots each shared staging canvas before the next lens paints it.
@@ -79,6 +81,7 @@ export async function selectWebGPU(lost: () => void): Promise<GPUBackend> {
   const { openWebGPU } = await import('./webgpu');
   const gpu = await openWebGPU(() => typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1), lost);
   return { name: 'webgpu', remove: gpu.remove, close: gpu.close, draw(frame, images, present) {
+    recordLensGPU(frame,images.back);
     const canvas = gpu.draw(frame, images);
     if ('transferToImageBitmap' in canvas) {
       const image = canvas.transferToImageBitmap();

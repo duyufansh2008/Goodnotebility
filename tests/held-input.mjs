@@ -75,7 +75,7 @@ async function exercise(engine,name){
     assert.deepEqual((await read())[0].shape,rows[0].shape);
     await page.getByRole('button',{name:'荧光笔',exact:true}).click();assert.equal(await page.getByRole('slider',{name:'荧光笔角度'}).count(),1);
     const gpu=await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2'));
-    if(gpu)await page.waitForSelector('.tools[data-glass-ready] .glass-surface');
+    if(gpu)await page.waitForSelector('.tools[data-glass-ready] > :is(.glass-surface,.live-lenses):not([hidden])');
     await page.keyboard.press('Escape');
     if(process.env.WRITE_SCREENSHOT)await page.screenshot({path:process.env.WRITE_SCREENSHOT+'-'+name+'.png'});
     assert.deepEqual(errors,[]);console.log(name,'held shapes, pinch, pressure, undo and glass controls OK, WebGL2:',gpu);
