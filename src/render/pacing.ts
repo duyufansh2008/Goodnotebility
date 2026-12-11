@@ -59,7 +59,7 @@ export class FramePacing {
   }
   private measure=(now:number)=>{
     const dt=now-this.previous;
-    if(this.previous && dt>=2 && dt<100){
+    if(this.previous && dt>0 && dt<100){
       this.intervals.push(dt);
       if(this.intervals.length>16)this.intervals.shift();
       if(this.intervals.length>=3){

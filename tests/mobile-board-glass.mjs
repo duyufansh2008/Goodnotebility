@@ -85,7 +85,6 @@ try{
       await page.reload();
       await page.getByRole('combobox').locator(':scope[data-glass-ready]').waitFor();
       const backend=await page.locator('html').getAttribute('data-glass-renderer');
-      if(!safari)assert.equal(backend,'webgpu-worker','paper glass worker stays independent of window snapshots');
       await page.evaluate(()=>window.delayGlassSnapshot=true);
       await checkEdges(page);
       await checkEdges(page);

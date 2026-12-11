@@ -135,10 +135,11 @@ try{
       console.log('first contact visible on input canvas; tip backing',tip,'worker stroke frames 0');
       await pen('pointerup',404,290);await still();await button('撤销').click();await still();
     }
-    await pen('pointerdown',92,140);await pen('pointermove',250,146);await still();
+    // A bent trace stays freehand even if the software renderer takes longer than the shape-hold timer.
+    await pen('pointerdown',92,140);await pen('pointermove',162,184);await pen('pointermove',250,146);await still();
     await capture('active graphite','.paper');await pen('pointerup',250,146);await still();
     await button('荧光笔').click();await line(138,20);
-    await pen('pointerdown',205,136);await pen('pointermove',130,155);await still();
+    await pen('pointerdown',205,136);await pen('pointermove',172,194);await pen('pointermove',130,155);await still();
     await capture('active marker','.paper');await pen('pointerup',130,155);await still();
     await button('橡皮').click();await line(155,-25);
     await capture('committed ink and eraser','.paper');await button('撤销').click();await still();

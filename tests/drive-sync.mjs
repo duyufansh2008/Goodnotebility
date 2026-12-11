@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {preview,fixtureAdminEmail,fixtureSession} from './accounts.mjs';
 import {readFile} from 'node:fs/promises';
-const server=await preview({preview:{host:'127.0.0.1',port:0}},fixtureAdminEmail);
+const server=await preview({build:{outDir:process.env.WRITE_BASE_DIST || 'dist'},preview:{host:'127.0.0.1',port:0}},fixtureAdminEmail);
 const origin='http://127.0.0.1:'+server.httpServer.address().port,url=origin+'/write/';
 const name=process.env.WRITE_BROWSER || 'chromium';
 const browser=await ({chromium,webkit})[name].launch(name==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});

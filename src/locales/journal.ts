@@ -481,4 +481,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "右側工具列新增套索。圈住手寫筆跡或螢光筆標記後，可整段拖移、縮放、群組或取消群組。移動、縮放和群組支援復原、重做與儲存。",
     "Use the lasso in the right toolbar to select handwriting or highlights. Drag the selection to move it, resize it, or group and ungroup ink. These edits can be undone, redone, and saved."
   ],
+  "2026-12-11-paper-gpu-pacing-title": [
+    "依顯示節奏繪製畫板",
+    "Board rendering follows the display cadence"
+  ],
+  "2026-12-11-paper-gpu-pacing-body": [
+    "快速平移與縮放時，圖塊和玻璃背景會依負載調整精度，停下後恢復高清。鉛筆保留原有清晰度及全部取樣。GPU 暫時無法使用時仍可書寫，畫板在閒置後會嘗試恢復 GPU 繪製。",
+    "Tiles and glass backdrops adapt to the rendering load during quick pans and zooms, then return to full detail. Pencil strokes keep their original resolution and input samples. If the GPU becomes unavailable, you can keep writing while the board waits for idle time to retry GPU rendering."
+  ],
 };

@@ -77,6 +77,7 @@ export class Drawing {
   private pacing=new FramePacing();
   private recovery?:ReturnType<typeof setTimeout>;
   private retriedGPU=false;
+  private recoveryDue=false;
   private get cadence(){return this.pacing.period;}
   private get paperBlocked(){
     return !!this.gpu && (this.gpu.busy || this.gpu.pending>=paperQueueLimit && !!this.active && !this.localPencil());
@@ -153,7 +154,10 @@ export class Drawing {
       this.wheel(e);
     },{...opts,passive:false});
     window.addEventListener('blur',()=>this.interrupt(),opts);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)this.interrupt();
+      else this.recoverPaperIfIdle();
+    },opts);
     this.observer = new ResizeObserver(()=>{this.rect=canvas.getBoundingClientRect();this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     canvas.dataset.renderer=navigator.gpu?'initializing':'canvas2d';
     if(navigator.gpu)this.connectPaper();
@@ -203,15 +207,11 @@ export class Drawing {
     this.waiting=false;
     this.schedule(true);
   }
-  private retryPaper=()=>{
-    this.recovery=undefined;
-    if(this.events.signal.aborted)return;
-    if(this.active || this.navigating || document.hidden){
-      this.recovery=setTimeout(this.retryPaper,1000);
-      return;
-    }
+  private recoverPaperIfIdle(){
+    if(!this.recoveryDue || this.active || this.navigating || document.hidden || this.events.signal.aborted)return;
+    this.recoveryDue=false;
     this.connectPaper();
-  };
+  }
   private fallback() {
     this.pencilPreview.reset();
     this.gpu?.close();this.gpu=undefined;
@@ -223,7 +223,11 @@ export class Drawing {
     this.schedule();
     if(!this.retriedGPU){
       this.retriedGPU=true;
-      this.recovery=setTimeout(this.retryPaper,1200);
+      this.recovery=setTimeout(()=>{
+        this.recovery=undefined;
+        this.recoveryDue=true;
+        this.recoverPaperIfIdle();
+      },1200);
     }
   }
   dispose() { clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
@@ -310,6 +314,7 @@ export class Drawing {
       this.active?.tool==='pencil' && !this.active.shape && !this.aiCue && !this.consumed;
   }
   private schedule(input=false) {
+    this.recoverPaperIfIdle();
     this.pacing.wake();
     if(this.interactiveNavigation){
       cancelAnimationFrame(this.frame);this.frame=0;
