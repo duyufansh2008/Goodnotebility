@@ -5,6 +5,7 @@
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
+  import {deletePersonal} from './personal-store';
 
   import {activeSubject,scoped,googleLogin,api,type Role} from './access';
   import {DriveSync} from './drive-sync';
@@ -16,7 +17,7 @@
   let drive:DriveSync|undefined;
   const errorMessages:Record<string,string>={permission:tr('尚未获得 Drive 权限'),cancelled:tr('已取消授权'),account:tr('授权账户与画板账户不同'),failed:tr('Google 授权未完成')};
   function remoteChanged(){
-    void refresh();channel?.postMessage('downloaded');window.dispatchEvent(new Event('write-cloud-applied'));
+    void refresh().catch(()=>{});channel?.postMessage('downloaded');window.dispatchEvent(new Event('write-cloud-applied'));
   }
   function configure(){
     drive?.stop();drive=undefined;
@@ -45,11 +46,34 @@
   let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   async function refresh(){
-    if(catalog){const list=await listBoards(catalog);boards=list.ids;titles=list.titles;}
+    if(!catalog)return;
+    const list=await listBoards(catalog);
+    for(const id of boards){
+      if(list.ids.includes(id))continue;
+      try{
+        for(const key of ['miles-write-view-v1-','miles-write-pending-name-','miles-write-board-chat-'])
+          localStorage.removeItem(scoped(key+id));
+      }catch{}
+    }
+    boards=list.ids;titles=list.titles;
+    if(!boards.includes(lastPersonal)){
+      lastPersonal=boards[0] ?? 0;
+      try{
+        if(lastPersonal)localStorage.setItem(activeKey,String(lastPersonal));
+        else localStorage.removeItem(activeKey);
+      }catch{}
+    }
+    if(typeof view==='number' && view>0 && !boards.includes(view))select(lastPersonal || 'settings');
   }
   async function renameBoard(id:number,title:string,manual=false){
     if(!catalog || id<=0)throw Error('本机存储未就绪');
     await titleBoard(catalog,id,title,manual);await refresh();channel?.postMessage('renamed');
+  }
+  async function deleteBoard(id:number){
+    if(!catalog || id<=0)throw Error(tr('当前画板不可用'));
+    await deletePersonal(catalog,id);
+    await refresh();
+    channel?.postMessage('deleted');
   }
   function select(id:number|'settings',doc=''){
     initialDoc=doc;view=id;
@@ -76,10 +100,10 @@
     return {destroy:()=>{mounted=false;control?.destroy();settings=undefined;}};
   }
   $effect(()=>{
-    const id=lastPersonal;
     settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
-      title:titles[id] || tr('画板 ')+id, name:titles[id] || '', rename:title=>renameBoard(id,title,true),
-      toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),back:()=>select(id)});
+      boards:boards.map(id=>({id,name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
+      remove:deleteBoard,create:()=>create(),toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),
+      back:lastPersonal?()=>select(lastPersonal):undefined});
   });
   async function create(doc?:DocumentItem){
     if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
@@ -102,7 +126,9 @@
           channel=new BroadcastChannel(scoped('miles-write-boards'));channel.onmessage=e=>{update();if(e.data==='downloaded')window.dispatchEvent(new Event('write-cloud-applied'));};
         }
         window.addEventListener('focus',update);
+        const last=Number(localStorage.getItem(activeKey));
         await refresh();
+        if(boards.includes(last))view=lastPersonal=last;
         if(google){
           if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
           sessionStorage.removeItem(enabledKey);
@@ -115,8 +141,6 @@
           if(authResult)history.replaceState(null,'',location.pathname);
           void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
         }
-        const last=Number(localStorage.getItem(activeKey));
-        if(boards.includes(last))view=lastPersonal=last;
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}
       if(entryPath===settingsPath)select('settings');
       if(entryPath===journalPath)select(0);

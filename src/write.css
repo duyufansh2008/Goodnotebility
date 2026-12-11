@@ -223,3 +223,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-drive{border-block:1px solid #d7e2ec;padding-block:12px}
 .settings-drive > :first-child{width:100%;min-height:40px;justify-content:space-between}
 .settings-drive .settings-confirm .settings-actions{justify-content:flex-start}
+
+.settings-board-list{display:grid;gap:12px;width:100%;margin:0;padding:0;list-style:none}
+.settings-board-entry{display:grid;gap:8px;padding-top:12px;border-top:1px solid #d7e2ec;min-width:0}
+.settings-board-actions{flex-shrink:0}

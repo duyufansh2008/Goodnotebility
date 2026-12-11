@@ -49,7 +49,11 @@ async function device(subject,loginGrant='drive'){
   }
   await login();
   const button=n=>p.getByRole('button',{name:n,exact:true});
-  async function settings(){if(!await p.getByRole('button',{name:'退出登录',exact:true}).isVisible())await button('设置').click();}
+  async function settings(){
+    const heading=p.getByRole('heading',{name:'设置',exact:true});
+    if(!await heading.isVisible())await button('设置').click();
+    await heading.waitFor();
+  }
   async function enable(){
     await settings();await p.getByRole('switch').click();
     await button('同意并授权 Google Drive').click();
@@ -80,7 +84,7 @@ try{
   // Imported board files are already editable. Add actual writing to request its first title.
   await a.p.mouse.move(200,230);await a.p.mouse.down();await a.p.mouse.move(255,260,{steps:6});await a.p.mouse.up();
   await a.p.getByRole('combobox').getByText('几何练习',{exact:true}).waitFor();assert.equal(a.names(),1);
-  await a.settings();await a.button('重命名').click();await a.p.getByRole('textbox',{name:'画板名称',exact:true}).fill('我的数学课');await a.button('保存名称').click();
+  await a.settings();await a.button('重命名「几何练习」').click();await a.p.getByRole('textbox',{name:'画板名称',exact:true}).fill('我的数学课');await a.button('保存名称').click();
   await a.p.getByText('我的数学课',{exact:true}).waitFor();
   await a.button('返回画板').click();
   await a.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
@@ -152,5 +156,66 @@ try{
   await a.settings();
   assert.equal(await a.p.getByRole('switch').getAttribute('aria-checked'),'false');
   await a.p.getByText('同步已关闭',{exact:true}).waitFor();
-  console.log(name,'Drive consent on login, default sync, declined consent, persistent opt-out, cross-device restore, offline catchup, rename and account isolation passed');
+  await a.enable();
+  await a.settings();
+  await a.button('新建画板').click();
+  await a.p.getByRole('combobox').getByText('画板 2',{exact:true}).waitFor();
+  await a.synced();
+  const d=await device('fixture-owner','existing');
+  await d.synced();
+  await d.p.getByRole('combobox').click();
+  await d.p.getByRole('option',{name:'画板 2',exact:true}).waitFor();
+  await d.p.keyboard.press('Escape');
+  await d.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
+  const extraTab=await d.ctx.newPage();
+  await extraTab.goto(url+'open.html');
+  await extraTab.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
+
+  await a.settings();
+  await a.button('重命名「我的数学课」').click();
+  await a.p.getByRole('textbox',{name:'画板名称',exact:true}).fill('旧笔记');
+  await a.button('保存名称').click();
+  await a.p.getByText('旧笔记',{exact:true}).waitFor();
+  await a.button('删除「旧笔记」').click();
+  const dialog=a.p.getByRole('alertdialog',{name:'删除「旧笔记」？'});
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await a.p.getByText('旧笔记',{exact:true}).waitFor();
+
+  await d.ctx.setOffline(true);
+  await d.p.mouse.move(330,270);await d.p.mouse.down();await d.p.mouse.move(385,303,{steps:5});await d.p.mouse.up();
+  assert.equal((await d.exportBoard()).strokes.length,combined.length+1);
+  await a.button('删除「旧笔记」').click();
+  await dialog.getByRole('button',{name:'删除画板',exact:true}).click();
+  await a.p.getByText('旧笔记',{exact:true}).waitFor({state:'detached'});
+  await a.button('返回画板').click();
+  await a.synced();
+  assert(files.some(f=>f.body.changes.some(c=>c.key[0]==='home' && c.key[1]==='' && c.value?.deleted===true)));
+
+  await d.ctx.setOffline(false);
+  await d.synced();
+  for(const page of [d.p,extraTab]){
+    await page.getByRole('combobox').getByText('画板 2',{exact:true}).waitFor();
+    await page.getByRole('combobox').click();
+    assert.equal(await page.getByRole('option',{name:'旧笔记',exact:true}).count(),0);
+    await page.keyboard.press('Escape');
+  }
+  await d.ctx.close();
+
+  // Deleting the last board leaves an account in Settings. Reloading does not recreate home.
+  await b.button('删除「画板 1」').click();
+  await b.p.getByRole('alertdialog').getByRole('button',{name:'删除画板',exact:true}).click();
+  await b.p.getByText('还没有画板',{exact:true}).waitFor();
+  await b.p.reload();
+  await b.p.getByText('还没有画板',{exact:true}).waitFor();
+  assert.equal(await b.button('返回画板').count(),0);
+  await b.button('新建画板').click();
+  await b.p.getByRole('combobox').getByText('画板 2',{exact:true}).waitFor();
+
+  // Replaying Drive batches on a fresh browser keeps the deleted board out of the list.
+  const fresh=await device('fixture-owner','existing');
+  await fresh.synced();await fresh.settings();
+  await fresh.p.locator('.settings-board-name strong').getByText('画板 2',{exact:true}).waitFor();
+  assert.deepEqual(await fresh.p.locator('.settings-board-name strong').allTextContents(),['画板 2']);
+  await fresh.ctx.close();
+  console.log(name,'Drive consent on login, default sync, declined consent, persistent opt-out, cross-device restore, offline catchup, per-board rename and deletion, and account isolation passed');
 }finally{await browser.close();await server.close();}

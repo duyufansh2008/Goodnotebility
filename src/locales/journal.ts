@@ -409,4 +409,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "登入時同時要求 Google Drive 應用程式資料權限，取得授權後預設同步個人畫板。只授權登入仍可使用本機畫板，可在設定中隨時啟用或關閉同步。",
     "Google sign-in also requests Drive app data access. If granted, personal boards sync by default. If you grant only sign-in access, you can still use local boards and manage sync in Settings."
   ],
+  "2026-12-11-manage-boards-title": [
+    "在設定中管理個人畫板",
+    "Manage boards in Settings"
+  ],
+  "2026-12-11-manage-boards-body": [
+    "設定列出目前帳戶的所有個人畫板。您可以逐個重新命名、確認刪除，或新增畫板。啟用 Google Drive 同步後，重新命名和刪除也會同步到其他裝置。",
+    "Settings lists every personal board for the current account. You can rename or delete individual boards, or create a new one. With Google Drive sync enabled, renames and deletions sync to other devices."
+  ],
 };
