@@ -1,3 +1,4 @@
+import {tr} from './i18n';
 import JSZip from 'jszip';
 import {download} from './documents';
 import type {Rows} from './assistant-artifacts';
@@ -11,7 +12,7 @@ export async function saveWorkbook(name:string,rows:Rows){
   zip.file('_rels/.rels',relationships('officeDocument','xl/workbook.xml'));
   zip.file('xl/_rels/workbook.xml.rels',relationships('worksheet','worksheets/sheet1.xml'));
   const sheetNS=ns+'/spreadsheetml/2006/main';
-  zip.file('xl/workbook.xml','<workbook xmlns="'+sheetNS+'" xmlns:r="'+rel+'"><sheets><sheet name="工作表" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/workbook.xml','<workbook xmlns="'+sheetNS+'" xmlns:r="'+rel+'"><sheets><sheet name="'+tr('工作表')+'" sheetId="1" r:id="rId1"/></sheets></workbook>');
   const data=rows.map((row,i)=>'<row r="'+(i+1)+'">'+row.map((cell,j)=>{
     const ref=String.fromCharCode(65+j)+(i+1);
     return typeof cell==='number'?'<c r="'+ref+'"><v>'+cell+'</v></c>':

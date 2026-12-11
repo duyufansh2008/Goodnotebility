@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import type { DocumentPage } from './documents';
 
 // This renderer receives one local file over a private port. Even linked Word images cannot access the network.
@@ -8,7 +9,7 @@ export async function wordPages(file:File,progress:(value:string)=>void,preview=
   const ports=new MessageChannel();
   try{
     return await new Promise<DocumentPage[]>((resolve,reject)=>{
-      const timeout=setTimeout(()=>reject(Error('Word 排版超时，请转存为 PDF')),120000);
+      const timeout=setTimeout(()=>reject(Error(tr("Word 排版超时，请转存为 PDF"))),120000);
       ports.port1.onmessage=({data})=>{
         if(data.progress){progress(data.progress);return;}
         clearTimeout(timeout);

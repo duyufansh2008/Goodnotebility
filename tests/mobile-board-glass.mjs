@@ -67,7 +67,7 @@ try{
     const browser=await (safari?webkit:chromium).launch(safari?{executablePath:process.env.WRITE_WEBKIT}:
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
     try{
-      const page=await browser.newPage({...devices['iPhone 13'],viewport:{width:393,height:708},serviceWorkers:'block'});
+      const page=await browser.newPage({...devices['iPhone 13'],locale:'zh-CN',viewport:{width:393,height:708},serviceWorkers:'block'});
       if(!safari)await page.addInitScript(delaySnapshots,scenario==='late-from-startup');
       await enter(page,url);
       await page.evaluate(async()=>{

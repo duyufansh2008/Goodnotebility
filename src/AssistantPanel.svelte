@@ -1,5 +1,7 @@
 <script lang="ts">
+  import {language,tr} from './i18n';
   import {onMount,tick,untrack} from 'svelte';
+  import type {BoardChat} from './board-chat';
   import AssistantFrame from './AssistantFrame.svelte';
   import TextFormats from './TextFormats.svelte';
   import type {Camera} from './ink';
@@ -29,28 +31,29 @@
     try{
       await insertOutput(turn.output);
       added=new Set([...added,turn.id]);
-      try{capturedVersion=captureVersion();image=await captureBoard();}catch{fileError='内容已加入。重新打开助教可刷新画面。';}
+      try{capturedVersion=captureVersion();image=await captureBoard();}catch{fileError=tr("内容已加入。重新打开助教可刷新画面。");}
     }catch(e){fileError=(e as Error).message;}
     finally{applying=false;}
   }
   async function excel(doc:DocumentItem){
     try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
-    catch{fileError='Excel 下载失败，请重试';}
+    catch{fileError=tr("Excel 下载失败，请重试");}
   }
-  let {anchor,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,board,chatId,restore,captureVersion}:{chatId:string;restore:boolean;captureVersion:()=>string;camera:Camera;board:number;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  let {object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  const chatId=$derived(object.id);
   let restoring=$state(false),capturedVersion=untrack(()=>captureVersion());
   let added=$state.raw(new Set<string>());
   let showHistory=$state(false),conversations=$state.raw<Conversation[]>([]),activeChat=$state.raw<Conversation>();
   let historyBusy=$state(false),historyError=$state('');
-  const dateFormat=new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
-  const chatTitle=(chat:Conversation)=>chat.turns[0].question || '讲解画面';
+  const dateFormat=new Intl.DateTimeFormat(language,{dateStyle:'short',timeStyle:'short'});
+  const chatTitle=(chat:Conversation)=>chat.turns[0].question || tr("讲解画面");
   async function openHistory(){
     if(pending || applying || closing || historyBusy)return;
     showHistory=true;activeChat=undefined;historyBusy=true;historyError='';
     if(scroll)scroll.scrollTop=0;
     try{
       conversations=await loadConversations();
-    }catch{historyError='对话记录暂时无法读取';}
+    }catch{historyError=tr("对话记录暂时无法读取");}
     finally{historyBusy=false;}
   }
   async function removeChat(chat:Conversation){
@@ -61,14 +64,14 @@
       conversations=conversations.filter(record=>record.id!==chat.id);
       if(chat.id===chatId)turns=[];
       if(activeChat?.id===chat.id)activeChat=undefined;
-    }catch{historyError='无法删除对话，请重试';}
+    }catch{historyError=tr("无法删除对话，请重试");}
     finally{historyBusy=false;}
   }
   function returnToChat(){showHistory=false;activeChat=undefined;void bottom();}
   let shell:ReturnType<typeof AssistantFrame>,scroll:HTMLDivElement;
   let composer=$state<HTMLTextAreaElement>(null!);
-  export function recall(at:Anchor){shell?.recall(at);}
-  let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state<''|'上传中'|'思考中'|'回答中'>(''),error=$state(''),closing=$state(false);
+  export function focusFrame(){shell?.focusFrame();}
+  let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state(''),error=$state(''),closing=$state(false);
   const pending=$derived(!!phase);
   let partial=$state(''),current=$state(''),lastQuestion='',request:AbortController|undefined;
   function close(){
@@ -78,7 +81,7 @@
   async function bottom(){await tick();if(scroll)scroll.scrollTop=scroll.scrollHeight;}
   async function ask(text:string){
     if(!image || restoring || pending || applying || reading || closing)return;
-    current=text.trim() || (attachment?'请总结附件内容':'');lastQuestion=current;question='';partial='';phase='上传中';error='';void bottom();
+    current=text.trim() || (attachment?tr("请总结附件内容"):'');lastQuestion=current;question='';partial='';phase=tr("上传中");error='';void bottom();
     const controller=new AbortController();request=controller;
     let answer='',frame=0;
     function show(){
@@ -93,23 +96,23 @@
         const next=await captureBoard();if(controller.signal.aborted)return;
         image=next;capturedVersion=latest;
       }
-      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || '解释这张画布'},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
+      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
       const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
-        body:JSON.stringify({image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,...(attachment && {pages:attachment.pages})})});
-      const proposal=await readReply(response,()=>{phase='思考中';},text=>{
-        phase='回答中';answer+=text;if(!frame)frame=requestAnimationFrame(show);
+        body:JSON.stringify({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,...(attachment && {pages:attachment.pages})})});
+      const proposal=await readReply(response,()=>{phase=tr("思考中");},text=>{
+        phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
       });
-      if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?'上一条回答已准备好。':proposal.title;
-      if(!answer.trim())throw Error('没有收到回答，请重试');
+      if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?tr("上一条回答已准备好。"):proposal.title;
+      if(!answer.trim())throw Error(tr("没有收到回答，请重试"));
       const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
       if(controller.signal.aborted || closing)return;
       const prior=turns.at(-1);
-      if(proposal?.kind==='previous' && !prior)throw Error('没有可加入画板的上一条回答');
-      const output=!proposal?(splitAnswer(answer).text || '互动练习'):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
+      if(proposal?.kind==='previous' && !prior)throw Error(tr("没有可加入画板的上一条回答"));
+      const output=!proposal?(splitAnswer(answer).text || tr("互动练习")):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
       const turn={id:crypto.randomUUID(),question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
       cancelAnimationFrame(frame);frame=0;
       turns=[...turns,turn];current='';partial='';
-      try{await saveTurn(chatId,turn);}catch{fileError='当前回答未能保存到对话记录';}
+      try{await saveTurn(chatId,turn);}catch{fileError=tr("当前回答未能保存到对话记录");}
       if(proposal?.place && text.trim()){
         if(proposal.kind==='previous' && prior){
           if(!added.has(prior.id))await addTurn(prior);
@@ -119,7 +122,7 @@
       if(follow)void bottom();
     }catch(e){
       if(!controller.signal.aborted){
-        partial=answer;error=navigator.onLine?(e instanceof TypeError?'连接已中断，请重试':(e as Error).message):'当前离线，联网后可重试';
+        partial=answer;error=navigator.onLine?(e instanceof TypeError?tr("连接已中断，请重试"):(e as Error).message):tr("当前离线，联网后可重试");
       }
     }finally{cancelAnimationFrame(frame);phase='';request=undefined;}
   }
@@ -131,10 +134,10 @@
     if(restore){
       restoring=true;
       void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
-        .catch(()=>{if(alive)fileError='历史对话读取失败';}).finally(()=>{if(alive){restoring=false;void bottom();}});
+        .catch(()=>{if(alive)fileError=tr("历史对话读取失败");}).finally(()=>{if(alive){restoring=false;void bottom();}});
     }
     if(historyOnly)void openHistory();
-    else capture?.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error='当前画面读取失败，请关闭后再试';});
+    else capture?.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error=tr("当前画面读取失败，请关闭后再试");});
     return ()=>{alive=false;request?.abort();};
   });
 </script>
@@ -147,38 +150,38 @@
     {/if}
     <div class="actions">
       {#if canAdd}
-        <button type="button" class="read" disabled={added.has(turn.id) || applying || pending} onclick={()=>addTurn(turn)}>{added.has(turn.id)?'已加入画板':'加入画板'}</button>
+        <button type="button" class="read" disabled={added.has(turn.id) || applying || pending} onclick={()=>addTurn(turn)}>{added.has(turn.id)?tr("已加入画板"):tr("加入画板")}</button>
       {/if}
       {#if typeof turn.output!=='string' && turn.output.kind==='sheet'}
-        {@const doc=turn.output}<button type="button" class="read" onclick={()=>excel(doc)}>下载 Excel</button>
+        {@const doc=turn.output}<button type="button" class="read" onclick={()=>excel(doc)}>{tr("下载 Excel")}</button>
       {/if}
     </div>
   {/each}
 {/snippet}
-<AssistantFrame bind:this={shell} {anchor} {camera} {auto} {board} {restore} label={historyOnly?'历史对话':'画布问答'} {close}>
+<AssistantFrame bind:this={shell} {object} {origin} {positionChat} {panPaper} {camera} {auto} {restore} label={historyOnly?tr("历史对话"):tr("画布问答")} {close}>
   {#snippet children(drag)}
     <header>
-      <button type="button" class="move-chat" aria-label="移动聊天框" title="拖动移动聊天框，方向键可微调" {...drag}>
-        {#if image && !showHistory}<img src={image} alt="本次提问使用的可见画布截图"/>{/if}
-        <span class="context">{showHistory || historyOnly?'历史对话':image?'本次画面':'当前画面'}</span>
+      <button type="button" class="move-chat" aria-label={tr("移动聊天框")} title={tr("拖动移动聊天框，方向键可微调")} {...drag}>
+        {#if image && !showHistory}<img src={image} alt={tr("本次提问使用的可见画布截图")}/>{/if}
+        <span class="context">{showHistory || historyOnly?tr("历史对话"):image?tr("本次画面"):tr("当前画面")}</span>
       </button>
-      {#if !showHistory && !historyOnly}<span class="status" role="status" aria-atomic="true">{phase || (!image && !error?'正在截取…':'')}</span>{/if}
+      {#if !showHistory && !historyOnly}<span class="status" role="status" aria-atomic="true">{phase || (!image && !error?tr("正在截取…"):'')}</span>{/if}
       <div class="header-actions">
         {#if !historyOnly}
           <button type="button" class="history-toggle" aria-pressed={showHistory} disabled={pending || applying || historyBusy}
-            onclick={()=>showHistory?returnToChat():void openHistory()}>{showHistory?'返回当前对话':'历史对话'}</button>
+            onclick={()=>showHistory?returnToChat():void openHistory()}>{showHistory?tr("返回当前对话"):tr("历史对话")}</button>
         {/if}
-        <button aria-label="关闭画布助教" onclick={close}><Icon name="close"/></button>
+        <button aria-label={tr("关闭画布助教")} onclick={close}><Icon name="close"/></button>
       </div>
     </header>
     <div class="body" bind:this={scroll}>
     {#if showHistory || historyOnly}
       {#if historyError}<p class="status" role="alert">{historyError}</p>{/if}
       {#if activeChat}
-        <button type="button" class="read back" onclick={()=>{activeChat=undefined;scroll.scrollTop=0;}}>← 返回对话列表</button>
+        <button type="button" class="read back" onclick={()=>{activeChat=undefined;scroll.scrollTop=0;}}>{tr("← 返回对话列表")}</button>
         {@render messages(activeChat.turns,!historyOnly)}
       {:else if conversations.length}
-        <ul class="history-list" aria-label="历史对话列表">
+        <ul class="history-list" aria-label={tr("历史对话列表")}>
           {#each conversations as chat (chat.id)}
             <li>
               <button type="button" class="history-entry" disabled={historyBusy}
@@ -186,21 +189,21 @@
                 <span>{chatTitle(chat)}</span>
                 <time datetime={new Date(chat.updated).toISOString()}>{dateFormat.format(chat.updated)}</time>
               </button>
-              <button type="button" class="history-delete" title="删除对话" aria-label={'删除对话 '+chatTitle(chat)}
+              <button type="button" class="history-delete" title={tr("删除对话")} aria-label={tr("删除对话 ")+chatTitle(chat)}
                 disabled={historyBusy} onclick={()=>removeChat(chat)}><Icon name="trash"/></button>
             </li>
           {/each}
         </ul>
-      {:else if !historyError}<p class="status" role="status">{historyBusy?'正在读取…':'暂无历史对话'}</p>{/if}
+      {:else if !historyError}<p class="status" role="status">{historyBusy?tr("正在读取…"):tr("暂无历史对话")}</p>{/if}
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
     {:else}
-      <div role="log" aria-label="助教对话" aria-live="polite">
+      <div role="log" aria-label={tr("助教对话")} aria-live="polite">
         {@render messages(turns,true)}
       </div>
       {#if current}<div class="question"><MathText text={current}/></div>{/if}
       {#if partial}<div class="answer" aria-live="off"><IntelligentAnswer answer={partial} streaming={pending}/></div>{/if}
-      {#if error}<p class="status" role="alert">{error}</p>{#if image}<button class="read" onclick={()=>ask(lastQuestion)}>重试</button>{/if}
-      {:else if !auto && !turns.length && !pending && image}<button class="read" onclick={()=>ask('')}>讲解当前画面 <span aria-hidden="true">↗</span></button>{/if}
+      {#if error}<p class="status" role="alert">{error}</p>{#if image}<button class="read" onclick={()=>ask(lastQuestion)}>{tr("重试")}</button>{/if}
+      {:else if !auto && !turns.length && !pending && image}<button class="read" onclick={()=>ask('')}>{tr("讲解当前画面")} <span aria-hidden="true">↗</span></button>{/if}
     {/if}
     </div>
     {#if !showHistory && !historyOnly}
@@ -208,14 +211,14 @@
       <TextFormats field={()=>composer}/>
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
       {#if attachment || reading}<div class="attachment">
-        <span>{reading?'正在读取附件…':attachment?.name+' · '+attachment?.pages.length+' 页预览'}</span>
-        <button type="button" aria-label="移除附件" disabled={pending || reading} onclick={()=>{attachment=undefined;fileError='';}}><Icon name="close"/></button>
+        <span>{reading?tr("正在读取附件…"):attachment?.name+' · '+tr("{0} 页预览",attachment?.pages.length ?? 0)}</span>
+        <button type="button" aria-label={tr("移除附件")} disabled={pending || reading} onclick={()=>{attachment=undefined;fileError='';}}><Icon name="close"/></button>
       </div>{/if}
-      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label="选择助教附件" accept={documentAccept}/>
+      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label={tr("选择助教附件")} accept={documentAccept}/>
       <form onsubmit={e=>{e.preventDefault();if(question.trim() || attachment)void ask(question);}}>
-      <button type="button" aria-label="上传文档或图片" title="上传文档或图片" disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
-      <textarea bind:this={composer} aria-label="向画布助教提问" placeholder={turns.length?'继续追问…':'想问这张画布什么？'} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
-      <button class="send" aria-label="发送提问" disabled={restoring || !image || (!question.trim() && !attachment) || pending || applying || reading || closing}><span aria-hidden="true">↑</span></button>
+      <button type="button" aria-label={tr("上传文档或图片")} title={tr("上传文档或图片")} disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
+      <textarea bind:this={composer} aria-label={tr("向画布助教提问")} placeholder={turns.length?tr("继续追问…"):tr("想问这张画布什么？")} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
+      <button class="send" aria-label={tr("发送提问")} disabled={restoring || !image || (!question.trim() && !attachment) || pending || applying || reading || closing}><span aria-hidden="true">↑</span></button>
     </form></footer>
     {/if}
   {/snippet}

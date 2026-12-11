@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import {validProposal,type Proposal} from './assistant-artifacts';
 import {EventSourceParserStream} from 'eventsource-parser/stream';
 
@@ -5,7 +6,7 @@ import {EventSourceParserStream} from 'eventsource-parser/stream';
 export async function readReply(response:Response,thinking:()=>void,append:(text:string)=>void) {
   if(!response.ok || !response.headers.get('content-type')?.includes('text/event-stream') || !response.body){
     const data=await response.json().catch(()=>null);
-    throw Error(data?.error || '未能开始回答，请重试');
+    throw Error(tr(data?.error || "未能开始回答，请重试"));
   }
   const reader=response.body.pipeThrough(new TextDecoderStream())
     .pipeThrough(new EventSourceParserStream({maxBufferSize:256*1024})).getReader();
@@ -16,10 +17,10 @@ export async function readReply(response:Response,thinking:()=>void,append:(text
       const {value,done}=await reader.read();
       if(done){
         if(finished || proposal)return proposal;
-        throw Error('连接已中断，请重试');
+        throw Error(tr("连接已中断，请重试"));
       }
       const event=JSON.parse(value.data);
-      if(event.type==='error')throw Error(event.message || 'AI 回答中断，请重试');
+      if(event.type==='error')throw Error(tr(event.message || "AI 回答中断，请重试"));
       if(event.type==='thread.created' || event.type==='progress_update')thinking();
       if(event.type==='thread.item.updated' && event.update?.type==='assistant_message.content_part.text_delta'){
         append(event.update.delta);streamed.add(event.item_id);
@@ -29,7 +30,7 @@ export async function readReply(response:Response,thinking:()=>void,append:(text
         finished=true;
       }
       if(event.type==='client_effect' && event.name==='canvas.proposal'){
-        if(proposal || !validProposal(event.data))throw Error('生成的画板内容无效');
+        if(proposal || !validProposal(event.data))throw Error(tr("生成的画板内容无效"));
         proposal=event.data;
       }
     }

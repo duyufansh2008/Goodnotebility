@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import {onMount} from 'svelte';
   let {field}:{field:()=>HTMLTextAreaElement}=$props();
   function apply(kind:'bold'|'italic'|'table'){
@@ -10,13 +11,13 @@
       el.setRangeText(selected,a-marker.length,b+marker.length,'select');
       el.dispatchEvent(new Event('input',{bubbles:true}));el.focus({preventScroll:true});return;
     }
-    const table=(a && el.value[a-1]!=='\n'?'\n\n':'')+'| '+(selected || '列名')+' | 说明 |\n| --- | --- |\n| 内容 | 说明 |\n';
-    const inner=selected || (kind==='bold'?'重点':'文字');
+    const table=(a && el.value[a-1]!=='\n'?'\n\n':'')+'| '+(selected || tr("列名"))+tr(" | 说明 |\n| --- | --- |\n| 内容 | 说明 |\n");
+    const inner=selected || (kind==='bold'?tr("重点"):tr("文字"));
     const value=kind==='table'?table:marker+inner+marker;
     if(el.maxLength>=0 && el.value.length-b+a+value.length>el.maxLength)return;
     el.setRangeText(value,a,b,'end');
     const start=a+(kind==='table'?table.indexOf('| ')+2:marker.length);
-    el.setSelectionRange(start,start+(kind==='table'?(selected || '列名').length:inner.length));
+    el.setSelectionRange(start,start+(kind==='table'?(selected || tr("列名")).length:inner.length));
     el.dispatchEvent(new Event('input',{bubbles:true}));el.focus({preventScroll:true});
   }
   onMount(()=>{
@@ -29,10 +30,10 @@
     el.addEventListener('keydown',shortcut);return ()=>el.removeEventListener('keydown',shortcut);
   });
 </script>
-<div class="formats" role="group" aria-label="文字格式">
-  <button type="button" title="加粗" aria-label="加粗" onpointerdown={e=>e.preventDefault()} onclick={()=>apply('bold')}><b>B</b></button>
-  <button type="button" title="斜体" aria-label="斜体" onpointerdown={e=>e.preventDefault()} onclick={()=>apply('italic')}><i>I</i></button>
-  <button type="button" title="插入表格" aria-label="插入表格" onpointerdown={e=>e.preventDefault()} onclick={()=>apply('table')}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M2 6h12M2 10h12M7.5 6v8"/></svg></button>
+<div class="formats" role="group" aria-label={tr("文字格式")}>
+  <button type="button" title={tr("加粗")} aria-label={tr("加粗")} onpointerdown={e=>e.preventDefault()} onclick={()=>apply('bold')}><b>B</b></button>
+  <button type="button" title={tr("斜体")} aria-label={tr("斜体")} onpointerdown={e=>e.preventDefault()} onclick={()=>apply('italic')}><i>I</i></button>
+  <button type="button" title={tr("插入表格")} aria-label={tr("插入表格")} onpointerdown={e=>e.preventDefault()} onclick={()=>apply('table')}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M2 6h12M2 10h12M7.5 6v8"/></svg></button>
 </div>
 <style>
   .formats{display:inline-flex;gap:1px;align-items:center;color:#495461}

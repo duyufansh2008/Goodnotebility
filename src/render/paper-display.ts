@@ -1,3 +1,4 @@
+import {language} from '../i18n';
 import type { InkItem, Stroke } from '../ink';
 import type { Scene } from '../scene';
 import type { renderPaper } from './paper';
@@ -44,7 +45,7 @@ function workerPaper(scene:Scene,lost:()=>void,drawn:(elapsed:number)=>void):Pro
         drawn(performance.now()-submitted);
       }
     };
-    try{post({output},[output]);}catch{fail();}
+    try{post({output,language},[output]);}catch{fail();}
   });
 }
 export async function openPaper(scene:Scene,lost:()=>void,drawn:(elapsed:number)=>void):Promise<Display>{

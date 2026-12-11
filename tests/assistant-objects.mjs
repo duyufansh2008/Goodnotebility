@@ -21,7 +21,7 @@ assert(!validProposal({...graph,diagram:{...graph.diagram,lines:[{color:'red',po
 async function exercise(engine){
   const browser=await ({chromium,webkit})[engine].launch(engine==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:680},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:680},serviceWorkers:'block'});
     page.setDefaultTimeout(15000);
     const errors=[],names=[],asks=[];
     page.on('pageerror',e=>errors.push(e.message));
@@ -38,7 +38,7 @@ async function exercise(engine){
     await page.addInitScript(()=>{if(!localStorage.getItem('miles-write-view-v1'))localStorage.setItem('miles-write-view-v1',JSON.stringify({sizes:{text:32}}));});
     await enter(page,url);await page.locator('.paper.ready').waitFor();
     const btn=name=>page.getByRole('button',{name,exact:true});
-    const close=async()=>{await btn('关闭画布助教').click();await page.getByRole('dialog').waitFor({state:'hidden'});};
+    const close=async()=>{await btn('关闭画布助教').click();await page.locator('.assistant-frame').waitFor({state:'hidden'});};
     const open=async()=>{await btn('搜索 · 询问画布助教').click();await page.getByRole('button',{name:/讲解当前画面/}).waitFor();assert.equal(await btn('总结并命名画板').count(),0);};
     const send=async text=>{const q=page.getByRole('textbox',{name:'向画布助教提问'});await q.fill(text);await q.press('Enter');};
     async function all(){

@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
@@ -32,7 +33,7 @@ async function paintPage(page:PDFPageProxy,signal?:AbortSignal){
   signal?.addEventListener('abort',cancel,{once:true});
   try{
     await task.promise;
-    const image=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('无法生成 PDF 页图')),'image/jpeg',.94));
+    const image=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error(tr("无法生成 PDF 页图"))),'image/jpeg',.94));
     return await readData(image);
   }finally{
     signal?.removeEventListener('abort',cancel);
@@ -45,11 +46,11 @@ export async function pdfPages(file:File, progress:(value:string)=>void,preview=
   const pages:DocumentPage[]=[];
   try {
     const pdf=await task.promise;
-    if(!preview && pdf.numPages>pageLimit)throw Error('PDF 超过 '+pageLimit+' 页，请拆分后导入');
+    if(!preview && pdf.numPages>pageLimit)throw Error(tr("PDF 超过 ")+pageLimit+tr(" 页，请拆分后导入"));
     for(let i=1;i<=(preview?Math.min(2,pdf.numPages):pdf.numPages);i++){
-      progress('正在打开 PDF · '+i+' / '+pdf.numPages);
+      progress(tr("正在打开 PDF · ")+i+' / '+pdf.numPages);
       const page=await pdf.getPage(i),view=page.getViewport({scale:1}),{width,height}=view;
-      if(Math.min(width,height)<.01 || Math.max(width,height)>32768)throw Error('PDF 页面尺寸超出范围');
+      if(Math.min(width,height)<.01 || Math.max(width,height)>32768)throw Error(tr("PDF 页面尺寸超出范围"));
       const [x,y]=view.convertToPdfPoint(0,height);
       const [r,s]=view.convertToPdfPoint(width,height),[t,u]=view.convertToPdfPoint(0,0);
       const metadata:DocumentPage={width,height,pdfMatrix:[r-x,s-y,t-x,u-y,x,y]};
@@ -59,7 +60,7 @@ export async function pdfPages(file:File, progress:(value:string)=>void,preview=
     }
     return pages;
   } catch(e) {
-    if((e as Error).name==='PasswordException')throw Error('请先在本机解锁 PDF，再导入');
+    if((e as Error).name==='PasswordException')throw Error(tr("请先在本机解锁 PDF，再导入"));
     throw e;
   } finally {await task.destroy();}
 }

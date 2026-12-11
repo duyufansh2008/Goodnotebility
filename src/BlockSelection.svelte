@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import {flushSync,onDestroy} from 'svelte';
   import {blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
   import {cellValue,isSheet,sheetCells,updatedSheet} from './sheet';
@@ -50,7 +51,7 @@
     if(cancel || !isSheet(start) || !isSheet(block) || !cell)return true;
     const before=start.rows[row]?.[col];
     if(String(before??'')===draft)return true;
-    if(block!==start){message('表格已在其他窗口更新，请重新编辑这个单元格');return false;}
+    if(block!==start){message(tr("表格已在其他窗口更新，请重新编辑这个单元格"));return false;}
     const next=[...start.rows[row]];
     while(next.length<=col)next.push('');
     next[col]=cellValue(draft,before);
@@ -152,35 +153,35 @@
   style:transform-origin={`${(shown.x-box.x)*camera.zoom}px ${(shown.y-box.y)*camera.zoom}px`}
   style:transform={shown.rotation?`rotate(${shown.rotation}rad)`:null}>
   {#if transformable(block)}
-    <button class="move-block" class:moving={drag?.mode==='move'} aria-label="拖动移动所选块，方向键可微调"
-      title="拖动移动" onpointerdown={e=>down(e,'move')} onpointermove={move} onpointerup={end} onpointercancel={end}
+    <button class="move-block" class:moving={drag?.mode==='move'} aria-label={tr("拖动移动所选块，方向键可微调")}
+      title={tr("拖动移动")} onpointerdown={e=>down(e,'move')} onpointermove={move} onpointerup={end} onpointercancel={end}
       onlostpointercapture={end} onkeydown={e=>arrows(e,'move')} onclick={e=>{if(e.detail===0 && block.tool==='text')edit();}}></button>
   {/if}
 </div>
 {#if transformable(block)}
-  <button class="handle rotation" aria-label="拖动旋转所选块，方向键可微调" title="拖动旋转"
+  <button class="handle rotation" aria-label={tr("拖动旋转所选块，方向键可微调")} title={tr("拖动旋转")}
     style:left={(corners.rotate.x-camera.x)*camera.zoom+'px'} style:top={(corners.rotate.y-camera.y)*camera.zoom+'px'}
     onpointerdown={e=>down(e,'rotate')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
     onkeydown={e=>arrows(e,'rotate')}><Icon name="rotate"/></button>
 {/if}
-<button class="handle" aria-label="拖动缩放所选块，方向键可微调" title="拖动缩放"
+<button class="handle" aria-label={tr("拖动缩放所选块，方向键可微调")} title={tr("拖动缩放")}
   style:left={(corners.resize.x-camera.x)*camera.zoom+'px'} style:top={(corners.resize.y-camera.y)*camera.zoom+'px'}
   onpointerdown={e=>down(e,'resize')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
   onkeydown={e=>arrows(e,'resize')}></button>
 {#if cell && !drag}
   <div class="cell" style:left={(cell.x-camera.x)*camera.zoom+'px'} style:top={(cell.y-camera.y)*camera.zoom+'px'} style:width={(cell.right-cell.x)*camera.zoom+'px'} style:height={(cell.bottom-cell.y)*camera.zoom+'px'}>
-    {#if original}<textarea bind:this={input} bind:value={draft} aria-label={'编辑第 '+(row+1)+' 行第 '+(col+1)+' 列'} maxlength="240" spellcheck="false" onkeydown={cellKey} onblur={cellBlur}></textarea>{/if}
+    {#if original}<textarea bind:this={input} bind:value={draft} aria-label={tr("编辑第 {0} 行第 {1} 列",row+1,col+1)} maxlength="240" spellcheck="false" onkeydown={cellKey} onblur={cellBlur}></textarea>{/if}
   </div>
 {/if}
-<div class="block-actions material" role="group" aria-label={isSheet(block)?'表格块操作':block.tool==='text'?'文字块操作':'图片操作'}>
-  {#if block.tool==='text' || isSheet(block)}<button onclick={edit} aria-label={isSheet(block)?'编辑单元格':'编辑文字块'} title="编辑"><Icon name="pencil"/></button>{/if}
-  <button onclick={()=>resize(1/1.2)} aria-label="缩小所选块" title="缩小"><Icon name="minus"/></button>
-  <button onclick={()=>resize(1.2)} aria-label="放大所选块" title="放大"><Icon name="plus"/></button>
+<div class="block-actions material" role="group" aria-label={isSheet(block)?tr("表格块操作"):block.tool==='text'?tr("文字块操作"):tr("图片操作")}>
+  {#if block.tool==='text' || isSheet(block)}<button onclick={edit} aria-label={isSheet(block)?tr("编辑单元格"):tr("编辑文字块")} title={tr("编辑")}><Icon name="pencil"/></button>{/if}
+  <button onclick={()=>resize(1/1.2)} aria-label={tr("缩小所选块")} title={tr("缩小")}><Icon name="minus"/></button>
+  <button onclick={()=>resize(1.2)} aria-label={tr("放大所选块")} title={tr("放大")}><Icon name="plus"/></button>
   {#if isSheet(block)}
-    <button class="row-action" disabled={block.rows.length>=60} onclick={()=>editRow(true)} aria-label="在当前行下方插入一行">添行</button>
-    <button class="row-action" disabled={block.rows.length<=1} onclick={()=>editRow(false)} aria-label="删除当前行">删行</button>
+    <button class="row-action" disabled={block.rows.length>=60} onclick={()=>editRow(true)} aria-label={tr("在当前行下方插入一行")}>{tr("添行")}</button>
+    <button class="row-action" disabled={block.rows.length<=1} onclick={()=>editRow(false)} aria-label={tr("删除当前行")}>{tr("删行")}</button>
   {/if}
-  <button class="delete" onclick={()=>change(block,null)} aria-label="删除所选块" title="删除整块"><Icon name="trash"/></button>
+  <button class="delete" onclick={()=>change(block,null)} aria-label={tr("删除所选块")} title={tr("删除整块")}><Icon name="trash"/></button>
 </div>
 <style>
   .block-outline,.cell{position:absolute;pointer-events:none;outline:1.5px solid #3369a3;outline-offset:1px}

@@ -1,3 +1,4 @@
+import {displayedText} from './journal-language.ts';
 import { raster, rasterContext, type RasterContext } from './render/raster.ts';
 import type { Box, Camera } from './ink';
 import {rotateCanvas,rotatedBounds} from './rotation.ts';
@@ -73,7 +74,7 @@ function arrange(s:TextItem,renderer:typeof canvasMath){
       rows.push({...row,top:row.top+y,bottom:row.bottom+y,baseline:row.baseline+y,middle:row.middle+y});
     }
   }
-  for(const block of richBlocks(s.text)){
+  for(const block of richBlocks(displayedText(s))){
     const indent=Math.min(s.width*.35,block.depth*s.size*.75);
     if(top)top+=s.size*.25;
     if(block.kind==='table'){

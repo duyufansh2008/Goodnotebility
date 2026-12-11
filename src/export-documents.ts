@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import { drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
@@ -19,7 +20,7 @@ function inkLayer(box:Box,ink:Ink) {
   return c;
 }
 async function encoded(c:HTMLCanvasElement):Promise<Uint8Array<ArrayBuffer>> {
-  const blob=await new Promise<Blob>((resolve,reject)=>c.toBlob(blob=>blob?resolve(blob):reject(Error('无法生成页面')),'image/png'));
+  const blob=await new Promise<Blob>((resolve,reject)=>c.toBlob(blob=>blob?resolve(blob):reject(Error(tr("无法生成页面"))),'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
 }
 type Progress=(message:string)=>void;
@@ -29,9 +30,9 @@ export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progr
   const bytes=pdfBytes(item.original!);
   const pdf=await PDFDocument.load(bytes);
   const pages=pdf.getPages(),ink=inkEntries(items);
-  if(pages.length!==item.pages.length)throw Error('保存的页数与原 PDF 不符');
+  if(pages.length!==item.pages.length)throw Error(tr("保存的页数与原 PDF 不符"));
   for(const [i,{box,page}] of pageFrames(item).entries()){
-    progress('正在导出 PDF · '+(i+1)+' / '+pages.length);
+    progress(tr("正在导出 PDF · ")+(i+1)+' / '+pages.length);
     if(!ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))continue;
     const layer=inkLayer(box,ink);
     try{

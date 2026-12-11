@@ -106,7 +106,7 @@ try{
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']}:
       process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
-      const ctx=await browser.newContext({viewport:{width:390,height:720},hasTouch:true});
+      const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:720},hasTouch:true});
       const page=await ctx.newPage();page.setDefaultTimeout(20000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       const btn=name=>page.getByRole('button',{name,exact:true});

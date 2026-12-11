@@ -7,7 +7,7 @@ try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const b=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
-      const a=await b.newPage({viewport:{width:900,height:720}}),u=await b.newPage({viewport:{width:390,height:720}});
+      const a=await b.newPage({locale:'zh-CN',viewport:{width:900,height:720}}),u=await b.newPage({locale:'zh-CN',viewport:{width:390,height:720}});
       const errors=[];for(const p of [a,u])p.on('pageerror',e=>errors.push(e.message));
       const req=(p,path,method='GET',data)=>p.request.fetch(url+'api/'+path,{method,headers:{Origin:new URL(url).origin},data});
       assert.equal((await req(u,'journal')).status(),401);

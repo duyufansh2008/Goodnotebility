@@ -1,4 +1,6 @@
 <script lang="ts">
+  import {displayedText} from './journal-language';
+  import {language,tr} from './i18n';
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
   import { newId, nib, union, validateBackup } from './ink';
@@ -12,6 +14,7 @@
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
+  import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
   import DocumentLayer from './DocumentLayer.svelte';
   import { SharedJournal } from './journal';
   import type { Role } from './access';
@@ -42,7 +45,7 @@
     loadingControls=import('./BoardControls').then(({boardControls})=>{
       if(mounted){controls=boardControls(host);return controls;}
     });
-    void loadingControls.catch(()=>message('画板选择器未能载入，请重新打开画布'));
+    void loadingControls.catch(()=>message(tr("画板选择器未能载入，请重新打开画布")));
     return {destroy:()=>{mounted=false;controls?.destroy();}};
   }
   let placement=$state.raw<{doc:DocumentItem;previousView:Camera;previousPdf:string}|null>(null);
@@ -55,8 +58,8 @@
   let resumeGlass=()=>{};
   type Mode=Tool|'text';
   type Change={before:Item[];after:Item[]};
-  const palette=[['石墨','#282828'],['蓝','#265ebb'],['红','#c84549'],['绿','#39805b'],['黄','#f1d53c'],['紫','#885abc']];
-  const tools: {id:Mode; name:string}[]=[{id:'pencil',name:'铅笔'},{id:'eraser',name:'橡皮'},{id:'marker',name:'荧光笔'},{id:'text',name:'文字'}];
+  const palette=[[tr("石墨"),'#282828'],[tr("蓝"),'#265ebb'],[tr("红"),'#c84549'],[tr("绿"),'#39805b'],[tr("黄"),'#f1d53c'],[tr("紫"),'#885abc']];
+  const tools: {id:Mode; name:string}[]=[{id:'pencil',name:tr("铅笔")},{id:'eraser',name:tr("橡皮")},{id:'marker',name:tr("荧光笔")},{id:'text',name:tr("文字")}];
   const uprightTip={p:0.5,alt:Math.PI/2,az:0,roll:0};
   let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
   let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
@@ -70,7 +73,7 @@
     let mounted=true,control:ReturnType<typeof import('./FingerWriting').fingerWritingSwitch>|undefined;
     void import('./FingerWriting').then(({fingerWritingSwitch})=>{
       if(mounted){control=fingerWritingSwitch(host,setFingerWriting);control.render(value);}
-    }).catch(()=>{if(mounted)message('手指书写开关未能载入，请重新打开画布');});
+    }).catch(()=>{if(mounted)message(tr("手指书写开关未能载入，请重新打开画布"));});
     return {
       update(next:boolean){value=next;control?.render(value);},
       destroy(){mounted=false;control?.destroy();}
@@ -86,12 +89,17 @@
   const activeSlot=$derived(filesOpen ? tools.length : selecting?tools.length+1:tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
-  let assistant=$state.raw<{anchor:Anchor;capture:Promise<string>|undefined;auto:boolean;chatId:string;restore:boolean}|null>(null);
-  const openChatKey=()=> 'miles-write-open-chat-'+board;
+  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
+  const boardViewport=()=>({width:canvas.clientWidth,height:canvas.clientHeight});
+  function positionChat(object:BoardChat,commit:boolean){
+    if(!assistant || object.id!==assistant.object.id)return;
+    assistant={...assistant,object};
+    if(commit)saveChat(board,object);
+  }
   function captureVersion(){return [revision,camera.x,camera.y,camera.zoom].join('/');}
   function closeAssistant(){
     assistant=null;
-    if(!log)try{localStorage.removeItem(openChatKey());}catch{}
+    saveChat(board,null);
     assistButton?.focus({preventScroll:true});
   }
   function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
@@ -114,7 +122,7 @@
     if(!after && remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
   }
   function changeBlock(before:Block,after:Block|null){
-    if(log || !loaded || disposed || engine.scene.get(before.id)!==before){message('这个块已更新，请重新选择');return false;}
+    if(log || !loaded || disposed || engine.scene.get(before.id)!==before){message(tr("这个块已更新，请重新选择"));return false;}
     const put=after?[after]:[];
     history.push({before:[before],after:put});future=[];counts();apply([before],put);
     if(!after)canvas.focus({preventScroll:true});
@@ -125,7 +133,7 @@
       const item=selected;startText(item,item);
     }else blockControls?.edit();
   }
-  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:string){
+  function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:BoardChat){
     if(!loaded || assistant || busy || placement || switching || previewing)return;
     finishText();clearSelection();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
@@ -136,15 +144,17 @@
     }
     const capture=log?undefined:captureBoard();
     void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
-    const chatId=existing || crypto.randomUUID();
-    assistant={anchor,auto,capture,chatId,restore:!!existing};
-    if(!log && !existing)try{localStorage.setItem(openChatKey(),chatId);}catch{}
+    const c=engine.camera;
+    const object=existing ?? placeChat(c,anchor,boardViewport());
+    assistant={object,origin:{x:c.x+anchor.x/c.zoom,y:c.y+anchor.y/c.zoom,scale:1/c.zoom},auto,capture,restore:!!existing};
+    if(!existing)saveChat(board,object);
   }
   async function insertOutput(output:string|DocumentItem){
     const {placeOutput,outputBounds}=await import('./assistant-output');
     await prepareMath([output])?.catch(()=>{});
-    if(log || disposed || switching || !loaded)throw Error('当前画板不可用');
-    let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output);
+    if(log || disposed || switching || !loaded)throw Error(tr("当前画板不可用"));
+    const chat=assistant && chatBounds(assistant.object);
+    let item=placeOutput(engine.scene,engine.camera,canvas.clientWidth,canvas.clientHeight,sizes.text,colors.text,output,chat);
     if(item.tool==='text' && item.text.length>16000){
       const items:TextItem[]=[];
       const source=item.text,formulas=[...mathSpans(source)];
@@ -161,8 +171,9 @@
       }
       add(items);item=items[0];
     }else add([item]);
-    const {x,y,right,bottom}=outputBounds(item),w=canvas.clientWidth,h=canvas.clientHeight;
-    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x)));
+    const bounds=outputBounds(item);
+    const {x,y,right,bottom}=chat?union(bounds,chat):bounds,w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=Math.max(.125,Math.min(camera.zoom,(w-48)/Math.max(1,right-x),(h-84)/Math.max(1,bottom-y)));
     const showX=Math.min(x-24/zoom,Math.max(camera.x,right-(w-24)/zoom));
     const showY=Math.min(y-60/zoom,Math.max(camera.y,bottom-(h-24)/zoom));
     engine.camera={x:showX,y:showY,zoom};engine.changed();
@@ -170,7 +181,10 @@
   }
   function openFromToolbar(){
     const r=assistButton.getBoundingClientRect();const at={x:r.left+r.width/2,y:r.top+r.height/2};
-    if(assistant)assistantPanel?.recall(at);else openAssistant(at,false);
+    if(!assistant){openAssistant(at,false);return;}
+    const next=cameraForChat(assistant.object,engine.camera,boardViewport());
+    if(next!==engine.camera){engine.camera=next;engine.changed();}
+    assistantPanel?.focusFrame();
   }
   function refreshDocuments(){documents=[...engine.scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id));}
   let nameTimer:ReturnType<typeof setTimeout>,naming:AbortController|undefined;
@@ -198,20 +212,20 @@
     for(const {stroke} of engine.scene.entries.values())if(stroke.tool==='text' && remaining>0){
       const part=stroke.text.slice(0,remaining);notes.push(part);remaining-=part.length;
     }
-    const files=documents.filter(d=>!genericName(d.name)).map(d=>d.name).join('、').slice(0,500);
-    const context=[files && '画板资料：'+files,...notes,doc && '本次资料：'+doc.name].filter(Boolean).join('\n').slice(0,2400);
+    const files=documents.filter(d=>!genericName(d.name)).map(d=>d.name).join(language==='en'?', ':'、').slice(0,500);
+    const context=[files && tr("画板资料：")+files,...notes,doc && tr("本次资料：")+doc.name].filter(Boolean).join('\n').slice(0,2400);
     let pages:string[]=[];
     if(doc)pages=await previewPages(doc);
     else if(!notes.length){
       let bounds:import('./ink').Box|undefined;
       for(const {stroke,box} of engine.scene.entries.values())if(stroke.tool!=='eraser')bounds=union(bounds,box);
-      if(!bounds)throw Error('画板上还没有可总结的内容');
+      if(!bounds)throw Error(tr("画板上还没有可总结的内容"));
       const zoom=Math.max(.125,Math.min(2,960/Math.max(1,bounds.right-bounds.x),680/Math.max(1,bounds.bottom-bounds.y)));
       pages=[await snapshot(engine.scene,{x:bounds.x-24/zoom,y:bounds.y-24/zoom,zoom},1008,728)];
     }
-    const response=await fetch('./api/name',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({context,pages})});
+    const response=await fetch('./api/name',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({language,context,pages})});
     const data=await response.json();
-    if(!response.ok)throw Error(data.error || '命名暂时不可用');
+    if(!response.ok)throw Error(tr(data.error || "命名暂时不可用"));
     return data as {board:string;file:string;summary:string};
   }
   async function nameFromContent(doc:DocumentItem|undefined,signal:AbortSignal){
@@ -251,7 +265,7 @@
     finally{naming=undefined;if(doc)scheduleNames();}
   }
   let stopReveal=()=>{};
-  let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state('正在打开'), note=$state('');
+  let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
   let canvas:HTMLCanvasElement, cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
@@ -307,30 +321,30 @@
   function startText(item:TextItem,prior:TextItem|null){
     previous=prior;
     if(previous)engine.setStroke(previous,false);
-    flushSync(()=>{editing=item;draft=item.text;});
+    flushSync(()=>{editing=item;draft=displayedText(item);});
     editor.focus({preventScroll:true});
   }
   function inputText(){
     if(!editing)return;
     draft=editor.value;
     void prepareMath([draft])?.then(()=>{if(!disposed)mathReady=true;}).catch(()=>{});
-    dirty.set(editing.id,draft.trim() ? {...editing,text:draft} : null);void flush();
+    dirty.set(editing.id,previous && draft===displayedText(previous)?previous:draft.trim() ? {...editing,text:draft} : null);void flush();
   }
   function finishText(cancel=false){
     if(!editing)return;
-    const before=previous, after=cancel ? before : draft.trim() ? {...editing,text:draft} : null;
+    const before=previous, after=cancel || (before && draft===displayedText(before)) ? before : draft.trim() ? {...editing,text:draft} : null;
     const id=editing.id;editing=null;previous=null;
     if(after)engine.setStroke(after,true);
     if(selected?.id===id)selected=after;
     if(!cancel && before?.text!==after?.text){
       history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;scheduleNames();
     }
-    if(draft!==(before?.text ?? '') || dirty.has(id)){dirty.set(id,after);void flush();}
+    if(before?.text!==after?.text || dirty.has(id)){dirty.set(id,after);void flush();}
     else if(remotePending)void sync().catch(()=>{});
   }
   function blockLabel(block:Block){
-    if(block.tool==='text')return '已选择文字：'+block.text.slice(0,36);
-    return (isImage(block)?'已选择图片：':'已选择表格：')+block.name;
+    if(block.tool==='text')return tr("已选择文字：")+displayedText(block).slice(0,36);
+    return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
   function moved(c:Camera) { camera=c; if(loaded) remember(); }
   function counts() { historyCount=history.length; redoCount=future.length; }
@@ -351,8 +365,8 @@
   }
   function flush() {
     if(writing || !dirty.size)return writing;
-    if(!db && !journal){status='仅在内存 · 请导出';return;}
-    status='保存中';
+    if(!db && !journal){status=tr("仅在内存 · 请导出");return;}
+    status=tr("保存中");
     writing=persist();return writing;
   }
   async function persist(){
@@ -363,8 +377,8 @@
         for(const [id,item] of batch)if(dirty.get(id)===item)dirty.delete(id);
         channel?.postMessage('changed');
       }
-      status=journal?'已同步':'已存本机';
-    }catch(err){status=journal?((err as Error).message+' · 请导出'):'保存失败 · 请导出';}
+      status=journal?tr("已同步"):tr("已存本机");
+    }catch(err){status=journal?((err as Error).message+tr(" · 请导出")):tr("保存失败 · 请导出");}
     finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
   }
   function add(items:Item[]){if(items.length){history.push({before:[],after:items});future=[];counts();apply([],items);}}
@@ -404,20 +418,20 @@
       const latest=engine.scene.get(selected.id);selected=editableBlock(latest)?latest:null;
     }
     counts();if(!journal || changed.size){refreshDocuments();engine.changed();}
-    if(journal)status='已同步';
+    if(journal)status=tr("已同步");
   }
   function exportFile() {
     if(!loaded || busy || switching || placement || previewing)return;
     try {
       finishText();clearSelection();engine.finish();
       const blob=boardFile(engine.scene.all(),currentView());
-      download(blob,(log?'画布更新记录-':'手写画布-')+new Date().toISOString().slice(0,10)+'.mileswrite');
+      download(blob,(log?tr("画布更新记录-"):tr("手写画布-"))+new Date().toISOString().slice(0,10)+'.mileswrite');
       filesOpen=false;
-    } catch(err){message((err as Error).message || '无法导出画板文件');}
+    } catch(err){message((err as Error).message || tr("无法导出画板文件"));}
   }
   async function importBoard(f:File) {
     if(readonly || !loaded || busy || switching || placement)return;
-    busy='正在导入画板文件';
+    busy=tr("正在导入画板文件");
     try {
       checkFileSize(f.size);
       const data=JSON.parse(await f.text());
@@ -438,9 +452,9 @@
       }
       closePanels();
       await flush();
-      if(dirty.size){message('画板仅在内存中，保存失败，请保留画板文件');return;}
-      message(empty && view?'已恢复画板 · '+items.length+' 个对象':items.length?'已导入 '+items.length+' 个对象':'这些内容已在画布中');
-    } catch(err){message(err instanceof SyntaxError?'无法识别这个画布文件':(err as Error).message || '无法导入画板文件');}
+      if(dirty.size){message(tr("画板仅在内存中，保存失败，请保留画板文件"));return;}
+      message(empty && view?tr("已恢复画板 · ")+items.length+tr(" 个对象"):items.length?tr("已导入 ")+items.length+tr(" 个对象"):tr("这些内容已在画布中"));
+    } catch(err){message(err instanceof SyntaxError?tr("无法识别这个画布文件"):(err as Error).message || tr("无法导入画板文件"));}
     finally{busy='';}
   }
   async function pasteFile(e:ClipboardEvent) {
@@ -457,8 +471,8 @@
     try{
       const imported=await (file ?? clipboard);
       if(imported && !disposed)await importLocalFile(imported);
-      else if(!disposed)message('剪贴板中没有可读取的文件，请复制文件本身或选择「导入本机文件」');
-    }catch{if(!disposed)message('无法读取剪贴板中的文件，请选择「导入本机文件」');}
+      else if(!disposed)message(tr("剪贴板中没有可读取的文件，请复制文件本身或选择「导入本机文件」"));
+    }catch{if(!disposed)message(tr("无法读取剪贴板中的文件，请选择「导入本机文件」"));}
   }
   function importLocalFile(file:File){return /\.(mileswrite|json)$/i.test(file.name)?importBoard(file):openFile(file);}
   function attach(e:Event) {
@@ -484,18 +498,18 @@
     switching=true;
     try{
       finishText();engine.finish();await flush();
-      if(dirty.size)throw Error('当前画板尚未保存，请先导出备份');
+      if(dirty.size)throw Error(tr("当前画板尚未保存，请先导出备份"));
       closePanels();saveView();
       if(typeof target==='number')selectBoard(target);
       else await createBoard(target==='new'?undefined:target);
-    }catch(err){message((err as Error).message || '无法打开画板');}
+    }catch(err){message((err as Error).message || tr("无法打开画板"));}
     finally{switching=false;}
   }
   async function leave(){
     if(switching || busy || placement)return;
     finishText();engine.finish();await flush();
-    if(dirty.size){message('请先保存或导出当前更改');return;}
-    try{await logout();}catch{message('请联网退出登录');}
+    if(dirty.size){message(tr("请先保存或导出当前更改"));return;}
+    try{await logout();}catch{message(tr("请联网退出登录"));}
   }
   function cancelPlacement(){
     if(!placement)return;
@@ -505,21 +519,21 @@
   function placeDocument(doc:DocumentItem){
     placement=null;arriving=doc.id;clearTimeout(arrivalTimer);
     arrivalTimer=setTimeout(()=>arriving='',240);
-    add([doc]);message('已添加 '+doc.name);docsButton.focus({preventScroll:true});
+    add([doc]);message(tr("已添加 ")+doc.name);docsButton.focus({preventScroll:true});
   }
   async function openFile(f:File) {
     if(readonly || disposed || !loaded || busy || placement || switching)return;
-    if(log && f.size>40*1024*1024){message('共享日志中的文件最多 40 MB，请在个人画板导入大文件');return;}
-    finishText();busy='正在打开文件';
+    if(log && f.size>40*1024*1024){message(tr("共享日志中的文件最多 40 MB，请在个人画板导入大文件"));return;}
+    finishText();busy=tr("正在打开文件");
     try{
       const {importDocument}=await import('./local-media');
       const d=await importDocument(f,msg=>busy=msg);
       const chooseDestination=!log && (d.kind==='pdf' || d.kind==='image');
       if(chooseDestination){
         closePanels();engine.hide();note='';
-        busy='正在选择画板';
+        busy=tr("正在选择画板");
         const picker=controls ?? await loadingControls;
-        if(!picker)throw Error('画板选择器尚未就绪');
+        if(!picker)throw Error(tr("画板选择器尚未就绪"));
         const {returnValue}=await picker.ask();
         if(returnValue==='new'){await switchTo(d);return;}
         if(returnValue!=='current'){docsButton.focus({preventScroll:true});return;}
@@ -537,17 +551,17 @@
       }
       if(d.kind==='pdf')selectedPdf=d.id;
       add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
-      closePanels();message('已打开 '+d.name);
-    }catch(err){message((err as Error).message || '无法导入文件');}
+      closePanels();message(tr("已打开 ")+d.name);
+    }catch(err){message((err as Error).message || tr("无法导入文件"));}
     finally{busy='';}
   }
   async function saveDocument(d:DocumentItem){
     if(busy)return;
-    finishText();busy='正在准备导出';
+    finishText();busy=tr("正在准备导出");
     try{
       const {annotatedPdf}=await import('./export-documents');
-      download(await annotatedPdf(d,engine.scene.all(),text=>busy=text),d.name.replace(/\.pdf$/i,'')+'-批注.pdf');
-    }catch(err){message((err as Error).message || '无法导出文件');}
+      download(await annotatedPdf(d,engine.scene.all(),text=>busy=text),d.name.replace(/\.pdf$/i,'')+tr("-批注.pdf"));
+    }catch(err){message((err as Error).message || tr("无法导出文件"));}
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
@@ -608,8 +622,9 @@
     engine.readonly=readonly;
     try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
-    const dismiss=()=>closePanels();
-    canvas.addEventListener('pointerdown',dismiss,true);canvas.addEventListener('wheel',dismiss,true);
+    const paper=canvas.parentElement!;
+    const dismiss=(e:Event)=>{if(e.target===canvas || (e.target instanceof Element && e.target.classList.contains('paper-grid')))closePanels();};
+    paper.addEventListener('pointerdown',dismiss,true);paper.addEventListener('wheel',dismiss,true);
     const online=()=>{attempted.clear();scheduleNames();};
     if(!log)window.addEventListener('online',online);
     window.addEventListener('pagehide',saveEditor);
@@ -623,7 +638,7 @@
       if(document.hidden || polling || gone)return;
       polling=true;
       try{if(!loaded){await initialize();return;}await flush();await sync();}
-      catch{if(journal && !dirty.size)status='共享日志连接中断，正在重试';}
+      catch{if(journal && !dirty.size)status=tr("共享日志连接中断，正在重试");}
       finally{polling=false;}
     }
     function beforeLeave(e:BeforeUnloadEvent){if(journal && dirty.size){e.preventDefault();e.returnValue='';}}
@@ -634,44 +649,50 @@
       let rows:Item[]=[];
       try {
         if(journal){
-          if(role==='admin')try{await journal.importLegacy();}catch{message('旧日志暂未同步，下次打开会重试');}
-          rows=await journal.read();status='已同步';
+          if(role==='admin')try{await journal.importLegacy();}catch{message(tr("旧日志暂未同步，下次打开会重试"));}
+          rows=await journal.read();status=tr("已同步");
         }else{
           db=await openNotebook(log?'shared':false,board);if(gone){db.close();return;}
           if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(board===1?'miles-write-updates':'miles-write-updates-'+board);channel.onmessage=()=>void sync().catch(()=>{});}
-          rows=await readNotebook(db,board);status=log?'离线副本 · 只读':'已存本机';
+          rows=await readNotebook(db,board);status=log?tr("离线副本 · 只读"):tr("已存本机");
         }
         await prepareMath(rows)?.catch(()=>{});
       }catch(err){
-        if(journal){status=(err as Error).message || '共享日志无法载入';resumeGlass();return;}
-        status='仅在内存 · 请导出';
+        if(journal){status=(err as Error).message || tr("共享日志无法载入");resumeGlass();return;}
+        status=tr("仅在内存 · 请导出");
       }finally{initializing=false;}
       if(gone)return;
       for(const s of rows)engine.setStroke(s,true);
       reopenHistory(rows);
       refreshDocuments();loaded=true;engine.changed();scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
-      if(!log)try{
-        const id=localStorage.getItem(openChatKey());
-        if(id && /^[a-f0-9-]{36}$/.test(id))openAssistant({x:canvas.clientWidth-72,y:80},false,undefined,id);
-      }catch{}
+      if(!log){
+        const anchor={x:canvas.clientWidth-72,y:80};
+        const object=readChat(board,engine.camera,anchor,boardViewport());
+        if(object)openAssistant(anchor,false,undefined,object);
+      }
       if(log)stopReveal=revealNotes(canvas,rows.filter((s):s is TextItem=>s.tool==='text' && s.id.startsWith(releasePrefix)),engine.camera,resumeGlass);
       if(remotePending)void sync().catch(()=>{});
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
     return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
-      window.removeEventListener('pagehide',saveEditor);canvas.removeEventListener('pointerdown',dismiss,true);canvas.removeEventListener('wheel',dismiss,true);stopReveal();
+      window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<main inert={switching} aria-label={log?'更新日志':'无限手写画布'} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
+<main class:embedded-chat={!!assistant} inert={switching} aria-label={log?tr("更新日志"):tr("无限手写画布")} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
     style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
-  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}/>
-  <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?'选择文字或表格，左右键切换块，回车编辑，Delete 删除。':'无限画布，鼠标或笔书写，单指平移，双指缩放。'}></canvas>
+  <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>
+    {#if assistant}
+      {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
+      {:catch}<button class="material" style:position="absolute" style:pointer-events="auto" style:left={assistant.object.x+'px'} style:top={assistant.object.y+'px'} onclick={closeAssistant}>{tr("助教未能载入，点此返回画布")}</button>{/await}
+    {/if}
+  </DocumentLayer>
+  <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting?0:undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if selecting && selected && !editing && !filesOpen && !placement}
     {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {camera} {mathReady} change={changeBlock} preview={previewBlock}
@@ -679,73 +700,70 @@
   {/if}
   {#if editing}
     <div class="editor" onfocusout={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))finishText();}} style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
-      <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
+      <textarea aria-label={tr("编辑画布文字")} bind:this={editor} value={draft} oninput={inputText} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={editorHeight({...editing,text:draft})+'px'}></textarea>
       <div class="editor-formats"><TextFormats field={()=>editor}/></div>
-      <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
+      <button class="done material" use:glass aria-label={tr("完成文字编辑")} onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>
   {/if}
   <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
-  <button class="session-action" onclick={leave}>退出登录</button>
+  <button class="session-action" onclick={leave}>{tr("退出登录")}</button>
   {#if log}
-    <span class="journal-role" role="status">{!loaded || status!=='已同步'?status:readonly?'共享日志 · 只读':'共享日志 · 管理员可编辑'}</span>
-    <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label="助教历史对话"
-      title="助教历史对话" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="history"/></button>
+    <span class="journal-role" role="status">{!loaded || status!==tr("已同步")?status:readonly?tr("共享日志 · 只读"):tr("共享日志 · 管理员可编辑")}</span>
+    <button class="journal-history material" use:glass bind:this={assistButton} disabled={!loaded} aria-label={tr("助教历史对话")}
+      title={tr("助教历史对话")} onclick={openFromToolbar}><Icon name="history"/></button>
   {/if}
   {#if !readonly}
-  <aside aria-label="绘图工具">
+  <aside aria-label={tr("绘图工具")}>
     <div class="tools material" class:personal={!log} use:glass>
       <span aria-hidden="true" class="selection material" style:--slot={activeSlot} use:glass={activeSlot*48}></span>
       {#each tools as item}
         <button class="tool" class:chosen={!selecting && tool===item.id && !filesOpen} aria-pressed={!selecting && tool===item.id} aria-expanded={panel && tool===item.id} aria-controls="tool-options" aria-label={item.name} onclick={()=>select(item.id)}><Icon name={item.id}/></button>
       {/each}
-      <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label="文档" aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
+      <button class="tool" class:chosen={filesOpen} bind:this={docsButton} disabled={!loaded} aria-label={tr("文档")} aria-haspopup="menu" aria-expanded={filesOpen} aria-controls="file-panel" onclick={toggleFiles}><Icon name="file"/></button>
       {#if !log}
-        <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label="选择对象" title="选择对象（V）" aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
-        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label="搜索 · 询问画布助教" title="搜索 · 询问画布助教" aria-haspopup="dialog" onclick={openFromToolbar}><Icon name="search"/></button>
-        <button class="tool" disabled={!loaded} aria-label="更新日志" title="更新日志" onclick={()=>switchTo(0)}><Icon name="history"/></button>
+        <button class="tool" bind:this={selectButton} class:chosen={selecting && !filesOpen} disabled={!loaded} aria-label={tr("选择对象")} title={tr("选择对象（V）")} aria-pressed={selecting} onclick={chooseSelection}><Icon name="select"/></button>
+        <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label={tr("搜索 · 询问画布助教")} title={tr("搜索 · 询问画布助教")} onclick={openFromToolbar}><Icon name="search"/></button>
+        <button class="tool" disabled={!loaded} aria-label={tr("更新日志")} title={tr("更新日志")} onclick={()=>switchTo(0)}><Icon name="history"/></button>
       {/if}
     </div>
     {#if panel}
-      <div class="palette material" use:glass id="tool-options" role="group" aria-label={tools.find(t=>t.id===tool)?.name+'设置'} style:--slot={tools.findIndex(t=>t.id===tool)}>
+      <div class="palette material" use:glass id="tool-options" role="group" aria-label={tr("{0}设置",tools.find(t=>t.id===tool)!.name)} style:--slot={tools.findIndex(t=>t.id===tool)}>
         {#if tool!=='text'}
           {@const diameter=2*nib(uprightTip,{tool,size:sizes[tool],angle:0}).a*camera.zoom}
           <div class="nib-sample" data-tool={tool} aria-hidden="true" style:--diameter={diameter+'px'} style:color={tool==='eraser'?undefined:colors[tool]}><i></i></div>
         {/if}
-        <GlassSlider label={tools.find(t=>t.id===tool)!.name+(tool==='text'?'字号':'粗细')} min={ranges[tool][0]} max={ranges[tool][1]}
+        <GlassSlider label={tr(tool==='text'?"{0}字号":"{0}粗细",tools.find(t=>t.id===tool)!.name)} min={ranges[tool][0]} max={ranges[tool][1]}
           step={tool==='pencil'?0.2:1} bind:value={sizes[tool]} onchange={remember} oncommit={finishSettings}/>
         {#if tool!=='eraser'}
           <div class="swatches">
             {#each palette as [label,c]}
-              <button aria-label={label+'色'} aria-pressed={colors[tool]===c} style:--swatch={c} onclick={()=>{chooseColor(c);finishSettings();}}><i></i></button>
+              <button aria-label={tr("{0}色",label)} aria-pressed={colors[tool]===c} style:--swatch={c} onclick={()=>{chooseColor(c);finishSettings();}}><i></i></button>
             {/each}
-            <label class="custom-color"><Icon name="palette"/><input type="color" aria-label="自选颜色" value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)} onchange={e=>{chooseColor(e.currentTarget.value);finishSettings();}}/></label>
+            <label class="custom-color"><Icon name="palette"/><input type="color" aria-label={tr("自选颜色")} value={colors[tool]} oninput={e=>chooseColor(e.currentTarget.value)} onchange={e=>{chooseColor(e.currentTarget.value);finishSettings();}}/></label>
           </div>
         {/if}
         {#if tool==='pencil'}<div class="finger-writing" use:mountFingerWriting={fingerWriting}></div>{/if}
-        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label="荧光笔角度" min={0} max={180} bind:value={angle} onchange={remember} oncommit={finishSettings}/></div>{/if}
+        {#if tool==='marker'}<div class="angle"><Icon name="angle"/><GlassSlider label={tr("荧光笔角度")} min={0} max={180} bind:value={angle} onchange={remember} oncommit={finishSettings}/></div>{/if}
       </div>
     {/if}
   </aside>
   <FilePanel open={filesOpen} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
     visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} save={saveDocument} saveBoard={exportFile}/>
   <div class="clipboard-target" bind:this={clipboardTarget} contenteditable="true" tabindex="-1"
-    role="textbox" aria-label="画布文件剪贴板" inputmode="none" onbeforeinput={e=>e.preventDefault()}></div>
-  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept={documentAccept+',.mileswrite,.json'} onchange={attach}/>
-  <div class="edits material" use:glass role="group" aria-label="编辑历史">
-    <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
-    <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
+    role="textbox" aria-label={tr("画布文件剪贴板")} inputmode="none" onbeforeinput={e=>e.preventDefault()}></div>
+  <input class="file" type="file" bind:this={attachment} aria-label={tr("导入本机文件")} accept={documentAccept+',.mileswrite,.json'} onchange={attach}/>
+  <div class="edits material" use:glass role="group" aria-label={tr("编辑历史")}>
+    <button aria-label={tr("撤销")} disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
+    <button aria-label={tr("重做")} disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
   </div>
   {/if}
   {#if !log}<span class="sr" role="status">{selecting && selected?blockLabel(selected):''}</span>{/if}
-  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.includes('导出') ? status : '')}</span>
-  {#if busy!=='正在选择画板' && (busy || note || status.includes('导出'))}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
+  <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.endsWith(tr(" · 请导出")) ? status : '')}</span>
+  {#if busy!==tr("正在选择画板") && (busy || note || status.endsWith(tr(" · 请导出")))}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
   {#if placement}
     <DocumentPlacement doc={placement.doc} {camera} cancel={cancelPlacement} confirm={placeDocument}
       pan={(x,y)=>{engine.camera={...camera,x:camera.x+x,y:camera.y+y};engine.changed();}}/>
   {/if}
   {#if cue}<AssistantCue {cue}/>{/if}
-  {#if assistant}
-    {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {board} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
-    {:catch}<button class="notice material" style:pointer-events="auto" onclick={closeAssistant}>助教未能载入，点此返回画布</button>{/await}
-  {/if}
+
 </main>

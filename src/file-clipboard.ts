@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import {documentAccept} from './documents';
 
 const pdfType='application/pdf';
@@ -10,7 +11,7 @@ const documentTypes=[
 
 function pdfFile(file:File) {
   if(/\.pdf$/i.test(file.name) && file.type===pdfType)return file;
-  const name=file.name.trim() || '粘贴的文档';
+  const name=file.name.trim() || tr("粘贴的文档");
   return new File([file],/\.pdf$/i.test(name)?name:name+'.pdf',{type:pdfType});
 }
 

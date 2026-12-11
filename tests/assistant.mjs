@@ -19,7 +19,7 @@ const data=Buffer.from(await pdf.save());
 async function exercise(name){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:680},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:680},serviceWorkers:'block'});
     const requests=[],errors=[];
     page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
     await page.route('**/write/api/ask',async r=>{
@@ -44,10 +44,10 @@ async function exercise(name){
     await knot(cancelX,y);
     await page.locator('.hold-label').waitFor();assert.equal(requests.length,0);
     await page.mouse.up();await page.locator('.hold-label').waitFor({state:'hidden'});
-    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await page.locator('.assistant-frame').count(),0);
     // Re-press the just-drawn mark. No original ink or trigger should be sent.
     await page.mouse.move(cancelX,y);await page.mouse.down();
-    await page.locator('.hold-label').waitFor();await page.getByRole('dialog').waitFor();
+    await page.locator('.hold-label').waitFor();await page.locator('.assistant-frame').waitFor();
     await page.mouse.up();await page.getByText('这是一张带手写批注的页面。').waitFor();
     assert.equal(requests.length,1);
     const pixels=await page.evaluate(async ({img,x,y})=>{
@@ -67,18 +67,18 @@ async function exercise(name){
     await page.getByRole('textbox',{name:'向画布助教提问'}).fill('这一步为什么？');await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.querySelectorAll('.answer').length===2);
     assert.equal(requests.length,2);assert.equal(requests[1].history.length,2);assert.equal(requests[1].image,requests[0].image);
-    await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
-    await knot(430,330);await page.getByRole('dialog').waitFor();await page.mouse.up();
+    await page.keyboard.press('Escape');await page.locator('.assistant-frame').waitFor({state:'hidden'});
+    await knot(430,330);await page.locator('.assistant-frame').waitFor();await page.mouse.up();
     await page.getByText('这是一张带手写批注的页面。').waitFor();assert.equal(requests.length,3);
     if(process.env.WRITE_SCREENSHOT)await page.screenshot({path:process.env.WRITE_SCREENSHOT+'-'+name+'.png'});
     await page.getByRole('button',{name:'关闭画布助教'}).click();
-    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.locator('.assistant-frame').waitFor({state:'hidden'});
     await page.setViewportSize({width:375,height:640});
 
     await page.evaluate(()=>{
       window.firstAssistantFrame=new Promise(resolve=>{
         function check(){
-          const close=document.querySelector('dialog[open] button[aria-label="关闭画布助教"]');
+          const close=document.querySelector('.assistant-frame button[aria-label="关闭画布助教"]');
           if(!close){requestAnimationFrame(check);return;}
           resolve(getComputedStyle(close).outlineStyle);
         }
@@ -96,7 +96,7 @@ async function exercise(name){
     assert(await page.getByRole('button',{name:'历史对话',exact:true}).evaluate(button=>button.matches(':focus-visible')));
     await page.keyboard.press('Tab');
     assert(await close.evaluate(button=>button.matches(':focus-visible')));
-    await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.keyboard.press('Escape');await page.locator('.assistant-frame').waitFor({state:'hidden'});
     assert(await opener.evaluate(button=>document.activeElement===button));
     const png=await page.evaluate(()=>{
       const c=document.createElement('canvas');c.width=240;c.height=180;
@@ -117,7 +117,7 @@ async function exercise(name){
       return [yPhoto-6,yPhoto].map(y=>Array.from(g.getImageData(x+28,y,1,1).data));
     },{source:requests[3].image,x,yPhoto});
     assert.ok(colors[0][2]>175 && colors[1][2]<140,JSON.stringify(colors));
-    await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.keyboard.press('Escape');await page.locator('.assistant-frame').waitFor({state:'hidden'});
     // A Pencil can lay down the knot, then a fingertip can hold it without leaving another stroke.
     await page.evaluate(()=>{
       const paper=document.querySelector('.paper');
@@ -128,11 +128,11 @@ async function exercise(name){
       pen('pointerup',124,290);
       paper.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:402,pointerType:'touch',button:0,clientX:112,clientY:290}));
     });
-    await page.locator('.hold-label').waitFor();await page.getByRole('dialog').waitFor();
+    await page.locator('.hold-label').waitFor();await page.locator('.assistant-frame').waitFor();
     await page.evaluate(()=>window.dispatchEvent(new PointerEvent('pointerup',{pointerId:402,pointerType:'touch'})));
     await page.getByText('这是一张带手写批注的页面。').waitFor();assert.equal(requests.length,5);
     assert.equal(await page.locator('dialog h2, dialog .mark, .claw').count(),0);
-    assert.doesNotMatch(await page.getByRole('dialog').innerText(),/OpenClaw|gpt-6\.2-sol|totokens/);
+    assert.doesNotMatch(await page.locator('.assistant-frame').innerText(),/OpenClaw|gpt-6\.2-sol|totokens/);
     if(server){
       await page.unroute('**/write/api/ask');reply=undefined;
       const input=page.getByRole('textbox',{name:'向画布助教提问'});

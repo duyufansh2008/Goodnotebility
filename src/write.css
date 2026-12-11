@@ -16,6 +16,12 @@ main:not([data-navigating]) .navigation-paper{visibility:hidden}
 .live-lenses{position:absolute;z-index:-1;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);pointer-events:none}
 .pencil-tip{position:absolute;top:0;left:0;pointer-events:none}
 .paper.ready{pointer-events:auto}
+/* Ink paints above board objects. While a chat is open, bare paper receives input
+   through the grid underneath so its form and the drawing share the same space. */
+.embedded-chat .paper.ready{pointer-events:none}
+.embedded-chat .paper-grid{pointer-events:auto;touch-action:none;user-select:none}
+.embedded-chat:has(.paper.typing) .paper-grid{cursor:text}
+.embedded-chat:has(.paper.readonly) .paper-grid{cursor:grab}
 button,a,input{font:inherit;-webkit-tap-highlight-color:transparent}
 button,.file-action{display:grid;place-items:center;position:relative;height:44px;min-width:44px;padding:0;border:0;background:none;color:inherit;border-radius:22px;cursor:pointer;touch-action:manipulation}
 button:disabled{opacity:.32;cursor:default}

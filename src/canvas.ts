@@ -99,20 +99,43 @@ export class Drawing {
     this.rect=canvas.getBoundingClientRect();
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
-    canvas.addEventListener('pointerdown',this.down,opts); canvas.addEventListener('pointermove',this.move,opts);
+    const surface=canvas.parentElement!;
+    const grid=surface.querySelector('.paper-grid');
+    const paper=(target:EventTarget|null)=>target===canvas || target===grid;
+    const chat=(target:EventTarget|null):target is Element=>target instanceof Element && !!target.closest('.assistant-frame');
+    const writable=(target:EventTarget|null)=>chat(target) && !target.closest('button,a,input,textarea,select,.intelligent,[contenteditable=true]');
+    const ink=(e:PointerEvent)=>paper(e.target) || (e.pointerType==='pen' && writable(e.target));
+    surface.addEventListener('pointerdown',e=>{
+      if(ink(e) || (e.button===1 && chat(e.target)))this.down(e);
+    },opts);
+    surface.addEventListener('pointermove',e=>{if(ink(e))this.move(e);},opts);
     // Capture may be rejected or lost on rapid Pencil lifts. Terminals can target another element.
     window.addEventListener('pointerup',this.up,{...opts,capture:true});
     window.addEventListener('pointercancel',this.cancel,{...opts,capture:true});
-    canvas.addEventListener('pointerenter',e=>{if (!this.active && this.canHover(e)) this.pointerPreview(e,false);},opts);
-    canvas.addEventListener('pointerrawupdate',event=>{
+    surface.addEventListener('pointerover',e=>{if(ink(e) && !this.active && this.canHover(e))this.pointerPreview(e,false);},opts);
+    surface.addEventListener('pointerrawupdate',event=>{
       const e=event as PointerEvent;
-      if(e.pointerType==='pen' && !this.gesture) this.pointerPreview(e,!!this.active);
+      if(e.pointerType==='pen' && ink(e) && !this.gesture)this.pointerPreview(e,!!this.active);
     },opts);
-    canvas.addEventListener('pointerleave',e=>{if(this.canHover(e) && !this.active)this.hide();},opts);
-    for (const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
-      canvas.addEventListener(type,this.stylusTouch,{...opts,passive:false});
-    canvas.addEventListener('gesturestart',e=>e.preventDefault(),{...opts,passive:false});
-    canvas.addEventListener('wheel',this.wheel,{...opts,passive:false});
+    surface.addEventListener('pointerout',e=>{if(ink(e) && this.canHover(e) && !this.active)this.hide();},opts);
+    for(const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
+      surface.addEventListener(type,e=>{
+        if(paper(e.target) || (writable(e.target) && Array.from(e.changedTouches).some(t=>(t as Touch & {touchType?:string}).touchType==='stylus')))this.stylusTouch(e);
+      },{...opts,passive:false});
+    surface.addEventListener('gesturestart',e=>{if(paper(e.target))e.preventDefault();},{...opts,passive:false});
+    surface.addEventListener('wheel',e=>{
+      if(paper(e.target)){this.wheel(e);return;}
+      if(!chat(e.target))return;
+      if(!e.ctrlKey && !e.metaKey){
+        // Check the entire scroll chain. A chart or table may be inside a longer answer.
+        for(let node:HTMLElement|null=e.target instanceof HTMLElement?e.target:e.target.parentElement;node && !node.classList.contains('assistant-frame');node=node.parentElement){
+          if(!node.matches('.body,textarea,.intelligent,.table-scroll'))continue;
+          if((e.deltaY>0 && node.scrollTop+node.clientHeight<node.scrollHeight-1) || (e.deltaY<0 && node.scrollTop>0) ||
+            (e.deltaX>0 && node.scrollLeft+node.clientWidth<node.scrollWidth-1) || (e.deltaX<0 && node.scrollLeft>0))return;
+        }
+      }
+      this.wheel(e);
+    },{...opts,passive:false});
     window.addEventListener('blur',()=>this.interrupt(),opts);
     document.addEventListener('visibilitychange',()=>{if(document.hidden) this.interrupt();},opts);
     this.observer = new ResizeObserver(()=>{this.rect=canvas.getBoundingClientRect();this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
@@ -790,11 +813,16 @@ export class Drawing {
     this.camera={x:this.camera.x+pos.x/this.camera.zoom-pos.x/z,y:this.camera.y+pos.y/this.camera.zoom-pos.y/z,zoom:z};
     this.hide(); this.changed(interactive);
   }
+  panBy(dx:number,dy:number){
+    if(this.active || (!dx && !dy))return;
+    this.camera={x:this.camera.x+dx/this.camera.zoom,y:this.camera.y+dy/this.camera.zoom,zoom:this.camera.zoom};
+    this.changed(true);
+  }
   private wheel=(e:WheelEvent)=>{
     e.preventDefault(); if (this.active) return;
     if (e.ctrlKey || e.metaKey) this.zoom(this.camera.zoom*Math.exp(-e.deltaY*0.012),this.local(e),true);
     else { const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? this.canvas.clientHeight : 1;
-      this.camera.x+=e.deltaX*unit/this.camera.zoom; this.camera.y+=e.deltaY*unit/this.camera.zoom; this.changed(true); }
+      this.panBy(e.deltaX*unit,e.deltaY*unit); }
   };
   private pixels(box:Box):Box {
     const {x,y,zoom}=this.camera, k=this.ratio*zoom;

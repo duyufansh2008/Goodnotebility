@@ -12,7 +12,7 @@ const note={kind:'text',place:true,text:'整理采购需求'};
 async function run(name){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const ctx=await browser.newContext({viewport:{width:840,height:640},serviceWorkers:'block'}),p=await ctx.newPage();
+    const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:840,height:640},serviceWorkers:'block'}),p=await ctx.newPage();
     const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(10000);
     let output=note;
     await ctx.route('**/write/api/name',r=>r.fulfill({json:{board:'采购',file:'',summary:'采购'}}));
@@ -22,7 +22,7 @@ async function run(name){
     async function add(o){
       output=o;await btn('搜索 · 询问画布助教').click();
       const q=p.getByLabel('向画布助教提问');await q.fill('请加入画板');await q.press('Enter');
-      await btn('已加入画板').waitFor();await btn('关闭画布助教').click();await p.getByRole('dialog').waitFor({state:'hidden'});
+      await btn('已加入画板').waitFor();await btn('关闭画布助教').click();await p.locator('.assistant-frame').waitFor({state:'hidden'});
     }
     async function stored(tab=p){
       return tab.evaluate(()=>new Promise((resolve,reject)=>{
@@ -77,7 +77,7 @@ async function run(name){
     await other.waitForFunction(w=>document.querySelector('.block-outline').getBoundingClientRect().width>w+1,initialWidth);
     await other.close();
     // Restore a board that uses the original text, rows and page-image schema in a fresh local notebook.
-    const restored=await browser.newContext({serviceWorkers:'block'}),tab=await restored.newPage();
+    const restored=await browser.newContext({locale:'zh-CN',serviceWorkers:'block'}),tab=await restored.newPage();
     await enter(tab,url);await tab.locator('.paper.ready').waitFor();
     await tab.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'existing.mileswrite',mimeType:'application/json',buffer:blob});
     await tab.getByText(/已恢复画板/).first().waitFor({state:'attached'});

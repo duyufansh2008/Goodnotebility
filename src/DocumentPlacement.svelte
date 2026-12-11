@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import { onMount } from 'svelte';
   import { pageFrames, type DocumentItem } from './documents';
   import type { Camera } from './ink';
@@ -53,19 +54,19 @@
 </script>
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height}/>
-<dialog bind:this={dialog} class="placement" aria-label={'放置 '+doc.name} aria-describedby="place-hint"
+<dialog bind:this={dialog} class="placement" aria-label={tr("放置 ")+doc.name} aria-describedby="place-hint"
   onpointerdown={down} onpointermove={move} onpointerup={stop} onpointercancel={stop} onlostpointercapture={stop}
   onkeydown={key} oncancel={e=>{e.preventDefault();if(!revealing)cancel();}}>
   <div bind:this={sheets} class="placement-sheets" class:revealing>
     {#each visible as f (f)}
-      <button class="placement-page" aria-label="拖动资料或使用方向键调整位置"
+      <button class="placement-page" aria-label={tr("拖动资料或使用方向键调整位置")}
         style:left={(f.box.x+dx-camera.x)*camera.zoom+'px'} style:top={(f.box.y+dy-camera.y)*camera.zoom+'px'}
         style:width={f.page.width*camera.zoom+'px'} style:height={f.page.height*camera.zoom+'px'}></button>
     {/each}
   </div>
   <div class="placement-actions material">
-    <span id="place-hint">拖动调整位置</span>
-    <button disabled={revealing} onclick={cancel}>取消</button>
-    <button class="place-confirm" disabled={revealing} onclick={place}><Icon name="check"/>确认放置</button>
+    <span id="place-hint">{tr("拖动调整位置")}</span>
+    <button disabled={revealing} onclick={cancel}>{tr("取消")}</button>
+    <button class="place-confirm" disabled={revealing} onclick={place}><Icon name="check"/>{tr("确认放置")}</button>
   </div>
 </dialog>

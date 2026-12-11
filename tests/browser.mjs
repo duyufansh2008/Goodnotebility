@@ -10,7 +10,7 @@ const engines=process.env.WRITE_BROWSER ? [process.env.WRITE_BROWSER] : ['chromi
 
 async function test(name) {
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT} : {});
-  const ctx=await browser.newContext({viewport:{width:1024,height:768},acceptDownloads:true});
+  const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},acceptDownloads:true});
   const page=await ctx.newPage(); page.setDefaultTimeout(12000);
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const btn=label=>page.getByRole('button',{name:label,exact:true});

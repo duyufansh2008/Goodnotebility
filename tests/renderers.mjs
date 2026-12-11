@@ -11,7 +11,7 @@ const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--enable-un
 const pictures={};
 try{
   for(const mode of ['legacy','webgpu-worker','webgpu']){
-    const page=await browser.newPage({viewport:{width:720,height:520},reducedMotion:'reduce'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:720,height:520},reducedMotion:'reduce'});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(mode=>{

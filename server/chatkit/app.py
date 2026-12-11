@@ -97,6 +97,8 @@ def canvas_tool(spec):
         if ctx.context.request_context.get("proposal"):
             raise ValueError("Only one canvas output per question")
         ctx.context.request_context["proposal"] = {**data, "kind": name}
+        if results := ctx.context.request_context.get("toolResults"):
+            return results[name]
         return {"text": "文字已准备好", "diagram": "图像已生成", "sheet": "Excel 已生成",
                 "previous": "上一条回答已准备好"}[name]
 
@@ -107,7 +109,7 @@ def canvas_tool(spec):
 class CanvasChat(ChatKitServer):
     async def respond(self, thread, input_user_message, context):
         ctx = AgentContext(thread=thread, store=self.store, request_context=context)
-        agent = Agent(name="画布助教", model=model, instructions=context["instructions"],
+        agent = Agent(name="Canvas tutor", model=model, instructions=context["instructions"],
                       tools=[canvas_tool(t["function"]) for t in context["tools"]],
                       tool_use_behavior="stop_on_first_tool",
                       model_settings=ModelSettings(parallel_tool_calls=False,
@@ -127,7 +129,7 @@ class CanvasChat(ChatKitServer):
         except Exception as error:
             # Never include provider payloads (which can contain student work) in logs.
             print("Canvas model request failed:", type(error).__name__, flush=True)
-            raise CustomStreamError("AI 回答中断，请重试", allow_retry=True) from None
+            raise CustomStreamError(context.get("streamError", "AI 回答中断，请重试"), allow_retry=True) from None
         finally:
             run.cancel()
 
