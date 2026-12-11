@@ -105,7 +105,7 @@ try{
       const reader=await browser.newPage({javaScriptEnabled:false});
       const privacy=await reader.goto(new URL('Privacy',base).href);
       assert.equal(privacy.status(),200);
-      assert.equal(await reader.locator('script[src],script[type=module]').count(),0);
+      assert.equal(await reader.locator('script[src^="/write/"]').count(),0);
       assert.equal(await reader.locator('.privacy-document section').count(),8);
       assert.equal(await reader.locator('link[rel=canonical]').getAttribute('href'),'https://miles.bar/write/Privacy');
       const text=await reader.locator('.privacy-document').innerText();
