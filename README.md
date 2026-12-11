@@ -4,7 +4,7 @@
 
 平移与双指缩放复用场景的原始图块，由浏览器合成器移动。390 × 760 的 3 倍屏可按原生密度显示笔迹和文字。大视口按像素预算限制图块数。实时工具栏从同一批图块和文档生成折射纹理，直接上传需要的纹理区域，沿用原有光学效果。WebGPU 笔刷直接上传变更区域并使用硬件双线性采样。整机功耗与触摸到显示的延迟需要在真机上测量。
 
-同一笔停留约 450 毫秒可整理成直线、圆、正方形或长方形，抬笔前拖动可调整。玻璃控件沿用 [Liquid Glass UI 的光学模型](https://github.com/bilalgursen/liquid-glass/blob/bd3f6213581817b8f376e4183882c1b5e5683b1c/src/components/liquid-glass/engine.ts)，使用真实画布局部作为折射纹理。粗细滑杆沿用同版本 Slider 的绘制、弹簧及光学代码，文档和更多菜单按 GlassMenu 的行布局与按钮展开动效适配 Svelte。画板和通用玻璃控件支持 Worker WebGPU。固定工具栏通过 WebGL2 直接显示随画布移动的折射。画板 Worker 直接持有可见 OffscreenCanvas，跨线程只返回完成回执。普通铅笔移动时无需向后台逐帧提交；抬笔后等底图绘好，再移除实时墨迹。使用 GPU 混色时只发送新增采样，按笔尖区域合成与显示。滑杆的独立着色器和工具栏着色器均由原版 GLSL 生成 WGSL。设备不支持 WebGPU 或运行中丢失设备时，画板使用 Canvas 2D，玻璃使用 WebGL2 或 CSS。上游 MIT 许可随站点发布。
+同一笔停留约 450 毫秒可整理成直线、圆、正方形或长方形，抬笔前拖动可调整。玻璃控件沿用 [Liquid Glass UI 的光学模型](https://github.com/bilalgursen/liquid-glass/blob/bd3f6213581817b8f376e4183882c1b5e5683b1c/src/components/liquid-glass/engine.ts)，使用真实画布局部作为折射纹理。粗细滑杆沿用同版本 Slider 的绘制、弹簧及光学代码，文档和更多菜单按 GlassMenu 的行布局与按钮展开动效适配 Svelte。画板和通用玻璃控件支持 Worker WebGPU。固定工具栏通过 WebGL2 直接显示随画布移动的折射。画板 Worker 直接持有可见 OffscreenCanvas，跨线程只返回完成回执。普通铅笔移动时无需向后台逐帧提交；抬笔后等底图绘好，再移除实时墨迹。使用 GPU 混色时只发送新增采样，按笔尖区域合成与显示。滑杆的独立着色器和工具栏着色器均由原版 GLSL 生成 WGSL。设备不支持 WebGPU 或运行中丢失设备时，画板使用 Canvas 2D，玻璃使用 WebGL2 或 CSS。上游 MIT 许可随站点发布。通用 React 控件和依赖与 [Liquid Glass UI 源码](https://github.com/bilalgursen/liquid-glass/tree/ce5ce7b581cd8ae3ab8e3abfe2b7ff6a08b14258/src/components/liquid-glass) 一致。
 
 点击工具可设置粗细，铅笔和荧光笔分别保存选色。文字工具支持点按插入、再次编辑、多行输入和删除。文字和墨迹按创作顺序叠加，同步支持橡皮、撤销和备份。
 

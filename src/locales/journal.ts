@@ -465,4 +465,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "開啟或切換個人畫板時，紙面和筆跡在第一幀繪製後淡入，工具列隨後顯現。動畫期間可直接書寫。",
     "When you open or switch personal boards, the paper and ink fade in after the first frame, followed by the tools. You can start writing during the animation."
   ],
+  "2026-12-11-glass-and-chat-drag-title": [
+    "更新 Liquid Glass 與助教拖曳",
+    "Liquid Glass update and tutor dragging"
+  ],
+  "2026-12-11-glass-and-chat-drag-body": [
+    "更新官方 Liquid Glass 控制項和渲染依賴。助教對話框整條標題列皆可單指拖曳，輕點歷史與關閉仍可操作。",
+    "Updated the official Liquid Glass controls and renderer. Drag the tutor by any part of its header with one finger. Tapping History and Close still works."
+  ],
 };

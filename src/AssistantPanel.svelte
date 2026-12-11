@@ -159,9 +159,9 @@
   {/each}
 {/snippet}
 <AssistantFrame bind:this={shell} {object} {origin} {positionChat} {panPaper} {camera} {auto} {restore} label={historyOnly?tr("历史对话"):tr("画布问答")} {close}>
-  {#snippet children(drag)}
-    <header>
-      <button type="button" class="move-chat" aria-label={tr("移动聊天框")} title={tr("拖动移动聊天框，方向键可微调")} {...drag}>
+  {#snippet children({onkeydown,...drag})}
+    <header {...drag}>
+      <button type="button" class="move-chat" aria-label={tr("移动聊天框")} title={tr("拖动移动聊天框，方向键可微调")} {onkeydown}>
         {#if image && !showHistory}<img src={image} alt={tr("本次提问使用的可见画布截图")}/>{/if}
         <span class="context">{showHistory || historyOnly?tr("历史对话"):image?tr("本次画面"):tr("当前画面")}</span>
       </button>
@@ -225,7 +225,8 @@
 </AssistantFrame>
 <style>
   .move-chat{min-width:0;width:auto;justify-content:start;display:flex;gap:9px;align-items:center;touch-action:none;cursor:grab;padding:0 4px;border-radius:8px;user-select:none}.move-chat:active{cursor:grabbing}.move-chat img{pointer-events:none}
-  header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719}
+  header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719;touch-action:none;cursor:grab;user-select:none}
+  header:active{cursor:grabbing}
   header img{width:44px;height:34px;object-fit:contain;border:1px solid #51453428;border-radius:6px;background:#f6f7f9}
   .context,.status{font-size:13px;color:var(--write-muted,#515863)}.context{font-weight:550}.status{font-size:12px}
   header .status:not(:empty)::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 6px 1px 2px;background:#406b83}

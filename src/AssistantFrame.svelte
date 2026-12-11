@@ -18,20 +18,34 @@
   const width=$derived(object.width),height=$derived(object.height);
   const screenScale=$derived(object.scale*camera.zoom);
   export function focusFrame(){node?.querySelector<HTMLElement>('.move-chat')?.focus({preventScroll:true});}
-  type Contact={id:number;x:number;y:number;mode:'move'|'scale';frame:BoardChat;zoom:number};
+  type Contact={id:number;x:number;y:number;mode:'move'|'scale';frame:BoardChat;zoom:number;moved:boolean;capture:HTMLElement};
   let drag:Contact|undefined;
   function dragStart(e:PointerEvent,mode:Contact['mode']){
     if(!e.isPrimary || e.button!==0)return;
-    const el=e.currentTarget as HTMLElement;el.setPointerCapture(e.pointerId);
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,mode,frame:object,zoom:camera.zoom};
+    const capture=e.currentTarget as HTMLElement;
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,mode,frame:object,zoom:camera.zoom,moved:false,capture};
+    if(mode==='scale' || !(e.target instanceof Element && e.target.closest('.header-actions')))
+      capture.setPointerCapture(e.pointerId);
   }
   function move(e:PointerEvent){
     if(!drag || drag.id!==e.pointerId || pinch)return;
-    const dx=(e.clientX-drag.x)/drag.zoom,dy=(e.clientY-drag.y)/drag.zoom;
+    const x=e.clientX-drag.x,y=e.clientY-drag.y;
+    if(!drag.moved){
+      if(Math.hypot(x,y)<5)return;
+      drag.moved=true;
+      drag.capture.setPointerCapture(e.pointerId);
+    }
+    const dx=x/drag.zoom,dy=y/drag.zoom;
     if(drag.mode==='move')positionChat({...drag.frame,x:drag.frame.x+dx,y:drag.frame.y+dy},false);
     else positionChat({...drag.frame,scale:clamp(drag.frame.scale+(dx*width+dy*height)/(width*width+height*height),.42/camera.zoom,3/camera.zoom)},false);
   }
-  function end(e:PointerEvent){if(drag?.id===e.pointerId){drag=undefined;positionChat(object,true);}}
+  function end(e:PointerEvent){
+    if(drag?.id!==e.pointerId)return;
+    // Touch buttons transfer their implicit capture to the header once a drag starts.
+    if(e.type==='lostpointercapture' && e.target!==drag.capture)return;
+    if(drag.moved)positionChat(object,true);
+    drag=undefined;
+  }
   let pinch:{distance:number;u:number;v:number;scale:number}|undefined;
   let paperTouch:{id:number;x:number;y:number}|undefined;
   function fingers(e:TouchEvent){
@@ -41,7 +55,7 @@
       const t=hands[0];
       if(!t || t.identifier!==paperTouch?.id)paperTouch=undefined;
       if(e.type==='touchstart' && hands.length===1 && t.target instanceof Element &&
-        !t.target.closest('button,a,input,textarea,select,.intelligent,.table-scroll')){
+        !t.target.closest('header,button,a,input,textarea,select,.intelligent,.table-scroll')){
         const body=t.target.closest<HTMLElement>('.body');
         if(!body || body.scrollHeight<=body.clientHeight+1)paperTouch={id:t.identifier,x:t.clientX,y:t.clientY};
       }

@@ -69,6 +69,7 @@ type Action = '' | 'drive' | 'legacy';
 
 function SettingsBoard(p: Props) {
   const [theme, pattern, paperColor] = useSyncExternalStore(observePreferences, preferenceSnapshot).split('/');
+  const [driveSwitchVersion, resetDriveSwitch] = useState(0);
   const [action, setAction] = useState<Action>('');
   const [renaming, setRenaming] = useState<number>();
   const [name, setName] = useState('');
@@ -157,8 +158,15 @@ function SettingsBoard(p: Props) {
     <section className="settings-section" aria-labelledby="board-account-title">
       <h2 id="board-account-title">{tr('账户')}</h2>
       {p.google && <div className="settings-drive">
-        <Switch controlled label={tr('Google Drive 自动同步')} size="md" labelSide="left" checked={p.enabled} disabled={busy}
-          onChange={value => { setError(''); if (value) setAction('drive'); else void run(() => p.toggle(false)); }}/>
+        <Switch key={driveSwitchVersion} label={tr('Google Drive 自动同步')} size="md" labelSide="left" checked={p.enabled} disabled={busy}
+          onChange={value => {
+            setError('');
+            if (value) {
+              // The registry switch previews its next state. Authorization is still pending.
+              resetDriveSwitch(version => version + 1);
+              setAction('drive');
+            } else void run(() => p.toggle(false));
+          }}/>
         <p role="status">{p.status}</p>
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&
           <GlassButton disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</GlassButton>}
