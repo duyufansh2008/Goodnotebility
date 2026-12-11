@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { policies, policyAt } from './src/policies.ts';
+import { homeContent } from './src/home.ts';
 
 function escapeHtml(text){
   return text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -24,6 +25,19 @@ function writePolicyPages(shell){
       .replace('</head>','<link rel="canonical" href="https://miles.bar'+policy.path+'"></head>')
       .replace('<div id="app"></div>','<div id="app">'+article+'</div>'));
   }
+}
+
+function writeHomeFallback(shell){
+  const copy=homeContent['zh-Hans'];
+  const links=policies.map(policy=>'<a href="'+policy.path+'">'+escapeHtml(policy.copy['zh-Hans'].title)+'</a>');
+  const fallback='<noscript><main class="write-home"><div class="home-content">'+
+    '<header class="home-masthead" lang="en">Miles Write</header>'+
+    '<h1>'+escapeHtml(copy.headline.join(''))+'</h1><p>'+escapeHtml(copy.intro)+'</p>'+
+    '<p>启用 JavaScript 后即可试写并使用 Google 登录。</p>'+
+    '<p>'+links.join(' · ')+'</p></div></main></noscript>';
+  const html=shell.replace('</body>',fallback+'</body>');
+  writeFileSync('dist/index.html',html);
+  return html;
 }
 
 export default defineConfig({
@@ -59,6 +73,8 @@ export default defineConfig({
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
+      const baseHtml=readFileSync('dist/index.html','utf8');
+      const homeHtml=writeHomeFallback(baseHtml);
       const files=['index.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
@@ -70,13 +86,13 @@ export default defineConfig({
       writeFileSync('dist/'+worker,script);
       // Existing registrations still check the original path.
       writeFileSync('dist/sw.js',script);
-      const shell=readFileSync('dist/index.html','utf8');
-      writePolicyPages(shell);
-      const html=shell.replace('</head>',
-        '<meta name="write-worker" content="./'+worker+'"></head>');
-      writeFileSync('dist/index.html',html);
+      writePolicyPages(baseHtml);
+      const workerMeta='<meta name="write-worker" content="./'+worker+'"></head>';
+      const html=baseHtml.replace('</head>',workerMeta);
+      const home=homeHtml.replace('</head>',workerMeta);
+      writeFileSync('dist/index.html',home);
       // Older installed workers only recognize the original shell URL.
-      writeFileSync('dist/open.html',html);
+      writeFileSync('dist/open.html',home);
       writeFileSync('dist/admin.html',html);
       writeFileSync('dist/changes.html',html.replace('<title>手写画布','<title>画布更新记录'));
     }

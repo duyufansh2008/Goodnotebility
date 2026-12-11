@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-11-board-home-title":["在 Miles Write 首頁直接試寫","Try writing on the Miles Write homepage"],
+  "2026-12-11-board-home-body":["首頁現在有產品介紹、可手寫與編輯的示範畫板，並提供 Google 登入。試寫內容離開後清空。畫板入場、功能展示和試寫轉場會配合系統的減少動態效果設定。","The homepage introduces Miles Write, gives you an editable board to try, and offers Google sign-in. Practice marks clear when you leave. The board entrance, feature demos and transition respect your reduced motion setting."],
   "2026-12-11-public-policies-title":["公開隱私權政策與服務條款","Public Privacy Policy and Terms of Service"],
   "2026-12-11-public-policies-body":["登入頁和「畫板與帳戶」都能開啟隱私權政策與服務條款。無需登入即可閱讀、改寫或批註。改動只有自己看得見，重新整理或離開後恢復原文。","Open the Privacy Policy and Terms of Service from sign-in or Boards and account. Read, edit or annotate either board without signing in. Changes are private and the original text returns when you reload or leave."],
   "2026-12-11-google-drive-title":["Google 登入與畫板自動同步","Google sign-in and automatic board sync"],

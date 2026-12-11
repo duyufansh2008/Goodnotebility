@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { currentSession, signOut, receiptKey, type Session } from './access';
   import Workspace from './Workspace.svelte';
+  import Home from './Home.svelte';
   import './write.css';
   const admin=location.pathname.endsWith('/admin.html');
   const result=new URL(location.href).searchParams.get('google');
@@ -10,8 +11,7 @@
   let ready=$state(false),session=$state<Session>({role:null});
   function mountLogin(host:HTMLElement){
     let active=true,ui:{destroy:()=>void}|undefined;
-    const loading=admin?import('./AdminLogin').then(m=>{if(active)ui=m.mountLogin(host,async()=>{location.replace('./admin.html');});}):
-      import('./Login').then(m=>{if(active)ui=m.mountLogin(host,errors[result || ''] || '');});
+    const loading=import('./AdminLogin').then(m=>{if(active)ui=m.mountLogin(host,async()=>{location.replace('./admin.html');});});
     loading.catch(()=>{host.textContent=tr('登录界面未能载入，请刷新重试');});
     return {destroy:()=>{active=false;ui?.destroy();}};
   }
@@ -25,4 +25,8 @@
 </script>
 {#if session.role && (!admin || session.subject==='admin')}
   <Workspace role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
-{:else}<main class="login-screen" aria-label={tr('画布登录')}>{#if ready}<div class="login-panel" use:mountLogin></div>{/if}</main>{/if}
+{:else if admin}
+  <main class="login-screen" aria-label={tr('画布登录')}>{#if ready}<div class="login-panel" use:mountLogin></div>{/if}</main>
+{:else if ready}
+  <Home error={errors[result || ''] || ''}/>
+{/if}

@@ -145,11 +145,13 @@ export function glass(host:HTMLElement,offset=0) {
     canvas.className='glass-surface';canvas.setAttribute('aria-hidden','true');host.prepend(canvas);
     const selectable=host.classList.contains('selection'),menu=host.classList.contains('menu-skin');
     const spring={x:offset,v:0},pad=8;
+    const embedded=host.closest('.demo-board');
     let box=host.getBoundingClientRect();
-    const direct=host.matches('.tools,.selection,.edits')?renderer.liveLens(canvas):undefined;
+    const direct=!embedded && host.matches('.tools,.selection,.edits')?renderer.liveLens(canvas):undefined;
     if(direct)liveViews++;
     function paintPatch(back:CanvasRenderingContext2D,box:DOMRect,w:number,h:number){
-      const ox=box.left-pad,oy=box.top-pad,W=w+2*pad,H=h+2*pad;
+      const origin=embedded?.getBoundingClientRect();
+      const ox=box.left-(origin?.left ?? 0)-pad,oy=box.top-(origin?.top ?? 0)-pad,W=w+2*pad,H=h+2*pad;
       paintBackground(back,camera,ox,oy,W,H);
       if(movingPaper && source){
         const {x,y,ratio}=transform;
@@ -167,7 +169,7 @@ export function glass(host:HTMLElement,offset=0) {
       // rasterize the same lens in response to global pointer/light events.
       view.visible=!movingPaper || !canvas.hidden || geometry;
       if(!view.visible)return;
-      if(area && (area.right<box.left-pad || area.x>box.right+pad || area.bottom<box.top-pad || area.y>box.bottom+pad))return;
+      if(!embedded && area && (area.right<box.left-pad || area.x>box.right+pad || area.bottom<box.top-pad || area.y>box.bottom+pad))return;
       if(canvas.hidden && !liveStroke && !geometry)return;
       view.repaint=true;if(geometry)view.dirty=true;engine.wake();
     };
