@@ -201,7 +201,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-header,.settings-row,.settings-actions{display:flex;align-items:center;gap:8px}
 .settings-header,.settings-row{justify-content:space-between}
 .settings-header h1,.settings-section h2,.settings-section p{margin:0}
-.settings-header h1{font-size:clamp(1.55rem,5vw,2rem);line-height:1.2}
+.settings-header h1{outline:none;font-size:clamp(1.55rem,5vw,2rem);line-height:1.2}
 .settings-section{
   display:grid;
   justify-items:start;
@@ -221,4 +221,5 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-form label{display:block;margin-bottom:6px;font-size:.875rem}
 .settings-actions{justify-content:flex-end;flex-wrap:wrap}
 .settings-drive{border-block:1px solid #d7e2ec;padding-block:12px}
+.settings-drive > :first-child{width:100%;min-height:40px;justify-content:space-between}
 .settings-drive .settings-confirm .settings-actions{justify-content:flex-start}
