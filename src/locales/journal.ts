@@ -441,4 +441,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "刪除確認開啟的第一幀就清晰可讀。重新命名輸入框移除了系統方框，聚焦時沿玻璃外緣顯示提示。",
     "The delete confirmation is readable from its first frame. The rename field shows its focus indicator around the glass shell without an inner border."
   ],
+  "2026-12-11-appearance-title": [
+    "新增深色模式",
+    "Light and dark appearance"
+  ],
+  "2026-12-11-appearance-body": [
+    "外觀預設跟隨系統，也可以在設定中選擇淺色或深色。畫布、資料預覽和 Liquid Glass 控制項會依所選外觀顯示。",
+    "Write follows the system appearance by default. Choose Light or Dark in Settings. The board, document previews, and Liquid Glass controls adapt to your choice."
+  ],
 };

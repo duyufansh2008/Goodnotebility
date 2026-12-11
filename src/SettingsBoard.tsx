@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { GlassButton } from './components/liquid-glass/glass-button';
 import { createConfirm, GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription,
   GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
+import { GlassSelect } from './components/liquid-glass/glass-select';
 import { GlassInput } from './components/liquid-glass/glass-input';
 import { Switch } from './components/liquid-glass/controls/Switch';
 import { language, tr } from './i18n';
@@ -28,9 +29,22 @@ type Props = {
   back?: () => void;
 };
 
+const appearanceOptions = [
+  {value: 'system', label: tr('跟随系统')},
+  {value: 'light', label: tr('浅色')},
+  {value: 'dark', label: tr('深色')},
+];
+const appearance = () => document.documentElement.dataset.appearance ?? 'system';
+function observeAppearance(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, {attributeFilter: ['data-appearance']});
+  return () => observer.disconnect();
+}
+
 type Action = '' | 'drive' | 'legacy';
 
 function SettingsBoard(p: Props) {
+  const theme = useSyncExternalStore(observeAppearance, appearance);
   const [action, setAction] = useState<Action>('');
   const [renaming, setRenaming] = useState<number>();
   const [name, setName] = useState('');
@@ -63,6 +77,14 @@ function SettingsBoard(p: Props) {
       <h1 ref={heading} tabIndex={-1}>{tr('设置')}</h1>
       {p.back && <GlassButton disabled={busy} onClick={p.back}>{tr('返回画板')}</GlassButton>}
     </header>
+    <section className="settings-section" aria-label={tr('外观')}>
+      <div className="settings-row appearance-row">
+        <h2>{tr('外观')}</h2>
+        <GlassSelect className="appearance-select" label={<span className="sr">{tr('外观')}</span>}
+          options={appearanceOptions} value={theme}
+          onValueChange={value => { if (value) document.documentElement.dataset.appearance = value; }}/>
+      </div>
+    </section>
     <section className="settings-section" aria-label={tr('更新日志')}>
       <div className="settings-row">
         <h2>{tr('更新日志')}</h2>

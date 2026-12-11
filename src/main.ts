@@ -7,6 +7,7 @@ import {policyAt} from './policies';
 import {privacyBoardPath} from './privacy-copy';
 import {homeCopy} from './home';
 import {appName,isHome} from './routes';
+import './appearance.css';
 const target=document.getElementById('app')!;
 const policy=policyAt(location.pathname);
 const boardLanguage=location.pathname===privacyBoardPath && new URLSearchParams(location.search).get('lang');

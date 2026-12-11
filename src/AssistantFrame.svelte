@@ -107,15 +107,15 @@
 </section>
 
 <style>
-  .assistant-frame{position:absolute;pointer-events:auto;margin:0;padding:0;border:0;max-width:none;max-height:none;overflow:visible;border-radius:24px;background:transparent;color:#302e2b;font:inherit;transform-origin:0 0}
+  .assistant-frame{position:absolute;pointer-events:auto;margin:0;padding:0;border:0;max-width:none;max-height:none;overflow:visible;border-radius:24px;background:transparent;color:var(--write-text,#302e2b);font:inherit;transform-origin:0 0}
   .card{position:absolute;inset:0;display:flex;flex-direction:column;isolation:isolate;border-radius:24px;overflow:hidden;opacity:0;pointer-events:none}
   .card.ready{opacity:1;pointer-events:auto;animation:arrive .18s ease-out both}
   .lens{inset:0;width:100%;height:100%;opacity:1;border-radius:inherit}
-  .card::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(145deg,#fffdf6c9,#f7f6f2ce)}
+  .card::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--tutor-surface,linear-gradient(145deg,#fffdf6c9,#f7f6f2ce))}
   .skeleton{position:absolute;inset:0;fill:none;stroke:#526273;stroke-width:1.4;pointer-events:none}
   .trace,.detail{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .32s ease-out forwards}.detail{animation-duration:.19s;stroke:#83909d}
-  .burst{position:absolute;z-index:2;width:50px;height:50px;transform:translate(-50%,-50%);pointer-events:none;color:#493e39}
-  .scale-chat{position:absolute;right:2px;bottom:1px;min-width:24px;width:24px;height:24px;border-radius:6px 6px 20px 6px;touch-action:none;cursor:nwse-resize;color:#69737d}
+  .burst{position:absolute;z-index:2;width:50px;height:50px;transform:translate(-50%,-50%);pointer-events:none;color:var(--tutor-action,#493e39)}
+  .scale-chat{position:absolute;right:2px;bottom:1px;min-width:24px;width:24px;height:24px;border-radius:6px 6px 20px 6px;touch-action:none;cursor:nwse-resize;color:var(--write-muted,#69737d)}
   .assistant-frame:not([data-stage=ready]) .scale-chat{visibility:hidden}
   .scale-chat svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.4}
   @keyframes draw{to{stroke-dashoffset:0}}@keyframes arrive{from{opacity:0}}

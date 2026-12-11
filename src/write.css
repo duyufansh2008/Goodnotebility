@@ -193,6 +193,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 }
 .settings-content{
   display:grid;
+  grid-template-columns:minmax(0,1fr);
   gap:12px;
   max-width:36rem;
   margin-inline:auto;

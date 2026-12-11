@@ -1,0 +1,66 @@
+.settings-row > .appearance-select { width: min(13rem, 64%); min-width: 0; gap: 0 }
+.appearance-select > label { position: absolute }
+
+:root.dark {
+  color-scheme: dark;
+  --write-background: #202328;
+  --write-panel: #282e36;
+  --write-line: #3c4653;
+  --write-text: #edf0f3;
+  --write-muted: #b8c4d3;
+  --write-accent: #9cc6ff;
+  --tutor-surface: linear-gradient(145deg,#343138f2,#282931ed);
+  --tutor-compose: #292d36;
+  --tutor-message: #3b3441;
+  --tutor-action: #ffd1c7;
+  /* The same display transform keeps ink and its underlying document legible together.
+     Canvas pixels, imported files and exported documents keep their original colors. */
+  --write-night-colors: invert(.87) hue-rotate(180deg);
+  color: var(--write-text);
+  background: var(--write-background);
+}
+
+:root.dark :is(main:not(.write-home, .settings-board, .tutorial-screen, .login-screen), .home-demo) {
+  color: var(--write-text);
+  background: #272729;
+}
+:root.dark .paper-grid {
+  background-image: radial-gradient(circle,#46494e .65px,transparent .95px);
+}
+:root.dark :is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page,.placement-page,.editor textarea,.nib-sample) {
+  filter: var(--write-night-colors);
+}
+:root.dark :is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }
+:root.dark .material:not([data-glass-ready]),
+:root.dark .menu-skin[data-card] {
+  background: #2f3946df;
+  box-shadow: inset 0 0 0 1px #c7dcff30, 0 8px 22px #080e1880;
+}
+:root.dark .selection:not([data-glass-ready]) { background: #385676 }
+:root.dark :is(.tool.chosen,.demo-board .tool.chosen) { color: var(--write-accent) }
+:root.dark :is(.demo-board .tool,.demo-board .edits button) { color: var(--write-text) }
+:root.dark :is(.journal-role,.placement-actions span,.filename,.policy-header p,.login-copy) { color: var(--write-muted) }
+:root.dark .account-save-status { color: var(--write-muted); background: #242c36ed }
+:root.dark :is(.policy-header,.login-panel,.block-actions) {
+  color: var(--write-text);
+  background: var(--write-panel);
+  border-color: var(--write-line);
+}
+:root.dark .policy-header a.policy-home { color: var(--write-text) }
+:root.dark :is(.policy-header a,.policy-links a,.editor-formats button) { color: var(--write-accent) }
+:root.dark .login-screen { background: radial-gradient(ellipse at 18% 15%,#23364c,transparent 70%),var(--write-background) }
+:root.dark :is(.login-form,.login-brand) { color: var(--write-text) }
+:root.dark .login-error { color: #ffb8b6 }
+
+:root.dark .settings-board {
+  background: radial-gradient(circle,#70829968 .65px,transparent 1px) 0 0/24px 24px,var(--write-background);
+}
+:root.dark .settings-section { background: var(--write-panel); border-color: var(--write-line) }
+:root.dark :is(.settings-board-entry,.settings-drive) { border-color: var(--write-line) }
+:root.dark .settings-section p { color: var(--write-muted) }
+:root.dark .settings-section [role="alert"] { color: #ffb8b6 }
+:root.dark .settings-form [data-glass-host]:has([data-slot="input"]:focus-visible) { outline-color: var(--write-accent) }
+
+:root.dark .tutorial-screen { color: var(--write-text); background: var(--write-background) }
+:root.dark :is(.tutorial-step,.tutorial-copy p) { color: var(--write-muted) }
+:root.dark .tutorial-paper { filter: var(--write-night-colors) }
