@@ -11,6 +11,8 @@ export default defineConfig({
     name: 'write-offline', apply: 'build',
     closeBundle() {
       const pdfDir='assets/pdfjs-'+JSON.parse(readFileSync('node_modules/pdfjs-dist/package.json','utf8')).version;
+      cpSync('node_modules/@web-ppt/core/LICENSE','dist/assets/LICENSE-web-ppt.txt');
+      cpSync('node_modules/fflate/LICENSE','dist/assets/LICENSE-fflate.txt');
       cpSync('node_modules/pdfjs-dist/wasm','dist/'+pdfDir+'/wasm',{recursive:true});
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);

@@ -9,7 +9,7 @@
   import {readReply} from './assistant-stream';
   import {readAttachment} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import type {DocumentItem} from './documents';
+  import {documentAccept,type DocumentItem} from './documents';
   type Turn={question:string;answer:string;output:string|DocumentItem;added?:boolean};
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker:HTMLInputElement,reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -45,7 +45,7 @@
     finally{phase='';request=undefined;}
   }
   let {anchor,capture,auto,closed,captureBoard,insertOutput,summarize}:{captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;summarize:(signal:AbortSignal)=>Promise<string>;anchor:Anchor;capture:Promise<string>;auto:boolean;closed:()=>void}=$props();
-  let dialog:HTMLDialogElement,surface:HTMLDivElement,card:HTMLDivElement,trigger:HTMLDivElement,lens:HTMLDivElement,scroll:HTMLDivElement;
+  let dialog:HTMLDialogElement,context:HTMLSpanElement,surface:HTMLDivElement,card:HTMLDivElement,trigger:HTMLDivElement,lens:HTMLDivElement,scroll:HTMLDivElement;
   let motion:ReturnType<typeof menuMotion>;
   let question=$state(''),image=$state(''),turns=$state.raw<Turn[]>([]),phase=$state<''|'上传中'|'思考中'|'回答中'>(''),error=$state(''),closing=$state(false);
   const pending=$derived(!!phase);
@@ -107,7 +107,11 @@
     let alive=true;
     const v=window.visualViewport;
     const resize=()=>{viewport={x:v?.offsetLeft??0,y:v?.offsetTop??0,w:v?.width??innerWidth,h:v?.height??innerHeight};};
-    resize();dialog.showModal();
+    resize();
+    // Land on the context label without activating a button or opening the touch keyboard.
+    context.setAttribute('autofocus','');
+    dialog.showModal();
+    if(document.activeElement!==context)context.focus({preventScroll:true});
     motion=menuMotion(surface,card,lens,trigger,()=>{dialog.close();closed();});motion.target(true);
     v?.addEventListener('resize',resize);v?.addEventListener('scroll',resize);
     capture.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error='当前画面读取失败，请关闭后再试';});
@@ -121,7 +125,7 @@
     <div class="card" bind:this={card}>
     <header>
       {#if image}<img src={image} alt="本次提问使用的可见画布截图"/>{/if}
-      <span class="context">{image?'本次画面':'当前画面'}</span>
+      <span class="context" bind:this={context} tabindex="-1">{image?'本次画面':'当前画面'}</span>
       <span class="status" role="status" aria-atomic="true">{phase || (!image && !error?'正在截取…':'')}</span>
       <button aria-label="关闭画布助教" onclick={close}><Icon name="close"/></button>
     </header>
@@ -151,7 +155,7 @@
         <span>{reading?'正在读取附件…':attachment?.name+' · '+attachment?.pages.length+' 页预览'}</span>
         <button type="button" aria-label="移除附件" disabled={pending || reading} onclick={()=>{attachment=undefined;fileError='';}}><Icon name="close"/></button>
       </div>{/if}
-      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label="选择助教附件" accept=".pdf,.docx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp"/>
+      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label="选择助教附件" accept={documentAccept}/>
       <form onsubmit={e=>{e.preventDefault();if(question.trim() || attachment)void ask(question);}}>
       <button type="button" aria-label="上传文档或图片" title="上传文档或图片" disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
       <textarea aria-label="向画布助教提问" placeholder={turns.length?'继续追问…':'想问这张画布什么？'} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>
@@ -163,6 +167,7 @@
 <style>
   dialog{position:fixed;inset:0;margin:0;padding:0;border:0;max-width:none;max-height:none;width:100%;height:100%;background:transparent;color:#302e2b;font:inherit;overflow:hidden}
   dialog::backdrop{background:#393b4020}
+  .context:focus{outline:none}
   .surface{position:fixed;isolation:isolate;border-radius:24px}
   .lens{pointer-events:none}
   .card{position:absolute;inset:0;border-radius:24px;display:flex;flex-direction:column;overflow:hidden;opacity:0}

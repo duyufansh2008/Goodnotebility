@@ -75,10 +75,27 @@ async function exercise(name){
     await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.setViewportSize({width:375,height:640});
 
-    await page.getByRole('button',{name:'询问画布助教'}).click();
+    await page.evaluate(()=>{
+      window.firstAssistantFrame=new Promise(resolve=>{
+        function check(){
+          const close=document.querySelector('dialog[open] header button');
+          if(!close){requestAnimationFrame(check);return;}
+          resolve(getComputedStyle(close).outlineStyle);
+        }
+        requestAnimationFrame(check);
+      });
+    });
+    const opener=page.getByRole('button',{name:'询问画布助教'});
+    await opener.click();
     await page.getByRole('button',{name:'讲解当前画面'}).waitFor();
     assert.equal(requests.length,3);const rect=await page.locator('.card').boundingBox();assert.ok(rect.x>=0 && rect.x+rect.width<=375);
+    const close=page.getByRole('button',{name:'关闭画布助教'});
+    assert.equal(await page.evaluate(()=>window.firstAssistantFrame),'none');
+    assert.equal(await close.evaluate(button=>getComputedStyle(button).outlineStyle),'none');
+    await page.keyboard.press('Tab');
+    assert(await close.evaluate(button=>button.matches(':focus-visible')));
     await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
+    assert(await opener.evaluate(button=>document.activeElement===button));
     const png=await page.evaluate(()=>{
       const c=document.createElement('canvas');c.width=240;c.height=180;
       const g=c.getContext('2d');g.fillStyle='#1948dd';g.fillRect(0,0,240,180);return c.toDataURL().split(',')[1];

@@ -25,6 +25,7 @@
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
+    "@web-ppt/core": "0.8.0",
     "docx": "9.16.2",
     "docx-preview": "0.4.1",
     "eventsource-parser": "4.1.3",

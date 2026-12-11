@@ -16,7 +16,7 @@
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { transferPdf } from './pdf-clipboard';
-  import { download, pageFrames, type DocumentItem } from './documents';
+  import { documentAccept, download, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import AssistantCue from './AssistantCue.svelte';
   const loadAssistant=()=>import('./AssistantPanel.svelte');
@@ -203,6 +203,7 @@
     const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
     if(!doc && !needsBoard)return;
     const target=doc ?? currentDocument();
+    if(target?.kind==='presentation')return;
     if(doc)attempted.add(doc.id);
     if(needsBoard)attempted.add('board');
     const controller=new AbortController();naming=controller;
@@ -463,6 +464,7 @@
   }
   async function openFile(f:File) {
     if(readonly || disposed || !loaded || busy || placement || switching)return;
+    if(log && f.size>40*1024*1024){message('共享日志中的文件最多 40 MB，请在个人画板导入大文件');return;}
     finishText();busy='正在打开文件';
     try{
       const {importDocument}=await import('./local-media');
@@ -662,7 +664,7 @@
   </aside>
   <FilePanel open={filesOpen} bind:this={filePanel} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
     visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} paste={openFile} save={saveDocument} saveBoard={exportFile}/>
-  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept=".pdf,.docx,.mileswrite,.json,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp" onchange={attach}/>
+  <input class="file" type="file" bind:this={attachment} aria-label="导入本机文件" accept={documentAccept+',.mileswrite,.json'} onchange={attach}/>
   <div class="edits material" use:glass role="group" aria-label="编辑历史">
     <button aria-label="撤销" disabled={!historyCount} onclick={undo}><Icon name="undo"/></button>
     <button aria-label="重做" disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>

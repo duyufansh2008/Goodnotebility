@@ -7,10 +7,15 @@ export type DocumentPage = {
   pdfMatrix?: [number,number,number,number,number,number];
 };
 export type DocumentItem = {
-  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'text'|'sheet'; rows?:Rows;
+  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'; rows?:Rows;
   x:number; y:number; pages:DocumentPage[]; original?:string;
 };
 export const pageLimit=120, previewLimit=72*1024*1024;
+export const localFileLimitMiB=128,localFileLimit=localFileLimitMiB*1024*1024;
+export const officeExpandedLimit=192*1024*1024;
+export const documentAccept='.pdf,.docx,.ppt,.pptx,.txt,image/png,image/jpeg,image/webp,image/avif,image/gif,.heic,.heif,.bmp';
+const pdfDataPrefix='data:application/pdf;base64,';
+const pdfDataLimit=pdfDataPrefix.length+4*Math.ceil(localFileLimit/3);
 export function pageFrames(item:DocumentItem) {
   let y=item.y;
   return item.pages.map((page,index)=>{
@@ -21,10 +26,10 @@ export function pageFrames(item:DocumentItem) {
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
 export function validDocument(d:DocumentItem,lazyPdf=true) {
-  if(!['pdf','image','word','text','sheet'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
+  if(!['pdf','image','word','presentation','text','sheet'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>pageLimit)return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
-  if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=64*1024*1024 && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
+  if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=pdfDataLimit && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   let length=0;
   return d.pages.every(p=>p && inRange(p.width,0.01,32768) && inRange(p.height,0.01,32768) &&
     ((lazyPdf && d.kind==='pdf' && p.image===undefined) || (typeof p.image==='string' && (length+=p.image.length)<=previewLimit &&

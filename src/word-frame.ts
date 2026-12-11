@@ -1,7 +1,7 @@
 import { renderAsync } from 'docx-preview';
 import html2canvas from 'html2canvas';
 import JSZip from 'jszip';
-import { pageLimit, previewLimit, type DocumentPage } from './documents';
+import { officeExpandedLimit, pageLimit, previewLimit, type DocumentPage } from './documents';
 
 async function receive(event:MessageEvent){
   if(event.source!==parent || event.origin!==location.origin || !event.ports[0])return;
@@ -19,7 +19,7 @@ async function receive(event:MessageEvent){
     for(const entry of Object.values(zip.files)){
       // JSZip exposes the central-directory size on the compressed entry before inflation.
       total+=(entry as unknown as {_data?:{uncompressedSize:number}})._data?.uncompressedSize ?? 0;
-      if(total>80*1024*1024)throw Error('Word 文档解压后过大，请转存为 PDF');
+      if(total>officeExpandedLimit)throw Error('Word 文档解压后过大，请转存为 PDF');
     }
     if(!zip.file('word/document.xml'))throw Error('无法识别 Word 文档');
     const host=document.createElement('div');document.body.append(host);

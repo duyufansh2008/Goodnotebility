@@ -1,4 +1,4 @@
-import { pageLimit, previewLimit, type DocumentItem, type DocumentPage } from './documents';
+import { localFileLimit, localFileLimitMiB, pageLimit, previewLimit, type DocumentItem, type DocumentPage } from './documents';
 import { newId } from './ink';
 
 export function readData(blob:Blob):Promise<string> {
@@ -58,8 +58,9 @@ function textPages(text:string) {
   } finally {c.width=c.height=1;}
 }
 export async function importDocument(file:File, progress:(value:string)=>void,preview=false):Promise<DocumentItem>{
-  if(!file.size || file.size>40*1024*1024)throw Error('请选择 40 MB 以内的非空文件');
-  const name=file.name.slice(0,255),ext=name.split('.').pop()?.toLowerCase();
+  if(!file.size)throw Error('请选择非空文件');
+  if(file.size>localFileLimit)throw Error('文件超过 '+localFileLimitMiB+' MB，请拆分后导入');
+  const name=file.name.slice(0,255),ext=file.name.split('.').pop()?.toLowerCase();
   const item:DocumentItem={id:newId(),tool:'document',kind:'image',name:name || (file.type==='application/pdf'?'未命名.pdf':'未命名'),x:0,y:0,pages:[]};
   if(ext==='pdf' || file.type==='application/pdf'){
     item.kind='pdf';
@@ -70,6 +71,11 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
     item.kind='word';
     const {wordPages}=await import('./word-import');
     item.pages=await wordPages(file,progress,preview);
+  } else if(ext==='ppt' || ext==='pptx' || file.type==='application/vnd.ms-powerpoint' ||
+      file.type==='application/vnd.openxmlformats-officedocument.presentationml.presentation'){
+    item.kind='presentation';
+    const {presentationPages}=await import('./presentation-import');
+    item.pages=await presentationPages(file,progress,preview);
   } else if(ext==='txt' || file.type==='text/plain'){
     if(file.size>1200000)throw Error('文本过长，请分开导入');
     item.kind='text';item.pages=textPages(preview?(await file.text()).slice(0,5000):await file.text());
@@ -83,7 +89,7 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
       c.getContext('2d')!.drawImage(image,0,0,c.width,c.height);
       item.pages=[{width,height,image:c.toDataURL(/jpe?g|heic|heif/i.test(file.type || name)?'image/jpeg':'image/png',.95)}];
     } finally {c.width=c.height=1;}
-  } else throw Error('支持照片、PDF、Word（.docx）和纯文本（.txt）');
+  } else throw Error('支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）');
   if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error('文档图像过大，请拆分后导入');
   return item;
 }
