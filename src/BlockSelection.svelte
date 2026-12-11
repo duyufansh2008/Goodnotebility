@@ -1,16 +1,23 @@
 <script lang="ts">
   import {flushSync,onDestroy} from 'svelte';
-  import {blockBox,contains,resizeBlock,type Block} from './blocks';
+  import {blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
   import {cellValue,isSheet,sheetCells,updatedSheet} from './sheet';
   import type {Rows} from './assistant-artifacts';
   import type {Camera} from './ink';
+  import {rotatePoint} from './rotation';
   import Icon from './Icon.svelte';
   let {block,camera,change,preview,editText,message,focusCanvas}:{
     block:Block;camera:Camera;change:(before:Block,after:Block|null)=>boolean;
     preview:(before:Block,after:Block|null)=>void;editText:()=>void;message:(s:string)=>void;focusCanvas:()=>void
   }=$props();
-  let drag=$state.raw<{id:number;x:number;y:number;base:Block;w:number;h:number;value:Block}|null>(null);
-  const view=$derived(drag?.value??block),box=$derived(blockBox(view));
+  type Gesture='move'|'resize'|'rotate';
+  let drag=$state.raw<{id:number;mode:Gesture;x:number;y:number;base:Block;view:Camera;value:Block;moved:boolean}|null>(null);
+  const shown=$derived(drag?.value ?? block);
+  const box=$derived(blockRect(shown));
+  const corners=$derived({
+    resize:rotatePoint(shown,box.right,box.bottom),
+    rotate:rotatePoint(shown,(box.x+box.right)/2,box.y-30/camera.zoom)
+  });
   let row=$state(0),col=$state(0),page=$state(0);
   const cells=$derived(isSheet(block)?sheetCells(block):[]);
   const cell=$derived(cells.find(c=>c.row===row && c.col===col && c.page===page) ?? cells.find(c=>c.row===row && c.col===col) ?? cells[0]);
@@ -79,40 +86,90 @@
     const next=resizeBlock(block,k);
     if(next!==block)change(block,next);
   }
-  function down(e:PointerEvent){
+  function down(e:PointerEvent,mode:Gesture){
     if(e.button!==0 || drag)return;
     e.preventDefault();
     if(!finishCell())return;
-    const b=blockBox(block);
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,base:block,value:block,w:(b.right-b.x)*camera.zoom,h:(b.bottom-b.y)*camera.zoom};
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const target=e.currentTarget as HTMLElement;
+    target.focus({preventScroll:true});
+    drag={id:e.pointerId,mode,x:e.clientX,y:e.clientY,base:block,view:{...camera},value:block,moved:false};
+    target.setPointerCapture(e.pointerId);
   }
   function move(e:PointerEvent){
     if(!drag || drag.id!==e.pointerId)return;
-    const {base,w,h,x,y}=drag;
-    const value=resizeBlock(base,1+((e.clientX-x)*w+(e.clientY-y)*h)/(w*w+h*h));
-    drag={...drag,value};preview(base,value);
+    const {base,mode,view,x,y}=drag;
+    const dx=e.clientX-x,dy=e.clientY-y;
+    if(!drag.moved && Math.hypot(dx,dy)<3)return;
+    let value:Block=base;
+    if(mode==='resize'){
+      const rect=blockRect(base),corner=rotatePoint(base,rect.right,rect.bottom);
+      const w=(corner.x-base.x)*view.zoom,h=(corner.y-base.y)*view.zoom;
+      value=resizeBlock(base,1+(dx*w+dy*h)/(w*w+h*h));
+    }else if(transformable(base)){
+      if(mode==='move')value=moveBlock(base,dx/view.zoom,dy/view.zoom);
+      else{
+        const center=blockCenter(base),cx=(center.x-view.x)*view.zoom,cy=(center.y-view.y)*view.zoom;
+        value=rotateBlock(base,(base.rotation??0)+Math.atan2(e.clientY-cy,e.clientX-cx)-Math.atan2(y-cy,x-cx));
+      }
+    }
+    if(drag.value!==base || value!==base)preview(base,value);
+    drag={...drag,value,moved:true};
   }
   function end(e:PointerEvent){
     if(!drag || drag.id!==e.pointerId)return;
     if(e.type==='pointerup')move(e);
-    const {base,value}=drag;drag=null;preview(base,null);
-    if(e.type==='pointerup' && base!==value)change(base,value);
+    const {base,value,mode,moved}=drag;drag=null;preview(base,null);
+    if(e.type!=='pointerup')return;
+    if(base!==value)change(base,value);
+    else if(mode==='move' && !moved && base.tool==='text')edit();
+  }
+  function arrows(e:KeyboardEvent,mode:Gesture){
+    const x=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft');
+    const y=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp');
+    if(e.key==='Escape' && drag){
+      e.preventDefault();e.stopPropagation();
+      const {base}=drag;drag=null;preview(base,null);
+      return;
+    }
+    if(!x && !y)return;
+    e.preventDefault();
+    if(drag)return;
+    if(mode==='resize')resize(x-y>0?1.05:1/1.05);
+    else if(transformable(block)){
+      const step=e.shiftKey?10:1;
+      const next=mode==='move'?moveBlock(block,x*step,y*step):rotateBlock(block,(block.rotation??0)+(x-y)*step*Math.PI/180);
+      if(next!==block)change(block,next);
+    }
   }
   onDestroy(()=>{if(drag)preview(drag.base,null);});
 </script>
-<div class="block-outline" aria-hidden="true" style:left={(box.x-camera.x)*camera.zoom+'px'} style:top={(box.y-camera.y)*camera.zoom+'px'}
-  style:width={(box.right-box.x)*camera.zoom+'px'} style:height={(box.bottom-box.y)*camera.zoom+'px'}></div>
-<button class="handle" aria-label="拖动缩放所选块，方向键可微调" title="拖动缩放" style:left={(box.right-camera.x)*camera.zoom+'px'} style:top={(box.bottom-camera.y)*camera.zoom+'px'}
-  onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
-  onkeydown={e=>{if(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)){e.preventDefault();resize(e.key==='ArrowUp'||e.key==='ArrowRight'?1.05:1/1.05);}}}></button>
+<div class="block-outline" style:left={(box.x-camera.x)*camera.zoom+'px'} style:top={(box.y-camera.y)*camera.zoom+'px'}
+  style:width={(box.right-box.x)*camera.zoom+'px'} style:height={(box.bottom-box.y)*camera.zoom+'px'}
+  style:transform-origin={`${(shown.x-box.x)*camera.zoom}px ${(shown.y-box.y)*camera.zoom}px`}
+  style:transform={shown.rotation?`rotate(${shown.rotation}rad)`:null}>
+  {#if transformable(block)}
+    <button class="move-block" class:moving={drag?.mode==='move'} aria-label="拖动移动所选块，方向键可微调"
+      title="拖动移动" onpointerdown={e=>down(e,'move')} onpointermove={move} onpointerup={end} onpointercancel={end}
+      onlostpointercapture={end} onkeydown={e=>arrows(e,'move')} onclick={e=>{if(e.detail===0 && block.tool==='text')edit();}}></button>
+  {/if}
+</div>
+{#if transformable(block)}
+  <button class="handle rotation" aria-label="拖动旋转所选块，方向键可微调" title="拖动旋转"
+    style:left={(corners.rotate.x-camera.x)*camera.zoom+'px'} style:top={(corners.rotate.y-camera.y)*camera.zoom+'px'}
+    onpointerdown={e=>down(e,'rotate')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
+    onkeydown={e=>arrows(e,'rotate')}><Icon name="rotate"/></button>
+{/if}
+<button class="handle" aria-label="拖动缩放所选块，方向键可微调" title="拖动缩放"
+  style:left={(corners.resize.x-camera.x)*camera.zoom+'px'} style:top={(corners.resize.y-camera.y)*camera.zoom+'px'}
+  onpointerdown={e=>down(e,'resize')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
+  onkeydown={e=>arrows(e,'resize')}></button>
 {#if cell && !drag}
   <div class="cell" style:left={(cell.x-camera.x)*camera.zoom+'px'} style:top={(cell.y-camera.y)*camera.zoom+'px'} style:width={(cell.right-cell.x)*camera.zoom+'px'} style:height={(cell.bottom-cell.y)*camera.zoom+'px'}>
     {#if original}<textarea bind:this={input} bind:value={draft} aria-label={'编辑第 '+(row+1)+' 行第 '+(col+1)+' 列'} maxlength="240" spellcheck="false" onkeydown={cellKey} onblur={cellBlur}></textarea>{/if}
   </div>
 {/if}
-<div class="block-actions material" role="group" aria-label={isSheet(block)?'表格块操作':'文字块操作'}>
-  <button onclick={edit} aria-label={isSheet(block)?'编辑单元格':'编辑文字块'} title="编辑"><Icon name="pencil"/></button>
+<div class="block-actions material" role="group" aria-label={isSheet(block)?'表格块操作':block.tool==='text'?'文字块操作':'图片操作'}>
+  {#if block.tool==='text' || isSheet(block)}<button onclick={edit} aria-label={isSheet(block)?'编辑单元格':'编辑文字块'} title="编辑"><Icon name="pencil"/></button>{/if}
   <button onclick={()=>resize(1/1.2)} aria-label="缩小所选块" title="缩小"><Icon name="minus"/></button>
   <button onclick={()=>resize(1.2)} aria-label="放大所选块" title="放大"><Icon name="plus"/></button>
   {#if isSheet(block)}
@@ -125,8 +182,14 @@
   .block-outline,.cell{position:absolute;pointer-events:none;outline:1.5px solid #3369a3;outline-offset:1px}
   .block-outline{border-radius:2px}.cell{outline-offset:-1.5px;background:#3778b40e}
   .cell textarea{pointer-events:auto;width:100%;height:100%;min-width:48px;min-height:30px;padding:3px 6px;margin:0;border:0;background:white;outline:2px solid #3369a3;font:inherit;font-size:16px;resize:none;color:#182f43}
+  .move-block{position:absolute;inset:0;width:100%;min-width:0;height:100%;border-radius:1px;pointer-events:auto;cursor:grab;touch-action:none}
+  .move-block:active,.move-block.moving{cursor:grabbing}
   .handle{position:absolute;width:34px;min-width:34px;height:34px;transform:translate(-50%,-50%);cursor:nwse-resize;touch-action:none;-webkit-user-select:none;user-select:none}
   .handle::after{content:'';width:11px;height:11px;background:white;border:2px solid #3369a3;border-radius:3px}
+  .rotation{cursor:grab;color:#3369a3}
+  .rotation:active{cursor:grabbing}
+  .rotation::after{content:none}
+  .rotation :global(svg){width:22px;height:22px;padding:3px;background:white;border:1.5px solid #3369a3;border-radius:50%}
   .block-actions{position:absolute;z-index:2;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;padding:3px;background:#fffffff2}
   .block-actions .row-action{font-size:13px;font-weight:550}.delete{color:#a43d35}
   @media(max-width:620px){.block-actions{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 54px)}}

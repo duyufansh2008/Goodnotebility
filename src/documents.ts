@@ -1,5 +1,6 @@
 import {validRows,type Rows} from './assistant-artifacts.ts';
 import type { Box } from './ink';
+import { rotatedBounds } from './rotation.ts';
 
 export type DocumentPage = {
   width:number; height:number; image?:string;
@@ -8,8 +9,10 @@ export type DocumentPage = {
 };
 export type DocumentItem = {
   id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'; rows?:Rows;
-  x:number; y:number; pages:DocumentPage[]; original?:string;
+  x:number; y:number; pages:DocumentPage[]; original?:string; rotation?:number;
 };
+export type ImageItem=DocumentItem & {kind:'image'};
+export const isImage=(doc:DocumentItem|undefined):doc is ImageItem=>doc?.kind==='image';
 export const pageLimit=120, previewLimit=72*1024*1024;
 export const localFileLimitMiB=128,localFileLimit=localFileLimitMiB*1024*1024;
 export const officeExpandedLimit=192*1024*1024;
@@ -19,15 +22,16 @@ const pdfDataLimit=pdfDataPrefix.length+4*Math.ceil(localFileLimit/3);
 export function pageFrames(item:DocumentItem) {
   let y=item.y;
   return item.pages.map((page,index)=>{
-    const box:Box={x:item.x,y,right:item.x+page.width,bottom:y+page.height};
-    y=box.bottom+16;
-    return {page,box,doc:item,index};
+    const rect:Box={x:item.x,y,right:item.x+page.width,bottom:y+page.height};
+    y=rect.bottom+16;
+    return {page,rect,box:rotatedBounds(item,rect),doc:item,index};
   });
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
 export function validDocument(d:DocumentItem,lazyPdf=true) {
   if(!['pdf','image','word','presentation','text','sheet'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>pageLimit)return false;
+  if(d.rotation!==undefined && (d.kind!=='image' || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
   if(d.kind==='pdf' && !(typeof d.original==='string' && d.original.length<=pdfDataLimit && /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
   let length=0;

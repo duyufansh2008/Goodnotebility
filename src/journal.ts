@@ -50,7 +50,7 @@ export class SharedJournal {
       for(const item of rows){
         const seed=defaults.get(item.id);
         // Older printed text was positioned by measuring the local system font.
-        if(seed && item.tool==='text' && seed.text===item.text && seed.size===item.size && seed.color===item.color && seed.width===item.width && seed.x===item.x && seed.y===item.y)continue;
+        if(seed && item.tool==='text' && !item.rotation && seed.text===item.text && seed.size===item.size && seed.color===item.color && seed.width===item.width && seed.x===item.x && seed.y===item.y)continue;
         edits.push([item.id,item]);
       }
       for(const id of published)if(typeof id==='string' && !ids.has(id))edits.push([id,null]);

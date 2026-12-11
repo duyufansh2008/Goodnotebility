@@ -2,6 +2,7 @@
   let {name}:{name:string}=$props();
   const paths:Record<string,string>={
     select:'m5 3 14 10-7 1.2L9 21 5 3Z',plus:'M5 12h14M12 5v14',minus:'M5 12h14',
+    rotate:'M4 4v6h6M4.5 10A8 8 0 1 1 6 18',
     trash:'M4 7h16m-13 0 1 14h8l1-14M9 7V4h6v3M10 10v7m4-7v7',
     search:'M16.5 16.5 21 21M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
     assist:'m12 3 2.1 6.9L21 12l-6.9 2.1L12 21l-2.1-6.9L3 12l6.9-2.1Z',

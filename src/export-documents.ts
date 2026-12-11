@@ -1,10 +1,10 @@
 import { drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
-import { layoutText, paintText } from './text';
+import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
 import { bitmap,pdfBytes } from './local-media';
 
 function inkEntries(items:Item[]) {
-  return items.flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?layoutText(s).box:strokeBounds(s)}]);
+  return items.flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?textBounds(s):strokeBounds(s)}]);
 }
 type Ink=ReturnType<typeof inkEntries>;
 function inkLayer(box:Box,ink:Ink) {

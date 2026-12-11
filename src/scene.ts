@@ -1,5 +1,5 @@
 import { raster, rasterContext, type Raster, type RasterContext } from './render/raster';
-import { layoutText, paintText } from './text';
+import { textBounds, paintText } from './text';
 import { shapePath } from './shapes';
 import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
 import type { DocumentItem } from './documents';
@@ -37,7 +37,7 @@ export class Scene {
     }
     const old = this.entries.get(stroke.id);
     if (visible === !!old) return;
-    const entry = old ?? {stroke,box:stroke.tool==='text'?layoutText(stroke).box:strokeBounds(stroke)};
+    const entry = old ?? {stroke,box:stroke.tool==='text'?textBounds(stroke):strokeBounds(stroke)};
     const keys = cells(entry.box);
     if (visible) {
       this.entries.set(stroke.id,entry);

@@ -1,6 +1,8 @@
 import type { Box, Camera } from './ink';
 import type { PencilPreview } from './render/pencil-preview';
 import type { GlassView } from './vendor/liquid-glass/engine';
+import type { pageFrames } from './documents';
+import { rotateCanvas } from './rotation';
 
 let paper:HTMLCanvasElement|undefined, liveInk:PencilPreview|undefined, camera:Camera={x:0,y:0,zoom:1};
 let intro:Promise<void>|undefined;
@@ -16,11 +18,16 @@ export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio
   for(const refresh of surfaces)refresh(css);
 }
 
-const pages=new Map<HTMLImageElement,Box>();
-export function glassPage(img:HTMLImageElement,box:Box) {
+type PageFrame=ReturnType<typeof pageFrames>[number];
+const pages=new Map<HTMLImageElement,PageFrame>();
+export function glassPage(img:HTMLImageElement,frame:PageFrame) {
   const refresh=()=>{for(const update of surfaces)update();};
-  pages.set(img,box);img.addEventListener('load',refresh);
-  return {update(next:Box){pages.set(img,next);},destroy(){pages.delete(img);img.removeEventListener('load',refresh);refresh();}};
+  pages.set(img,frame);img.addEventListener('load',refresh);
+  return {update(next:PageFrame){
+    pages.set(img,next);
+    if(next.doc!==frame.doc)refresh();
+    frame=next;
+  },destroy(){pages.delete(img);img.removeEventListener('load',refresh);refresh();}};
 }
 
 // Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
@@ -78,10 +85,15 @@ export function glass(host:HTMLElement,offset=0) {
               for(let y=start(grid/2-camera.y*camera.zoom-oy);y<H;y+=grid)
                 for(let x=start(grid/2-camera.x*camera.zoom-ox);x<W;x+=grid){back.moveTo(x+.7,y);back.arc(x,y,.7,0,Math.PI*2);}
               back.fill();
-              for(const [img,b] of pages){
+              for(const [img,{doc,box:b,rect,page}] of pages){
                 const x=(b.x-camera.x)*camera.zoom-ox,y=(b.y-camera.y)*camera.zoom-oy;
                 const w=(b.right-b.x)*camera.zoom,h=(b.bottom-b.y)*camera.zoom;
-                if(img.complete && img.naturalWidth && x<W && y<H && x+w>0 && y+h>0)back.drawImage(img,x,y,w,h);
+                if(!img.complete || !img.naturalWidth || x>=W || y>=H || x+w<=0 || y+h<=0)continue;
+                back.save();
+                back.translate(-camera.x*camera.zoom-ox,-camera.y*camera.zoom-oy);back.scale(camera.zoom,camera.zoom);
+                rotateCanvas(back,doc);
+                back.drawImage(img,rect.x,rect.y,page.width,page.height);
+                back.restore();
               }
               if(paper && paper.clientWidth){
                 const sx=paper.width/paper.clientWidth,sy=paper.height/paper.clientHeight;

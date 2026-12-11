@@ -188,6 +188,7 @@ export function validateBackup(value: unknown): Item[] {
     if(s.color!==undefined && !validColor(s.color))throw Error('颜色无效');
     if(s.tool==='text'){
       if(!within(s.x,-1e10,1e10) || !within(s.y,-1e10,1e10) || !within(s.size,8,96) || !within(s.width,32,4096) ||
+         (s.rotation!==undefined && !within(s.rotation,-Math.PI,Math.PI)) ||
          !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error('文本数据无效');
       continue;
     }

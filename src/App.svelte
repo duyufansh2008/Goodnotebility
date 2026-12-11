@@ -16,7 +16,7 @@
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
-  import { documentAccept, download, pageFrames, type DocumentItem } from './documents';
+  import { documentAccept, download, isImage, pageFrames, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import AssistantCue from './AssistantCue.svelte';
   const loadAssistant=()=>import('./AssistantPanel.svelte');
@@ -24,7 +24,8 @@
   import type { Anchor, InkCue } from './ai-gesture';
   import type { Stroke } from './ink';
   import BlockSelection from './BlockSelection.svelte';
-  import {blockBox,contains,editableBlock,sameBlock,type Block} from './blocks';
+  import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
+  import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
   import './write.css';
 
@@ -97,7 +98,7 @@
     if(!current || (current!==before && current!==previewing))return;
     if(!after && !previewing)return;
     engine.setStroke(current,false);engine.setStroke(after??before,true);previewing=after;
-    if(isSheet(before))refreshDocuments();
+    if(before.tool==='document')refreshDocuments();
     if(!after && remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
   }
   function changeBlock(before:Block,after:Block|null){
@@ -215,7 +216,7 @@
   }
   async function autoName(){
     if(naming || disposed || log || !db || !navigator.onLine)return;
-    if(engine.active || editing || placement || switching || busy){scheduleNames();return;}
+    if(engine.active || editing || placement || switching || busy || previewing){scheduleNames();return;}
     const doc=documents.find(d=>unnamedFile(d) && !attempted.has(d.id));
     const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
     if(!doc && !needsBoard)return;
@@ -263,11 +264,15 @@
     let hit:TextItem|null=null;
     for(const entry of engine.scene.entries.values()){
       const {stroke,box}=entry;
-      if(stroke.tool==='text' && contains(box,pos.x,pos.y,4) && (!hit || hit.id.localeCompare(stroke.id)<0))hit=stroke;
+      if(stroke.tool!=='text' || !contains(box,pos.x,pos.y,4))continue;
+      if(containsBlock(stroke,pos.x,pos.y,4) && (!hit || hit.id.localeCompare(stroke.id)<0))hit=stroke;
     }
     if(selecting){
-      const doc=[...documents].reverse().find(d=>pageFrames(d).some(f=>contains(f.box,pos.x,pos.y)));
-      const block=hit ?? (isSheet(doc)?doc:null);
+      const doc=[...documents].reverse().find(d=>{
+        const p=rotatePoint(d,pos.x,pos.y,-(d.rotation??0));
+        return pageFrames(d).some(f=>contains(f.rect,p.x,p.y));
+      });
+      const block=hit ?? (editableBlock(doc)?doc:null);
       const repeat=!!block && selected?.id===block.id;
       if(!repeat){clearSelection();flushSync(()=>{selected=block;});}
       if(isSheet(block))blockControls?.tap(pos.x,pos.y,repeat);
@@ -300,7 +305,10 @@
     if(draft!==(before?.text ?? '') || dirty.has(id)){dirty.set(id,after);void flush();}
     else if(remotePending)void sync().catch(()=>{});
   }
-  function blockLabel(block:Block){return block.tool==='text'?'已选择文字：'+block.text.slice(0,36):'已选择表格：'+block.name;}
+  function blockLabel(block:Block){
+    if(block.tool==='text')return '已选择文字：'+block.text.slice(0,36);
+    return (isImage(block)?'已选择图片：':'已选择表格：')+block.name;
+  }
   function moved(c:Camera) { camera=c; if(loaded) remember(); }
   function counts() { historyCount=history.length; redoCount=future.length; }
   function reopenHistory(items:Item[]){
@@ -437,8 +445,9 @@
     if(doc.kind==='pdf')selectedPdf=doc.id;
     finishText();closePanels();engine.hide();
     const w=canvas.clientWidth,h=canvas.clientHeight;
-    const zoom=fit ? Math.max(.125,Math.min(1,(w-112)/frame.page.width,(h-64)/frame.page.height)) : engine.camera.zoom;
-    engine.camera={x:frame.box.x+(frame.page.width-w/zoom)/2,y:frame.box.y+(frame.page.height-h/zoom)/2,zoom};
+    const b=frame.box,width=b.right-b.x,height=b.bottom-b.y;
+    const zoom=fit ? Math.max(.125,Math.min(1,(w-112)/width,(h-64)/height)) : engine.camera.zoom;
+    engine.camera={x:b.x+(width-w/zoom)/2,y:b.y+(height-h/zoom)/2,zoom};
     engine.changed();
   }
   function toggleFiles(){
@@ -493,8 +502,8 @@
       d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
       const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
       for(const other of [...documents].sort((a,b)=>a.x-b.x)){
-        const frames=pageFrames(other),right=Math.max(...frames.map(f=>f.box.right));
-        if(other.x<d.x+width+24 && right+24>d.x && other.y<d.y+height && frames.at(-1)!.box.bottom>d.y)d.x=right+24;
+        const bounds=pageFrames(other).reduce<import('./ink').Box|undefined>((b,f)=>union(b,f.box),undefined)!;
+        if(bounds.x<d.x+width+24 && bounds.right+24>d.x && bounds.y<d.y+height && bounds.bottom>d.y)d.x=bounds.right+24;
       }
       if(chooseDestination){
         placement={doc:d,previousView:{...engine.camera},previousPdf:selectedPdf};
@@ -636,7 +645,7 @@
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
   {/if}
   {#if editing}
-    <div class="editor" style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={'scale('+camera.zoom+')'} style:--font={editing.size+'px'} style:font-family={fontFamily}>
+    <div class="editor" style:left={(editing.x-camera.x)*camera.zoom+'px'} style:top={(editing.y-camera.y)*camera.zoom+'px'} style:width={editing.width+'px'} style:transform={`rotate(${editing.rotation??0}rad) scale(${camera.zoom})`} style:--font={editing.size+'px'} style:font-family={fontFamily}>
       <textarea aria-label="编辑画布文字" bind:this={editor} value={draft} oninput={inputText} onblur={()=>finishText()} maxlength="16000" spellcheck="false" style:color={editing.color} style:height={Math.max(1,layoutText({...editing,text:draft}).lines.length)*editing.size*1.5+2+'px'}></textarea>
       <button class="done material" use:glass aria-label="完成文字编辑" onpointerdown={e=>e.preventDefault()} onclick={()=>finishText()}><Icon name="check"/></button>
     </div>

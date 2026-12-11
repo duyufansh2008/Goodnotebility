@@ -55,8 +55,9 @@
 <svelte:window bind:innerWidth={width} bind:innerHeight={height}/>
 <div class="document-layer" style:transform={'matrix('+[camera.zoom,0,0,camera.zoom,-camera.x*camera.zoom,-camera.y*camera.zoom].join(',')+')'}>
   {#each visible as f (f.id)}
-    <img class="document-page" class:arriving={f.doc.id===arriving} use:glassPage={f.box} use:pageSource={f} alt={f.label} draggable="false"
-      style:left={f.box.x+'px'} style:top={f.box.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}/>
+    <img class="document-page" class:arriving={f.doc.id===arriving} use:glassPage={f} use:pageSource={f} alt={f.label} draggable="false"
+      style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
+      style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`0 ${f.doc.y-f.rect.y}px`}/>
   {/each}
 </div>
 {#if current}
