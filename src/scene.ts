@@ -18,7 +18,6 @@ function cells(box: Box): string[] | null {
 }
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
-  cpuTiles = false;
   tileQuality = 1;
   onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
@@ -58,7 +57,7 @@ export class Scene {
     if (append) this.latestId=stroke.id;
     for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
       if (append) {
-        this.drawEntry(rasterContext(tile.canvas,this.cpuTiles),entry);tile.revision++;
+        this.drawEntry(rasterContext(tile.canvas),entry);tile.revision++;
         const scale=tileSize/(tile.box.right-tile.box.x);
         tile.damage={x:Math.max(0,Math.floor((entry.box.x-tile.box.x)*scale)-1),
           y:Math.max(0,Math.floor((entry.box.y-tile.box.y)*scale)-1),
@@ -75,11 +74,11 @@ export class Scene {
     if(s.tool==='text'){paintText(ctx,s);return;}
     drawStroke(ctx,s,entry.path ??= s.shape ? shapePath(s.shape) : inkPath(s));
   }
-  releaseTiles(){for(const key of this.tiles.keys())this.dropTile(key);}
   private dropTile(key: string) {
-    // Release the backing store promptly on iPad under canvas memory pressure.
-    const tile = this.tiles.get(key)!;
-    tile.canvas.width = tile.canvas.height = 1;
+    const tile=this.tiles.get(key)!;
+    // A visible tile may be invalidated by an edit just outside the prepared
+    // viewport. Keep its last pixels until the compositor replaces the node.
+    if(!('parentElement' in tile.canvas && tile.canvas.parentElement))tile.canvas.width=tile.canvas.height=1;
     this.tiles.delete(key);
   }
   tile(x: number, y: number, scale: number) {
@@ -94,18 +93,24 @@ export class Scene {
     const visible=[...found].filter(e=>overlap(box,e.box));
     if(!visible.length)return;
     const canvas = raster(); canvas.width = canvas.height = tileSize;
-    const ctx = rasterContext(canvas,this.cpuTiles);
+    const ctx = rasterContext(canvas);
     ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
     for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
       this.drawEntry(ctx,e);
     }
     tile={canvas,box,revision:0};
     this.tiles.set(key,tile);
-    if (this.tiles.size > 64) this.dropTile(this.tiles.keys().next().value!);
+    if(this.tiles.size>64){
+      for(const [oldKey,old] of this.tiles){
+        if(old===tile || ('parentElement' in old.canvas && old.canvas.parentElement))continue;
+        this.dropTile(oldKey);
+        if(this.tiles.size<=64)break;
+      }
+    }
     return tile;
   }
-  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void) {
-    const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*this.tileQuality)*4)/4), span = tileSize/scale;
+  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=this.tileQuality) {
+    const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*quality)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);
     const right = Math.ceil((area.right/dpr/camera.zoom+camera.x)/span);

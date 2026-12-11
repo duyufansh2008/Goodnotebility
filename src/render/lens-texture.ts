@@ -10,8 +10,6 @@ export function lensTexture(gl:WebGL2RenderingContext){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
-  const staging=document.createElement('canvas'),ctx=staging.getContext('2d',{alpha:false,willReadFrequently:true})!;
   let previous:LensAtlas|undefined;
   let left=0,top=0,width=0,height=0,storageWidth=0,storageHeight=0;
   function update(atlas:LensAtlas,view:Camera,x:number,y:number,w:number,h:number){
@@ -34,14 +32,17 @@ export function lensTexture(gl:WebGL2RenderingContext){
       const dx=Math.max(left,damage.x),dy=Math.max(top,damage.y);
       const dw=Math.min(left+width,damage.right)-dx,dh=Math.min(top+height,damage.bottom)-dy;
       if(dw>0 && dh>0){
-        if(staging.width!==dw)staging.width=dw;
-        if(staging.height!==dh)staging.height=dh;
-        ctx.drawImage(image,dx,dy,dw,dh,0,0,dw,dh);
         if(width!==storageWidth || height!==storageHeight){
-          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,staging);
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
           storageWidth=width;storageHeight=height;
         }
-        else gl.texSubImage2D(gl.TEXTURE_2D,0,dx-left,top+height-dy-dh,gl.RGBA,gl.UNSIGNED_BYTE,staging);
+        // WebGL2 can upload a subrectangle straight from the atlas. Keep rows
+        // top-down and flip the sampling coordinates instead of copying pixels.
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS,dy);
+        gl.texSubImage2D(gl.TEXTURE_2D,0,dx-left,dy-top,dw,dh,gl.RGBA,gl.UNSIGNED_BYTE,image);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
         gl.generateMipmap(gl.TEXTURE_2D);
       }
       previous=atlas;

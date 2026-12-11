@@ -3,7 +3,7 @@ import type { Stroke } from '../ink';
 import { renderPaper } from './paper';
 import type { PaperReply, PaperRequest } from './paper-frame';
 
-const scene=new Scene();scene.cpuTiles=true;
+const scene=new Scene();
 let renderer:Awaited<ReturnType<typeof renderPaper>>,active:Stroke|undefined;
 const reply=(value:PaperReply)=>self.postMessage(value);
 self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{

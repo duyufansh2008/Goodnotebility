@@ -113,12 +113,11 @@ export class Drawing {
     this.observer = new ResizeObserver(()=>{this.rect=canvas.getBoundingClientRect();this.sizeDirty=true;this.schedule();}); this.observer.observe(canvas);
     canvas.dataset.renderer=navigator.gpu?'initializing':'canvas2d';
     if(navigator.gpu){
-      this.scene.cpuTiles=true;
       let lost=false;
       void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{lost=true;this.fallback();},elapsed=>{
         this.workerCost=elapsed;
         const frame=this.submitted;
-        if(frame && this.gpu && !this.interactiveNavigation && (!this.navigationPaper.canvas.isConnected ||
+        if(frame && this.gpu && !this.interactiveNavigation && (!this.canvas.parentElement?.hasAttribute('data-navigating') ||
           !this.full && frame.camera.x===this.camera.x && frame.camera.y===this.camera.y && frame.camera.zoom===this.camera.zoom)){
           if(this.canvas.dataset.renderer!==this.gpu.name)this.canvas.getContext('2d')?.clearRect(0,0,this.canvas.width,this.canvas.height);
           this.canvas.dataset.renderer=this.gpu.name;
@@ -135,17 +134,16 @@ export class Drawing {
       })).then(gpu=>{
         if(lost || this.events.signal.aborted){gpu.close();return;}
         this.gpu=gpu;
-        if(gpu.name==='webgpu-worker')this.scene.releaseTiles();
         this.mask.width=this.mask.height=1;this.maskPixels=undefined;
         gpu.canvas.className='gpu-paper';gpu.canvas.setAttribute('aria-hidden','true');canvas.before(gpu.canvas);
         this.full=true;this.rendered=0;this.schedule();
-      }).catch(()=>{this.scene.cpuTiles=false;canvas.dataset.renderer='canvas2d';});
+      }).catch(()=>{canvas.dataset.renderer='canvas2d';});
     }
     this.schedule();
   }
   private fallback() {
     this.pencilPreview.reset();
-    this.gpu?.close();this.gpu=undefined;this.scene.cpuTiles=false;
+    this.gpu?.close();this.gpu=undefined;
     this.submitted=undefined;this.waiting=false;this.workerCost=0;
     this.canvas.dataset.renderer='canvas2d';
     this.mask.width=this.canvas.width;this.mask.height=this.canvas.height;this.maskPixels=undefined;
@@ -170,19 +168,16 @@ export class Drawing {
     this.full=true;
   }
   private clearNavigationPaper(){
-    this.navigationPaper.canvas.remove();
     this.canvas.parentElement?.removeAttribute('data-navigating');
   }
-  // Keep the last navigation raster across gestures. Only the high-resolution layer takes over at rest.
+  // Keep prepared tiles mounted between gestures so the first move only reveals the layer.
   private paintNavigation(){
     const paper=this.navigationPaper;
     const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
-    if(!paper.canvas.isConnected){
-      this.canvas.before(paper.canvas);
-      this.canvas.parentElement?.setAttribute('data-navigating','');
-    }
+    if(!paper.layer.isConnected)this.canvas.before(paper.layer);
+    this.canvas.parentElement?.setAttribute('data-navigating','');
     prepareGlass(paper);
-    navigationPainted(paper.canvas,this.camera,mapping);
+    navigationPainted(this.camera,mapping);
     this.moved({...this.camera});
   }
   private settleNavigation(){
@@ -265,6 +260,7 @@ export class Drawing {
     }
     if(!this.active){
       this.navigationPaper.prepare(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
+      if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);
       warmGlass(this.navigationPaper);
     }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];

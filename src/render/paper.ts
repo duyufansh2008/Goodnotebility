@@ -43,8 +43,9 @@ export async function renderPaper(output:Raster,onLost:()=>void) {
     ]);
     const texture=(w:number,h:number,format:GPUTextureFormat='rgba8unorm')=>device.createTexture({size:[w,h],format,
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    const tileSampler=device.createSampler({magFilter:'linear',minFilter:'linear'});
     const tileGroup=(t:GPUTexture)=>device.createBindGroup({layout:tilePipeline.getBindGroupLayout(0),
-      entries:[{binding:1,resource:t.createView()}]});
+      entries:[{binding:0,resource:tileSampler},{binding:1,resource:t.createView()}]});
     blank=texture(1,1);
     const empty=tileGroup(blank);
     params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -52,10 +53,12 @@ export async function renderPaper(output:Raster,onLost:()=>void) {
     grain=texture(32,32);
     const repeat=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',magFilter:'linear',minFilter:'linear'});
     let graphiteColor='';
-    // Queue CPU-backed tile rows without an external-image compositor fence.
-    function upload(target:GPUTexture,source:Raster,sx:number,sy:number,dx:number,dy:number,w:number,h:number) {
-      const pixels=rasterContext(source,true).getImageData(sx,sy,w,h).data;
-      device.queue.writeTexture({texture:target,origin:[dx,dy]},pixels,{bytesPerRow:w*4},[w,h]);
+    // Keep tile pixels premultiplied through upload and hardware bilinear filtering.
+    function upload(target:GPUTexture,source:Raster,damage?:Box){
+      const x=damage?.x??0,y=damage?.y??0;
+      const width=(damage?.right??source.width)-x,height=(damage?.bottom??source.height)-y;
+      if(width && height)device.queue.copyExternalImageToTexture({source,origin:{x,y}},
+        {texture:target,origin:{x,y},premultipliedAlpha:true},[width,height]);
     }
     function draw(scene:Scene,camera:Camera,dpr:number,w:number,h:number,dirty:Box|undefined,damage:Box,
       stroke:Stroke|undefined,predicted:Point[],reset:boolean) {
@@ -103,8 +106,7 @@ export async function renderPaper(output:Raster,onLost:()=>void) {
             }
             if(cached.revision!==tile.revision){
               const a=cached.revision>=0 && cached.revision+1===tile.revision ? tile.damage : undefined;
-              if(a)upload(cached.texture,tile.canvas,a.x,a.y,a.x,a.y,a.right-a.x,a.bottom-a.y);
-              else upload(cached.texture,tile.canvas,0,0,0,0,tile.canvas.width,tile.canvas.height);
+              upload(cached.texture,tile.canvas,a);
               cached.revision=tile.revision;
             }
             binding=cached.group;

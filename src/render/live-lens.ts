@@ -40,7 +40,7 @@ function compositor(group:HTMLElement){
   const lenses:Lens[]=[];
   const canvas=document.createElement('canvas');
   canvas.className='live-lenses';canvas.hidden=true;canvas.setAttribute('aria-hidden','true');
-  const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false});
+  const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,powerPreference:'low-power'});
   if(!gl)return;
   const program=gl.createProgram()!;
   function attach(type:number,source:string){
@@ -106,7 +106,7 @@ function compositor(group:HTMLElement){
         }
         const u=patch.x+(x-originX)*patch.sx,v=patch.y+(y-originY)*patch.sy;
         const sw=cssW*patch.sx,sh=cssH*patch.sy;
-        gl.uniform4f(uv,u,1-v-sh,sw,sh);gl.uniform1f(lod,Math.log2(cssW*patch.pixels/lw));
+        gl.uniform4f(uv,u,v+sh,sw,-sh);gl.uniform1f(lod,Math.log2(cssW*patch.pixels/lw));
         const left=Math.round((x-originX)*w/width),bottom=h-Math.round((y-originY+cssH)*h/height);
         const vw=Math.round(cssW*w/width),vh=Math.round(cssH*h/height);
         gl.uniform4f(viewport,left,bottom,lw/vw,lh/vh);

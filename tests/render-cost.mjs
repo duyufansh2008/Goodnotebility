@@ -38,7 +38,8 @@ try{
       const probe=document.createElement('canvas');probe.width=probe.height=1;
       const sample=probe.getContext('2d',{willReadFrequently:true});
       const visible=(x,y)=>{
-        const source=document.querySelector('.navigation-paper') ?? (c.dataset.renderer?.startsWith('webgpu')?document.querySelector('.gpu-paper'):c);
+        const source=document.querySelector('main[data-navigating]')?window.navigationTile(x,y):
+          (c.dataset.renderer?.startsWith('webgpu')?document.querySelector('.gpu-paper'):c);
         sample.clearRect(0,0,1,1);
         const read=layer=>{
           const rect=layer.getBoundingClientRect();
@@ -56,6 +57,7 @@ try{
           read(c);
           if(sample.getImageData(0,0,1,1).data[3]>30)return true;
         }
+        if(!source)return false;
         read(source);
         return sample.getImageData(0,0,1,1).data[3]>30;
       };

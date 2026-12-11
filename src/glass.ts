@@ -26,8 +26,8 @@ export function cameraFrame(paint:()=>void){
   const frame=requestAnimationFrame(paint);
   return ()=>cancelAnimationFrame(frame);
 }
-export function navigationPainted(canvas:HTMLCanvasElement,view:Camera,mapping:PaperTransform){
-  movingPaper=true;liveStroke=false;paper=canvas;liveInk=undefined;camera=view;transform=mapping;
+export function navigationPainted(view:Camera,mapping:PaperTransform){
+  movingPaper=true;liveStroke=false;paper=undefined;liveInk=undefined;camera=view;transform=mapping;
   if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
   for(const refresh of surfaces.values())refresh();
 }
@@ -96,24 +96,24 @@ export function prepareGlass(paper:NavigationPaper){
   if(source!==paper){source=paper;atlasRevision=-1;}
   if(!origin || !liveViews || (atlasRevision===paper.revision && atlasPages===pagesRevision))return;
   const canvas=atlas?.canvas ?? document.createElement('canvas');
-  const width=paper.canvas.width/paper.ratio,height=paper.canvas.height/paper.ratio;
+  const {width,height}=paper.extent;
   const ratio=Math.min(1,Math.sqrt(768*1024/(width*height)));
   const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio);
   if(canvas.width!==w)canvas.width=w;
   if(canvas.height!==h)canvas.height=h;
-  const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true})!;
+  const ctx=canvas.getContext('2d',{alpha:false})!;
   const last=paper.lastPaint,kx=w/width,ky=h/height;
   const dirty=atlas?.origin===origin && atlasRevision+1===paper.revision && atlasPages===pagesRevision && last;
-  const x=dirty?Math.max(0,Math.floor(dirty.x/paper.ratio*kx)-1):0;
-  const y=dirty?Math.max(0,Math.floor(dirty.y/paper.ratio*ky)-1):0;
-  const right=dirty?Math.min(w,Math.ceil(dirty.right/paper.ratio*kx)+1):w;
-  const bottom=dirty?Math.min(h,Math.ceil(dirty.bottom/paper.ratio*ky)+1):h;
+  const x=dirty?Math.max(0,Math.floor(dirty.x*kx)-1):0;
+  const y=dirty?Math.max(0,Math.floor(dirty.y*ky)-1):0;
+  const right=dirty?Math.min(w,Math.ceil(dirty.right*kx)+1):w;
+  const bottom=dirty?Math.min(h,Math.ceil(dirty.bottom*ky)+1):h;
   const pw=right-x,ph=bottom-y;
   const ox=x/kx,oy=y/ky,W=pw/kx,H=ph/ky;
   ctx.setTransform(kx,0,0,ky,x,y);
   ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
   paintBackground(ctx,origin,ox,oy,W,H);
-  ctx.drawImage(paper.canvas,ox*paper.ratio,oy*paper.ratio,W*paper.ratio,H*paper.ratio,0,0,W,H);
+  paper.drawInk(ctx,ox,oy,W,H);
   ctx.restore();
   const version=(atlas?.version??0)+1;
   const damage=dirty?{x,y,right,bottom}:undefined;
@@ -151,7 +151,12 @@ export function glass(host:HTMLElement,offset=0) {
     function paintPatch(back:CanvasRenderingContext2D,box:DOMRect,w:number,h:number){
       const ox=box.left-pad,oy=box.top-pad,W=w+2*pad,H=h+2*pad;
       paintBackground(back,camera,ox,oy,W,H);
-      if(paper){
+      if(movingPaper && source){
+        const {x,y,ratio}=transform;
+        back.save();back.scale(1/ratio,1/ratio);
+        source.drawInk(back,(ox-x)*ratio,(oy-y)*ratio,W*ratio,H*ratio);
+        back.restore();
+      }else if(paper){
         const {ratio,x,y}=transform;
         back.drawImage(paper,(ox-x)*ratio,(oy-y)*ratio,W*ratio,H*ratio,0,0,W,H);
         liveInk?.paintPatch(back,ox,oy,W,H,ratio,ratio);

@@ -33,6 +33,32 @@ try{
       await page.getByRole('status').filter({hasText:'已恢复画板 · 113 个对象'}).waitFor();
       await page.evaluate(()=>window.paperSettled());
       await page.locator('.tools[data-glass-ready] > .glass-surface').waitFor({state:'attached'});
+      // Measure frame scheduling without forcing GPU pixel readback or instrumenting draw calls.
+      const timing=await page.evaluate(async()=>{
+        const paper=document.querySelector('.paper'),next=()=>new Promise(requestAnimationFrame);
+        paper.setPointerCapture=()=>{};
+        const fire=(type,y)=>paper.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',
+          pointerId:87,buttons:type==='pointerup'?0:1,button:0,clientX:195,clientY:y}));
+        const intervals=[],first=[];
+        for(let run=0;run<3;run++){
+          const offsets=[...Array.from({length:32},(_,i)=>(i+1)*30),...Array.from({length:32},(_,i)=>(31-i)*30)];
+          fire('pointerdown',590);let last=await next();
+          for(const offset of offsets){
+            fire('pointermove',590-offset);
+            const now=await next();intervals.push(now-last);
+            if(intervals.length%64===1)first.push(Math.round(now-last));
+            last=now;
+          }
+          fire('pointerup',590);
+          for(let i=0;i<180 && document.querySelector('main[data-navigating]');i++)await next();
+          if(document.querySelector('main[data-navigating]'))throw Error('Gesture never settled');
+          await window.paperSettled();
+        }
+        intervals.sort((a,b)=>a-b);
+        return {samples:intervals.length,first,median:Math.round(intervals[Math.floor(intervals.length*.5)]),
+          p95:Math.round(intervals[Math.floor(intervals.length*.95)]),over33:intervals.filter(ms=>ms>33.34).length};
+      });
+      console.log(name,'frame timing',JSON.stringify(timing));
       const result=await page.evaluate(async()=>{
         const paper=document.querySelector('.paper'),guide=document.querySelector('img[alt="guide.png · 1"]');
         const toolbar=document.querySelector('.tools'),next=()=>new Promise(requestAnimationFrame);
@@ -42,9 +68,11 @@ try{
         const probe=document.createElement('canvas');probe.width=probe.height=1;
         const ctx=probe.getContext('2d',{willReadFrequently:true});
         function matches(viewY){
-          const layer=document.querySelector('.navigation-paper') || (paper.dataset.renderer.startsWith('webgpu')?document.querySelector('.gpu-paper'):paper);
-          const r=layer.getBoundingClientRect();
           const marker=205+400*Math.ceil((viewY+24-205)/400)-viewY;
+          const layer=document.querySelector('main[data-navigating] .navigation-paper')?window.navigationTile(298,marker):
+            (paper.dataset.renderer.startsWith('webgpu')?document.querySelector('.gpu-paper'):paper);
+          if(!layer)return false;
+          const r=layer.getBoundingClientRect();
           ctx.clearRect(0,0,1,1);
           ctx.drawImage(layer,Math.floor((298-r.x)*layer.width/r.width),Math.floor((marker-r.y)*layer.height/r.height),1,1,0,0,1,1);
           const [red,green,blue,alpha]=ctx.getImageData(0,0,1,1).data;
@@ -62,7 +90,8 @@ try{
           };
           proto.texSubImage2D=function(...args){
             const image=args.at(-1);
-            if(this.canvas.classList.contains('live-lenses') && image.width*image.height>32000)uploads++;
+            const area=args.length===9?args[4]*args[5]:image.width*image.height;
+            if(this.canvas.classList.contains('live-lenses') && area>32000)uploads++;
             return sub.apply(this,args);
           };
           proto.drawArrays=function(...args){
@@ -132,6 +161,9 @@ try{
               if(Math.abs(observed-offset)>1 || !matches(observed))missed.push(offset);
               if(!glassMatches(offset))glassMisses.push(offset);
             }else if(!i){
+              const layer=document.querySelector('main[data-navigating] .navigation-paper');
+              if(layer?.tagName==='DIV' && layer.querySelector('canvas')?.width!==512)
+                throw Error('Expected resident 512px scene tiles on the first move');
               if(Math.abs(-100-guide.getBoundingClientRect().top-offset)>1)missed.push(run);
               firstMoves.push(Math.round(now-start));firstFills.push(fills);firstUploads.push(uploads);
             }else durations.push(now-last);
@@ -161,9 +193,37 @@ try{
           return document.querySelector('.tools').getBoundingClientRect().toJSON();
         });
         const shot=PNG.sync.read(await page.screenshot({scale:'css'}));
+        const marker=(170*shot.width+298)*4;
+        assert(shot.data[marker+1]>shot.data[marker-10*shot.width*4+1]+45,'freshly composited ink must be visible during drag');
+        const tileDensity=await page.evaluate(()=>{
+          const tile=window.navigationTile(298,170);
+          return tile.width/tile.getBoundingClientRect().width;
+        });
+        assert.equal(await page.locator('.navigation-paper').evaluate(layer=>layer.tagName),'DIV');
+        assert(tileDensity>=2.95,'native tile density on a 3x screen, got '+tileDensity);
         const x=Math.round(rect.left+rect.width/2)-7,y=24+48*Math.ceil((rect.top+80+135-24)/48)-135;
         const inside=(y*shot.width+x)*4,outside=(y*shot.width+Math.round(rect.left)-12)*4;
         assert(shot.data[inside+1]>shot.data[outside+1]+12,'the visible lens tints the passing band');
+        await page.evaluate(async()=>{
+          const paper=document.querySelector('.paper'),next=()=>new Promise(requestAnimationFrame);
+          const fire=(type,id,x,y)=>paper.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',
+            pointerId:id,buttons:type==='pointerup'?0:1,button:0,clientX:x,clientY:y}));
+          fire('pointerup',85,180,555);
+          for(let i=0;i<180 && document.querySelector('main[data-navigating]');i++)await next();
+          if(document.querySelector('main[data-navigating]'))throw Error('Gesture never settled');
+          fire('pointerdown',88,100,250);fire('pointerdown',89,290,250);
+          fire('pointermove',88,65,250);fire('pointermove',89,325,250);await next();
+        });
+        const point=await page.evaluate(()=>{
+          const image=document.querySelector('img[alt="guide.png · 1"]').getBoundingClientRect();
+          const scale=image.width/382;
+          return {x:Math.round(image.left+(298-15)*scale),y:Math.round(image.top+(205+100)*scale),scale};
+        });
+        assert(point.scale>1.2,'two contacts must zoom the document and ink');
+        const pinch=PNG.sync.read(await page.screenshot({scale:'css'}));
+        const k=(point.y*pinch.width+point.x)*4;
+        assert(pinch.data[k+1]>pinch.data[k-15*pinch.width*4+1]+45,'ink stays aligned with the document under pinch zoom');
+
       }
     }finally{await browser.close();}
   }

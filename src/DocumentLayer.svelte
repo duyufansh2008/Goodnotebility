@@ -7,21 +7,29 @@
   let {documents,camera,jump,arriving=''}:{arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
   const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map(f=>({...f,id:doc.id+'-'+f.index,label:doc.name+' · '+(f.index+1)}))));
-  const visible=$derived(frames.filter(({box})=>box.right>camera.x && box.bottom>camera.y &&
-    box.x<camera.x+width/camera.zoom && box.y<camera.y+height/camera.zoom));
-  // Keep the next screen of images decoded while the viewport moves. Limit the
-  // extra pages so zooming out over several large PDFs stays within the cache budget.
-  const mounted=$derived.by(()=>{
-    const onscreen=new Set(visible),w=width/camera.zoom,h=height/camera.zoom;
-    const nearby=frames.filter(f=>!onscreen.has(f)).map(f=>{
-      const b=f.box;
-      const dx=Math.max(camera.x-b.right,0,b.x-camera.x-w)/w;
-      const dy=Math.max(camera.y-b.bottom,0,b.y-camera.y-h)/h;
-      return {f,distance:Math.max(dx,dy)};
-    }).filter(p=>p.distance<=1).sort((a,b)=>a.distance-b.distance).slice(0,4);
-    for(const {f} of nearby)onscreen.add(f);
-    return frames.filter(f=>onscreen.has(f));
+  // A single pass keeps the visible pages and the four nearest prefetch candidates.
+  // Frame indexes preserve the document paint order, including overlapping pages.
+  const viewPages=$derived.by(()=>{
+    const visible:typeof frames=[],indexes:number[]=[],nearby:{index:number;distance:number}[]=[];
+    const w=width/camera.zoom,h=height/camera.zoom,right=camera.x+w,bottom=camera.y+h;
+    for(let index=0;index<frames.length;index++){
+      const frame=frames[index],b=frame.box;
+      if(b.right>camera.x && b.bottom>camera.y && b.x<right && b.y<bottom){
+        visible.push(frame);indexes.push(index);continue;
+      }
+      const distance=Math.max(0,(camera.x-b.right)/w,(b.x-right)/w,(camera.y-b.bottom)/h,(b.y-bottom)/h);
+      if(distance>1 || nearby.length===4 && distance>=nearby[3].distance)continue;
+      const at=nearby.findIndex(p=>p.distance>distance);
+      nearby.splice(at<0?nearby.length:at,0,{index,distance});
+      if(nearby.length>4)nearby.pop();
+    }
+    for(const {index} of nearby){
+      const at=indexes.findIndex(i=>i>index);
+      indexes.splice(at<0?indexes.length:at,0,index);
+    }
+    return {visible,mounted:indexes.map(i=>frames[i])};
   });
+  const visible=$derived(viewPages.visible),mounted=$derived(viewPages.mounted);
   const current=$derived.by(()=>{
     const cx=camera.x+width/(2*camera.zoom),cy=camera.y+height/(2*camera.zoom);
     let best:typeof frames[number]|undefined,nearest=Infinity,center=Infinity;

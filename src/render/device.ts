@@ -3,7 +3,7 @@ type Shared = {device:GPUDevice; listeners:Set<()=>void>};
 let current:Promise<Shared>|undefined;
 export async function acquireDevice(onLost:()=>void) {
   const request=current??=(async()=>{
-    const adapter=await navigator.gpu?.requestAdapter();
+    const adapter=await navigator.gpu?.requestAdapter({powerPreference:'low-power'});
     if(!adapter)throw Error('WebGPU adapter unavailable');
     const device=await adapter.requestDevice();
     const listeners=new Set<()=>void>();

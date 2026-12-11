@@ -46,23 +46,27 @@ try{
             pointerType:'touch',pointerId:82,clientX:350+dx,clientY:350+dy}));
         }
         function read(dx,dy){
-          const nav=document.querySelector('.navigation-paper'),r=(nav || paper).getBoundingClientRect();
-          const ctx=nav?nav.getContext('2d'):window.paperPixels(paper);
-          const sx=ctx.canvas.width/r.width,sy=ctx.canvas.height/r.height;
-          return [[228,170],[498,300],[698,460]].map(([x,y])=>ctx.getImageData(
-            Math.floor((x+dx-2-r.x)*sx),Math.floor((y+dy-2-r.y)*sy),Math.ceil(4*sx),Math.ceil(4*sy)
-          ).data.some((v,i)=>i%4===3 && v>64));
+          const navigating=!!document.querySelector('main[data-navigating] .navigation-paper');
+          return [[228,170],[498,300],[698,460]].map(([x,y])=>{
+            const tile=window.navigationTile(x+dx,y+dy);
+            if(navigating && !tile)return false;
+            const r=(tile || paper).getBoundingClientRect();
+            const ctx=tile?tile.getContext('2d'):window.paperPixels(paper);
+            const sx=ctx.canvas.width/r.width,sy=ctx.canvas.height/r.height;
+            return ctx.getImageData(Math.floor((x+dx-2-r.x)*sx),Math.floor((y+dy-2-r.y)*sy),
+              Math.ceil(4*sx),Math.ceil(4*sy)).data.some((v,i)=>i%4===3 && v>64);
+          });
         }
         send('pointerdown',0,0);
         const frames=[];
         for(const [dx,dy] of [[5,4],[20,18],[-35,-20],[0,0]]){
           send('pointermove',dx,dy);await next();
-          if(!document.querySelector('.navigation-paper'))throw Error('Drag never reached the navigation layer');
+          if(!document.querySelector('main[data-navigating] .navigation-paper'))throw Error('Drag never reached the navigation layer');
           frames.push(read(dx,dy));
         }
         send('pointerup',0,0);
-        for(let i=0;i<180 && document.querySelector('.navigation-paper');i++)await next();
-        if(document.querySelector('.navigation-paper'))throw Error('The settled ink layer never took over');
+        for(let i=0;i<180 && document.querySelector('main[data-navigating] .navigation-paper');i++)await next();
+        if(document.querySelector('main[data-navigating] .navigation-paper'))throw Error('The settled ink layer never took over');
         await window.paperSettled();frames.push(read(0,0));
         return frames;
       });

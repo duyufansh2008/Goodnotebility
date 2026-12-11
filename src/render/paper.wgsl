@@ -5,16 +5,9 @@ struct Vertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   return Vertex(vec4f(rect.xy + uv * rect.zw, 0, 1), uv);
 }
 @group(0) @binding(1) var tile:texture_2d<f32>;
-fn premultiply(color:vec4f) -> vec4f { return vec4f(color.rgb * color.a, color.a); }
-fn texel(p:vec2i, hi:vec2i) -> vec4f { return premultiply(textureLoad(tile, clamp(p,vec2i(0),hi),0)); }
+@group(0) @binding(0) var tileSampler:sampler;
 @fragment fn tilePixel(in:Vertex) -> @location(0) vec4f {
-  let size = vec2i(textureDimensions(tile));
-  let pos = in.uv * vec2f(size) - 0.5;
-  let p = vec2i(floor(pos));
-  let f = fract(pos);
-  let hi = size - 1;
-  return mix(mix(texel(p,hi), texel(p+vec2i(1,0),hi), f.x),
-             mix(texel(p+vec2i(0,1),hi), texel(p+vec2i(1,1),hi), f.x), f.y);
+  return textureSample(tile,tileSampler,in.uv);
 }
 
 @vertex fn screenVertex(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {

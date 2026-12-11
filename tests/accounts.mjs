@@ -24,6 +24,14 @@ export function preview(config){
 }
 export async function installPaperReader(page){
   await page.addInitScript(()=>{
+    window.navigationTile=(x,y)=>{
+      const layer=document.querySelector('main[data-navigating] .navigation-paper');
+      if(layer instanceof HTMLCanvasElement)return layer;
+      return layer && Array.from(layer.children).find(canvas=>{
+        const r=canvas.getBoundingClientRect();
+        return x>=r.left && x<r.right && y>=r.top && y<r.bottom;
+      });
+    };
     let pending=0;
     const WorkerClass=window.Worker;
     if(WorkerClass)window.Worker=class extends WorkerClass{

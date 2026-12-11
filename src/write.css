@@ -11,6 +11,8 @@ main{position:fixed;inset:0;overflow:clip;isolation:isolate;background:#f6f7f9}
 main[data-navigating] :is(.paper,.gpu-paper){opacity:0}
 main[data-navigating] .paper[data-renderer='webgpu-worker'][data-pencil-preview]{opacity:1}
 .navigation-paper{inset:0 auto auto 0;transform-origin:0 0;will-change:transform}
+main:not([data-navigating]) .navigation-paper{visibility:hidden}
+.navigation-paper>canvas{position:absolute;display:block}
 .live-lenses{position:absolute;z-index:-1;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);pointer-events:none}
 .pencil-tip{position:absolute;top:0;left:0;pointer-events:none}
 .paper.ready{pointer-events:auto}
