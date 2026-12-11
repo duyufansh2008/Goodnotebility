@@ -139,7 +139,7 @@ function SettingsBoard(p: Props) {
       <nav className="policy-links">{policies.map(policy => <a key={policy.path} href={policy.path}>{policy.copy[language].title}</a>)}</nav>
     </section>
     <GlassDialog alert controller={confirmDelete.controller}>
-      <GlassDialogContent>
+      <GlassDialogContent className="settings-delete-dialog" tint={0.94} blur={20} optics={{frostMix:1}}>
         <GlassDialogTitle>{tr('删除「{0}」？',deleteTitle)}</GlassDialogTitle>
         <GlassDialogDescription>{p.enabled
           ? tr('画板的笔迹和附件将被删除，并同步到使用此账户的其他设备。此操作无法撤销。')

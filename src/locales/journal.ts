@@ -425,4 +425,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "首次開啟個人畫板會看到可跳過的五段動畫，介紹書寫、縮放、資料批註、畫布助教和畫板管理。可在設定中重看。教學支援減少動態效果。",
     "Your first personal board opens with a skippable five-step tutorial covering writing, zooming, document annotation, the canvas tutor, and board management. Watch it again in Settings. The tutorial respects reduced motion."
   ],
+  "2026-12-11-settings-dialog-input-title": [
+    "修正設定彈窗和重新命名輸入框",
+    "Clearer delete confirmation and rename field"
+  ],
+  "2026-12-11-settings-dialog-input-body": [
+    "刪除確認開啟的第一幀就清晰可讀。重新命名輸入框移除了系統方框，聚焦時沿玻璃外緣顯示提示。",
+    "The delete confirmation is readable from its first frame. The rename field shows its focus indicator around the glass shell without an inner border."
+  ],
 };
