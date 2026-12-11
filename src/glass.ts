@@ -149,6 +149,19 @@ export function warmGlass(paper:NavigationPaper){
   prepareGlass(paper);
   if(atlas && !movingPaper && !liveStroke)lensRenderer?.drawPaperLenses(atlas,camera);
 }
+// Several optical components can finish in the same engine frame. Present their
+// final parameters together before the browser composites the frame.
+let glassDrawQueued=false;
+function presentGlass(){
+  if(glassDrawQueued)return;
+  glassDrawQueued=true;
+  queueMicrotask(()=>{
+    glassDrawQueued=false;
+    if(!source || liveStroke)return;
+    prepareGlass(source);
+    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
+  });
+}
 export function releaseGlass(paper:NavigationPaper){
   if(source!==paper)return;
   if(atlas)atlas.canvas.width=atlas.canvas.height=1;
@@ -200,7 +213,7 @@ export function glass(host:HTMLElement,offset=0) {
       view.repaint=true;if(geometry)view.dirty=true;engine.wake();
     };
     const view:GlassView={
-      canvas,ctx,dirty:true,visible:true,eventBackdrop:!embedded,paperGPU:!embedded && host.matches('.tools,.edits'),button:host.tagName==='BUTTON',
+      canvas,ctx,dirty:true,visible:true,eventBackdrop:!embedded,button:host.tagName==='BUTTON',
       step(dt,still){
         if(!selectable)return false;
         const moving=still?false:stepSpring(spring,offset,{omega:27,zeta:.77},dt);
@@ -227,12 +240,11 @@ export function glass(host:HTMLElement,offset=0) {
           refraction:{refract:44,magnify:0,dispersion:.12*(1-card),blurCenter:.35,blurEdge:2.2,
             ...(menu && {blur:10.25*card,blurMix:.89}),
             frost:selectable ? .53 : .20+.40*card,paint(back){
-              direct?.observe(back.canvas);
               paintPatch(back,box,w,h);
             }}
         };
       },
-      drawn(){if(!host.hasAttribute('data-glass-ready'))host.dataset.glassReady='';if(direct && !liveStroke && source){prepareGlass(source);if(atlas)renderer.drawPaperLenses(atlas,camera);}},
+      drawn(){if(!host.hasAttribute('data-glass-ready'))host.dataset.glassReady='';if(direct)presentGlass();},
       lost(){delete host.dataset.glassReady;}
     };
     move=()=>refresh(undefined,true);

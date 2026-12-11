@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { preview, enter } from './accounts.mjs';
 
-const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
+const server=process.env.WRITE_URL?null:await preview({build:{outDir:process.env.WRITE_BASE_DIST||'dist'},preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){

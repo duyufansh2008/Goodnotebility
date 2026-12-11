@@ -259,7 +259,11 @@ float frostDeep(float d) {
   return 1.0 - smoothstep(-band, -0.5 * band, d);
 }
 vec3 frostPicture() {
+#ifdef PAPER_LENS
+  return uSurface;
+#else
   return texture(uFrostPic, FRAGMENT_PX * uFrostPass.zw).rgb;
+#endif
 }
 
 void main() {

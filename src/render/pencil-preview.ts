@@ -14,6 +14,7 @@ export class PencilPreview {
   private frame=0;
   constructor(private canvas:HTMLCanvasElement){
     this.tipCanvas.className='pencil-tip';this.tipCanvas.hidden=true;
+    this.tipCanvas.dataset.renderer='canvas2d';
     this.tipCanvas.setAttribute('aria-hidden','true');canvas.after(this.tipCanvas);
   }
   dispose(){this.reset();this.tipCanvas.remove();}

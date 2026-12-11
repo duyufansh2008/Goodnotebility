@@ -9,7 +9,14 @@ const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--enable-un
 try{
   const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:660},reducedMotion:'reduce',serviceWorkers:'block'});
   await page.addInitScript(()=>{
-    const counts=window.renderCost={copies:0,ms:0};
+    const counts=window.renderCost={copies:0,ms:0,windowSubmits:0,externalImageBytes:0};
+    const submit=GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit=function(...args){counts.windowSubmits++;return submit.apply(this,args);};
+    const transfer=GPUQueue.prototype.copyExternalImageToTexture;
+    GPUQueue.prototype.copyExternalImageToTexture=function(src,dst,size){
+      counts.externalImageBytes+=(size.width ?? size[0])*(size.height ?? size[1])*4;
+      return transfer.call(this,src,dst,size);
+    };
     const raf=requestAnimationFrame.bind(window);
     window.requestAnimationFrame=fn=>raf(t=>{const start=performance.now();try{fn(t);}finally{counts.ms+=performance.now()-start;}});
     const draw=CanvasRenderingContext2D.prototype.drawImage;
@@ -55,6 +62,9 @@ try{
   const beforeIdle=await worker.evaluate(()=>self.gpuCost.submits);
   await page.waitForTimeout(650);
   assert.equal(await worker.evaluate(()=>self.gpuCost.submits),beforeIdle,'reading at rest does not submit paper work');
+  const idleWindows=await page.evaluate(()=>window.renderCost.windowSubmits);
+  await page.waitForTimeout(650);
+  assert.equal(await page.evaluate(()=>window.renderCost.windowSubmits),idleWindows,'reading at rest does not submit window GPU work');
   for(const mode of ['pan','write']){
     const result=await page.evaluate(async mode=>{
       const c=document.querySelector('.paper'),m=window.renderCost;
@@ -93,7 +103,7 @@ try{
       const next=async(x,y)=>{const start=performance.now();do{await frame();const testing=performance.now();const found=visible(x,y);probeMs+=performance.now()-testing;if(found)return;}while(performance.now()-start<5000);throw Error('Expected '+mode+' ink at '+x+','+y+' / '+JSON.stringify({renderer:c.dataset.renderer,nav:!!document.querySelector('main[data-navigating]'),rect:c.getBoundingClientRect().toJSON(),tile:window.navigationTile(x,y)?.getBoundingClientRect().toJSON()}));};
       if(mode==='write'){pen('pointerdown',0);await next(100,585);}
       probes=probeMs=0;
-      const startMs=m.ms,startCopies=m.copies,times=[];
+      const before={...m},times=[];
       let dispatchMs=0;
       for(let i=1;i<=64;i++){
         const start=performance.now();
@@ -105,7 +115,9 @@ try{
         times.push(performance.now()-start);
       }
       const result={renderer:c.dataset.renderer||'canvas2d',updates:times.length,
-        inputAndRafMs:+(m.ms-startMs+dispatchMs).toFixed(1),canvasCopies:m.copies-startCopies-probes};
+        inputAndRafMs:+(m.ms-before.ms+dispatchMs).toFixed(1),canvasCopies:m.copies-before.copies-probes,
+        windowQueueSubmits:m.windowSubmits-before.windowSubmits,windowExternalImageBytes:m.externalImageBytes-before.externalImageBytes,
+        glass:{surfaces:document.documentElement.dataset.glassRenderer,atlas:document.querySelector('.live-lenses')?.dataset.renderer??null}};
       const worstUpdate=1+times.indexOf(Math.max(...times));
       const firstMs=+times[0].toFixed(1);
       times.sort((a,b)=>a-b);

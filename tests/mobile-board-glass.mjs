@@ -88,6 +88,8 @@ try{
       await page.evaluate(()=>window.delayGlassSnapshot=true);
       await checkEdges(page);
       await checkEdges(page);
+      const lensBackend=await page.getByRole('combobox').locator('canvas').getAttribute('data-renderer');
+      assert.equal(lensBackend,backend,'the popup trigger presents on the selected backend');
       console.log(scenario,backend,'button and menu pixels matched all four edges on open and reopen');
     }finally{await browser.close();}
   }

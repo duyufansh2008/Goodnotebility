@@ -1,20 +1,22 @@
 // Devices and their resources are shared only inside the current window or worker.
-type Shared = {device:GPUDevice; listeners:Set<()=>void>; valid:boolean};
+type Shared = {device:GPUDevice; listeners:Set<()=>void>; valid:boolean; swiftShader:boolean};
 let current:Promise<Shared>|undefined;
 export async function acquireDevice(onLost:()=>void) {
   const request=current??=(async()=>{
-    const adapter=await navigator.gpu?.requestAdapter({powerPreference:'low-power'});
+    let adapter=await navigator.gpu?.requestAdapter({powerPreference:'low-power'});
     if(!adapter)throw Error('WebGPU adapter unavailable');
-    const descriptor:GPUDeviceDescriptor=adapter.features.has('timestamp-query') ? {requiredFeatures:['timestamp-query']} : {};
-    const device=await adapter.requestDevice(descriptor).catch(error=>{
-      if(!descriptor.requiredFeatures)throw error;
-      // Optional feature acquisition must never prevent the core renderer from starting.
-      return navigator.gpu.requestAdapter({powerPreference:'low-power'}).then(adapter=>{
-        if(!adapter)throw error;
-        return adapter.requestDevice();
-      });
-    });
-    const shared:Shared={device,listeners:new Set(),valid:true};
+    let device:GPUDevice;
+    try{
+      const features:GPUFeatureName[]=adapter.features.has('timestamp-query')?['timestamp-query']:[];
+      device=await adapter.requestDevice({requiredFeatures:features});
+    }catch(error){
+      if(!adapter.features.has('timestamp-query'))throw error;
+      adapter=await navigator.gpu.requestAdapter({powerPreference:'low-power'});
+      if(!adapter)throw error;
+      device=await adapter.requestDevice();
+    }
+    const info=adapter.info;
+    const shared:Shared={device,listeners:new Set(),valid:true,swiftShader:info?.isFallbackAdapter===true && info.architecture==='swiftshader'};
     const notify=()=>{
       if(!shared.valid)return;
       shared.valid=false;
@@ -31,7 +33,7 @@ export async function acquireDevice(onLost:()=>void) {
   const {device,listeners}=shared;
   const listener=()=>onLost();
   listeners.add(listener);
-  return {device,release(){
+  return {device,swiftShader:shared.swiftShader,release(){
     if(listeners.delete(listener) && !listeners.size){
       if(current===request)current=undefined;
       shared.valid=false;

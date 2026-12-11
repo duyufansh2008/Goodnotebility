@@ -84,7 +84,7 @@ try{
     await paper.waitFor();
     if(original)await page.locator('.tools[data-glass-ready]').waitFor();
     else await page.waitForFunction(mode=>document.querySelector('.paper')?.dataset.renderer===(mode==='legacy'?'canvas2d':mode)
-      && document.documentElement.dataset.glassRenderer===(mode==='legacy'?'webgl2':'webgpu-worker'),mode);
+      && document.documentElement.dataset.glassRenderer===(mode==='legacy'?'webgl2':'webgpu'),mode);
     const capture=async(name,selector)=>{
       const pixels=await page.locator(selector).first().evaluate((c,isPaper)=>{
         const ctx=isPaper?window.paperPixels(c):c.getContext('2d');
@@ -233,7 +233,7 @@ try{
         const worker=page.workers().find(w=>w.url().includes('paper.worker'));
         await worker.evaluate(()=>self.paperDevice.destroy());
       }
-      await page.evaluate(()=>{window.loseGlass();for(const device of window.writeDevices)device.destroy();});
+      await page.evaluate(()=>{for(const device of window.writeDevices)device.destroy();});
       await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='canvas2d'
         && document.documentElement.dataset.glassRenderer==='webgl2' && document.documentElement.dataset.sliderRenderer==='webgl2');
       await pen('pointerup',240,205);await still();
@@ -245,6 +245,8 @@ try{
         throw error;
       }
       await still();await intact();
+      await page.waitForFunction(()=>document.documentElement.dataset.glassRenderer==='webgpu'
+        && document.documentElement.dataset.sliderRenderer==='webgpu');
     }
     assert.deepEqual(errors,[]);await page.close();
   }

@@ -489,4 +489,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "快速平移與縮放時，圖塊和玻璃背景會依負載調整精度，停下後恢復高清。鉛筆保留原有清晰度及全部取樣。GPU 暫時無法使用時仍可書寫，畫板在閒置後會嘗試恢復 GPU 繪製。",
     "Tiles and glass backdrops adapt to the rendering load during quick pans and zooms, then return to full detail. Pencil strokes keep their original resolution and input samples. If the GPU becomes unavailable, you can keep writing while the board waits for idle time to retry GPU rendering."
   ],
+  "2026-12-11-liquid-glass-gpu-title": [
+    "液態玻璃沿用同一 WebGPU 裝置",
+    "Liquid Glass shares a WebGPU device"
+  ],
+  "2026-12-11-liquid-glass-gpu-body": [
+    "支援 WebGPU 的硬體會用同一裝置繪製工具列折射、選單、開關、滑桿和頁面進場動畫。快速平移時，工具列跟隨目前的畫板，即時筆跡保留原有清晰度。瀏覽器無法使用相應的 WebGPU 路徑時會自動切換。",
+    "Supported hardware draws toolbar refraction, menus, switches, sliders, and page transitions on one WebGPU device. During fast pans, the toolbar follows the current board and live ink stays sharp. The browser switches renderers when a WebGPU path is unavailable."
+  ],
 };

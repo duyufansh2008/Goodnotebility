@@ -13,7 +13,7 @@ original.addPage([235,314]);
 const source=Buffer.from(await original.save());
 const word=await Packer.toBuffer(new Document({sections:[{children:[new Paragraph('Private Word paragraph 12345'),new Table({rows:[new TableRow({children:[new TableCell({children:[new Paragraph('Local table')]})]})]})]}]}));
 const localCsp="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
-const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0,headers:{'Content-Security-Policy':localCsp}}});
+const server=process.env.WRITE_URL?null:await preview({build:{outDir:process.env.WRITE_BASE_DIST||'dist'},preview:{host:'127.0.0.1',port:0,headers:{'Content-Security-Policy':localCsp}}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});

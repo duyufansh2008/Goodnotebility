@@ -60,3 +60,37 @@ Linux x86-64，Playwright Chromium 153.0.8010.12，SwiftShader 软件 GPU，900�
 - Chromium 和 WebKit 的 Drive 回归覆盖授权接受与拒绝、跨设备恢复、断网补传、重命名、删除和账户隔离。
 
 局部输出仍通过浏览器的 Canvas 合成，荧光笔和橡皮的两张累积遮罩仍覆盖整个背板。大屏幕的全精度受现有最大画布尺寸与面积预算限制。纹理统计为应用层逻辑字节，浏览器内部所有分配、长时间堆内存及真实 Apple 设备的功耗、物理屏幕刷新率和端到端 Apple Pencil 延迟仍待验证。下一轮应以真实 iPad Pro 的长时书写与快速平移、Safari 帧轨迹和高速摄影测量为依据，再判断是否值得将累积遮罩拆为图块。
+
+## Liquid Glass 后端迁移
+
+对照点为调度与图块优化之后的 `e5bb629`。此次迁移沿用纸面 Worker、Canvas 2D 即时墨迹、图块精度控制、受损区域更新以及已经测过的画板提交背压。
+
+| 路径 | 支持 WebGPU 的硬件 | 兼容路径与诊断 |
+| --- | --- | --- |
+| 持久化画板 | Worker WebGPU，必要时使用窗口 WebGPU | Canvas 2D。查看 `.paper[data-renderer]` |
+| 即时墨迹和铅笔尖端 | Canvas 2D，保留设备可用精度与输入采样 | `.paper` 与 `.pencil-tip` |
+| 固定工具栏和编辑控件的纸面折射 | 每组一个 WebGPU 图集与合成表面，共用窗口 Device | WebGL2 或独立玻璃表面。查看 `.live-lenses[data-renderer]`、`data-renderer-reason` |
+| 弹窗和玻璃表面 | 窗口 WebGPU。反射混合在 GPU 纹理上完成 | WebGL2，完全不可用时 CSS。查看玻璃 canvas 的 `data-renderer` 和根元素的 `data-glass-renderer` |
+| 滑杆、开关 | 窗口 WebGPU，与玻璃表面共用 Device | WebGL2 或 CSS。查看控件 canvas 的 `data-renderer` 或根元素的 `data-slider-renderer` |
+| 入场聚拢、波纹与模糊 | 窗口 WebGPU。波纹中间图与 mipmap 留在同一 Device，准备和屏幕输出合并提交 | WebGL2、简化 WebGL 波带或浏览器过渡。查看 `[data-glass-gather]`、`[data-sweep-band]` 的 `data-renderer` 和 `data-renderer-reason` |
+
+窗口内共享 Device、队列与 mipmap 管线。画板 Worker 保留自己的 Device 与位图交接。DOM、纸面导航图块与 PDF 依旧通过局部 Canvas 快照上传。浏览器负责上传与合成，Web 标准没有提供这里可以依赖的跨 Device/Worker 零复制保证。玻璃普通表面仍使用浏览器的 Canvas 合成，迁移移除了玻璃专用 Worker 的往返位图传输。工具栏光学模型继续使用同一着色器，按 Atlas 可见范围裁剪，并复用纹理、缓冲区和绑定组。首个可见帧由浏览器合成截图验证。
+
+Chromium 确认是 SwiftShader 软件适配器时，工具栏图集和大面积多级模糊波纹选择 WebGL2。采集与普通表面仍可使用 WebGPU。这个例外要求浏览器同时报告软件降级标记与 `swiftshader` 架构，未依据操作系统、浏览器或设备型号猜测。
+
+详细遥测使用 `?render-metrics`。浏览器 RAF 间距、CPU 提交、支持时的 GPU 时戳、异步队列完成耗时各自独立。像素读回探针包含浏览器调度与读回开销。实际屏幕刷新率、Apple Pencil 端到端可见延迟、原生 Metal 并排测试及设备功耗需要在真实 Apple 设备上复验。后续需要对大范围波纹与模糊、普通玻璃表面的浏览器合成上传以及极端负载的 P99 做硬件采样。
+
+### 迁移前后测量
+
+同一台 Linux x86-64 主机、Playwright Chromium 153.0.8010.12、SwiftShader、相同 DPR、视口和测试画板。快速平移的 192 次 RAF 间隔在取像素前采集，另用 20 次跨图块交互检查笔迹、工具栏折射与停止后交接。各轮的 P99 和读回探针存在较大波动。
+
+| 观测 | e5bb629 | 迁移构建，自动选择 | 测试覆盖，强制 WebGPU 图集 |
+| --- | ---: | ---: | ---: |
+| 第一组快速平移 RAF P50 / P95 / P99 | 33 / 150 / 1050 ms | 33 / 150 / 183 ms | 50 / 200 / 233 ms |
+| 第一组跨图块像素探针 P95 | 126 ms | 118 ms | 228 ms |
+| 首帧与后续复测 | 首帧通过 | 首帧通过 | 首帧与后续折射通过 |
+| 300 笔画板静止后的新 GPU 提交 | Worker 0，Window 0 | Worker 0，Window 0 | — |
+
+另一轮强制 WebGPU 图集的 RAF P95 为 217 ms，像素探针 P95 为 296 ms。软件 GPU 上完整入场的首帧、中位帧间隔和尾帧因浏览器争用和画面快照开销波动，未观察到可重复的 WebGPU 波纹净收益。上表支持保留软件适配器例外，不能外推到 Apple Silicon。次级探针的读回和 RAF 计数衡量的是浏览器表现。
+
+WebGPU 和 WebGL2 波纹在 0.12、0.34、0.52、0.74 四个动画阶段的像素平均通道差异分别为 0.384、0.225、0.023、0.014（8 bit）。这些阶段超过 12 的像素通道占比均低于测试输出精度 0.0001。Chromium 窗口控件像素对照通过，WebKit 回归使用兼容后端。受控 GPU 压力下峰值为两个未完成画板提交，122 个真实输入样本完整保留。12 次尺寸变化创建 26 张遮罩，释放 24 张，保留两张当前遮罩。运行时间足以覆盖重复调整和重建，真实设备长时内存与耗电仍待实测。

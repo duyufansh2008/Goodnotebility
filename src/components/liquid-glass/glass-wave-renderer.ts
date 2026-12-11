@@ -520,6 +520,83 @@ function pixelSize(source: TexImageSource): { w: number; h: number } {
   }
 }
 
+export function waveUniforms(){
+  const field=new Float32Array(19),pal=new Float32Array(27),ahead=new Float32Array(3),behind=new Float32Array(3);
+  let palKey:unknown;
+  return (set:(name:string,...values:number[])=>void,array:(name:string,values:Float32Array,width:number)=>void,
+    front:Front|null, style:WaveStyle,lumps:Float32Array,options:FrameOptions,alpha:boolean,content:boolean,same:boolean)=>{
+    const live = !!front
+    set('uLive', live ? 1 : 0)
+    if (!front) {
+      set('uRevealed', 0)
+      return
+    }
+    const gain = content ? Math.min(Math.max(options.gain ?? 1, 0), 1) : 0
+    const energy = front.energy * gain
+    const gravity = front.gravity * gain
+    const f=field
+    f[0] = front.ox
+    f[1] = front.oy
+    f[2] = front.spine
+    f[3] = front.radius
+    f[4] = front.squash
+    f[5] = front.time
+    f[6] = energy
+    f[7] = front.swell
+    f[8] = front.width
+    f[9] = front.height
+    f[10] = gravity
+    f[11] = front.glow
+    f[12] = front.clearRadius
+    f[13] = front.rim
+    f[14] = front.tilt
+    f[15] = front.ring ? 1 : 0
+    f[16] = front.hold
+    f[17] = front.launched ? 1 : 0
+    f[18] = front.hairClearRadius
+    array('uF', f, 1)
+    const acting = energy > 0
+    set('uContent', front.hasCleared ? 0 : 1)
+    set('uRevealed', front.launched ? 1 : 0)
+    set('uLens', acting || gravity > 0 ? 1 : 0)
+    set('uSame', options.same || same ? 1 : 0)
+    set('uRound', options.round ? 1 : 0)
+    set('uFloor', Math.min(Math.max(options.floor ?? (alpha ? 0 : 1), 0), 1))
+    set('uRelease', Math.max(options.release ?? 0, 0))
+    set('uAmplitude', style.amplitude)
+    set('uLensWidth', style.lensWidth)
+    set('uAberration', style.aberration)
+    set('uBlur', acting ? Math.max(style.blur, NEAR) : 0)
+    set('uBlurAhead', style.blurAhead)
+    set('uBlurBehind', style.blurBehind)
+    set('uNear', NEAR)
+    const colors = Math.min(style.palette.colors.length, 9)
+    if (palKey !== style.palette) {
+      palKey = style.palette
+      for (let i = 0; i < colors; i++) pal.set(oklab(style.palette.colors[i]), i * 3)
+      ahead.set(oklab(style.palette.ahead))
+      behind.set(oklab(style.palette.behind))
+    }
+    array('uPal', pal, 3)
+    set('uPalCount', Math.max(colors, 1))
+    array('uAhead', ahead, 3)
+    array('uBehind', behind, 3)
+    set('uLead', style.lead)
+    set('uTail', style.tail)
+    set('uStrength', style.strength)
+    set('uRimWidth', style.rimWidth)
+    set('uRimSoftness', style.rimSoftness)
+    set('uCorner', style.cornerRadius)
+    set('uUneven', style.rimUnevenness)
+    set('uPulse', style.rimPulse)
+    set('uHairW', style.hairlineWidth)
+    set('uHairO', style.hairlineOpacity)
+    set('uHairWhite', style.hairlineWhite)
+    array('uLumps', lumps, 3)
+
+  };
+}
+const WAVE_INTS=new Set(['uContent','uRevealed','uLens','uLive','uSame','uRound','uPalCount']);
 export class WaveRenderer {
   private gl: WebGL2RenderingContext
   private quad: WebGLBuffer
@@ -532,13 +609,8 @@ export class WaveRenderer {
   private blank: WebGLTexture | null = null
   private sizePt = { w: 1, h: 1 }
   private farBlur = -1
-  /* Reused every frame, so a wave allocates nothing as it plays. */
-  private field = new Float32Array(19)
-  private dotsSize = 0
-  private pal = new Float32Array(27)
-  private palKey: unknown = null
-  private ahead = new Float32Array(3)
-  private behind = new Float32Array(3)
+  private uniforms=waveUniforms();
+  private dotsSize=0;
   private alpha: boolean
   readonly ok: boolean
 
@@ -823,75 +895,15 @@ export class WaveRenderer {
     }
     gl.uniform2f(m.loc('uSize'), this.sizePt.w, this.sizePt.h)
     gl.uniform2f(m.loc('uPx'), pw, ph)
-    const live = !!front
-    gl.uniform1i(m.loc('uLive'), live ? 1 : 0)
-    if (!front) {
-      gl.uniform1i(m.loc('uRevealed'), 0)
-      this.quadDraw(m)
-      return
-    }
-    const gain = content ? Math.min(Math.max(options.gain ?? 1, 0), 1) : 0
-    const energy = front.energy * gain
-    const gravity = front.gravity * gain
-    const f = this.field
-    f[0] = front.ox
-    f[1] = front.oy
-    f[2] = front.spine
-    f[3] = front.radius
-    f[4] = front.squash
-    f[5] = front.time
-    f[6] = energy
-    f[7] = front.swell
-    f[8] = front.width
-    f[9] = front.height
-    f[10] = gravity
-    f[11] = front.glow
-    f[12] = front.clearRadius
-    f[13] = front.rim
-    f[14] = front.tilt
-    f[15] = front.ring ? 1 : 0
-    f[16] = front.hold
-    f[17] = front.launched ? 1 : 0
-    f[18] = front.hairClearRadius
-    gl.uniform1fv(m.loc('uF'), f)
-    const acting = energy > 0
-    gl.uniform1i(m.loc('uContent'), front.hasCleared ? 0 : 1)
-    gl.uniform1i(m.loc('uRevealed'), front.launched ? 1 : 0)
-    gl.uniform1i(m.loc('uLens'), acting || gravity > 0 ? 1 : 0)
-    gl.uniform1i(m.loc('uSame'), options.same || revealed === content ? 1 : 0)
-    gl.uniform1i(m.loc('uRound'), options.round ? 1 : 0)
-    gl.uniform1f(m.loc('uFloor'), Math.min(Math.max(options.floor ?? (this.alpha ? 0 : 1), 0), 1))
-    gl.uniform1f(m.loc('uRelease'), Math.max(options.release ?? 0, 0))
-    gl.uniform1f(m.loc('uAmplitude'), style.amplitude)
-    gl.uniform1f(m.loc('uLensWidth'), style.lensWidth)
-    gl.uniform1f(m.loc('uAberration'), style.aberration)
-    gl.uniform1f(m.loc('uBlur'), acting ? Math.max(style.blur, NEAR) : 0)
-    gl.uniform1f(m.loc('uBlurAhead'), style.blurAhead)
-    gl.uniform1f(m.loc('uBlurBehind'), style.blurBehind)
-    gl.uniform1f(m.loc('uNear'), NEAR)
-    const colors = Math.min(style.palette.colors.length, 9)
-    if (this.palKey !== style.palette) {
-      this.palKey = style.palette
-      for (let i = 0; i < colors; i++) this.pal.set(oklab(style.palette.colors[i]), i * 3)
-      this.ahead.set(oklab(style.palette.ahead))
-      this.behind.set(oklab(style.palette.behind))
-    }
-    gl.uniform3fv(m.loc('uPal'), this.pal)
-    gl.uniform1i(m.loc('uPalCount'), Math.max(colors, 1))
-    gl.uniform3fv(m.loc('uAhead'), this.ahead)
-    gl.uniform3fv(m.loc('uBehind'), this.behind)
-    gl.uniform1f(m.loc('uLead'), style.lead)
-    gl.uniform1f(m.loc('uTail'), style.tail)
-    gl.uniform1f(m.loc('uStrength'), style.strength)
-    gl.uniform1f(m.loc('uRimWidth'), style.rimWidth)
-    gl.uniform1f(m.loc('uRimSoftness'), style.rimSoftness)
-    gl.uniform1f(m.loc('uCorner'), style.cornerRadius)
-    gl.uniform1f(m.loc('uUneven'), style.rimUnevenness)
-    gl.uniform1f(m.loc('uPulse'), style.rimPulse)
-    gl.uniform1f(m.loc('uHairW'), style.hairlineWidth)
-    gl.uniform1f(m.loc('uHairO'), style.hairlineOpacity)
-    gl.uniform1f(m.loc('uHairWhite'), style.hairlineWhite)
-    gl.uniform3fv(m.loc('uLumps'), lumps)
+    this.uniforms((name,...values)=>{
+      const loc=m.loc(name);
+      if(values.length===2)gl.uniform2f(loc,values[0],values[1]);
+      else if(WAVE_INTS.has(name))gl.uniform1i(loc,values[0]);
+      else gl.uniform1f(loc,values[0]);
+    },(name,values,width)=>{
+      if(width===3)gl.uniform3fv(m.loc(name),values);
+      else gl.uniform1fv(m.loc(name),values);
+    },front,style,lumps,options,this.alpha,!!content,revealed===content);
     this.quadDraw(m)
 
     if (dots && dots.count > 0) {
