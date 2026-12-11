@@ -78,7 +78,7 @@ async function exercise(name){
     await page.evaluate(()=>{
       window.firstAssistantFrame=new Promise(resolve=>{
         function check(){
-          const close=document.querySelector('dialog[open] header button');
+          const close=document.querySelector('dialog[open] button[aria-label="关闭画布助教"]');
           if(!close){requestAnimationFrame(check);return;}
           resolve(getComputedStyle(close).outlineStyle);
         }
@@ -92,6 +92,8 @@ async function exercise(name){
     const close=page.getByRole('button',{name:'关闭画布助教'});
     assert.equal(await page.evaluate(()=>window.firstAssistantFrame),'none');
     assert.equal(await close.evaluate(button=>getComputedStyle(button).outlineStyle),'none');
+    await page.keyboard.press('Tab');
+    assert(await page.getByRole('button',{name:'历史对话',exact:true}).evaluate(button=>button.matches(':focus-visible')));
     await page.keyboard.press('Tab');
     assert(await close.evaluate(button=>button.matches(':focus-visible')));
     await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
