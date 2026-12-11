@@ -8,6 +8,46 @@ pdf.addPage([200,130]);pdf.addPage([170,110]);
 const bytes=Buffer.from(await pdf.save());
 const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
+
+async function checkMenuOpening(page, open){
+  await page.evaluate(()=>{
+    window.boardMenuFrames=new Promise(resolve=>{
+      const frames=[];
+      const deadline=performance.now()+3000;
+      function read(){
+        const trigger=document.querySelector('.board-controls [role=combobox]');
+        const list=document.querySelector('.board-controls [role=listbox]');
+        const popup=list?.closest('[data-slot="select-content"]');
+        if(popup){
+          const a=trigger.getBoundingClientRect(),b=popup.getBoundingClientRect();
+          const style=getComputedStyle(popup);
+          if(b.width && b.height && style.visibility==='visible' && Number(style.opacity)>0){
+            frames.push({
+              left:b.left-a.left,right:b.right-a.right,gap:b.top-a.bottom,
+              bottom:b.bottom,viewport:window.visualViewport.height+window.visualViewport.offsetTop,
+              opacity:Number(style.opacity),
+              labelsVisible:[list,...list.querySelectorAll('[role=option]')].every(el=>getComputedStyle(el).opacity==='1')
+            });
+          }
+        }
+        if(frames.at(-1)?.opacity===1 || performance.now()>deadline)resolve(frames);
+        else requestAnimationFrame(read);
+      }
+      requestAnimationFrame(read);
+    });
+  });
+  await open();
+  const frames=await page.evaluate(()=>window.boardMenuFrames);
+  assert.equal(frames.at(-1)?.opacity,1,'The board menu finished opening');
+  for(const [i,frame] of frames.entries()){
+    assert(Math.abs(frame.left)<1 && Math.abs(frame.right)<1 && Math.abs(frame.gap-12)<1,JSON.stringify(frame));
+    assert(frame.bottom<=frame.viewport && frame.labelsVisible,JSON.stringify(frame));
+    assert(!i || frame.opacity>=frames[i-1].opacity,JSON.stringify(frames));
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('.board-controls [data-slot="select-content"]').waitFor({state:'hidden'});
+}
+
 try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
@@ -20,21 +60,7 @@ try{
       const doc=name=>page.locator('img[alt="'+name+' · 1"]');
       const select=page.getByRole('combobox');
       await enter(page,url);await page.locator('.paper.ready').waitFor();
-      const frames=await select.evaluate(async trigger=>{
-        trigger.click();
-        const widths=[];
-        for(let i=0;i<14;i++){
-          await new Promise(requestAnimationFrame);
-          const popup=document.querySelector('[role=listbox]')?.closest('[data-glass-popup]');
-          if(popup && Number(getComputedStyle(popup).opacity)>.9){
-            widths.push([popup.getBoundingClientRect().width,trigger.getBoundingClientRect().width]);
-          }
-        }
-        return widths;
-      });
-      assert(frames.length,'The board menu became visible');
-      assert(frames.every(([menu,trigger])=>Math.abs(menu-trigger)<1),JSON.stringify(frames));
-      await page.keyboard.press('Escape');
+      await checkMenuOpening(page,()=>select.tap());
       const shot=async label=>{if(process.env.WRITE_SHOTS){await page.waitForTimeout(650);await page.screenshot({path:process.env.WRITE_SHOTS+'-'+name+'-'+label+'.png'});}};
       async function switchBoard(id){
         await select.click();
@@ -106,8 +132,31 @@ try{
       await switchBoard(2);await doc('独立.pdf').waitFor();
       await select.click();await page.getByRole('option',{name:'+新画板',exact:true}).click();
       await page.waitForFunction(()=>document.querySelector('[role=combobox]')?.textContent==='画板 6');
+      const title='香港中學文憑試會計卷 2A 練習及課堂筆記';
+      await page.evaluate(title=>new Promise((resolve,reject)=>{
+        const req=indexedDB.open('miles-write-boards',1);
+        req.onerror=()=>reject(req.error);
+        req.onsuccess=()=>{
+          const db=req.result;
+          const tx=db.transaction('boards','readwrite');
+          const store=tx.objectStore('boards');
+          store.put(title,6);
+          store.put('附件和手寫筆記'.repeat(12),2);
+          tx.oncomplete=()=>{db.close();resolve();};
+          tx.onabort=()=>{db.close();reject(tx.error);};
+        };
+      }),title);
+      await page.reload();await select.getByText(title,{exact:true}).waitFor();
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      for(const viewport of [{width:1024,height:768},{width:390,height:720},{width:844,height:320}]){
+        await page.setViewportSize(viewport);
+        await checkMenuOpening(page,()=>select.tap());
+      }
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await checkMenuOpening(page,()=>select.press('Space'));
+      assert.equal(await select.evaluate(el=>document.activeElement===el),true);
       assert.deepEqual(errors,[]);
-      console.log(name+' verified destination, page group drag, cancel, first reveal frame, undo, board isolation, reload and reduced motion');
+      console.log(name+' verified board menu alignment and labels from the first visible frame, placement, undo, board isolation and reload');
     }finally{await browser.close();}
   }
 }finally{await server?.close();}

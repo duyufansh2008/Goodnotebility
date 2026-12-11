@@ -10,5 +10,69 @@
 @source "./Login.tsx";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* The positioner and glass calculate the anchor-width on the frame after mounting. */
-[data-glass-popup][data-starting-style]:has([data-new-board]){opacity:0}
+.board-controls {
+  --board-select-width: clamp(112px, 20vw, 148px);
+  position: absolute;
+  z-index: 2;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+}
+.board-controls.named { --board-select-width: clamp(150px, 42vw, 300px); }
+
+/* The trigger and its top-layer menu share a width before the positioner measures either one. */
+.board-controls :is(.board-select, .board-menu) {
+  width: var(--board-select-width);
+  color: #171717;
+  font-size: 15px;
+  font-weight: 500;
+}
+.board-controls .board-select {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  height: 48px;
+  padding: 0 16px 0 20px;
+  border: 1px solid #0000001a;
+  border-radius: 24px;
+  background: #ffffff99;
+  user-select: none;
+}
+.board-select svg { width: 16px; height: 16px; flex: none; opacity: .6; }
+.board-select-value, .board-menu-item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-controls .board-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--available-height, 100dvh);
+  padding: 6px;
+  border: 0;
+  border-radius: 24px;
+  background: #ffffffdb;
+  opacity: 1;
+  transition: opacity 140ms ease-out;
+}
+.board-menu:is(:not([data-side]), [data-starting-style], [data-ending-style]) { opacity: 0; }
+.board-menu-list {
+  min-height: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 18px;
+}
+.board-menu-item {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 16px;
+  line-height: 40px;
+  cursor: pointer;
+  user-select: none;
+}
+.board-menu-item[data-highlighted] { background: #00000014; }
+.board-menu-item[data-selected] { font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .board-controls .board-menu { transition: none; }
+}

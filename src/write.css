@@ -98,13 +98,6 @@ aside{z-index:2}
 .notice{z-index:4;max-width:calc(100% - 34px);overflow-wrap:anywhere;pointer-events:none}
 .word-frame{position:fixed;left:-4000px;top:0;width:1152px;height:1200px;border:0;pointer-events:none}
 
-.board-controls{position:absolute;z-index:2;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left))}
-.board-controls .board-select{width:clamp(112px,20vw,148px);gap:0}
-.board-controls.named .board-select{width:clamp(150px,42vw,300px)}
-.board-controls.named [role=combobox]{overflow:hidden;white-space:nowrap}
-.board-controls.named [role=combobox]>span{overflow:hidden;text-overflow:ellipsis}
-.board-select>label{position:absolute}
-.board-select button{border-style:solid}
 .board-controls~.notice{top:max(74px,calc(env(safe-area-inset-top) + 60px))}
 .journal-history{position:absolute;right:max(14px,env(safe-area-inset-right));top:max(70px,calc(env(safe-area-inset-top) + 60px))}
 .placement{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:transparent;color:inherit;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
