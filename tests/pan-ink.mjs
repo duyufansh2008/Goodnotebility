@@ -25,7 +25,7 @@ try{
       await enter(page,url);
       await stroke(page,210,170);
       const writer=await context.newPage();
-      await installPaperReader(writer);await writer.goto(url);await writer.locator('.paper.ready').waitFor();
+      await installPaperReader(writer);await writer.goto(url+'open.html');await writer.locator('.paper.ready').waitFor();
       await stroke(writer,480,300);await stroke(writer,680,460);
       await writer.evaluate(()=>window.paperSettled());
       await page.bringToFront();

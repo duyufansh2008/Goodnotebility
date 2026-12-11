@@ -777,7 +777,7 @@
   {#if policyCopy}
     <header class="policy-header" bind:this={policyHeader}>
       <nav>
-        <a class="policy-home" href="/write/" lang="en">Miles Write</a>
+        <a class="policy-home" href="/write/" lang="en">Miles-write</a>
         {#if policy?.path===privacyPath}
           <a href={language==='en'?privacyPath:privacyPath+'.'+language+'.html'}>{privacy[language].readOriginal}</a>
         {/if}

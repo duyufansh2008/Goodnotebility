@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-11-public-oauth-brand-title":["公開首頁與 Google 授權說明","Public homepage and Google authorization details"],
+  "2026-12-11-public-oauth-brand-body":["Miles-write 的公開首頁一律顯示產品介紹與試寫畫板，登入後從獨立入口開啟個人畫板。隱私政策與服務條款說明 Google 授權範圍和助教使用限制。助教只產生文字、試算表和固定樣板的教學圖。","The Miles-write homepage always shows the product introduction and practice board. A separate entry opens personal boards after sign-in. The privacy policy and terms explain Google permissions and tutor limits. The tutor outputs text, spreadsheets and diagrams from fixed educational templates."],
   "2026-12-11-privacy-details-title":["補充隱私權政策和資料刪除說明","Expanded privacy policy and data deletion instructions"],
   "2026-12-11-privacy-details-body":["隱私權政策逐項說明 Google 登入、Drive 同步、畫布助教和自動命名存取的資料、使用範圍、保留期限及刪除方式。完整政策可直接閱讀，亦可在畫板中開啟並暫時批註。","The privacy policy explains the data used by Google sign-in, Drive sync, the canvas tutor and automatic naming, including access, retention and deletion. Read the full policy directly or open it in the board for temporary annotations."],
   "2026-12-11-board-home-title":["在 Miles Write 首頁直接試寫","Try writing on the Miles Write homepage"],

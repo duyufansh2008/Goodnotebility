@@ -8,6 +8,7 @@ import { policies, policyAt } from './src/policies.ts';
 import { privacyBoardPath, privacyPath } from './src/privacy-copy.ts';
 import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
 import { homeContent } from './src/home.ts';
+import { appName, homePath, workspacePath } from './src/routes.ts';
 
 function writePolicyPages(shell){
   for(const [language,path] of Object.entries(privacyPages)){
@@ -19,30 +20,38 @@ function writePolicyPages(shell){
     const {title,sections}=policy.copy['zh-Hans'];
     const related=policies.find(link=>link!==policy);
     const article='<article style="max-width:42rem;max-height:100dvh;overflow:auto;margin:auto;padding:24px;line-height:1.65">'+
-      '<nav><a href="/write/">Miles Write</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
+      '<nav><a href="/write/">Miles-write</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
       '<h1>'+escapeHtml(title)+'</h1>'+sections.map(([heading,body])=>'<h2>'+escapeHtml(heading)+'</h2>'+
         body.split('\n\n').map(paragraph=>'<p>'+escapeHtml(paragraph)+'</p>').join('')).join('')+'</article>';
     const route=policy.path===privacyPath?privacyBoardPath:policy.path+'.html';
     const path='dist/'+route.slice('/write/'.length);
     mkdirSync(dirname(path),{recursive:true});
-    writeFileSync(path,shell.replace('<title>手写画布 · Miles</title>','<title>'+escapeHtml(title)+' · Miles Write</title>')
-      .replace('content="为 Apple Pencil 设计的无限手写画布"','content="Miles Write · '+escapeHtml(title)+'"')
+    writeFileSync(path,shell.replace('<title>手写画布 · Miles</title>','<title>'+escapeHtml(title)+' · Miles-write</title>')
+      .replace('content="为 Apple Pencil 设计的无限手写画布"','content="Miles-write · '+escapeHtml(title)+'"')
       .replace('</head>','<link rel="canonical" href="https://miles.bar'+policy.path+'"></head>')
       .replace('<div id="app"></div>','<div id="app">'+article+'</div>'));
   }
 }
 
-function writeHomeFallback(shell){
-  const copy=homeContent['zh-Hans'];
-  const links=policies.map(policy=>'<a href="'+policy.path+'">'+escapeHtml(policy.copy['zh-Hans'].title)+'</a>');
-  const fallback='<noscript><main class="write-home"><div class="home-content">'+
-    '<header class="home-masthead" lang="en">Miles Write</header>'+
-    '<h1>'+escapeHtml(copy.headline.join(''))+'</h1><p>'+escapeHtml(copy.intro)+'</p>'+
-    '<p>启用 JavaScript 后即可试写并使用 Google 登录。</p>'+
-    '<p>'+links.join(' · ')+'</p></div></main></noscript>';
-  const html=shell.replace('</body>',fallback+'</body>');
-  writeFileSync('dist/index.html',html);
-  return html;
+function homeHtml(shell){
+  const copy=homeContent.en;
+  const links=policies.map(policy=>'<a href="'+policy.path+'">'+escapeHtml(policy.copy.en.title)+'</a>').join('');
+  const features=copy.cards.map(([title,description])=>'<article><h3>'+escapeHtml(title)+'</h3><p>'+escapeHtml(description)+'</p></article>').join('');
+  const html=`<main class="write-home">
+    <header class="home-masthead"><a class="home-brand" href="${homePath}">${appName}</a><nav><a href="#features">${copy.features}</a><a href="${workspacePath}">${copy.openWorkspace}</a></nav></header>
+    <div class="home-content">
+      <section class="home-hero"><div class="home-intro">
+        <h1>${appName}</h1><p class="home-tagline">${copy.headline}</p><p class="home-lede">${copy.intro}</p>
+        <section class="home-login"><nav class="policy-links">${links}</nav><p>${copy.enableDemo}</p></section>
+      </div></section>
+      <section class="home-features" id="features"><h2>${copy.featureTitle}</h2><div class="home-feature-list">${features}</div></section>
+      <section class="home-usage" id="google-data"><h2>${copy.useTitle}</h2><p>${copy.googleUse}</p><h2 id="ai-use">${copy.tutorTitle}</h2><p>${copy.tutorUse}</p></section>
+    </div></main>`;
+  return shell.replace('lang="zh-Hans"','lang="en"')
+    .replace('<title>手写画布 · Miles</title>','<title>'+appName+' · '+escapeHtml(copy.productTitle)+'</title>')
+    .replace('content="为 Apple Pencil 设计的无限手写画布"','content="'+escapeHtml(copy.intro)+'"')
+    .replace('</head>','<link rel="canonical" href="https://miles.bar'+homePath+'"></head>')
+    .replace('<div id="app"></div>','<div id="app">'+html+'</div>');
 }
 
 export default defineConfig({
@@ -69,7 +78,7 @@ export default defineConfig({
         }else if(url.pathname==='/write/privacy-reader.css'){
           res.setHeader('Content-Type','text/css; charset=utf-8');
           res.end(readFileSync('src/privacy-reader.css'));
-        }else if(url.pathname===privacyBoardPath){
+        }else if([privacyBoardPath,workspacePath,'/write/changes.html','/write/admin.html'].includes(url.pathname)){
           req.url='/write/index.html'+url.search;
           next();
         }else next();
@@ -97,8 +106,12 @@ export default defineConfig({
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
       const baseHtml=readFileSync('dist/index.html','utf8');
-      const homeHtml=writeHomeFallback(baseHtml);
-      const files=['index.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const landing=homeHtml(baseHtml);
+      writeFileSync('dist/index.html',landing);
+      writeFileSync('dist/open.html',baseHtml);
+      const journalHtml=baseHtml.replace('<title>手写画布','<title>画布更新记录');
+      writeFileSync('dist/changes.html',journalHtml);
+      const files=['index.html','open.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
@@ -112,12 +125,10 @@ export default defineConfig({
       writePolicyPages(baseHtml);
       const workerMeta='<meta name="write-worker" content="./'+worker+'"></head>';
       const html=baseHtml.replace('</head>',workerMeta);
-      const home=homeHtml.replace('</head>',workerMeta);
-      writeFileSync('dist/index.html',home);
-      // Older installed workers only recognize the original shell URL.
-      writeFileSync('dist/open.html',home);
+      writeFileSync('dist/index.html',landing.replace('</head>',workerMeta));
+      writeFileSync('dist/open.html',html);
       writeFileSync('dist/admin.html',html);
-      writeFileSync('dist/changes.html',html.replace('<title>手写画布','<title>画布更新记录'));
+      writeFileSync('dist/changes.html',journalHtml.replace('</head>',workerMeta));
     }
   }]
 });

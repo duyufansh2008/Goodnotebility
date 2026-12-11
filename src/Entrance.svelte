@@ -4,8 +4,10 @@
   import { currentSession, signOut, receiptKey, type Session } from './access';
   import Workspace from './Workspace.svelte';
   import Home from './Home.svelte';
+  import {isHome} from './routes';
   import './write.css';
   const admin=location.pathname.endsWith('/admin.html');
+  const home=isHome(location.pathname);
   const result=new URL(location.href).searchParams.get('google');
   const errors:Record<string,string>={cancelled:tr('已取消 Google 授权'),account:tr('请选择当前登录的 Google 账户'),permission:tr('尚未授予 Drive 应用数据权限'),failed:tr('Google 授权未完成，请重试')};
   let ready=$state(false),session=$state<Session>({role:null});
@@ -23,10 +25,12 @@
     return ()=>{window.removeEventListener('online',refresh);window.removeEventListener('storage',changed);};
   });
 </script>
-{#if session.role && (!admin || session.subject==='admin')}
+{#if home}
+  <Home error={errors[result || ''] || ''} signedIn={!!session.role}/>
+{:else if session.role && (!admin || session.subject==='admin')}
   <Workspace role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
 {:else if admin}
   <main class="login-screen" aria-label={tr('画布登录')}>{#if ready}<div class="login-panel" use:mountLogin></div>{/if}</main>
 {:else if ready}
-  <Home error={errors[result || ''] || ''}/>
+  <Home error={errors[result || ''] || ''} signedIn={false}/>
 {/if}

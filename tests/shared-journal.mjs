@@ -17,7 +17,7 @@ try{
           await p.goto(url);
           await p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
           assert.equal(await p.locator('input').count(),0);
-          await fixtureSession(p,url);await p.reload();
+          await fixtureSession(p,url);await p.goto(url+'open.html');
         }else{
           await p.goto(url+'admin.html');
           await p.getByLabel('帐号',{exact:true}).fill(accounts.admin.username);

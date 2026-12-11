@@ -3,9 +3,10 @@
   import { language, tr } from './i18n';
   import { homeCopy as copy, homeSample } from './home';
   import { policies } from './policies';
+  import { appName, homePath, workspacePath } from './routes';
   import './home.css';
 
-  let { error }: { error: string } = $props();
+  let { error, signedIn }: { error: string; signedIn: boolean } = $props();
   let practice=$state<HTMLElement>(null!);
   let highlighted=$state(false);
   function tryDemo(){
@@ -35,10 +36,10 @@
   }
 </script>
 
-<main class="write-home" aria-label="Miles Write">
+<main class="write-home" aria-label={appName}>
   <div class="home-aurora" aria-hidden="true"></div>
   <header class="home-masthead">
-    <a class="home-brand" href="/write/" lang="en"><img src="/write/nib.svg" alt="" width="30" height="30">Miles Write</a>
+    <a class="home-brand" href={homePath} lang="en"><img src="/write/nib.svg" alt="" width="30" height="30">{appName}</a>
     <nav>
       <a href="#features">{copy.features}</a>
       <a href="#sign-in">{copy.signIn}</a>
@@ -47,11 +48,16 @@
   <div class="home-content">
     <section class="home-hero">
       <div class="home-intro">
-        <h1>{copy.headline[0]}<br><span>{copy.headline[1]}</span></h1>
+        <h1 lang="en">{appName}</h1>
+        <p class="home-tagline">{copy.headline}</p>
         <p class="home-lede">{copy.intro}</p>
         <section class="home-login" id="sign-in" aria-labelledby="home-login-title">
           <h2 id="home-login-title">{tr('打开你的画板')}</h2>
-          <div use:login></div>
+          {#if signedIn}
+            <a class="home-open" href={workspacePath}>{copy.openWorkspace}</a>
+          {:else}
+            <div use:login></div>
+          {/if}
           <p>{copy.account}</p>
           <nav class="policy-links">
             {#each policies as policy}
@@ -91,6 +97,12 @@
           </article>
         {/each}
       </div>
+    </section>
+    <section class="home-usage" id="google-data">
+      <h2>{copy.useTitle}</h2>
+      <p>{copy.googleUse}</p>
+      <h2 id="ai-use">{copy.tutorTitle}</h2>
+      <p>{copy.tutorUse}</p>
     </section>
   </div>
 </main>

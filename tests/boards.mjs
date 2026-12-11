@@ -167,7 +167,7 @@ try{
       await page.emulateMedia({reducedMotion:'reduce'});await pick('低动态.pdf');await btn('添加到当前画板').click();
       assert.equal(await doc('低动态.pdf').count(),0);await btn('确认放置').click();await doc('低动态.pdf').waitFor();
       await switchBoard(2);await doc('独立.pdf').waitFor();
-      const other=await ctx.newPage();await other.goto(url);await other.locator('.paper.ready').waitFor();
+      const other=await ctx.newPage();await other.goto(url+'open.html');await other.locator('.paper.ready').waitFor();
       await Promise.all([page,other].map(async (tab,i)=>{
         const filename='并行'+i+'.pdf';
         await tab.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
