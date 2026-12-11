@@ -110,11 +110,12 @@ export default defineConfig({
       const landing=homeHtml(baseHtml);
       writeFileSync('dist/index.html',landing);
       writeFileSync('dist/open.html',baseHtml);
+      writeFileSync('dist/admin.html',baseHtml);
       const journalHtml=baseHtml.replace('<title>手写画布','<title>画布更新记录');
       writeFileSync('dist/changes.html',journalHtml);
       const settingsHtml=baseHtml.replace('<title>手写画布','<title>设置');
       writeFileSync('dist/settings.html',settingsHtml);
-      const files=['index.html','open.html','settings.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));

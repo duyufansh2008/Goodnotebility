@@ -107,7 +107,7 @@ function SettingsBoard(p: Props) {
     <section className="settings-section" aria-labelledby="board-account-title">
       <h2 id="board-account-title">{tr('账户')}</h2>
       {p.google && <div className="settings-drive">
-        <Switch label={tr('Google Drive 自动同步')} size="md" labelSide="left" checked={p.enabled} disabled={busy}
+        <Switch controlled label={tr('Google Drive 自动同步')} size="md" labelSide="left" checked={p.enabled} disabled={busy}
           onChange={value => { setError(''); if (value) setAction('drive'); else void run(() => p.toggle(false)); }}/>
         <p role="status">{p.status}</p>
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&

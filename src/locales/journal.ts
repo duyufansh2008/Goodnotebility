@@ -417,4 +417,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "設定列出目前帳戶的所有個人畫板。您可以逐個重新命名、確認刪除，或新增畫板。啟用 Google Drive 同步後，重新命名和刪除也會同步到其他裝置。",
     "Settings lists every personal board for the current account. You can rename or delete individual boards, or create a new one. With Google Drive sync enabled, renames and deletions sync to other devices."
   ],
+  "2026-12-11-offline-and-canvas-fixes-title": [
+    "修復離線開啟與畫板操作",
+    "Offline access and board fixes"
+  ],
+  "2026-12-11-offline-and-canvas-fixes-body": [
+    "曾完成離線快取的管理員可在斷網時重新開啟畫板。取消 Drive 授權或授權未開始時，開關繼續顯示實際的同步狀態。邊寫邊匯入圖片或 PDF 時，檔案命名會在畫板閒置後重試。首頁試寫畫板的旋轉控制點會跟隨指標轉動。",
+    "Administrators can reopen a previously cached board offline. The Drive switch reflects the current sync state if authorization is canceled or fails to start. Image and PDF naming retries when the board is idle after an intervening edit. The practice board’s rotation handle follows the pointer."
+  ],
 };
