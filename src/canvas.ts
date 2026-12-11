@@ -857,7 +857,7 @@ export class Drawing {
     this.camera={x:this.camera.x+dx/this.camera.zoom,y:this.camera.y+dy/this.camera.zoom,zoom:this.camera.zoom};
     this.changed(true);
   }
-  private wheel=(e:WheelEvent)=>{
+  wheel=(e:WheelEvent)=>{
     e.preventDefault(); if (this.active) return;
     if (e.ctrlKey || e.metaKey) this.zoom(this.camera.zoom*Math.exp(-e.deltaY*0.012),this.local(e),true);
     else { const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? this.canvas.clientHeight : 1;
