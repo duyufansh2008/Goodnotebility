@@ -11,10 +11,10 @@ import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
 import { homeContent } from './src/home.ts';
 import { appName, homePath, journalPath, settingsPath, workspacePath } from './src/routes.ts';
 
-function writePolicyPages(shell){
+function writePolicyPages(shell,appearancePath){
   for(const [language,path] of Object.entries(privacyPages)){
     const file=path===privacyPath?path+'.html':path;
-    writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language));
+    writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language).replace('/write/appearance.js',appearancePath));
   }
   cpSync('src/privacy-reader.css','dist/privacy-reader.css');
   for(const policy of policies){
@@ -106,7 +106,11 @@ export default defineConfig({
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
-      const baseHtml=readFileSync('dist/index.html','utf8');
+      const appearance=readFileSync('dist/appearance.js');
+      const appearanceAsset='assets/appearance-'+createHash('sha256').update(appearance).digest('hex').slice(0,16)+'.js';
+      const appearancePath='/write/'+appearanceAsset;
+      writeFileSync('dist/'+appearanceAsset,appearance);
+      const baseHtml=readFileSync('dist/index.html','utf8').replace('/write/appearance.js',appearancePath);
       const landing=homeHtml(baseHtml);
       writeFileSync('dist/index.html',landing);
       writeFileSync('dist/open.html',baseHtml);
@@ -115,7 +119,7 @@ export default defineConfig({
       writeFileSync('dist/changes.html',journalHtml);
       const settingsHtml=baseHtml.replace('<title>手写画布','<title>设置');
       writeFileSync('dist/settings.html',settingsHtml);
-      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','appearance.js','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));
@@ -126,7 +130,7 @@ export default defineConfig({
       writeFileSync('dist/'+worker,script);
       // Existing registrations still check the original path.
       writeFileSync('dist/sw.js',script);
-      writePolicyPages(baseHtml);
+      writePolicyPages(baseHtml,appearancePath);
       const workerMeta='<meta name="write-worker" content="./'+worker+'"></head>';
       const html=baseHtml.replace('</head>',workerMeta);
       writeFileSync('dist/index.html',landing.replace('</head>',workerMeta));
