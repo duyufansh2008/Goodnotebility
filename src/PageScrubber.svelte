@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import type { DocumentItem } from './documents';
   import { glass } from './glass';
   let {doc,index,jump}:{doc:DocumentItem;index:number;jump:(doc:DocumentItem,index:number)=>void}=$props();
@@ -39,10 +40,10 @@
 <div class="page-control" bind:this={host}>
   {#if expanded && doc.pages.length>1}
     <div class="page-rail material" use:glass>
-      <input type="range" aria-label="选择 PDF 页码" aria-orientation="vertical" onkeydown={key} min="1" max={doc.pages.length} value={index+1} oninput={e=>go(+e.currentTarget.value-1)}/>
+      <input type="range" aria-label={tr("选择 PDF 页码")} aria-orientation="vertical" onkeydown={key} min="1" max={doc.pages.length} value={index+1} oninput={e=>go(+e.currentTarget.value-1)}/>
     </div>
   {/if}
-  <button class="page-badge material" use:glass aria-label={doc.name+'，第 '+(index+1)+' 页，共 '+doc.pages.length+' 页'}
+  <button class="page-badge material" use:glass aria-label={tr("{0}，第 {1} 页，共 {2} 页",doc.name,index+1,doc.pages.length)}
     aria-expanded={expanded} onpointerdown={down} onpointermove={move} onpointerup={up} onlostpointercapture={()=>drag=undefined}
     onpointercancel={()=>{drag=undefined;expanded=false;}} onkeydown={key} onclick={e=>{if((!suppressClick || !e.detail) && doc.pages.length>1)expanded=!expanded;suppressClick=false;}}>
     {index+1}<span aria-hidden="true">/</span>{doc.pages.length}

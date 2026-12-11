@@ -4,7 +4,7 @@ import {pipeline} from 'node:stream/promises';
 import {EventSourceParserStream} from 'eventsource-parser/stream';
 
 // Older cached canvases use named SSE events or JSON. Both consume the same ChatKit run.
-async function legacyResponse(upstream,res,streaming){
+async function legacyResponse(upstream,res,streaming,toolResults){
   const send=(name,data)=>res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');
   if(streaming)send('thinking',null);
   let answer='',completed=false;
@@ -19,7 +19,7 @@ async function legacyResponse(upstream,res,streaming){
     if(event.type==='thread.item.done' && event.item.type==='assistant_message')completed=true;
     if(event.type==='client_effect' && event.name==='canvas.proposal' && streaming){
       send('proposal',event.data);
-      if(!answer)send('delta',event.data.text || event.data.title || '已准备好');
+      if(!answer)send('delta',event.data.text || event.data.title || toolResults[event.data.kind]);
       completed=true;
     }
   }
@@ -47,5 +47,5 @@ export async function streamChatKit(context,res,signal,protocol){
     res.flushHeaders();
   }
   if(protocol==='chatkit')await pipeline(upstream,res,{signal});
-  else await legacyResponse(upstream,res,protocol==='legacy');
+  else await legacyResponse(upstream,res,protocol==='legacy',context.toolResults);
 }

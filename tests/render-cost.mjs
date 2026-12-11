@@ -7,7 +7,7 @@ const server=await preview({build:{outDir:process.env.WRITE_BASE_DIST || 'dist'}
 const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader',
   '--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
 try{
-  const page=await browser.newPage({viewport:{width:900,height:660},reducedMotion:'reduce'});
+  const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:660},reducedMotion:'reduce'});
   await page.addInitScript(()=>{
     const counts=window.renderCost={copies:0,ms:0};
     const raf=requestAnimationFrame.bind(window);

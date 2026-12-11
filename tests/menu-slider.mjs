@@ -9,7 +9,7 @@ try{
     const engine={webkit,chromium}[name];
     const browser=await engine.launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
-      const page=await browser.newPage({viewport:{width:1280,height:840},hasTouch:true});
+      const page=await browser.newPage({locale:'zh-CN',viewport:{width:1280,height:840},hasTouch:true});
       page.setDefaultTimeout(10000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       const button=label=>page.getByRole('button',{name:label,exact:true});

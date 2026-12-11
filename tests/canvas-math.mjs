@@ -36,7 +36,7 @@ async function exercise(engine,worker=false){
     '--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']}:
     engine==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:690},deviceScaleFactor:2,
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:690},deviceScaleFactor:2,
       reducedMotion:'reduce',serviceWorkers:server?'allow':'block'});
     page.setDefaultTimeout(20000);
     const errors=[];

@@ -10,7 +10,7 @@ const markdown='**边长**与*面积*\n\n| 边 | 面积 |\n|---|---|\n| 3 | 9 |'
 const program='root = Col([Slider($side, 1, 12, 1, "边长"), Text("面积 = " + ($side * $side)), Flashcard("三角形面积？", "底乘高除以二")])\n$side = 3';
 const answer=markdown+'\n\n```openui\n'+program+'\n```';
 async function mobileGestures(browser,engine){
-  const page=await browser.newPage({viewport:{width:390,height:760},hasTouch:true,isMobile:true,deviceScaleFactor:3,serviceWorkers:'block'});
+  const page=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:760},hasTouch:true,isMobile:true,deviceScaleFactor:3,serviceWorkers:'block'});
   try{
     await enter(page,url);
     await page.getByRole('button',{name:'搜索 · 询问画布助教'}).click();
@@ -54,7 +54,7 @@ async function mobileGestures(browser,engine){
 async function exercise(engine){
   const browser=await ({chromium,webkit})[engine].launch(engine==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:980,height:740},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:980,height:740},serviceWorkers:'block'});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/write/api/ask',async r=>{

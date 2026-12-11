@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tr} from './i18n';
   import {glass} from './glass';
   import type {InkCue} from './ai-gesture';
   import AssistantMark from './AssistantMark.svelte';
@@ -8,7 +9,7 @@
   <svg class="trace" width={cue.size} height={cue.size}><polyline points={cue.trace} fill="none" stroke={cue.color} stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
   <div class="orb material" use:glass><span><AssistantMark/></span></div>
 </div>
-<div class="hold-label" role="status" style:left={'clamp(110px,'+cue.x+'px,calc(100% - 110px))'} style:top={(cue.y>innerHeight-90?cue.y-68:cue.y+34)+'px'}>继续按住，发送画布截图</div>
+<div class="hold-label" role="status" style:left={'clamp(110px,'+cue.x+'px,calc(100% - 110px))'} style:top={(cue.y>innerHeight-90?cue.y-68:cue.y+34)+'px'}>{tr("继续按住，发送画布截图")}</div>
 <style>
   .summon,.hold-label{position:fixed;pointer-events:none;z-index:5}
   .trace,.orb{position:absolute;transform:translate(-50%,-50%)}

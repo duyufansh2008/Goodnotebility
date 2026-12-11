@@ -8,7 +8,7 @@ async function run(engine,name){
   const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
   const browser=await engine.launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const ctx=await browser.newContext({viewport:{width:1024,height:768},hasTouch:true});
+    const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},hasTouch:true});
     const p=await ctx.newPage();p.setDefaultTimeout(9000);
     await p.addInitScript(()=>{
 

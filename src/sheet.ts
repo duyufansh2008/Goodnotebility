@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import {bitmap} from './local-media';
 import {fontFamily} from './text';
 import {validRows,type Rows,type Cell} from './assistant-artifacts';
@@ -68,10 +69,10 @@ export function sheetPages(rows:Rows,scale=1){
 }
 
 export function updatedSheet(doc:Sheet,rows:Rows):Sheet{
-  if(!validRows(rows))throw Error('表格支持 1 至 60 行、最多 12 列，每格最多 240 个字符');
+  if(!validRows(rows))throw Error(tr("表格支持 1 至 60 行、最多 12 列，每格最多 240 个字符"));
   const scale=doc.pages[0].width/sheetLayout(doc.rows).width;
   const next={...doc,rows,pages:sheetPages(rows,scale)};
-  if(!validDocument(next))throw Error('表格超过画板容量，请减少内容后再试');
+  if(!validDocument(next))throw Error(tr("表格超过画板容量，请减少内容后再试"));
   return next;
 }
 export function cellValue(text:string,prior:Cell|undefined):Cell {

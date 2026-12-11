@@ -19,7 +19,7 @@ const data=Buffer.from(await pdf.save());
 async function exercise(name){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:680},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:680},serviceWorkers:'block'});
     const requests=[],errors=[];
     page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
     await page.route('**/write/api/ask',async r=>{

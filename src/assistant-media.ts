@@ -23,6 +23,6 @@ export async function readAttachment(file:File){
 
 export function genericName(name:string){
   const stem=(name || '').trim().replace(/\.(?:pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i,'').trim();
-  return !stem || /^(?:screen ?shot|屏幕快照)\s+[\d.-]+\s+(?:at\s+|上午|下午)?[\d.:]+(?:\s*[ap]m)?$/i.test(stem) || /^(?:img|image|photo|dscn?|pxl|scan|scanned document|document|file|pdf|screenshot|screen ?shot|untitled|照片|图片|截图|屏幕截图|截屏|扫描件|未命名|文档)[\s_()（）.\d:-]*$/i.test(stem) ||
+  return !stem || /^(?:screen ?shot|屏幕快照|螢幕快照)\s+[\d.-]+\s+(?:at\s+|上午|下午)?[\d.:]+(?:\s*[ap]m)?$/i.test(stem) || /^(?:img|image|photo|dscn?|pxl|scan|scanned document|document|file|pdf|screenshot|screen ?shot|untitled|照片|图片|截图|屏幕截图|截屏|扫描件|圖片|截圖|螢幕截圖|掃描件|未命名|文档|文件)[\s_()（）.\d:-]*$/i.test(stem) ||
     /^\d[\d_. -]{4,}$/.test(stem) || /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(stem);
 }

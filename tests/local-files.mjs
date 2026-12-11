@@ -17,7 +17,7 @@ const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1'
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
-  const ctx=await browser.newContext({viewport:{width:1024,height:768},acceptDownloads:true});
+  const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},acceptDownloads:true});
   const page=await ctx.newPage();page.setDefaultTimeout(30000);
   const forbidden=[],errors=[];
   ctx.on('request',req=>{if(!['GET','HEAD'].includes(req.method()) || (/^https?:/.test(req.url()) && !req.url().startsWith(new URL(url).origin+'/')))forbidden.push(req);});
@@ -194,7 +194,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert.equal(backup.strokes.filter(s=>s.tool==='document').length,5);
     assert(backup.strokes.some(s=>s.tool==='pencil') && backup.strokes.some(s=>s.text==='可继续编辑的文字'));
     // A separate context has fresh IndexedDB, localStorage, Cache Storage and service workers.
-    const fresh=await browser.newContext({viewport:page.viewportSize(),acceptDownloads:true});
+    const fresh=await browser.newContext({locale:'zh-CN',viewport:page.viewportSize(),acceptDownloads:true});
     try{
       const restored=await fresh.newPage();
       restored.on('pageerror',err=>errors.push(err.message));

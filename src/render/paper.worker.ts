@@ -1,3 +1,4 @@
+import {initializeWorkerLanguage} from '../i18n';
 import { Scene } from '../scene';
 import type { Stroke } from '../ink';
 import { renderPaper } from './paper';
@@ -10,6 +11,7 @@ const reply=(value:PaperReply)=>self.postMessage(value);
 self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
   try{
     if('output' in data){
+      initializeWorkerLanguage(data.language);
       renderer=await renderPaper(data.output,()=>reply('failed'));reply('ready');return;
     }
     const f=data.frame;

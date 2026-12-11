@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 export type Role='user'|'admin'|'offline';
 export type AccountRole=Exclude<Role,'offline'>;
 type Session={role:AccountRole|null;expires?:number;proof?:string};
@@ -7,7 +8,7 @@ export async function api<T>(path:string,method='GET',data?:unknown):Promise<T>{
   const res=await fetch('./api/'+path,{method,cache:'no-store',credentials:'same-origin',
     ...(data===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});
   const value=await res.json();
-  if(!res.ok)throw Object.assign(Error(value.error || '请求失败'),{status:res.status});
+  if(!res.ok)throw Object.assign(Error(tr(value.error || "请求失败")),{status:res.status});
   return value as T;
 }
 function remember(s:Session){
@@ -19,7 +20,7 @@ function remember(s:Session){
 }
 export async function authenticate(username:string,password:string):Promise<AccountRole>{
   const role=remember(await api<Session>('session','POST',{username,password}));
-  if(!role)throw Error('登录失败，请重试');
+  if(!role)throw Error(tr("登录失败，请重试"));
   return role;
 }
 export async function signOut(){

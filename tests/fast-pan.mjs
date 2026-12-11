@@ -11,7 +11,7 @@ try{
     const browser=await ({chromium,webkit})[name].launch(name==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
     try{
-      const page=await browser.newPage({viewport:{width:390,height:760},deviceScaleFactor:3,hasTouch:true,isMobile:true});
+      const page=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:760},deviceScaleFactor:3,hasTouch:true,isMobile:true});
       await enter(page,url);await page.locator('.paper.ready').waitFor();
       if(name==='chromium')await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
       const board=await page.evaluate(()=>{

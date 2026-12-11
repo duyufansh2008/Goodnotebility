@@ -8,7 +8,7 @@ const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 async function run(name){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:820,height:700},hasTouch:true});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:820,height:700},hasTouch:true});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await enter(page,url);

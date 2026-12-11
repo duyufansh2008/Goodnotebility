@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts';
 import { localFileLimit, localFileLimitMiB, pageLimit, previewLimit, type DocumentItem, type DocumentPage } from './documents';
 import { newId } from './ink';
 
@@ -29,13 +30,13 @@ export function bitmap(width:number,height:number,density=2) {
   return c;
 }
 function textPages(text:string) {
-  if(text.length>300000)throw Error('文本超过 30 万字，请分开导入');
+  if(text.length>300000)throw Error(tr("文本超过 30 万字，请分开导入"));
   const width=680,height=940,c=bitmap(width,height,1.5),ctx=c.getContext('2d')!;
   const pages:DocumentPage[]=[];
   ctx.scale(c.width/width,c.height/height);ctx.font='19px sans-serif';ctx.textBaseline='top';
   function clear(){ctx.fillStyle='white';ctx.fillRect(0,0,width,height);ctx.fillStyle='#1d2128';}
   function save(){
-    if(pages.length===pageLimit)throw Error('文档超过 '+pageLimit+' 页');
+    if(pages.length===pageLimit)throw Error(tr("文档超过 ")+pageLimit+tr(" 页"));
     pages.push({width,height,image:c.toDataURL('image/png')});
   }
   let y=45;
@@ -58,10 +59,10 @@ function textPages(text:string) {
   } finally {c.width=c.height=1;}
 }
 export async function importDocument(file:File, progress:(value:string)=>void,preview=false):Promise<DocumentItem>{
-  if(!file.size)throw Error('请选择非空文件');
-  if(file.size>localFileLimit)throw Error('文件超过 '+localFileLimitMiB+' MB，请拆分后导入');
+  if(!file.size)throw Error(tr("请选择非空文件"));
+  if(file.size>localFileLimit)throw Error(tr("文件超过 ")+localFileLimitMiB+tr(" MB，请拆分后导入"));
   const name=file.name.slice(0,255),ext=file.name.split('.').pop()?.toLowerCase();
-  const item:DocumentItem={id:newId(),tool:'document',kind:'image',name:name || (file.type==='application/pdf'?'未命名.pdf':'未命名'),x:0,y:0,pages:[]};
+  const item:DocumentItem={id:newId(),tool:'document',kind:'image',name:name || (file.type==='application/pdf'?tr("未命名.pdf"):tr("未命名")),x:0,y:0,pages:[]};
   if(ext==='pdf' || file.type==='application/pdf'){
     item.kind='pdf';
     const {pdfPages}=await import('./pdf-import');
@@ -77,11 +78,11 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
     const {presentationPages}=await import('./presentation-import');
     item.pages=await presentationPages(file,progress,preview);
   } else if(ext==='txt' || file.type==='text/plain'){
-    if(file.size>1200000)throw Error('文本过长，请分开导入');
+    if(file.size>1200000)throw Error(tr("文本过长，请分开导入"));
     item.kind='text';item.pages=textPages(preview?(await file.text()).slice(0,5000):await file.text());
   } else if(/^(png|jpe?g|webp|avif|gif|heic|heif|bmp)$/.test(ext || '') || /^image\/(jpeg|png|webp|avif|gif|heic|heif|bmp)$/.test(file.type)){
     let image:HTMLImageElement;
-    try{image=await imageOf(await readData(file));}catch{throw Error('浏览器无法解码此照片，请转存为 JPEG 或 PNG');}
+    try{image=await imageOf(await readData(file));}catch{throw Error(tr("浏览器无法解码此照片，请转存为 JPEG 或 PNG"));}
     const k=Math.min(1,900/image.naturalWidth,1280/image.naturalHeight);
     const width=image.naturalWidth*k,height=image.naturalHeight*k;
     const c=bitmap(width,height,1/k);
@@ -89,15 +90,15 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
       c.getContext('2d')!.drawImage(image,0,0,c.width,c.height);
       item.pages=[{width,height,image:c.toDataURL(/jpe?g|heic|heif/i.test(file.type || name)?'image/jpeg':'image/png',.95)}];
     } finally {c.width=c.height=1;}
-  } else throw Error('支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）');
-  if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error('文档图像过大，请拆分后导入');
+  } else throw Error(tr("支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）"));
+  if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error(tr("文档图像过大，请拆分后导入"));
   return item;
 }
 
 export async function pageImage(doc:DocumentItem,index:number,signal?:AbortSignal):Promise<string>{
   const saved=doc.pages[index].image;
   if(saved)return saved;
-  if(doc.kind!=='pdf' || !doc.original)throw Error('缺少文档页面');
+  if(doc.kind!=='pdf' || !doc.original)throw Error(tr("缺少文档页面"));
   const {renderPdfPage}=await import('./pdf-import');
   return renderPdfPage(doc.original,index,signal);
 }

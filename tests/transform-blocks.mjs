@@ -11,7 +11,7 @@ const near=(a,b,pad=.05)=>assert(Math.abs(a-b)<pad,JSON.stringify({a,b,pad}));
 async function exercise(name){
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
   try{
-    const page=await browser.newPage({viewport:{width:900,height:700},serviceWorkers:'block'});
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:700},serviceWorkers:'block'});
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/write/api/name',r=>r.fulfill({json:{board:'形状测试',file:''}}));
@@ -105,7 +105,7 @@ async function exercise(name){
     const blob=await readFile(await (await download).path()),board=JSON.parse(blob);
     near(board.strokes.find(s=>s.tool==='text').rotation,Math.PI/2);
     near(board.strokes.find(s=>s.kind==='image').rotation,Math.PI/2-Math.PI/180,.001);
-    const fresh=await browser.newPage({viewport:{width:900,height:700}});
+    const fresh=await browser.newPage({locale:'zh-CN',viewport:{width:900,height:700}});
     await enter(fresh,url);await fresh.locator('.paper.ready').waitFor();
     await fresh.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'对象变换.mileswrite',mimeType:'application/json',buffer:blob});
     const restored=fresh.locator('img[alt="项目图片.png · 1"]');
