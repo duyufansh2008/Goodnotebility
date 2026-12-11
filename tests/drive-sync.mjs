@@ -45,7 +45,12 @@ async function device(subject,loginGrant='drive'){
   async function login(){
     await p.goto(url);assert.equal(await p.locator('input').count(),0);
     await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
-    await p.locator('canvas.paper.ready').waitFor();
+    const tutorial=p.getByRole('button',{name:'跳过教程',exact:true});
+    await p.waitForURL('**/write/open.html*');
+    const paper=p.locator('main[aria-label="无限手写画布"] canvas.paper.ready');
+    await tutorial.or(paper).first().waitFor();
+    if(await tutorial.isVisible())await tutorial.click();
+    await paper.waitFor();
   }
   await login();
   const button=n=>p.getByRole('button',{name:n,exact:true});

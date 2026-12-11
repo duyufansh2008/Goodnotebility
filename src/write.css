@@ -227,3 +227,5 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-board-list{display:grid;gap:12px;width:100%;margin:0;padding:0;list-style:none}
 .settings-board-entry{display:grid;gap:8px;padding-top:12px;border-top:1px solid #d7e2ec;min-width:0}
 .settings-board-actions{flex-shrink:0}
+
+.tutorial-screen{z-index:4;background:#edf2fa;overflow:auto}

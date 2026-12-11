@@ -417,4 +417,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "設定列出目前帳戶的所有個人畫板。您可以逐個重新命名、確認刪除，或新增畫板。啟用 Google Drive 同步後，重新命名和刪除也會同步到其他裝置。",
     "Settings lists every personal board for the current account. You can rename or delete individual boards, or create a new one. With Google Drive sync enabled, renames and deletions sync to other devices."
   ],
+  "2026-12-11-animated-tutorial-title": [
+    "首次開啟畫板的動畫教學",
+    "Animated tutorial for your first board"
+  ],
+  "2026-12-11-animated-tutorial-body": [
+    "首次開啟個人畫板會看到可跳過的五段動畫，介紹書寫、縮放、資料批註、畫布助教和畫板管理。可在設定中重看。教學支援減少動態效果。",
+    "Your first personal board opens with a skippable five-step tutorial covering writing, zooming, document annotation, the canvas tutor, and board management. Watch it again in Settings. The tutorial respects reduced motion."
+  ],
 };
