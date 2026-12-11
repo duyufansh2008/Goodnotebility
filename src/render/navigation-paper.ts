@@ -74,9 +74,13 @@ export class NavigationPaper {
     this.prepare(scene,view,width,height);
     const origin=this.origin!,scale=view.zoom/origin.zoom;
     const x=(origin.x-view.x)*view.zoom,y=(origin.y-view.y)*view.zoom;
-    const anchor=this.anchor!;
-    this.layer.style.transform='translate3d('+(anchor.x-view.x)*view.zoom+'px,'+(anchor.y-view.y)*view.zoom+'px,0) scale('+scale+')';
+    this.position(view);
     return {x,y,ratio:1/scale};
+  }
+  position(view:Camera){
+    const anchor=this.anchor;
+    if(anchor)this.layer.style.transform='translate3d('+(anchor.x-view.x)*view.zoom+'px,'+
+      (anchor.y-view.y)*view.zoom+'px,0) scale('+view.zoom/anchor.zoom+')';
   }
   close(){this.layer.remove();this.layer.replaceChildren();this.visible=[];}
 }

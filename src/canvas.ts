@@ -13,6 +13,7 @@ type Settings = { tool: Tool; size: number; angle: number; color?:string };
 type XY = {x:number; y:number};
 const framePeriod = 1000/120;
 const clamp = (n:number, min:number, max:number) => Math.max(min,Math.min(max,n));
+type HandPointer={pos:XY;time:number;nativeId?:number};
 export class Drawing {
   scene = new Scene();
   camera: Camera = {x:0,y:0,zoom:1};
@@ -37,6 +38,9 @@ export class Drawing {
   private recent?:{stroke:Stroke;at:number};
   private pressedMark?:Stroke;
   private nativeHands=false;
+  // Touch identifiers and pointer IDs are separate namespaces. Pair at contact
+  // start so either stream can advance the same absolute finger position.
+  private handPointers=new Map<number,HandPointer>();
   private ignoredHands=new Set<number>();
   private shadow:HTMLElement;
   private tipElement:HTMLElement;
@@ -64,7 +68,7 @@ export class Drawing {
   private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number};
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
-  private gesture?: {pos:XY; distance:number; camera:Camera; moving:boolean};
+  private gesture?: {pos:XY; distance:number; camera:Camera};
 
   private full = true;
   private quality = 1;
@@ -178,7 +182,6 @@ export class Drawing {
     this.canvas.parentElement?.setAttribute('data-navigating','');
     prepareGlass(paper);
     navigationPainted(this.camera,mapping);
-    this.moved({...this.camera});
   }
   private settleNavigation(){
     clearTimeout(this.navigationTimer);
@@ -196,13 +199,14 @@ export class Drawing {
     if(!interactive || !this.touches.size)this.navigationTimer=setTimeout(()=>this.settleNavigation(),250);
     this.full=true;
     this.rendered=0;
+    if(interactive && !starting)this.navigationPaper.position(this.camera);
+    this.moved({...this.camera});
     if(starting){
-      // Submit the prepared paper and optical pass on the first motion event. Later
-      // samples are coalesced into one camera per display frame.
+      // On the first move, reveal the prepared tiles and the live glass together.
+      // Later samples position the layers immediately and share one optical pass per frame.
       cancelAnimationFrame(this.frame);this.frame=0;
       this.paintNavigation();
     }else{
-      if(!interactive)this.moved({...this.camera});
       this.schedule(true);
     }
   }
@@ -441,8 +445,15 @@ export class Drawing {
       if(e.pointerType!=='touch')return;
     }
     if (e.pointerType==='touch') {
-      if ((this.active && !this.finger) || this.nativeHands || this.touches.size>=2 || this.palm(e.width,e.height)) return;
-      const pos=this.local(e),draw=this.fingerWriting && settings && !this.touches.size;
+      if((this.active && !this.finger) || this.palm(e.width,e.height))return;
+      const pos=this.local(e);
+      this.handPointers.set(e.pointerId,{pos,time:e.timeStamp});
+      if(this.nativeHands){
+        for(const [id,at] of this.touches)this.pairHand(id,at);
+        return;
+      }
+      if(this.touches.size>=2)return;
+      const draw=this.fingerWriting && settings && !this.touches.size;
       this.touches.set(e.pointerId,pos);this.capture(e.pointerId);
       if(draw){
         this.cursor.dataset.device='touch';
@@ -493,6 +504,17 @@ export class Drawing {
     }
     if(event.targetTouches)this.fingers(event);
   };
+  private pairHand(id:number,pos:XY){
+    let match:HandPointer|undefined,nearest=2;
+    for(const hand of this.handPointers.values()){
+      if(hand.nativeId===id)return hand;
+      if(hand.nativeId!==undefined)continue;
+      const distance=Math.hypot(hand.pos.x-pos.x,hand.pos.y-pos.y);
+      if(distance<nearest){nearest=distance;match=hand;}
+    }
+    if(match)match.nativeId=id;
+    return match;
+  }
   private fingers(event:TouchEvent) {
     const direct=(t:Touch)=>(t as Touch & {touchType?:string}).touchType!=='stylus';
     const hands=Array.from(event.targetTouches).filter(direct);
@@ -507,9 +529,24 @@ export class Drawing {
     const contacts=new Map<number,XY>();
     for(const t of hands){
       if((this.active && !this.finger) || this.palm(2*t.radiusX,2*t.radiusY))this.ignoredHands.add(t.identifier);
-      if(contacts.size<2 && !this.ignoredHands.has(t.identifier))contacts.set(t.identifier,this.local(t));
+      if(contacts.size>=2 || this.ignoredHands.has(t.identifier))continue;
+      const pos=this.local(t),hand=this.pairHand(t.identifier,pos);
+      if(hand && hand.time<=event.timeStamp){hand.pos=pos;hand.time=event.timeStamp;}
+      contacts.set(t.identifier,hand?.pos??pos);
     }
     const changed=contacts.size!==this.touches.size || [...contacts.keys()].some(id=>!this.touches.has(id));
+    // Finish the old gesture with its latest samples before rebasing the new
+    // one, including motion reported only as a finger lands or lifts.
+    if(changed && this.gesture && event.type!=='touchcancel'){
+      for(const [id,pos] of contacts)if(this.touches.has(id))this.touches.set(id,pos);
+      if(event.type==='touchend')for(const t of Array.from(event.changedTouches)){
+        if(this.touches.has(t.identifier))this.touches.set(t.identifier,this.local(t));
+      }
+      this.updateGesture();
+    }
+    if(event.type==='touchend' || event.type==='touchcancel')for(const [id,hand] of this.handPointers){
+      if(hand.nativeId!==undefined && !down.has(hand.nativeId))this.handPointers.delete(id);
+    }
     this.touches=contacts;
     // Two fingers take over navigation before the provisional first stroke reaches history.
     if(this.finger && contacts.size>1)this.finish(false);
@@ -623,8 +660,14 @@ export class Drawing {
       return;
     }
     if (e.pointerType==='touch' || this.panMouse===e.pointerId) {
-      if (!this.nativeHands && this.touches.has(e.pointerId)) {
-        this.touches.set(e.pointerId,this.local(e));this.updateGesture();
+      const pos=this.local(e),hand=this.handPointers.get(e.pointerId);
+      if(hand){
+        if(e.timeStamp<hand.time)return;
+        hand.pos=pos;hand.time=e.timeStamp;
+      }
+      const id=this.nativeHands?hand?.nativeId:e.pointerId;
+      if(id!==undefined && this.touches.has(id)){
+        this.touches.set(id,pos);this.updateGesture();
       }
       return;
     }
@@ -655,19 +698,26 @@ export class Drawing {
       if(this.finger && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t){
         this.append(e,true);this.finish();
       }
-      if(!this.nativeHands && this.touches.delete(e.pointerId))this.startGesture();
+      const id=this.nativeHands?this.handPointers.get(e.pointerId)?.nativeId:e.pointerId;
+      this.handPointers.delete(e.pointerId);
+      if(id!==undefined && this.touches.has(id)){
+        this.touches.set(id,this.local(e));this.updateGesture();
+        // Native end provides both final contact positions in one event.
+        if(!this.nativeHands){this.touches.delete(id);this.startGesture();}
+      }
       return;
     }
     if ((e.pointerType!=='pen' && e.pointerType!=='mouse') || e.pointerId!==this.pointer || !this.active || e.timeStamp<this.active.points[0].t) return;
     this.append(e,true); this.lastEnd=e.timeStamp; this.finish();
   };
   private cancel = (e:PointerEvent) => {
+    this.handPointers.delete(e.pointerId);
     this.textTap=undefined;if(this.panMouse===e.pointerId)this.panMouse=undefined;
     if(this.finger && e.pointerId===this.pointer)this.finish(false);
     if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
+  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
   finish(keep=true) {
     if (!this.active) return;
     const consumed=!keep || this.consumed || !!(this.aiCue && this.pressedMark);
@@ -709,16 +759,21 @@ export class Drawing {
         if(this.pressedMark)this.armAssistant(.5);
       }
     }
-    this.gesture=pair ? {...pair,camera:{...this.camera},moving:false} : undefined; this.hide();
+    this.gesture=pair ? {...pair,camera:{...this.camera}} : undefined; this.hide();
   }
   private updateGesture() {
     const pair=this.pair(), g=this.gesture;
     if (!g || !pair || this.consumed) return;
-    if(!g.distance && !g.moving && Math.hypot(pair.pos.x-g.pos.x,pair.pos.y-g.pos.y)<4)return;
-    if(this.pressedMark){this.cancelCue();this.pressedMark=undefined;}
-    g.moving=true;
     const z=g.distance ? clamp(g.camera.zoom*pair.distance/g.distance,0.125,8) : g.camera.zoom;
-    this.camera={x:g.camera.x+g.pos.x/g.camera.zoom-pair.pos.x/z,y:g.camera.y+g.pos.y/g.camera.zoom-pair.pos.y/z,zoom:z};
+    // Keep the initial world-space anchor under the current contact midpoint.
+    const scale=z/g.camera.zoom;
+    const x=g.camera.x+(g.pos.x*scale-pair.pos.x)/z;
+    const y=g.camera.y+(g.pos.y*scale-pair.pos.y)/z;
+    if(x===this.camera.x && y===this.camera.y && z===this.camera.zoom)return;
+    if(this.pressedMark && (g.distance || Math.hypot(pair.pos.x-g.pos.x,pair.pos.y-g.pos.y)>=4)){
+      this.cancelCue();this.pressedMark=undefined;
+    }
+    this.camera={x,y,zoom:z};
     this.changed(true);
   }
   zoom(z:number, pos:XY={x:this.canvas.clientWidth/2,y:this.canvas.clientHeight/2},interactive=false) {
