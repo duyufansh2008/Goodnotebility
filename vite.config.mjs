@@ -2,7 +2,29 @@ import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { createHash } from 'node:crypto';
-import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { policies, policyAt } from './src/policies.ts';
+
+function escapeHtml(text){
+  return text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+}
+
+function writePolicyPages(shell){
+  for(const policy of policies){
+    const {title,sections}=policy.copy['zh-Hans'];
+    const related=policies.find(link=>link!==policy);
+    const article='<article style="max-width:42rem;max-height:100dvh;overflow:auto;margin:auto;padding:24px;line-height:1.65">'+
+      '<nav><a href="/write/">Miles Write</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
+      '<h1>'+escapeHtml(title)+'</h1>'+sections.map(([heading,body])=>'<h2>'+escapeHtml(heading)+'</h2><p>'+escapeHtml(body)+'</p>').join('')+'</article>';
+    const path='dist/'+policy.path.slice('/write/'.length)+'.html';
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,shell.replace('<title>手写画布 · Miles</title>','<title>'+escapeHtml(title)+' · Miles Write</title>')
+      .replace('content="为 Apple Pencil 设计的无限手写画布"','content="Miles Write · '+escapeHtml(title)+'"')
+      .replace('</head>','<link rel="canonical" href="https://miles.bar'+policy.path+'"></head>')
+      .replace('<div id="app"></div>','<div id="app">'+article+'</div>'));
+  }
+}
 
 export default defineConfig({
   base: '/write/',
@@ -17,6 +39,16 @@ export default defineConfig({
       assetFileNames:asset=>asset.names.some(n=>n.endsWith('.mjs'))?'assets/[name]-[hash].js':'assets/[name]-[hash][extname]'}}
   },
   plugins: [svelte(), tailwindcss(), {
+    name: 'write-public-policies',
+    configurePreviewServer(server){
+      server.middlewares.use((req,_res,next)=>{
+        const url=new URL(req.url,'http://localhost');
+        const policy=policyAt(url.pathname);
+        if(policy)req.url=policy.path+'.html'+url.search;
+        next();
+      });
+    }
+  }, {
     name: 'write-offline', apply: 'build',
     closeBundle() {
       const pdfDir='assets/pdfjs-'+JSON.parse(readFileSync('node_modules/pdfjs-dist/package.json','utf8')).version;
@@ -38,7 +70,9 @@ export default defineConfig({
       writeFileSync('dist/'+worker,script);
       // Existing registrations still check the original path.
       writeFileSync('dist/sw.js',script);
-      const html=readFileSync('dist/index.html','utf8').replace('</head>',
+      const shell=readFileSync('dist/index.html','utf8');
+      writePolicyPages(shell);
+      const html=shell.replace('</head>',
         '<meta name="write-worker" content="./'+worker+'"></head>');
       writeFileSync('dist/index.html',html);
       // Older installed workers only recognize the original shell URL.
