@@ -9,6 +9,10 @@ import {privacyBoardPath} from './privacy-copy';
 import {homeCopy} from './home';
 import {appName,isHome} from './routes';
 import './appearance.css';
+import './plain-controls.css';
+import {plainControls} from './glass-effects';
+
+document.documentElement.toggleAttribute('data-plain-controls',plainControls);
 startDiagnostics();
 const target=document.getElementById('app')!;
 const policy=policyAt(location.pathname);

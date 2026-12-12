@@ -22,7 +22,7 @@ export function boardControls(host:HTMLElement) {
   }
   function render({titles,board,boards,disabled,choose}:Props){
     const options:GlassSelectOption[]=boards.map(id=>({value:String(id),label:id===0?tr("设置"):titles[id] || tr("画板 ")+id}));
-    options.push({value:'new',label:<span data-new-board>{tr("+新画板")}</span>});
+    options.push({value:'new',plainLabel:tr('+新画板'),label:<span data-new-board>{tr("+新画板")}</span>});
     root.render(<>
       <GlassSelect label={<span className="sr">{tr("切换画板")}</span>} options={options}
         className="board-select" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':v==='0'?'settings':Number(v))}} />

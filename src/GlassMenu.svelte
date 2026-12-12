@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { glass } from './glass';
+  import {plainControls} from './glass-effects';
 
   let {id,trigger,children,close,open}:{open:boolean;id:string;trigger:HTMLButtonElement;children:Snippet;close:()=>void}=$props();
   let surface=$state<HTMLDivElement>(),list=$state<HTMLDivElement>(),skin=$state<HTMLDivElement>();
@@ -9,13 +10,14 @@
   const items=()=>Array.from(surface?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? []);
 
   $effect.pre(()=>{
+    if(plainControls){mounted=open;return;}
     if(open)mounted=true;
     motion?.target(open);
   });
   // The DOM, spring and its velocity survive a close that is turned around halfway.
   $effect(()=>{
     const node=surface,button=trigger,content=list,back=skin;
-    if(!node || !button || !content || !back)return;
+    if(plainControls || !node || !button || !content || !back)return;
     let gone=false;
     void import('./menu-motion').then(({menuMotion})=>{
       if(gone)return;
@@ -63,7 +65,7 @@
 </script>
 {#if mounted}
   <div class="menu-position">
-    <div class="glass-menu" {id} bind:this={surface} role="menu" tabindex="-1" inert={!open} aria-label={trigger?.getAttribute('aria-label')} onkeydown={key}>
+    <div class="glass-menu" {id} bind:this={surface} role="menu" tabindex="-1" data-fallback={plainControls ? "" : undefined} inert={!open} aria-label={trigger?.getAttribute('aria-label')} onkeydown={key}>
       <div class="menu-skin material" bind:this={skin} use:glass aria-hidden="true"></div>
       <div class="menu-list" bind:this={list}><div class="menu-scroll" role="presentation">{@render children()}</div></div>
     </div>

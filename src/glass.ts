@@ -1,3 +1,4 @@
+import {plainControls} from './glass-effects';
 import type { NavigationPaper } from './render/navigation-paper';
 import type { LensAtlas } from './render/lens-texture';
 import type { Box, Camera } from './ink';
@@ -27,11 +28,13 @@ export function cameraFrame(paint:()=>void){
   return ()=>cancelAnimationFrame(frame);
 }
 export function navigationPainted(view:Camera,mapping:PaperTransform){
+  if(plainControls)return;
   movingPaper=true;liveStroke=false;paper=undefined;liveInk=undefined;camera=view;transform=mapping;
-  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,source?.navigationGlassScale);
+  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
   for(const refresh of surfaces.values())refresh();
 }
 export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number,overlay?:PencilPreview,stroke=false) {
+  if(plainControls)return;
   liveStroke=stroke;
   movingPaper=false;paper=canvas;liveInk=overlay;camera=view;transform={x:0,y:0,ratio};
   const css={x:area.x/ratio,y:area.y/ratio,right:area.right/ratio,bottom:area.bottom/ratio};
@@ -43,13 +46,14 @@ export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio
 type PageFrame=ReturnType<typeof pageFrames>[number];
 const pages=new Map<HTMLImageElement|HTMLCanvasElement,PageFrame>();
 export function glassPage(img:HTMLImageElement|HTMLCanvasElement,frame:PageFrame) {
+  if(plainControls)return;
   const refresh=()=>{
     pagesRevision++;
     if(source && !pageFrame)pageFrame=requestAnimationFrame(()=>{
       pageFrame=0;
       if(!source)return;
       prepareGlass(source);
-      if(atlas && !liveStroke)lensRenderer?.drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1);
+      if(atlas && !liveStroke)lensRenderer?.drawPaperLenses(atlas,camera);
     });
     for(const update of surfaces.values())update();
   };
@@ -109,7 +113,7 @@ new MutationObserver(()=>{
   atlasRevision=-1;
   if(source && !liveStroke){
     prepareGlass(source);
-    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1);
+    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
   }
   for(const update of surfaces.values())update();
 }).observe(document.documentElement,{attributeFilter:['data-paper-pattern','data-paper-color','data-theme']});
@@ -160,7 +164,7 @@ function presentGlass(){
     glassDrawQueued=false;
     if(!source || liveStroke)return;
     prepareGlass(source);
-    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1);
+    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
   });
 }
 export function releaseGlass(paper:NavigationPaper){
@@ -171,6 +175,7 @@ export function releaseGlass(paper:NavigationPaper){
 
 // Svelte host for the upstream clear-glass shader. Only the patch of paper under this control is textured.
 export function glass(host:HTMLElement,offset=0) {
+  if(plainControls)return;
   let disposed=false, stop=()=>{}, move=()=>{};
   const load=()=>Promise.all([import('./vendor/liquid-glass/engine'),import('./render/live-lens')]);
   void (intro?intro.then(load):load()).then(([{getGlassEngine,stepSpring},renderer])=>{
@@ -228,20 +233,11 @@ export function glass(host:HTMLElement,offset=0) {
         // Geometry is in the host's local coordinate space, even during a CSS transform.
         const w=host.offsetWidth,h=host.offsetHeight;
         if(!w || !h)return null;
-        // A visible per-control canvas is the fallback when there is no
-        // composited toolbar. Scale its backing pixels, keeping the CSS box.
-        const q=movingPaper && !canvas.hidden && !embedded && host.matches('.tools,.selection,.edits') ?
-          source?.navigationGlassScale ?? 1 : 1;
-        const scale=q===1?'':String(1/q);
-        if(canvas.style.scale!==scale){
-          canvas.style.transformOrigin='0 0';
-          canvas.style.scale=scale;
-        }
         const short=Math.min(w,h),rx=w/2,ry=h/2,r=Math.min(short/2,parseFloat(getComputedStyle(host).borderTopLeftRadius)||26);
         const card=menu ? Number(host.style.getPropertyValue('--menu-card')) : 0;
         const unit=menu ? Number(host.style.getPropertyValue('--menu-unit')) || short/120 : short/120;
-        return {left:-pad-host.clientLeft,top:-pad-host.clientTop,width:(w+2*pad)*q,height:(h+2*pad)*q,
-          unit:unit*q,cx:(rx+pad)*q,cy:(ry+pad)*q,hx:rx*q,hy:ry*q,radius:r*q,bodyX:0,bevel:Math.min(50.4,r/(short/120)*1.2),
+        return {left:-pad-host.clientLeft,top:-pad-host.clientTop,width:w+2*pad,height:h+2*pad,
+          unit,cx:rx+pad,cy:ry+pad,hx:rx,hy:ry,radius:r,bodyX:0,bevel:Math.min(50.4,r/(short/120)*1.2),
           band:r<short/2 ? 17.64 : undefined,
           shadow:.066,shadowSoftness:20.4,shadowOffset:11,strength:1-card,edgeClear:.2,cursorLight:card<.5,
           ...(menu && {tune:{bendCurve:1.6+10.4*card,bendDepth:1-.3*card,saturation:1+.5*card,frostEdge:1.15,fresnel:1-card},
@@ -250,7 +246,6 @@ export function glass(host:HTMLElement,offset=0) {
           refraction:{refract:44,magnify:0,dispersion:.12*(1-card),blurCenter:.35,blurEdge:2.2,
             ...(menu && {blur:10.25*card,blurMix:.89}),
             frost:selectable ? .53 : .20+.40*card,paint(back){
-              if(q!==1)back.scale(q,q);
               paintPatch(back,box,w,h);
             }}
         };

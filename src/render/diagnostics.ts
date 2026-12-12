@@ -1,3 +1,4 @@
+import {plainControls} from '../glass-effects';
 import {workspacePath} from '../routes';
 import type {GPUStats} from './gpu-work';
 import {deviceClass, readRenderSettings, renderVariant} from './preferences.mjs';
@@ -57,7 +58,7 @@ let raf=0, previousFrame=0, flushTimer=0, retryTimer=0, uploading=false;
 let lastGroup:ReturnType<typeof group>,groupAt=-Infinity;
 const batches=new Map<string,RenderReport>();
 function surface(value:string|undefined) {
-  return value && glassBackends.includes(value) ? value : 'unknown';
+  return plainControls ? 'off' : value && glassBackends.includes(value) ? value : 'unknown';
 }
 function group() {
   const root=document.documentElement.dataset;

@@ -5,6 +5,7 @@
 
 import { Switch as SwitchControl } from '@ui-sdk/react/switch'
 import { useId, useRef, type PointerEvent } from 'react'
+import { plainControls } from '../../../glass-effects'
 
 import { drawTrack, scaleOptics } from './glass/draw'
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from './glass/physics'
@@ -39,7 +40,22 @@ const heights = { sm: 22, md: 28, lg: 36 }
 /** A flick: let go while the knob still moves at least `speed` px per ms (over the last `window` ms), and it goes the way it was flicked. */
 const FLICK = { speed: 0.11, window: 80 }
 
-export function Switch({
+export function Switch(props: SwitchProps) {
+  return plainControls ? <PlainSwitch {...props} /> : <OpticalSwitch {...props} />
+}
+
+function PlainSwitch({checked=false,onChange,label='Notifications',description,labelSide='right',disabled,name}: SwitchProps) {
+  const id=useId()
+  const [on,setOn]=useSyncedState(checked,onChange)
+  return <label className="write-plain-switch" data-label-side={labelSide}>
+    <input type="checkbox" role="switch" checked={on} disabled={disabled} name={name}
+      aria-label={label || undefined} aria-describedby={description?id:undefined}
+      onChange={event=>setOn(event.currentTarget.checked)} />
+    <span>{label}{description && <small id={id}>{description}</small>}</span>
+  </label>
+}
+
+function OpticalSwitch({
   checked = false,
   onChange,
   label = 'Notifications',

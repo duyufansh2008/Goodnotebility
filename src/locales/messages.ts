@@ -1,7 +1,7 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
   "省电模式":["省電模式","Low Power Mode"],
-  "平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。":["平移或縮放時降低工具列的玻璃折射精度，停下後恢復。筆跡和文件的清晰度不變。","Use lower resolution for toolbar refraction while panning or zooming. Full detail returns when you stop. Ink and documents stay sharp."],
+  "开启后重新加载，关闭所有液态玻璃效果，改用普通控件。画板渲染、笔迹和文档清晰度不变。":["開啟後重新載入，關閉所有液態玻璃效果，改用一般控制項。畫板算繪、筆跡和文件清晰度不變。","Reloads with all Liquid Glass effects off and standard controls instead. Board rendering and the sharpness of ink and documents are unchanged."],
   "书写更新帧率":["書寫更新影格率","Ink updates"],
   "新版渲染":["新版算繪","Current renderer"],
   "书写":["書寫","Ink"],

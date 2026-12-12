@@ -15,8 +15,14 @@ try {
   const rendering=['src/canvas.ts','src/glass.ts','src/scene.ts','src/write.css','src/Login.tsx',
     'src/render','src/components/liquid-glass','src/vendor/liquid-glass/controls/glass/runtime.ts'];
   const paths=git('ls-tree','-r','--name-only',baselineRevision,'--',...rendering).toString().trim().split('\n');
+  // Both renderer variants use the same accessible controls and preferences.
+  const sharedControls=new Set([
+    'src/components/liquid-glass/glass-layer.tsx',
+    'src/components/liquid-glass/glass-select.tsx',
+    'src/components/liquid-glass/controls/Switch.tsx',
+  ]);
   for (const path of paths) {
-    if(path==='src/render/navigation-paper.ts')continue;
+    if(path==='src/render/navigation-paper.ts' || sharedControls.has(path))continue;
     const file=resolve(staging,path);
     let value=git('show',baselineRevision+':'+path);
     if(path==='src/scene.ts')value=value.toString()
@@ -35,17 +41,27 @@ try {
       const view=glass.match(lens)?.[0];
       if(!view || !lens.test(value.toString()))throw Error('Missing toolbar lens');
       value=value.toString().replace(prepare,()=>shared)
-        .replace(lens,()=>view.replace('paintPatch(back,box,w,h);','direct?.observe(back.canvas);paintPatch(back,box,w,h);'))
-        .replaceAll('drawPaperLenses(atlas,camera)', 'drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1)');
+        .replace(lens,()=>view.replace('paintPatch(back,box,w,h);','direct?.observe(back.canvas);paintPatch(back,box,w,h);'));
     }
     if(path==='src/render/lens-texture.ts')value=value.toString()
       .replace('damage?:Box}', 'damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void}')
       .replace('        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);','        atlas.paint(dx,dy,dw,dh);\n        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);');
-    if(path==='src/render/live-lens.ts')value=value.toString()
-      .replace('draw(atlas:LensAtlas,camera:Camera){','draw(atlas:LensAtlas,camera:Camera,quality:number){')
-      .replace('Math.sqrt(4*1024*1024/(width*height)));','Math.sqrt(4*1024*1024/(width*height)))*quality;')
-      .replace('drawPaperLenses(atlas:LensAtlas,camera:Camera){','drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){')
-      .replace('screen.draw(atlas,camera);','screen.draw(atlas,camera,quality);');
+    // The original build keeps its renderer, but must honor the same plain
+    // controls preference before initializing any optical work.
+    const opticalGuards={
+      'src/glass.ts':["./glass-effects",
+        'export function glass(host:HTMLElement,offset=0) {', '\n  if(plainControls)return;'],
+      'src/components/liquid-glass/engine.ts':["../../glass-effects",
+        'export function getGlassEngine(): GlassEngine | null {', '\n  if(plainControls)return null'],
+      'src/components/liquid-glass/glass-sweep.ts':["../../glass-effects",
+        'const canSweep = () => ', '!plainControls && '],
+    };
+    if(path in opticalGuards){
+      const [from,signature,guard]=opticalGuards[path];
+      const source=value.toString();
+      if(!source.includes(signature))throw Error('Missing original renderer guard: '+path);
+      value='import {plainControls} from '+JSON.stringify(from)+';\n'+source.replace(signature,signature+guard);
+    }
     if(path==='src/write.css')value=value.toString().replace('.paper-grid{position:absolute;pointer-events:none;', '.paper-grid{position:absolute;pointer-events:none;transform-origin:0 0;');
     if (path==='src/canvas.ts') value=tracePreviousRenderer(value.toString());
     if (path.startsWith('src/render/') && path.endsWith('.ts')) value=tracePreviousGPU(path,value.toString());

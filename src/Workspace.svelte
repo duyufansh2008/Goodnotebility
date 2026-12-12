@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {plainControls} from "./glass-effects";
   import {tr} from './i18n';
   import { onMount, tick } from 'svelte';
   import App from './App.svelte';
@@ -130,7 +131,7 @@
     const motion=entering?'enter':'leave';
     try{
       if(entering)await settingsModule().catch(()=>{});
-      if(matchMedia('(prefers-reduced-motion: reduce)').matches){select(id);return;}
+      if(plainControls || matchMedia('(prefers-reduced-motion: reduce)').matches){select(id);return;}
       if(!document.startViewTransition){
         fallbackMotion=motion;
         select(id);

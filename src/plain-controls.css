@@ -1,0 +1,75 @@
+/* Keep the app's existing layout, focus and actions without sampling the backdrop. */
+:root[data-plain-controls] {
+  --plain-surface: #fff;
+  --plain-border: #c7d0db;
+  --plain-text: #24334a;
+  --plain-active: #d7e7fc;
+  --plain-focus: #2364be;
+}
+:root[data-plain-controls].dark {
+  --plain-surface: #28313e;
+  --plain-border: #58677b;
+  --plain-text: #f0f4fb;
+  --plain-active: #3e597b;
+  --plain-focus: #9cc6ff;
+}
+:root[data-plain-controls][data-paper-color="black"] main.personal-paper {
+  --plain-surface: #28313e;
+  --plain-border: #58677b;
+  --plain-text: #f0f4fb;
+  --plain-active: #3e597b;
+  --plain-focus: #9cc6ff;
+}
+:root[data-plain-controls] :is(.material,[data-glass-host],[data-glass-popup]) {
+  background: var(--plain-surface) !important;
+  color: var(--plain-text) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-plain-controls] :is(.material,[data-glass-host]) {
+  box-shadow: inset 0 0 0 1px var(--plain-border) !important;
+}
+:root[data-plain-controls] :is(.tools .selection,[data-glass-host][aria-current="page"]) {
+  background: var(--plain-active) !important;
+}
+:root[data-plain-controls] :is(.tool.chosen,.tool[aria-pressed="true"],[data-glass-host]:focus-visible) {
+  color: var(--plain-focus) !important;
+}
+:root[data-plain-controls] :is([data-glass-letter],[data-glass-in],[data-glass-marquee]) {
+  animation: none !important;
+}
+:root[data-plain-controls] .glass-slider input { opacity: 1; }
+.write-plain-select select {
+  appearance: auto;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding-inline: 12px;
+  font: inherit;
+  color: var(--plain-text);
+  background: var(--plain-surface);
+  border: 1px solid var(--plain-border);
+  border-radius: 10px;
+}
+.write-plain-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.write-plain-switch[data-label-side="left"] { flex-direction: row-reverse; }
+.write-plain-switch input {
+  appearance: auto;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 6px;
+  accent-color: var(--plain-focus);
+}
+.write-plain-switch small { display: block; }
+.write-plain-select select:focus-visible,.write-plain-switch input:focus-visible {
+  outline: 2px solid var(--plain-focus);
+  outline-offset: 2px;
+}

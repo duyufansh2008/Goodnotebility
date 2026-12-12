@@ -14,7 +14,7 @@ export const modes=['auto','previous','webgpu'];
 export const variants=['previous','current'];
 export const devices=['ipad','iphone','other'];
 export const paperBackends=['canvas2d','webgpu','webgpu-worker'];
-export const glassBackends=['unknown','webgpu','webgpu-worker','webgl2','css','canvas2d'];
+export const glassBackends=['unknown','off','webgpu','webgpu-worker','webgl2','css','canvas2d'];
 export const reportPath='/write/api/render-performance';
 export const histogramSize=histogram=>histogram.reduce((total,value)=>total+value,0);
 export function edgesFor(key,counts) {

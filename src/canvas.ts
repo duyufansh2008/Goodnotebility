@@ -391,7 +391,7 @@ export class Drawing {
     const surface=this.gpu?.canvas??this.canvas;
     this.retained={camera:{...this.camera},revision:this.scene.revision,surface};
     this.cancelWarm();
-    if(!this.scene.entries.size || this.navigationPaper.navigationGlassScale<1)return;
+    if(!this.scene.entries.size)return;
     const version=this.viewVersion;
     this.warmTimer=setTimeout(()=>{
       if(this.active || this.navigating || version!==this.viewVersion || document.hidden || this.events.signal.aborted)return;

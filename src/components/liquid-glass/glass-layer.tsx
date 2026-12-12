@@ -506,7 +506,13 @@ export function GlassStyles() {
   )
 }
 
-export function GlassLayer({
+import { plainControls } from '../../glass-effects'
+
+export function GlassLayer(props: GlassLayerProps) {
+  return plainControls ? <GlassStyles /> : <OpticalLayer {...props} />
+}
+
+function OpticalLayer({
   material = 'clear',
   droplet = 'none',
   tint = 0.6,

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import {plainControls} from './glass-effects';
   import { drawTrack } from './vendor/liquid-glass/controls/glass/draw';
   import { PRESS, pressedLens, saturate, sliderOptics, stepSpring } from './vendor/liquid-glass/controls/glass/physics';
   import type { GlassViewHandle, GlassViewSpec } from './vendor/liquid-glass/controls/glass/runtime';
 
   let {label,min,max,step=1,value=$bindable(),onchange,oncommit}:{label:string;min:number;max:number;step?:number;value:number;onchange:()=>void;oncommit:()=>void}=$props();
-  let canvas:HTMLCanvasElement, width=$state(0), pressed=$state(false), ready=$state(false);
+  let canvas=$state<HTMLCanvasElement>(), width=$state(0), pressed=$state(false), ready=$state(false);
   let handle:GlassViewHandle|undefined;
   const fraction=$derived((value-min)/(max-min));
   const unit=12/32, margin=80, top=80;
@@ -31,7 +32,7 @@
     value=input.valueAsNumber;onchange();
   }
   function down(e:PointerEvent){
-    if(e.button!==0 || pointer!==undefined)return;
+    if(plainControls || e.button!==0 || pointer!==undefined)return;
     const input=e.currentTarget as HTMLInputElement;
     pointer=e.pointerId;
     input.setPointerCapture(pointer);
@@ -79,23 +80,25 @@
     };
   }
   onMount(()=>{
+    const node=canvas;
+    if(plainControls || !node)return;
     let disposed=false;
     const unavailable=()=>{ready=false;};
-    canvas.addEventListener('glassunavailable',unavailable);
+    node.addEventListener('glassunavailable',unavailable);
     position.x=fraction;
     void import('./vendor/liquid-glass/controls/glass/runtime').then(async ({getGlassRuntime})=>{
       if(disposed)return;
-      const view=await (await getGlassRuntime()).createView(canvas,spec);
+      const view=await (await getGlassRuntime()).createView(node,spec);
       if(disposed){view.dispose();return;}
       handle=view;
       ready=true;
     }).catch(()=>{});
-    return ()=>{disposed=true;canvas.removeEventListener('glassunavailable',unavailable);handle?.dispose();};
+    return ()=>{disposed=true;node.removeEventListener('glassunavailable',unavailable);handle?.dispose();};
   });
   $effect(()=>{void fraction;void width;void pressed;handle?.invalidate();});
 </script>
 <div class="glass-slider" class:ready bind:clientWidth={width}>
-  <canvas bind:this={canvas} aria-hidden="true"></canvas>
+  {#if !plainControls}<canvas bind:this={canvas} aria-hidden="true"></canvas>{/if}
   <input type="range" aria-label={label} {min} {max} {step} {value} oninput={e=>inputValue(e.currentTarget)}
     onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end} onkeydown={key}/>
 </div>

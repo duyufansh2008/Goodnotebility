@@ -544,4 +544,9 @@ export const journalMessages:Record<string,readonly [string,string]>={
   ],
   '2026-12-12-ink-tiles-title':['連續縮放時保持註記對齊，書寫幀率獨立顯示','Keep annotations aligned while zooming and track writing FPS separately'],
   '2026-12-12-ink-tiles-body':['快速反向縮放時，上一幀可能晚到，讓筆跡短暫錯位。新版會捨棄過期畫面，等新畫面就緒再一起切換。瀏覽 PDF 時可直接顯示已繪製的頁面。效能頁分別記錄瀏覽器、書寫和平移縮放幀率，省電模式的樣本也會分開儲存。','Quickly reversing a pinch could briefly shift ink when an older frame arrived late. Write now discards stale frames and switches layers when the new view is ready. PDF pages appear directly after rendering. Performance shows browser, writing and pan/zoom FPS separately and keeps power-saving samples in a separate group.'],
+  '2026-12-12-plain-power-mode-title':['省電模式使用一般控制項','Low Power Mode uses standard controls'],
+  '2026-12-12-plain-power-mode-body':[
+    '開啟省電模式會重新載入頁面，關閉液態玻璃折射、模糊與光學轉場，改用實色按鈕、一般選單和原生滑桿。畫板、筆跡、文件和其他功能仍可照常使用。關閉省電模式可恢復玻璃效果。',
+    'Turning on Low Power Mode reloads the page with refraction, blur and optical transitions disabled. Buttons and menus use solid colors and sliders use native controls. Boards, ink, documents and other features stay available. Turn the mode off to restore glass effects.'
+  ],
 };

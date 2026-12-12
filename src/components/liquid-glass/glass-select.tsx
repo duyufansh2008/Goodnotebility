@@ -11,12 +11,13 @@
 // Without WebGL2 it is a plain frosted list.
 
 import { Select, SelectContent, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
-import type { CSSProperties, ReactNode } from 'react'
+import { useId, type CSSProperties, type ReactNode } from 'react'
+import { plainControls } from '../../glass-effects'
 
 import type { GlassTempo } from './engine'
 import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './glass-popup'
 
-export type GlassSelectOption = { value: string; label: ReactNode; disabled?: boolean }
+export type GlassSelectOption = { value: string; label: ReactNode; plainLabel?: string; disabled?: boolean }
 
 export type GlassSelectProps = {
   label: ReactNode
@@ -32,7 +33,26 @@ export type GlassSelectProps = {
   className?: string
 }
 
-export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo, className = '' }: GlassSelectProps) {
+export function GlassSelect(props: GlassSelectProps) {
+  return plainControls ? <PlainSelect {...props} /> : <OpticalSelect {...props} />
+}
+
+function PlainSelect({label, options, value, defaultValue, onValueChange, placeholder, disabled, name, className = ''}: GlassSelectProps) {
+  const id=useId()
+  return <div className={`write-plain-select ${className}`}>
+    <label htmlFor={id}>{label}</label>
+    <select id={id} name={name} disabled={disabled}
+      {...(value!==undefined ? {value:value ?? ''} : {defaultValue:defaultValue ?? options[0]?.value ?? ''})}
+      onChange={event=>onValueChange?.(event.currentTarget.value || null)}>
+      {placeholder && <option value="" disabled>{placeholder}</option>}
+      {options.map(option=><option key={option.value} value={option.value} disabled={option.disabled}>
+        {option.plainLabel ?? (typeof option.label==='string' || typeof option.label==='number' ? option.label : option.value)}
+      </option>)}
+    </select>
+  </div>
+}
+
+function OpticalSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo, className = '' }: GlassSelectProps) {
   const popup = useGlassPopup({ matchWidth: true, tempo })
   const controlled = value !== undefined ? { value } : {}
   const initial = defaultValue !== undefined ? { defaultValue } : {}

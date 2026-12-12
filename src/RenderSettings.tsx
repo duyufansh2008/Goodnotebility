@@ -126,9 +126,9 @@ export function RenderSettings() {
       {mode!==settings.mode && <GlassButton size="lg" onClick={()=>{flush();save({...settings,mode},true);}}>{tr('应用并重新加载')}</GlassButton>}
       <div className="render-switch">
         <Switch key={switchKey} label={tr('省电模式')} checked={settings.powerSaving} size="lg" labelSide="left"
-          onChange={powerSaving=>save({...settings,powerSaving})}/>
+          onChange={powerSaving=>{flush();save({...settings,powerSaving},true);}}/>
       </div>
-      <p>{tr('平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。')}</p>
+      <p>{tr('开启后重新加载，关闭所有液态玻璃效果，改用普通控件。画板渲染、笔迹和文档清晰度不变。')}</p>
       {error && <p role="alert">{tr('无法保存渲染设置，请检查浏览器的本机存储权限。')}</p>}
     </section>
     <section className="settings-section render-settings" aria-labelledby="render-report-title">
