@@ -31,3 +31,12 @@ export function mergeMetrics(into,source) {
   }
   return into;
 }
+
+// This production build reported cumulative GPU counters as per-submission samples.
+export function comparableMetrics(build,metrics) {
+  if(build!=='index-ByY6bSrq')return metrics;
+  const valid={...metrics};
+  delete valid.uploadKiB;
+  delete valid.cachePercent;
+  return valid;
+}

@@ -26,3 +26,4 @@
 @container (max-width: 420px) {
   .render-charts { grid-template-columns: 1fr; }
 }
+.render-build { display: block; }

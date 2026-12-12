@@ -1,4 +1,4 @@
-import {bins, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../src/render/report-shape.mjs';
+import {bins, comparableMetrics, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../src/render/report-shape.mjs';
 
 const retention=30*86400;
 const quota=60000;
@@ -78,7 +78,7 @@ export function openRenderPerformance(db,origin) {
           group={...dimensions,batches:0,metrics:{}};groups.set(key,group);
         }
         group.batches++;
-        mergeMetrics(group.metrics,JSON.parse(metrics));
+        mergeMetrics(group.metrics,comparableMetrics(dimensions.build,JSON.parse(metrics)));
       }
       return res.end(JSON.stringify({device,days:30,groups:[...groups.values()].map(({metrics,...group})=>({
         ...group,metrics:Object.fromEntries(Object.entries(metrics).map(([key,values])=>[key,{

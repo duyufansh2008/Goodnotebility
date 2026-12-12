@@ -111,7 +111,10 @@ export function RenderSettings() {
             <caption>{tr('本机模式对照')}</caption>
             <thead><tr><th scope="col">{tr('模式 / 纸面后端')}</th><th scope="col">{tr('触笔 P50')}</th><th scope="col">{tr('触笔 P95')}</th><th scope="col">{tr('帧间隔 P95')}</th></tr></thead>
             <tbody>{groups.map(([key,group])=><tr key={key}>
-              <th scope="row"><button type="button" aria-pressed={key===current[0]} onClick={()=>setSelected(key)}>{title(group)}</button></th>
+              <th scope="row"><button type="button" aria-pressed={key===current[0]} onClick={()=>setSelected(key)}>{title(group)}
+                {groups.some(([otherKey,other])=>otherKey!==key && other.mode===group.mode && other.paper===group.paper)
+                  && <small className="render-build">{group.build}</small>}
+              </button></th>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.5)} <small>ms</small></td>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.95)} <small>ms</small></td>
               <td>{metricValue(group.metrics.frameMs??[],'frameMs',.95)} <small>ms</small></td>

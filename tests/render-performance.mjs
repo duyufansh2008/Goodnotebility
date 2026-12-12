@@ -114,6 +114,12 @@ try {
       assert.equal((await post(batch)).status(),204);
       const dedup=await (await admin.request.get(origin+reportPath+'?device=other')).json();
       assert.equal(dedup.groups.find(g=>g.build===batch.build).batches,1);
+      const oldBuild='index-ByY6bSrq';
+      const histogram=key=>[1,...bins[key].map(()=>0)];
+      assert.equal((await post({...batch,id:crypto.randomUUID(),build:oldBuild,variant:'current',mode:'webgpu',
+        metrics:{inkMs:hist,uploadKiB:histogram('uploadKiB'),cachePercent:histogram('cachePercent')}})).status(),204);
+      const historical=await (await admin.request.get(origin+reportPath+'?device=other')).json();
+      assert.deepEqual(Object.keys(historical.groups.find(g=>g.build===oldBuild).metrics),['inkMs']);
       assert.deepEqual(errors,[]);
       await admin.close();
       await ctx.close();

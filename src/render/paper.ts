@@ -110,6 +110,7 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
         mask=texture(w,h,'r8unorm',attachment);tip=texture(w,h,'r8unorm',attachment);
         group=undefined;reset=true;
       }
+      uploads=hits=misses=0;
       const frame=queue.frame();
       // Keep the backdrop local to the damaged region. Mask history retains native pixels
       // across the full stroke, while the backdrop can discard its previous contents.
@@ -126,9 +127,8 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
         scene.eachTile(camera,dpr,region,(tile,x,y,width,height)=>{
           if(!tile)return;
           let cached=tiles.get(tile);
-          if(cached){tiles.delete(tile);if(detailed)hits++;}
+          if(cached)tiles.delete(tile);
           else{
-            if(detailed)misses++;
             cached=available.pop();
             if(!cached && tiles.size>=tileTextureLimit){
               // Queue writes follow earlier submissions. A tile referenced by this encoder
@@ -146,10 +146,11 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
           }
           used.add(tile);tiles.set(tile,cached);
           if(cached.revision!==tile.revision){
+            if(detailed)misses++;
             const a=cached.revision>=0 && cached.revision+1===tile.revision ? tile.damage : undefined;
             upload(cached.texture,tile.canvas,a);
             cached.revision=tile.revision;
-          }
+          }else if(detailed)hits++;
           const bw=base!.width,bh=base!.height;
           rects.push((x-region.x)*2/bw-1,1-(y-region.y)*2/bh,width*2/bw,-height*2/bh);groups.push(cached.group);
         },1);

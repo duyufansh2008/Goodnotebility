@@ -9,3 +9,4 @@ export const reportPath:string;
 export function histogramSize(histogram:number[]):number;
 export function percentile(histogram:number[],key:RenderMetric,fraction:number):{value:number;overflow:boolean}|null;
 export function mergeMetrics(into:Partial<Record<RenderMetric,number[]>>,source:Partial<Record<RenderMetric,number[]>>):Partial<Record<RenderMetric,number[]>>;
+export function comparableMetrics(build:string,metrics:Partial<Record<RenderMetric,number[]>>):Partial<Record<RenderMetric,number[]>>;

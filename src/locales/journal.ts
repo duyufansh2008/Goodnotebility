@@ -505,4 +505,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "在設定中可選擇自動、原版或最新版 WebGPU。開始取樣後，回到畫板書寫和移動，再查看觸筆、影格間隔、GPU 和紋理的比較報告。可選擇只在本機記錄。",
     "Settings offers Automatic, Previous and Latest WebGPU. Start recording, use the board, then compare stylus timing, frame gaps, GPU and texture statistics. Recording can stay on the device."
   ],
+  "2026-12-12-render-report-counters-title": [
+    "校準 WebGPU 紋理上傳統計",
+    "Correct WebGPU texture upload statistics"
+  ],
+  "2026-12-12-render-report-counters-body": [
+    "新版效能報告現在按每次紙面提交計算上傳量和圖塊命中率。先前版本的兩項累計資料已從比較表移除，落筆、影格間隔和紋理用量紀錄仍可查看。",
+    "The WebGPU report now measures uploads and tile reuse per paper submission. Comparisons omit the two cumulative counters from the earlier build and keep its ink, frame gap and texture memory data."
+  ],
 };

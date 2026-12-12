@@ -1,7 +1,7 @@
 import {workspacePath} from '../routes';
 import type {GPUStats} from './gpu-work';
 import {deviceClass, readRenderSettings, renderVariant} from './preferences.mjs';
-import {bins, glassBackends, histogramSize, mergeMetrics, paperBackends, reportPath} from './report-shape.mjs';
+import {bins, comparableMetrics, glassBackends, histogramSize, mergeMetrics, paperBackends, reportPath} from './report-shape.mjs';
 
 export type Metric=keyof typeof bins;
 export type Histograms=Partial<Record<Metric,number[]>>;
@@ -16,7 +16,13 @@ export const reportStorage='miles-write-render-report-v1';
 const empty=():Saved=>({local:{},queue:[],uploaded:0});
 
 export function readReports():Saved {
-  try {return {...empty(),...JSON.parse(localStorage.getItem(reportStorage) || '{}')};}
+  try {
+    const saved:Saved={...empty(),...JSON.parse(localStorage.getItem(reportStorage) || '{}')};
+    for (const report of Object.values(saved.local)) {
+      report.metrics=comparableMetrics(report.build,report.metrics);
+    }
+    return saved;
+  }
   catch {return empty();}
 }
 export function saveReports(report:Saved) {
