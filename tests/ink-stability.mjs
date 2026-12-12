@@ -48,5 +48,16 @@ pacing.feedback(1540,0,{pending:0,gpuMs:.2},true);
 assert.equal(pacing.quality,lowered,'one fast frame does not switch the raster scale');
 pacing.settle();
 assert.equal(pacing.quality,1);
+pacing.settle();
+for(let i=1;i<=12;i++){
+  pacing.wake();
+  const frame=[...callbacks.values()];
+  callbacks.clear();
+  frame.forEach(cb=>cb(2000+i*33));
+  pacing.navigation(2000+i*33,.3,0);
+}
+assert(pacing.quality<1,'slow callbacks reduce navigation work even when submission is cheap');
+pacing.settle();
+assert.equal(pacing.quality,1);
 pacing.close();
 assert.equal(callbacks.size,0);

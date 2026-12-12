@@ -40,8 +40,11 @@ export class NavigationPaper {
     if(!origin || resized || outside || scaleChanged || restore){
       const zoom=!origin || resized || scaleChanged || restore ? view.zoom : origin.zoom;
       const boxWidth=width*zoom/view.zoom,boxHeight=height*zoom/view.zoom;
-      const density=settled ? this.nativeDensity(dpr,width,height) : Math.min(this.nativeDensity(dpr,boxWidth,boxHeight),
-        Math.sqrt(4*1024*1024/(boxWidth*boxHeight)),this.density||dpr);
+      // Reuse the same 512px tiles across the padded region. A continuous
+      // density change while zooming out would invalidate the entire grid.
+      const native=this.nativeDensity(dpr,width,height);
+      const limit=Math.min(4096/Math.max(boxWidth,boxHeight),Math.sqrt(4*1024*1024/(boxWidth*boxHeight)));
+      const density=settled ? native : Math.min(native,this.density || dpr,2**(Math.floor(Math.log2(limit)*2)/2));
       if(resized || scaleChanged || restore || !this.anchor || density!==this.density){
         this.density=density;
         this.tileQuality=quality;

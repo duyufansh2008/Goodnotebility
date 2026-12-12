@@ -19,6 +19,32 @@ try{
           });
           await fixtureSession(page,url);
           await page.goto(url+'settings.html');
+          const nav=page.locator('.settings-navigation');
+          await nav.waitFor();
+          const layout=async wide=>{
+            const data=await page.evaluate(()=>{
+              const nav=document.querySelector('.settings-navigation'),pane=document.querySelector('.settings-detail');
+              const rect=nav.getBoundingClientRect(),body=pane.getBoundingClientRect();
+              const buttons=[...nav.querySelectorAll('button')].map(el=>el.getBoundingClientRect());
+              return {count:buttons.length,wide:buttons[0].top!==buttons[1].top,
+                fits:body.right<=innerWidth+1 && body.bottom<=innerHeight+1 && rect.right<=innerWidth+1 &&
+                  buttons.every(b=>b.height>=44 && b.left>=0 && b.right<=innerWidth+1)};
+            });
+            assert.deepEqual(data,{count:4,wide,fits:true});
+          };
+          await layout(false);
+          await page.setViewportSize({width:1024,height:768});
+          await layout(true);
+          await page.getByRole('combobox',{name:'紙張顏色'}).tap();
+          await page.getByRole('option',{name:'黑色',exact:true}).tap();
+          await page.waitForFunction(()=>getComputedStyle(document.querySelector('.settings-paper')).backgroundColor==='rgb(37, 37, 40)');
+          await page.setViewportSize({width:390,height:844});
+          await layout(false);
+          await nav.getByRole('button',{name:'效能'}).tap();
+          await page.locator('[data-section=performance]').waitFor();
+          await page.reload();
+          await page.locator('[data-section=performance]').waitFor();
+          await nav.getByRole('button',{name:'畫板',exact:true}).tap();
           const rename=page.getByRole('button',{name:'重新命名「畫板 1」',exact:true});
           await rename.tap();
           const input=page.getByRole('textbox',{name:'畫板名稱',exact:true});

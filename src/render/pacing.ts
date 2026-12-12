@@ -46,6 +46,7 @@ export class FramePacing {
   quality=1;
   private tick=0;
   private remaining=0;
+  private interval=0;
   private previous=0;
   private intervals:number[]=[];
   private pressure=0;
@@ -60,6 +61,7 @@ export class FramePacing {
   }
   private measure=(now:number)=>{
     const dt=now-this.previous;
+    this.interval=this.previous && dt>0 ? dt : 0;
     if(this.previous && dt>0 && dt<100){
       this.intervals.push(dt);
       if(this.intervals.length>16)this.intervals.shift();
@@ -87,7 +89,14 @@ export class FramePacing {
       this.pressure<.37 && load<.45 && now-this.lastQuality>650 ? Math.min(1,this.quality+.125) : this.quality;
     if(next!==this.quality){this.quality=next;this.lastQuality=now;}
   }
-  settle(){this.pressure=0;this.quality=1;}
+  navigation(now:number,cpuMs:number,pending:number){
+    // Compositing can miss refreshes even when the JS submission is cheap.
+    // Sample the browser clock, not the time between sparse touch events.
+    const budget=Math.min(1000/60,this.period);
+    const missed=this.interval>budget*1.45;
+    this.feedback(now,missed ? Math.max(cpuMs,this.period*1.5) : cpuMs,{pending},true);
+  }
+  settle(){this.pressure=0;this.quality=1;this.interval=0;}
   update(layer:Layer,cpuMs:number){
     if(!detailedRendering)return;
     refresh={period:this.period,frameMs:this.frameMs,quality:this.quality};

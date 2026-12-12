@@ -66,36 +66,36 @@
 :root.dark :is(.tutorial-step,.tutorial-copy p) { color: var(--write-muted) }
 :root.dark .tutorial-paper { filter: var(--write-night-colors) }
 
-main.personal-paper {
+:is(main.personal-paper, .settings-paper) {
   --paper-base: #f6f7f9;
   --paper-mark: #c9cdd3;
   --paper-visible: var(--paper-base);
   --paper-visible-mark: var(--paper-mark);
   background: var(--paper-visible);
 }
-:root[data-paper-color="white"] main.personal-paper {
+:root[data-paper-color="white"] :is(main.personal-paper, .settings-paper) {
   --paper-base: #fff;
   --paper-mark: #c6cbd3;
   --write-night-colors: none;
 }
-:root[data-paper-color="cream"] main.personal-paper {
+:root[data-paper-color="cream"] :is(main.personal-paper, .settings-paper) {
   --paper-base: #fbf0d1;
   --paper-mark: #cabe9f;
   --write-night-colors: none;
 }
-:root[data-paper-color="black"] main.personal-paper,
-:root.dark:is(:not([data-paper-color]),[data-paper-color="auto"]) main.personal-paper {
+:root[data-paper-color="black"] :is(main.personal-paper, .settings-paper),
+:root.dark:is(:not([data-paper-color]),[data-paper-color="auto"]) :is(main.personal-paper, .settings-paper) {
   --paper-visible: #252528;
   --paper-visible-mark: #47484d;
   --write-night-colors: var(--write-night-filter);
 }
-main.personal-paper .paper-grid {
+:is(main.personal-paper, .settings-paper) .paper-grid {
   background-image: radial-gradient(circle,var(--paper-visible-mark) .65px,transparent .95px);
 }
-:root[data-paper-pattern="lines"] main.personal-paper .paper-grid {
+:root[data-paper-pattern="lines"] :is(main.personal-paper, .settings-paper) .paper-grid {
   background-image: linear-gradient(to bottom,transparent calc(50% - .55px),var(--paper-visible-mark) calc(50% - .55px),var(--paper-visible-mark) calc(50% + .55px),transparent calc(50% + .55px));
 }
-:root[data-paper-pattern="blank"] main.personal-paper .paper-grid { background-image: none }
+:root[data-paper-pattern="blank"] :is(main.personal-paper, .settings-paper) .paper-grid { background-image: none }
 :root[data-paper-color="black"] main.personal-paper { color: #edf0f3 }
 :root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper {
   --write-text: #252831;

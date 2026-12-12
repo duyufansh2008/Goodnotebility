@@ -20,5 +20,5 @@ export function deviceClass() {
 }
 
 export function renderVariant(mode=readRenderSettings().mode) {
-  return mode==='previous' || mode==='auto' && deviceClass()==='ipad' ? 'previous' : 'current';
+  return mode==='previous' ? 'previous' : 'current';
 }

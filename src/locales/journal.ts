@@ -521,4 +521,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "連續平移和雙指縮放時，畫板配合瀏覽器動畫回呼合併視野更新並複用圖塊，停下後恢復清晰紙面。效能報告新增互動影格率與低影格率時段。",
     "The board combines camera updates on browser animation callbacks and reuses paper tiles during pans and pinches. Full detail returns when you stop. The performance report now shows interaction FPS and slower periods."
   ],
+  "2026-12-12-ipad-ink-settings-title": [
+    "iPad 書寫、雙指縮放與分欄設定",
+    "iPad handwriting, pinch zoom and a new settings layout"
+  ],
+  "2026-12-12-ipad-ink-settings-body": [
+    "iPad 的自動模式已從原版切換到新版。快速書寫時保留每個取樣點，合併同一影格的筆尖繪製。雙指縮放時重複使用更多紙面圖塊。設定依紙張、效能、畫板和帳戶分類，平板使用側欄，手機使用頂部導覽。變更紙色和底紋即可預覽。",
+    "Automatic now uses the latest renderer on iPad. Fast strokes keep each sample while combining tip updates within a frame. Pinching reuses more paper tiles. Settings puts Paper, Speed, Boards and Account in a sidebar on tablets and along the top on phones. Preview paper colors and patterns as you choose them."
+  ],
 };

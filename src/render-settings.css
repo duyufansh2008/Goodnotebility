@@ -2,8 +2,7 @@
 .render-settings p { margin: 0; max-width: 72ch; }
 .render-settings .render-active { display: flex; gap: .5rem; flex-wrap: wrap; }
 .render-report-heading { flex-wrap: wrap; }
-.render-sharing { display: flex; align-items: center; gap: .65rem; width: fit-content; }
-.render-sharing input { width: 1.15rem; height: 1.15rem; accent-color: #3779b8; }
+.render-sharing {width:100%}
 .render-method { padding-inline-start: .8rem; border-inline-start: 2px solid color-mix(in srgb, currentColor 20%, transparent); }
 .render-compare-wrap { overflow-x: auto; }
 .render-compare { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .88rem; }
