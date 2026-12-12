@@ -6,7 +6,10 @@ const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 
 async function run(name){
-  const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:{});
+  const requireGPU=name==='chromium' && process.env.WRITE_GLASS_BACKEND==='webgpu';
+  const options=name==='webkit' && process.env.WRITE_WEBKIT?{executablePath:process.env.WRITE_WEBKIT}:
+    requireGPU?{args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']}:{};
+  const browser=await ({chromium,webkit})[name].launch(options);
   try{
     const page=await browser.newPage({locale:'zh-CN',viewport:{width:820,height:700},hasTouch:true});
     const errors=[];
@@ -45,7 +48,8 @@ async function run(name){
       const c=document.querySelector('.finger-writing canvas');
       if(!c || c.width===300)return false;
       return c.getContext('2d').getImageData(c.width/2|0,c.height/4|0,1,1).data[3]>0;
-    },null,{timeout:6000});
+    },null,{timeout:12000});
+    if(requireGPU)assert.equal(await toggle.locator('canvas').getAttribute('data-renderer'),'webgpu');
     const initialView=await grid();
     await pointer('down',301,200,260);await pointer('move',301,270,260);await pointer('up',301,270,260);
     assert.notDeepEqual(await grid(),initialView);

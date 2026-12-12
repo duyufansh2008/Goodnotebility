@@ -12,8 +12,19 @@ try{
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
     try{
       const page=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:760},deviceScaleFactor:3,hasTouch:true,isMobile:true});
+      if(!baseline && name==='chromium' && process.env.WRITE_GLASS_BACKEND==='webgpu'){
+        await page.addInitScript(()=>{if(window.GPUAdapterInfo)Object.defineProperty(GPUAdapterInfo.prototype,'isFallbackAdapter',{get:()=>false});});
+      }
+      if(process.env.WRITE_NAV_MODE==='previous')await page.addInitScript(()=>{
+        localStorage.setItem('miles-write-render-settings-v1',JSON.stringify({mode:'previous'}));
+      });
       await enter(page,url);await page.locator('.paper.ready').waitFor();
-      if(name==='chromium')await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
+      if(name==='chromium' && process.env.WRITE_NAV_MODE!=='previous')
+        await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
+      else await page.waitForFunction(()=>['canvas2d','webgpu','webgpu-worker'].includes(document.querySelector('.paper')?.dataset.renderer));
+      if(!baseline && process.env.WRITE_GLASS_BACKEND==='webgpu'){
+        await page.waitForFunction(()=>document.documentElement.dataset.glassRenderer==='webgpu');
+      }
       const board=await page.evaluate(()=>{
         const notes=Array.from({length:100},(_,i)=>({id:'note-'+i,tool:'text',x:24,y:i*49,width:340,size:19,color:'#282828',text:'测试画布连续平移 '+i}));
         const stamps=[];
@@ -56,9 +67,40 @@ try{
         }
         intervals.sort((a,b)=>a-b);
         return {samples:intervals.length,first,median:Math.round(intervals[Math.floor(intervals.length*.5)]),
-          p95:Math.round(intervals[Math.floor(intervals.length*.95)]),over33:intervals.filter(ms=>ms>33.34).length};
+          p95:Math.round(intervals[Math.floor(intervals.length*.95)]),p99:Math.round(intervals[Math.floor(intervals.length*.99)]),over33:intervals.filter(ms=>ms>33.34).length};
       });
       console.log(name,'frame timing',JSON.stringify(timing));
+      const pinchTiming=await page.evaluate(async()=>{
+        const paper=document.querySelector('.paper'),next=()=>new Promise(requestAnimationFrame);
+        const fire=(type,id,x)=>paper.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',
+          pointerId:id,button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:250}));
+        const intervals=[];
+        let replaced=0,attached=0;
+        for(let run=0;run<2;run++){
+          let previous=new Set(document.querySelectorAll('.navigation-paper canvas'));
+          fire('pointerdown',91,110);fire('pointerdown',92,280);
+          let last=await next();
+          for(let step=1;step<=64;step++){
+            const half=85*(1+.63*Math.sin(Math.PI*step/32));
+            fire('pointermove',91,195-half);fire('pointermove',92,195+half);
+            const now=await next();intervals.push(now-last);last=now;
+            const visible=new Set(document.querySelectorAll('.navigation-paper canvas'));
+            for(const canvas of visible)if(!previous.has(canvas))attached++;
+            if(previous.size && ![...previous].some(canvas=>visible.has(canvas)))replaced++;
+            previous=visible;
+          }
+          fire('pointerup',92,280);fire('pointerup',91,110);
+          for(let limit=0;limit<180 && document.querySelector('main[data-navigating]');limit++)await next();
+          if(document.querySelector('main[data-navigating]'))throw Error('Pinch never settled');
+          await window.paperSettled();
+        }
+        intervals.sort((a,b)=>a-b);
+        const fps=1000*intervals.length/intervals.reduce((sum,value)=>sum+value,0);
+        return {frames:intervals.length,attached,replaced,fps:Math.round(fps*10)/10,
+          median:Math.round(intervals[Math.floor(intervals.length*.5)]),p95:Math.round(intervals[Math.floor(intervals.length*.95)])};
+      });
+      console.log(name,'pinch timing',JSON.stringify(pinchTiming));
+
       const result=await page.evaluate(async()=>{
         const paper=document.querySelector('.paper'),guide=document.querySelector('img[alt="guide.png · 1"]');
         const toolbar=document.querySelector('.tools'),next=()=>new Promise(requestAnimationFrame);
@@ -119,7 +161,7 @@ try{
           // The centres of broad red/blue bands avoid the lens bevel and the ink probes.
           const r=surface.getBoundingClientRect(),tool=toolbar.getBoundingClientRect(),x=tool.x+tool.width/2-r.x;
           function sample(y){
-            if(base.hidden){
+            if(base.hidden && surface.dataset.renderer!=='webgpu'){
               if(!strip)return [];
               const k=(surface.height-1-Math.floor(y*surface.height/r.height))*4;
               return strip.subarray(k,k+4);
@@ -132,8 +174,10 @@ try{
           for(let i=from;i<from+4;i++){
             const worldY=24+i*48-100;
             if(Math.abs((worldY-205)-400*Math.round((worldY-205)/400))<10)continue;
-            const [red,,blue,alpha]=sample(worldY-offset-r.y);
-            if(!(alpha>=128 && (i%2 ? blue-red : red-blue)>40))return false;
+            const [red,green,blue,alpha]=sample(worldY-offset-r.y);
+            if(!(alpha>=128 && (i%2 ? blue-red : red-blue)>40)){
+              glassSamples.push({offset,backend:surface.dataset.renderer,rgba:[red,green,blue,alpha],expected:i%2?'blue':'red'});return false;
+            }
           }
           const marker=205+400*Math.ceil((tool.y+55+offset-205)/400)-offset;
           if(marker<tool.bottom-20){
@@ -159,7 +203,9 @@ try{
             if(run==='pixels'){
               const observed=-100-guide.getBoundingClientRect().top;
               if(Math.abs(observed-offset)>1 || !matches(observed))missed.push(offset);
-              if(!glassMatches(offset))glassMisses.push(offset);
+              // Only WebGL's draw hook can inspect the just-submitted framebuffer.
+              // The WebGPU swap-chain texture expires independently of the displayed image.
+              if(toolbar.querySelector('.live-lenses')?.dataset.renderer!=='webgpu' && !glassMatches(offset))glassMisses.push(offset);
             }else if(!i){
               const layer=document.querySelector('main[data-navigating] .navigation-paper');
               if(layer?.tagName==='DIV' && layer.querySelector('canvas')?.width!==512)
@@ -176,13 +222,16 @@ try{
         if(proto){proto.drawArrays=draw;proto.texImage2D=upload;proto.texSubImage2D=sub;}
         CanvasRenderingContext2D.prototype.clearRect=clear;
         durations.sort((a,b)=>a-b);
-        return {renderer:paper.dataset.renderer,frames:offsets.length,missed,fills,glassMisses,inkChecks,firstMoves,firstFills,firstUploads,
+        return {renderer:paper.dataset.renderer,atlasRenderer:toolbar.querySelector('.live-lenses')?.dataset.renderer,atlasReason:toolbar.querySelector('.live-lenses')?.dataset.rendererReason,frames:offsets.length,missed,fills,glassMisses,inkChecks,firstMoves,firstFills,firstUploads,
           p95Ms:Math.round(durations[Math.floor(durations.length*.95)]),
           medianMs:Math.round(durations[Math.floor(durations.length/2)]),restored:!document.querySelector('main[data-navigating]') && matches(0)};
       });
       console.log(name,JSON.stringify(result));
       if(!baseline){
-        assert.deepEqual(result.missed,[]);assert.deepEqual(result.glassMisses,[]);assert(result.inkChecks>0);
+        assert(pinchTiming.replaced<=12,'pinch keeps tiles between coarse zoom steps');
+        if(process.env.WRITE_GLASS_BACKEND==='webgpu')assert.equal(result.atlasRenderer,'webgpu');
+        else if(process.env.WRITE_NAV_MODE!=='previous')assert(['webgpu','webgl2'].includes(result.atlasRenderer));
+        assert.deepEqual(result.missed,[]);assert.deepEqual(result.glassMisses,[]);if(result.atlasRenderer!=='webgpu')assert(result.inkChecks>0);
         assert.deepEqual(result.firstFills,[0,0,0]);assert.deepEqual(result.firstUploads,[0,0,0]);assert(result.restored);
         // Check the browser's composited output while the finger remains down, including stacking and opacity.
         const rect=await page.evaluate(async()=>{
@@ -201,9 +250,32 @@ try{
         });
         assert.equal(await page.locator('.navigation-paper').evaluate(layer=>layer.tagName),'DIV');
         assert(tileDensity>=2.95,'native tile density on a 3x screen, got '+tileDensity);
-        const x=Math.round(rect.left+rect.width/2)-7,y=24+48*Math.ceil((rect.top+80+135-24)/48)-135;
-        const inside=(y*shot.width+x)*4,outside=(y*shot.width+Math.round(rect.left)-12)*4;
-        assert(shot.data[inside+1]>shot.data[outside+1]+12,'the visible lens tints the passing band');
+        function glassBands(image,offset){
+          const x=Math.round(rect.left+rect.width/2)-7;
+          const firstBand=Math.ceil((rect.top+55+100+offset-24)/48);
+          let bands=0;
+          for(let i=firstBand;i<firstBand+4;i++){
+            const y=24+i*48-100-offset;
+            if(Math.abs((y+offset-205)-400*Math.round((y+offset-205)/400))<10)continue;
+            const at=(Math.round(y)*image.width+x)*4;
+            if((i%2?image.data[at+2]-image.data[at]:image.data[at]-image.data[at+2])>30)bands++;
+          }
+          return bands;
+        }
+        assert(glassBands(shot,35)>=2,'the first composited frame refracts the current camera');
+        const inkInGlass=(170*shot.width+Math.round(rect.left+rect.width/2)-7)*4;
+        assert(shot.data[inkInGlass+1]>shot.data[inkInGlass-16*shot.width*4+1]+20,'refraction includes ink on the first frame');
+        if(result.atlasRenderer==='webgpu'){
+          for(const offset of [155,449,971]){
+            await page.evaluate(async offset=>{
+              document.querySelector('.paper').dispatchEvent(new PointerEvent('pointermove',{
+                bubbles:true,pointerType:'touch',pointerId:85,buttons:1,button:0,clientX:180,clientY:590-offset}));
+              await new Promise(requestAnimationFrame);
+            },offset);
+            const navigated=PNG.sync.read(await page.screenshot({scale:'css'}));
+            assert(glassBands(navigated,offset)>=2,'composited refraction stays aligned at '+offset);
+          }
+        }
         await page.evaluate(async()=>{
           const paper=document.querySelector('.paper'),next=()=>new Promise(requestAnimationFrame);
           const fire=(type,id,x,y)=>paper.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',
@@ -223,6 +295,16 @@ try{
         const pinch=PNG.sync.read(await page.screenshot({scale:'css'}));
         const k=(point.y*pinch.width+point.x)*4;
         assert(pinch.data[k+1]>pinch.data[k-15*pinch.width*4+1]+45,'ink stays aligned with the document under pinch zoom');
+        await page.evaluate(()=>{
+          const e=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:89,clientX:325,clientY:250});
+          document.querySelector('.paper').dispatchEvent(e);
+          const other=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:88,clientX:65,clientY:250});
+          document.querySelector('.paper').dispatchEvent(other);
+        });
+        await page.waitForFunction(()=>!document.querySelector('main[data-navigating]'));
+        await page.evaluate(()=>window.paperSettled());
+        const settled=PNG.sync.read(await page.screenshot({scale:'css'}));
+        assert(settled.data[k+1]>settled.data[k-15*settled.width*4+1]+45,'the full resolution handoff preserves ink alignment');
 
       }
     }finally{await browser.close();}

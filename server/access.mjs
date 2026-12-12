@@ -1,3 +1,5 @@
+import {openRenderPerformance} from './render-performance.mjs';
+import {reportPath} from '../src/render/report-shape.mjs';
 import {googleAuth} from './google.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createPrivateKey, randomBytes, scrypt, sign, timingSafeEqual } from 'node:crypto';
@@ -30,6 +32,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     CREATE TABLE IF NOT EXISTS google_identities (token TEXT PRIMARY KEY REFERENCES sessions(token) ON DELETE CASCADE, subject TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY,value TEXT,rev INTEGER NOT NULL,edited INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS journal_rev ON journal(rev);`);
+  const renderPerformance=openRenderPerformance(db,origin);
   const revision=db.prepare('SELECT coalesce(max(rev),0) AS rev FROM journal');
   const seed=db.prepare('INSERT OR IGNORE INTO journal VALUES(?,?,?,0)');
   db.exec('BEGIN IMMEDIATE');
@@ -74,6 +77,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
   }
   async function route(req,res){
     const url=new URL(req.url,origin),path=url.pathname;
+    if(path===reportPath)return renderPerformance.handle(req,res,url,requireSession);
     if(req.method!=='GET' && req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
     const reply=value=>res.end(JSON.stringify(value));
     if(path==='/write/api/auth/google/callback' && req.method==='GET' && auth)return auth.finish(req,res,url);
@@ -145,5 +149,5 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
       db.exec('COMMIT');return reply({versions});
     }catch(err){db.exec('ROLLBACK');throw err;}
   }
-  return {route,requireSession,close:()=>db.close()};
+  return {route,requireSession,close:()=>{renderPerformance.close();db.close();}};
 }

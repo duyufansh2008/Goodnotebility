@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/build-renderers.mjs",
     "build:server": "bun build server/assistant.mjs --target=node --outfile=dist-server/assistant.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node tests/browser.mjs"

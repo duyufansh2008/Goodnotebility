@@ -1,0 +1,12 @@
+export type RenderMetric='inkMs'|'frameMs'|'frameFps'|'navigationFps'|'cpuMs'|'gpuMs'|'queueMs'|'pending'|'uploadKiB'|'textureMiB'|'cachePercent';
+export const bins:Record<RenderMetric,number[]>;
+export const modes:string[];
+export const variants:string[];
+export const devices:string[];
+export const paperBackends:string[];
+export const glassBackends:string[];
+export const reportPath:string;
+export function histogramSize(histogram:number[]):number;
+export function percentile(histogram:number[],key:RenderMetric,fraction:number):{value:number;overflow:boolean}|null;
+export function mergeMetrics(into:Partial<Record<RenderMetric,number[]>>,source:Partial<Record<RenderMetric,number[]>>):Partial<Record<RenderMetric,number[]>>;
+export function comparableMetrics(build:string,metrics:Partial<Record<RenderMetric,number[]>>):Partial<Record<RenderMetric,number[]>>;

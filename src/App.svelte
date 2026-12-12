@@ -3,6 +3,7 @@
   import {language,tr} from './i18n';
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
+  import {recording,watchRates} from './render/diagnostics';
   import { newId, nib, union, validateBackup } from './ink';
   import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
@@ -33,7 +34,7 @@
   import type { Stroke } from './ink';
   import BlockSelection from './BlockSelection.svelte';
   import Lasso from './Lasso.svelte';
-  import {isStroke,lassoBounds,sameStroke,selectInk,selectInkErasers,transformInk,type InkTransform,type Position} from './lasso';
+  import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,transformInk,type InkTransform,type Position} from './lasso';
   import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
   import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
@@ -103,7 +104,7 @@
   let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
-  let inkPreview:{before:Stroke[];after:Stroke[]}|undefined;
+  let inkPreview:{before:Stroke[];source:Stroke[];after:Stroke[]}|undefined;
   const inkBox=$derived(lassoBounds(lassoStrokes));
   const groupedInk=$derived(!!lassoStrokes[0]?.group && lassoStrokes.every(s=>s.group===lassoStrokes[0].group));
   const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
@@ -160,11 +161,12 @@
     if(!change){stopInkPreview();return;}
     if(!lassoStrokes.length)return;
     const ids=new Set(lassoStrokes.map(stroke=>stroke.id));
-    const before=inkPreview?.before ?? [...lassoStrokes,...selectInkErasers(engine.scene.entries.values(),ids)];
-    const after=transformInk(before,change);
+    const before=inkPreview?.before ?? lassoStrokes;
+    const source=inkPreview?.source ?? prepareMove(engine.scene.entries.values(),before);
+    const after=transformInk(source,change);
     if(commit){stopInkPreview();commitInk(before,after);return;}
     replaceInk(inkPreview?.after ?? before,after);
-    inkPreview={before,after};
+    inkPreview={before,source,after};
     selectedInk([...ids]);
   }
   function groupInk(){
@@ -435,7 +437,19 @@
     if(block.tool==='text')return tr("已选择文字：")+displayedText(block).slice(0,36);
     return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
-  function moved(c:Camera) { camera=c; if(loaded) remember(); }
+  let gridZoom=$state(1);
+  let browserFps=$state<number>(),navigationFps=$state<number>();
+  onMount(()=>{
+    if(recording && !temporary && !log)return watchRates((key,value)=>{
+      if(key==='frameFps')browserFps=value;
+      else navigationFps=value;
+    });
+  });
+  function moved(c:Camera,moving=false) {
+    camera=c;
+    if(!moving || c.zoom<gridZoom*.8 || c.zoom>gridZoom*1.25)gridZoom=c.zoom;
+    if(loaded)remember();
+  }
   function counts() { historyCount=history.length; redoCount=future.length; }
   function reopenHistory(items:Item[]){
     history=items.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));
@@ -821,8 +835,10 @@
 
 <svelte:window onpaste={pasteFile}/>
 <svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
-  <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
-    style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
+  <div class="paper-grid" aria-hidden="true" style:inset={-24*gridZoom+'px'} style:background-size={24*gridZoom+'px '+24*gridZoom+'px'}
+    style:width={'calc(125% + '+48*gridZoom+'px)'}
+    style:height={'calc(125% + '+48*gridZoom+'px)'}
+    style:transform={'translate3d('+((-camera.x%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,'+((-camera.y%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,0) scale('+camera.zoom/gridZoom+')'}></div>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>
     {#if assistant}
       {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
@@ -869,6 +885,9 @@
     </article>
   {:else if !demo}
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
+    {#if recording && !log && !temporary}
+      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS</div>
+    {/if}
     {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {/if}
   {#if log}

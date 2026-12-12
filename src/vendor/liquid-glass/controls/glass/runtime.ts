@@ -1,16 +1,8 @@
 import FRAGMENT from '../../../../render/slider.frag?raw'
 import sliderLayout from '../../../../render/generated/slider-layout.json'
 import type { openWebGPU } from '../../../../render/webgpu'
-// One shared WebGL2 context draws every glass control and copies the result into each control's
-// own <canvas>, so a page full of controls never runs into the browser's GPU context limit.
-//
-// A view supplies its scene as two Canvas2D layers — `bg` (what sits beneath the
-// glass: tracks, fills, labels) and `fg` (crisp content above it) — plus one lens in
-// design units. The lens shader is a port of the hero slider's glass pass.
-//
-// Plain WebGL2, no dependencies. It was written on three.js (WebGPURenderer on its WebGL
-// backend, the shader as a TSL node graph), and this draws the same pixels: FRAGMENT is the GLSL
-// three made of that graph, statement for statement, with its variables given names.
+// Both controls reuse this runtime. The two staged Canvas2D layers feed the same optics
+// shader on WebGPU or the WebGL2 compatibility renderer.
 import { HANDED_ON, LIGHT, stepSpring, type Spring } from '../../engine'
 import type { LensState } from './physics'
 import { glassTokens, hexToRgb, type GlassThemeName, type GlassTokens } from './tokens'
@@ -242,23 +234,35 @@ async function createRuntime() {
     try { legacy() } catch { alive = false; document.documentElement.dataset.sliderRenderer = 'css' }
     for (const v of views) {
       v.dirty = true
-      if (!alive) v.canvas.dispatchEvent(new Event('glassunavailable'))
+      if(!alive){v.canvas.dataset.renderer='css';v.canvas.dispatchEvent(new Event('glassunavailable'))}
     }
     wake()
   }
-  let gpuLost = false
+  async function useWebGPU() {
+    let lost = false
+    const [{ openWebGPU }, { default: fragment }] = await Promise.all([
+      import('../../../../render/webgpu'), import('../../../../render/generated/slider.wgsl?raw')
+    ])
+    const backend = await openWebGPU(() => document.createElement('canvas'), () => {
+      lost = true
+      if (!gpu) return
+      fallback()
+      setTimeout(() => { void useWebGPU().then(wake, () => {}) }, 2000)
+    }, fragment, sliderLayout)
+    if (lost) { backend.close(); throw Error('WebGPU device lost') }
+    gpu = backend
+    at = Object.fromEntries(Object.entries(sliderLayout.uniforms).map(([key, slot]) => [key, slot * 4])) as typeof at
+    block = new Float32Array(Object.keys(at).length * 4)
+    alive = true
+    document.documentElement.dataset.sliderRenderer = 'webgpu'
+    for (const v of views) {
+      if (gl) { gl.deleteTexture(v.bgTex); gl.deleteTexture(v.fgTex) }
+      v.bgTex = v.fgTex = null
+      v.layersChanged = v.dirty = true
+    }
+  }
   if (navigator.gpu) {
-    try {
-      const [{ openWebGPU }, { default: fragment }] = await Promise.all([
-        import('../../../../render/webgpu'), import('../../../../render/generated/slider.wgsl?raw')
-      ])
-      gpu = await openWebGPU(() => document.createElement('canvas'), () => { gpuLost = true; if (gpu) fallback() }, fragment, sliderLayout)
-      if (gpuLost) { gpu.close(); gpu = undefined; throw Error('WebGPU device lost') }
-      at = Object.fromEntries(Object.entries(sliderLayout.uniforms).map(([key, slot]) => [key, slot * 4])) as typeof at
-      block = new Float32Array(Object.keys(at).length * 4)
-      alive = true
-      document.documentElement.dataset.sliderRenderer = 'webgpu'
-    } catch { legacy() }
+    try { await useWebGPU() } catch { legacy() }
   } else legacy()
 
   /** Uploads a layer into its texture (made on first use), the backdrop with its mipmaps for the blur. */
@@ -290,9 +294,10 @@ async function createRuntime() {
   // made again and every view is drawn again; until then the canvases keep their last picture.
   glCanvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault()
-    alive = false
+    if (!gpu) alive = false
   })
   glCanvas.addEventListener('webglcontextrestored', () => {
+    if (gpu) return
     for (const v of views) {
       v.bgTex = v.fgTex = null
       v.dirty = true
@@ -551,6 +556,7 @@ async function createRuntime() {
         v.layersChanged = false
         v.ctx.clearRect(0, 0, v.devW, v.devH)
         v.ctx.drawImage(image, 0, 0)
+        v.canvas.dataset.renderer='webgpu'
       } catch { fallback() }
       return
     }
@@ -558,6 +564,7 @@ async function createRuntime() {
     gl.drawArrays(gl.TRIANGLES, 0, 6)
     v.ctx.clearRect(0, 0, v.devW, v.devH)
     v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
+    v.canvas.dataset.renderer='webgl2'
   }
 
   function render(v: View, refresh: boolean) {

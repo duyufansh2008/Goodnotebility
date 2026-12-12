@@ -2,6 +2,10 @@ import { bounds,drawStroke,inkPath,inkPoints,overlap,pigment,union,type Box,type
 
 // The interaction canvas owns opaque pencil ink until the paper worker presents the committed
 // stroke. The revisable tip has its own small canvas; settled points are appended once.
+function extent(needed:number,held:number){
+  return held>=needed && held<=Math.max(128,needed*2) ? held : Math.ceil(needed/64)*64;
+}
+
 export class PencilPreview {
   sequence=0;
   private active?:Stroke;
@@ -14,6 +18,7 @@ export class PencilPreview {
   private frame=0;
   constructor(private canvas:HTMLCanvasElement){
     this.tipCanvas.className='pencil-tip';this.tipCanvas.hidden=true;
+    this.tipCanvas.dataset.renderer='canvas2d';
     this.tipCanvas.setAttribute('aria-hidden','true');canvas.after(this.tipCanvas);
   }
   dispose(){this.reset();this.tipCanvas.remove();}
@@ -39,7 +44,10 @@ export class PencilPreview {
       const points=[...inkPoints(s,stable-1),...future],b=this.pixels(bounds(points,s.size),c,k);
       const w=b.right-b.x,h=b.bottom-b.y;
       if(w>0 && h>0){
-        const tip=this.tipCanvas,sw=Math.ceil(w/32)*32,sh=Math.ceil(h/32)*32;
+        // Reuse a small backing store when pressure or prediction changes
+        // by a few pixels. Release outliers after a large zoom or jump.
+        const tip=this.tipCanvas;
+        const sw=extent(w,tip.width),sh=extent(h,tip.height);
         if(tip.width!==sw)tip.width=sw;
         if(tip.height!==sh)tip.height=sh;
         const surface=tip.getContext('2d')!;

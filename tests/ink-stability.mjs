@@ -23,3 +23,77 @@ for(const raw of [
 const backup={format:'miles-write',version:1,strokes:[stroke]};
 assert.deepEqual([...inkPoints(validateBackup(JSON.parse(JSON.stringify(backup)))[0])],visible);
 assert.throws(()=>validateBackup({...backup,strokes:[{...stroke,stabilizeZoom:0}]}));
+
+// Simulate browser-provided opportunities above 120 Hz and an overloaded GPU.
+const {FramePacing}=await import('../src/render/pacing.ts');
+const callbacks=new Map();
+let nextFrame=0;
+globalThis.document={hidden:false};
+globalThis.requestAnimationFrame=cb=>{callbacks.set(++nextFrame,cb);return nextFrame;};
+globalThis.cancelAnimationFrame=id=>callbacks.delete(id);
+const pacing=new FramePacing();
+for(let i=1;i<=24;i++){
+  pacing.wake();
+  const frame=[...callbacks.values()];
+  callbacks.clear();
+  frame.forEach(cb=>cb(i*1000/144));
+}
+assert(Math.abs(pacing.period-1000/144)<.01);
+pacing.submitted(200);
+assert(pacing.early(207),'input can use the next browser opportunity above 120 Hz');
+for(let i=0;i<18;i++)pacing.feedback(1000+i*30,2,{pending:2,queueMs:24,gpuMs:13},true);
+assert(pacing.quality<1);
+const lowered=pacing.quality;
+pacing.feedback(1540,0,{pending:0,gpuMs:.2},true);
+assert.equal(pacing.quality,lowered,'one fast frame does not switch the raster scale');
+pacing.settle();
+assert.equal(pacing.quality,1);
+pacing.settle();
+for(let i=1;i<=12;i++){
+  pacing.wake();
+  const frame=[...callbacks.values()];
+  callbacks.clear();
+  frame.forEach(cb=>cb(2000+i*33));
+  pacing.navigation(2000+i*33,.3,0);
+}
+assert(pacing.quality<1,'slow callbacks reduce navigation work even when submission is cheap');
+pacing.settle();
+assert.equal(pacing.quality,1);
+pacing.close();
+assert.equal(callbacks.size,0);
+
+// A ProMotion burst followed by sustained missed callbacks must keep the
+// original 8.33 ms budget. A later burst can run on a different display.
+const promotion=new FramePacing();
+let stamp=100;
+function advance(hz,count,wake=true){
+  for(let i=0;i<count;i++){
+    if(wake)promotion.wake();
+    stamp+=1000/hz;
+    const pending=[...callbacks.values()];
+    callbacks.clear();
+    for(const callback of pending)callback(stamp);
+    if(wake)promotion.navigation(stamp,.2,0);
+  }
+}
+advance(120,12);
+advance(60,32);
+assert(Math.abs(promotion.period-1000/120)<.01);
+assert(promotion.quality<1);
+advance(60,3,false);
+promotion.settle();
+advance(60,12);
+assert(Math.abs(promotion.period-1000/60)<.01);
+promotion.close();
+assert.equal(callbacks.size,0);
+
+// A lens touching the atlas edge should not trigger a texture upload each frame.
+const {lensTexture}=await import('../src/render/lens-texture.ts');
+let uploads=0;
+const origin={x:0,y:0,zoom:1};
+const atlas={origin,width:1024,height:768,canvas:{width:1024,height:768},paint:()=>{}};
+const sample=lensTexture(()=>uploads++);
+for(let i=0;i<6;i++)sample(atlas,{...origin,x:-i},-2,-2,90,180);
+assert.equal(uploads,1);
+sample(atlas,{...origin,x:350},0,0,90,180);
+assert.equal(uploads,2);

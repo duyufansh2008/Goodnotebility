@@ -61,6 +61,24 @@ export async function checkPencil(page, rows) {
   const touchRows=(await rows()).filter(s=>s.points[0].y===615);
   assert.equal(touchRows.length,3,'one stroke for Touch alone and each mixed event order');
   assert.deepEqual(touchRows.map(s=>s.points.at(-1).x),[96,165,245]);
+  await page.evaluate(()=>{
+    const canvas=document.querySelector('canvas.paper');
+    const start=performance.now();
+    const event=(type,x,t)=>{
+      const packet=new PointerEvent(type,{bubbles:true,pointerType:'pen',pointerId:918,
+        buttons:type==='pointerup'?0:1,button:0,pressure:.58,clientX:x,clientY:578});
+      Object.defineProperty(packet,'timeStamp',{value:start+t});
+      return packet;
+    };
+    canvas.dispatchEvent(event('pointerdown',110,0));
+    const move=event('pointermove',154,5);
+    Object.defineProperty(move,'getCoalescedEvents',{value:()=>[event('pointermove',121,1),event('pointermove',133,2)]});
+    canvas.dispatchEvent(move);
+    window.dispatchEvent(event('pointerup',170,7));
+  });
+  await page.waitForFunction(()=>document.querySelector('.saved').textContent==='已存本机');
+  const coalesced=(await rows()).find(s=>s.points[0].y===578);
+  assert.deepEqual(coalesced.points.map(p=>p.x),[110,121,133,154,170]);
   await page.evaluate(()=>window.paperSettled());
   const dots=await page.locator('canvas.paper').evaluate(c=>{
     const d=window.paperPixels(c),r=c.width/c.clientWidth;

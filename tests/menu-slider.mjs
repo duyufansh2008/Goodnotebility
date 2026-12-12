@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { preview, enter } from './accounts.mjs';
 
-const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1',port:0}});
+const server=process.env.WRITE_URL?null:await preview({build:{outDir:process.env.WRITE_BASE_DIST||'dist'},preview:{host:'127.0.0.1',port:0}});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try{
   for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
@@ -74,8 +74,9 @@ try{
       await eraser.press('End');
       const eraserSize=Number(await eraser.inputValue());
       assert.equal(await sample.evaluate(el=>el.offsetWidth),eraserSize);
-      await page.locator('.paper').evaluate(canvas=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-Math.log(2)/.012,ctrlKey:true,clientX:200,clientY:200,cancelable:true})));
+      await page.locator('.paper').evaluate(canvas=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-Math.log(2)/.012,ctrlKey:true,clientX:200,clientY:200,bubbles:true,cancelable:true})));
       await sample.waitFor({state:'detached'});
+      await page.waitForFunction(()=>!document.querySelector('main[data-navigating]'));
       await button('橡皮').click();
       await page.waitForFunction(width=>document.querySelector('.nib-sample i')?.offsetWidth===width,eraserSize*2);
       await button('文字').click();

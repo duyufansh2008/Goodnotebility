@@ -1,5 +1,5 @@
 struct Params {
-    slot: array<vec4<f32>, 121>,
+    slot: array<vec4<f32>, 124>,
 }
 
 struct FragmentOutput {
@@ -776,10 +776,25 @@ fn main_1() {
     var far: f32;
     var border: f32;
     var sh: f32;
+    var stacked: f32 = 0f;
+    var i_8: i32 = 0i;
+    var n_2: vec4<f32>;
+    var gapX: f32;
+    var gapY: f32;
+    var alone: bool;
+    var nearAt: vec2<f32>;
+    var farAt: vec2<f32>;
+    var local_11: f32;
+    var ownNear: f32;
+    var local_12: f32;
+    var ownFar: f32;
+    var ownFade: f32;
+    var ownOutside: f32;
+    var own: f32;
     var outsideCol: vec4<f32>;
     var glowAt: f32 = 0f;
     var gd_1: vec2<f32>;
-    var local_11: f32;
+    var local_13: f32;
     var edgeDist: f32;
     var halo: f32;
     var pageL: f32;
@@ -788,11 +803,12 @@ fn main_1() {
     var aa: f32;
     var mask: f32;
     var cover_1: f32 = 1f;
+    var local_14: f32;
     var fade: f32;
-    var i_8: i32 = 0i;
+    var i_9: i32 = 0i;
     var s_2: f32;
     var lit: f32 = 1f;
-    var own: f32;
+    var own_1: f32;
     var frostCover: f32;
     var frostBlur: f32;
     var bendCurve: f32;
@@ -814,9 +830,9 @@ fn main_1() {
     var spread_2: vec2<f32>;
     var split_2: bool;
     var deep: f32;
-    var local_12: vec3<f32>;
+    var local_15: vec3<f32>;
     var frost: vec3<f32>;
-    var local_13: vec3<f32>;
+    var local_16: vec3<f32>;
     var here: vec3<f32>;
     var wide: f32;
     var a_5: vec3<f32>;
@@ -829,9 +845,9 @@ fn main_1() {
     var ratio: f32;
     var sharpLod: f32;
     var deep_1: f32;
-    var local_14: vec3<f32>;
+    var local_17: vec3<f32>;
     var frost_1: vec3<f32>;
-    var local_15: vec3<f32>;
+    var local_18: vec3<f32>;
     var bendEdge: f32;
     var bendDir: vec2<f32>;
     var fd_1: f32;
@@ -841,9 +857,9 @@ fn main_1() {
     var lod_6: f32;
     var at: vec2<f32>;
     var deep_2: f32;
-    var local_16: vec3<f32>;
+    var local_19: vec3<f32>;
     var frost_2: vec3<f32>;
-    var local_17: vec3<f32>;
+    var local_20: vec3<f32>;
     var vivid: f32;
     var top: f32;
     var topDim: vec3<f32>;
@@ -852,15 +868,15 @@ fn main_1() {
     var sumLook: vec3<f32>;
     var sumW: f32 = 1f;
     var sumMirrors: f32 = 1f;
-    var i_9: i32 = 0i;
+    var i_10: i32 = 0i;
     var clearNear: bool;
-    var local_18: f32;
-    var local_19: f32;
+    var local_21: f32;
+    var local_22: f32;
     var t_3: f32;
     var w_2: f32;
-    var local_20: vec3<f32>;
+    var local_23: vec3<f32>;
     var look: vec3<f32>;
-    var i_10: i32 = 0i;
+    var i_11: i32 = 0i;
     var up: f32;
     var right: f32;
     var left: f32;
@@ -890,9 +906,9 @@ fn main_1() {
     var mirrors: bool;
     var inside: f32;
     var seen: vec3<f32> = vec3(0f);
-    var local_21: vec3<f32>;
+    var local_24: vec3<f32>;
     var under: vec3<f32>;
-    var i_11: i32 = 0i;
+    var i_12: i32 = 0i;
     var ahead: f32;
     var at_1: vec2<f32>;
     var below: vec2<f32>;
@@ -907,12 +923,12 @@ fn main_1() {
     var mirror: f32;
     var glassL: f32;
     var glowHere: f32;
-    var local_22: f32;
+    var local_25: f32;
     var white: f32;
     var toLight: f32;
     var along: f32;
     var col: vec4<f32>;
-    var local_23: f32;
+    var local_26: f32;
     var fg: vec4<f32>;
 
     let _e13 = params.slot[67];
@@ -1138,1296 +1154,1402 @@ fn main_1() {
                     sumMirror = (_e552 + (_e553 * _e559.xyz));
                     let _e564 = i_7;
                     let _e568 = params.slot[(116i + _e564)];
-                    let _e570 = d_11;
-                    let _e571 = mine;
-                    let _e579 = params.slot[2];
-                    let _e585 = params.slot[120];
-                    join = (_e568.y * exp((-(max((_e570 - _e571), 0f)) / max((_e579.y * _e585.x), 0.5f))));
-                    let _e594 = r_6;
-                    let _e596 = join;
-                    apart = (_e594 * (1f - _e596));
-                    let _e600 = apartAll;
-                    let _e601 = apart;
-                    apartAll = (_e600 + _e601);
-                    let _e603 = local_10;
-                    let _e605 = i_7;
-                    let _e609 = params.slot[(108i + _e605)];
-                    let _e613 = i_7;
-                    let _e617 = params.slot[(108i + _e613)];
-                    gd = ((_e603 - _e609.xy) / vec2(max(_e617.z, 1f)));
-                    let _e625 = i_7;
-                    let _e629 = params.slot[(108i + _e625)];
-                    let _e631 = gd;
+                    let _e571 = d_11;
+                    let _e572 = mine;
+                    let _e580 = params.slot[2];
+                    let _e586 = params.slot[120];
+                    join = (_e568.y * exp((-(max((_e571 - _e572), 0f)) / max((_e580.y * _e586.x), 0.5f))));
+                    let _e595 = r_6;
+                    let _e597 = join;
+                    apart = (_e595 * (1f - _e597));
+                    let _e601 = apartAll;
+                    let _e602 = apart;
+                    apartAll = (_e601 + _e602);
+                    let _e604 = local_10;
+                    let _e606 = i_7;
+                    let _e610 = params.slot[(108i + _e606)];
+                    let _e614 = i_7;
+                    let _e618 = params.slot[(108i + _e614)];
+                    gd = ((_e604 - _e610.xy) / vec2(max(_e618.z, 1f)));
+                    let _e626 = i_7;
+                    let _e630 = params.slot[(108i + _e626)];
                     let _e632 = gd;
-                    glow = (_e629.w * exp(-(dot(_e631, _e632))));
-                    let _e639 = i_7;
-                    let _e643 = params.slot[(112i + _e639)];
-                    let _e646 = local_10;
-                    let _e648 = i_7;
-                    let _e652 = params.slot[(112i + _e648)];
-                    let _e657 = i_7;
-                    let _e661 = params.slot[(112i + _e657)];
-                    light = (_e643.w * max((1f - (length((_e646 - _e652.xy)) / max(_e661.z, 0.001f))), 0f));
-                    let _e671 = glowNear;
-                    let _e672 = apart;
-                    let _e673 = glow;
-                    glowNear = (_e671 + (_e672 * _e673));
-                    let _e676 = lightNear;
-                    let _e677 = apart;
-                    let _e678 = light;
-                    lightNear = (_e676 + (_e677 * _e678));
-                    let _e681 = glowJoined;
-                    let _e682 = join;
-                    let _e683 = glow;
-                    glowJoined = (_e681 + (_e682 * _e683));
-                    let _e686 = lightJoined;
-                    let _e687 = join;
-                    let _e688 = light;
-                    lightJoined = (_e686 + (_e687 * _e688));
+                    let _e633 = gd;
+                    glow = (_e630.w * exp(-(dot(_e632, _e633))));
+                    let _e640 = i_7;
+                    let _e644 = params.slot[(112i + _e640)];
+                    let _e647 = local_10;
+                    let _e649 = i_7;
+                    let _e653 = params.slot[(112i + _e649)];
+                    let _e658 = i_7;
+                    let _e662 = params.slot[(112i + _e658)];
+                    light = (_e644.w * max((1f - (length((_e647 - _e653.xy)) / max(_e662.z, 0.001f))), 0f));
+                    let _e672 = glowNear;
+                    let _e673 = apart;
+                    let _e674 = glow;
+                    glowNear = (_e672 + (_e673 * _e674));
+                    let _e677 = lightNear;
+                    let _e678 = apart;
+                    let _e679 = light;
+                    lightNear = (_e677 + (_e678 * _e679));
+                    let _e682 = glowJoined;
+                    let _e683 = join;
+                    let _e684 = glow;
+                    glowJoined = (_e682 + (_e683 * _e684));
+                    let _e687 = lightJoined;
+                    let _e688 = join;
+                    let _e689 = light;
+                    lightJoined = (_e687 + (_e688 * _e689));
                 }
                 continuing {
                     let _e361 = i_7;
                     i_7 = (_e361 + 1i);
                 }
             }
-            let _e691 = mine;
-            let _e692 = nearest;
-            side = (_e691 - _e692);
-            let _e695 = side;
-            let _e700 = params.slot[5];
-            share = clamp((0.5f - (_e695 / (4f * _e700.x))), 0f, 1f);
-            let _e708 = sumScale;
-            let _e709 = nearTotal;
-            scale = (_e708 / _e709);
-            let _e711 = sumBevel;
-            let _e712 = nearTotal;
-            bevel_2 = (_e711 / _e712);
-            let _e714 = sumRefract;
-            let _e715 = nearTotal;
-            refract = (_e714 / _e715);
-            let _e720 = params.slot[49];
-            let _e722 = scale;
-            blurShift = (_e720.x + log2(max(_e722, 0.001f)));
-            let _e727 = sumShadow;
-            let _e729 = nearTotal;
-            shadowAmount = (_e727.x / _e729);
-            let _e731 = sumShadow;
-            let _e733 = nearTotal;
-            shadowSoft = (_e731.y / _e733);
-            let _e735 = sumShadow;
-            let _e737 = nearTotal;
-            shadowOffset = (_e735.z / _e737);
-            let _e739 = sumPlace;
-            let _e741 = nearTotal;
-            ny = (_e739.x / _e741);
-            let _e743 = sumPlace;
-            let _e745 = nearTotal;
-            nx = (_e743.y / _e745);
-            let _e747 = sumPlace;
-            let _e749 = nearTotal;
-            ly = (_e747.z / _e749);
-            let _e751 = sumDir;
+            let _e692 = mine;
+            let _e693 = nearest;
+            side = (_e692 - _e693);
+            let _e696 = side;
+            let _e701 = params.slot[5];
+            share = clamp((0.5f - (_e696 / (4f * _e701.x))), 0f, 1f);
+            let _e709 = sumScale;
+            let _e710 = nearTotal;
+            scale = (_e709 / _e710);
+            let _e712 = sumBevel;
+            let _e713 = nearTotal;
+            bevel_2 = (_e712 / _e713);
+            let _e715 = sumRefract;
+            let _e716 = nearTotal;
+            refract = (_e715 / _e716);
+            let _e721 = params.slot[49];
+            let _e723 = scale;
+            blurShift = (_e721.x + log2(max(_e723, 0.001f)));
+            let _e728 = sumShadow;
+            let _e730 = nearTotal;
+            shadowAmount = (_e728.x / _e730);
+            let _e732 = sumShadow;
+            let _e734 = nearTotal;
+            shadowSoft = (_e732.y / _e734);
+            let _e736 = sumShadow;
+            let _e738 = nearTotal;
+            shadowOffset = (_e736.z / _e738);
+            let _e740 = sumPlace;
+            let _e742 = nearTotal;
+            ny = (_e740.x / _e742);
+            let _e744 = sumPlace;
+            let _e746 = nearTotal;
+            nx = (_e744.y / _e746);
+            let _e748 = sumPlace;
+            let _e750 = nearTotal;
+            ly = (_e748.z / _e750);
             let _e752 = sumDir;
-            if (dot(_e751, _e752) > 0.000001f) {
-                let _e756 = sumDir;
-                lightDir = normalize(_e756);
+            let _e753 = sumDir;
+            if (dot(_e752, _e753) > 0.000001f) {
+                let _e757 = sumDir;
+                lightDir = normalize(_e757);
             }
-            let _e758 = sumAlpha;
-            let _e759 = nearTotal;
-            lineAlpha = (_e758 / _e759);
-            let _e761 = sumAlpha;
-            if (_e761 > 0.0001f) {
+            let _e759 = sumAlpha;
+            let _e760 = nearTotal;
+            lineAlpha = (_e759 / _e760);
+            let _e762 = sumAlpha;
+            if (_e762 > 0.0001f) {
                 {
-                    let _e764 = sumLine;
-                    let _e765 = sumAlpha;
-                    lineColor = (_e764 / vec3(_e765));
-                    let _e768 = sumWidth;
-                    let _e769 = sumAlpha;
-                    lineWidth = (_e768 / _e769);
+                    let _e765 = sumLine;
+                    let _e766 = sumAlpha;
+                    lineColor = (_e765 / vec3(_e766));
+                    let _e769 = sumWidth;
+                    let _e770 = sumAlpha;
+                    lineWidth = (_e769 / _e770);
                 }
             }
-            let _e771 = sumMirror;
-            let _e772 = nearTotal;
-            mirrorShape = (_e771 / vec3(_e772));
-            let _e775 = glowNear;
-            let _e776 = nearTotal;
-            let _e778 = glowJoined;
-            glowNear = ((_e775 / _e776) + _e778);
-            let _e780 = lightNear;
-            let _e781 = nearTotal;
-            let _e783 = lightJoined;
-            lightNear = ((_e780 / _e781) + _e783);
-            let _e786 = apartAll;
-            let _e787 = nearTotal;
-            ownLight = (1f - (_e786 / _e787));
+            let _e772 = sumMirror;
+            let _e773 = nearTotal;
+            mirrorShape = (_e772 / vec3(_e773));
+            let _e776 = glowNear;
+            let _e777 = nearTotal;
+            let _e779 = glowJoined;
+            glowNear = ((_e776 / _e777) + _e779);
+            let _e781 = lightNear;
+            let _e782 = nearTotal;
+            let _e784 = lightJoined;
+            lightNear = ((_e781 / _e782) + _e784);
+            let _e787 = apartAll;
+            let _e788 = nearTotal;
+            ownLight = (1f - (_e787 / _e788));
         }
     }
-    let _e793 = ny;
-    vFade = ((smoothstep(-0.1f, 0.9f, _e793) * 0.92f) + 0.08f);
-    let _e802 = scale;
-    let _e805 = scale;
-    let _e807 = dist;
-    let _e813 = params.slot[33];
-    outside = mix(smoothstep((-4f * _e802), (14f * _e805), _e807), 1f, _e813.x);
-    let _e820 = scale;
-    let _e822 = shadowSoft;
-    let _e823 = local_10;
-    let _e825 = shadowOffset;
-    let _e828 = caster((_e823 - vec2<f32>(0f, _e825)));
-    near = (1f - smoothstep((-6f * _e820), _e822, _e828));
-    let _e835 = scale;
-    let _e837 = shadowSoft;
-    let _e840 = local_10;
-    let _e842 = shadowOffset;
-    let _e847 = caster((_e840 - vec2<f32>(0f, (_e842 * 1.6f))));
-    far = (1f - smoothstep((-10f * _e835), (_e837 * 1.5f), _e847));
-    let _e851 = px;
-    let _e853 = px;
-    let _e859 = params.slot[0];
-    let _e862 = px;
-    let _e868 = params.slot[0];
-    let _e871 = px;
-    border = min(min(_e851.x, _e853.y), min((_e859.x - _e862.x), (_e868.y - _e871.y)));
-    let _e877 = near;
-    let _e878 = far;
-    let _e880 = shadowAmount;
-    let _e882 = vFade;
-    let _e884 = outside;
-    let _e891 = border;
-    sh = (clamp(((((_e877 + _e878) * _e880) * _e882) * _e884), 0f, 0.85f) * smoothstep(0f, 14f, _e891));
-    let _e900 = sh;
-    let _e902 = dim((1f - _e900));
-    outsideCol = vec4<f32>(0f, 0f, 0f, (1f - _e902));
-    let _e911 = params.slot[60];
-    if (_e911.w > 0f) {
+    let _e794 = ny;
+    vFade = ((smoothstep(-0.1f, 0.9f, _e794) * 0.92f) + 0.08f);
+    let _e803 = scale;
+    let _e806 = scale;
+    let _e808 = dist;
+    let _e814 = params.slot[33];
+    outside = mix(smoothstep((-4f * _e803), (14f * _e806), _e808), 1f, _e814.x);
+    let _e821 = scale;
+    let _e823 = shadowSoft;
+    let _e824 = local_10;
+    let _e826 = shadowOffset;
+    let _e829 = caster((_e824 - vec2<f32>(0f, _e826)));
+    near = (1f - smoothstep((-6f * _e821), _e823, _e829));
+    let _e836 = scale;
+    let _e838 = shadowSoft;
+    let _e841 = local_10;
+    let _e843 = shadowOffset;
+    let _e848 = caster((_e841 - vec2<f32>(0f, (_e843 * 1.6f))));
+    far = (1f - smoothstep((-10f * _e836), (_e838 * 1.5f), _e848));
+    let _e852 = px;
+    let _e854 = px;
+    let _e860 = params.slot[0];
+    let _e863 = px;
+    let _e869 = params.slot[0];
+    let _e872 = px;
+    border = min(min(_e852.x, _e854.y), min((_e860.x - _e863.x), (_e869.y - _e872.y)));
+    let _e878 = near;
+    let _e879 = far;
+    let _e881 = shadowAmount;
+    let _e883 = vFade;
+    let _e885 = outside;
+    let _e892 = border;
+    sh = (clamp(((((_e878 + _e879) * _e881) * _e883) * _e885), 0f, 0.85f) * smoothstep(0f, 14f, _e892));
+    let _e901 = params.slot[79];
+    if (_e901.x > 0f) {
         {
-            let _e915 = local_10;
-            let _e919 = params.slot[60];
-            let _e925 = params.slot[60];
-            gd_1 = ((_e915 - _e919.xy) / vec2(max(_e925.z, 1f)));
-            let _e935 = params.slot[60];
-            let _e937 = gd_1;
-            let _e938 = gd_1;
-            glowAt = (_e935.w * exp(-(dot(_e937, _e938))));
-            let _e946 = params.slot[61];
-            if (_e946.x > 0.5f) {
-                {
-                    let _e954 = params.slot[61];
-                    if (_e954.x > 1.5f) {
-                        let _e959 = local_10;
-                        let _e963 = params.slot[19];
-                        let _e969 = params.slot[19];
-                        let _e974 = params.slot[20];
-                        let _e977 = roundRect((_e959 - _e963.xy), _e969.zw, _e974.x);
-                        local_11 = _e977;
-                    } else {
-                        let _e978 = local_10;
-                        let _e982 = params.slot[8];
-                        let _e990 = params.slot[11];
-                        let _e991 = bodyRect((_e978 - vec2<f32>(_e982.x, 0f)), _e990);
-                        local_11 = _e991;
-                    }
-                    let _e993 = local_11;
-                    edgeDist = _e993;
-                    let _e995 = glowAt;
-                    let _e999 = params.slot[61];
-                    let _e1003 = edgeDist;
-                    let _e1013 = border;
-                    halo = (((_e995 * _e999.y) * exp((-(max(_e1003, 0f)) / 28f))) * smoothstep(0f, 14f, _e1013));
-                    let _e1020 = params.slot[36];
-                    pageL = max(dot(_e1020.xyz, vec3<f32>(0.2126f, 0.7152f, 0.0722f)), 0.0001f);
-                    let _e1033 = params.slot[36];
-                    let _e1039 = params.slot[36];
-                    let _e1046 = params.slot[36];
-                    pageMax = max(max(_e1033.x, _e1039.y), _e1046.z);
-                    let _e1051 = pageL;
-                    let _e1054 = halo;
-                    let _e1058 = pageL;
-                    let _e1062 = pageMax;
-                    let _e1065 = pageMax;
-                    cover = clamp(((((pow(_e1051, (1f / (1f + _e1054))) / _e1058) - 1f) * _e1062) / max((1f - _e1065), 0.001f)), 0f, 1f);
-                    let _e1077 = params.slot[36];
-                    let _e1079 = pageMax;
-                    let _e1084 = cover;
-                    let _e1085 = ((_e1077.xyz / vec3(max(_e1079, 0.001f))) * _e1084);
-                    let _e1086 = cover;
-                    let _e1087 = outsideCol;
-                    let _e1090 = cover;
-                    outsideCol = vec4<f32>(_e1085.x, _e1085.y, _e1085.z, (_e1086 + (_e1087.w * (1f - _e1090))));
-                }
-            }
-        }
-    }
-    let _e1098 = dist;
-    let _e1099 = fwidth(_e1098);
-    aa = max(_e1099, 0.0001f);
-    let _e1104 = aa;
-    let _e1106 = aa;
-    let _e1107 = dist;
-    mask = (1f - smoothstep(-(_e1104), _e1106, _e1107));
-    let _e1116 = params.slot[79];
-    if (_e1116.x > 0f) {
-        {
-            let _e1120 = outsideCol;
-            let _e1121 = share;
-            outsideCol = (_e1120 * _e1121);
-            let _e1127 = params.slot[69];
-            fade = (4f * _e1127.x);
             loop {
-                let _e1133 = i_8;
-                if !((_e1133 < 4i)) {
+                let _e907 = i_8;
+                if !((_e907 < 4i)) {
                     break;
                 }
                 {
-                    let _e1140 = i_8;
-                    let _e1145 = params.slot[79];
-                    if (f32(_e1140) >= _e1145.x) {
+                    let _e914 = i_8;
+                    let _e919 = params.slot[79];
+                    if (f32(_e914) >= _e919.x) {
                         break;
                     }
-                    let _e1148 = mine;
-                    let _e1149 = i_8;
-                    let _e1151 = nearD[_e1149];
-                    s_2 = (_e1148 - _e1151);
-                    let _e1155 = i_8;
-                    let _e1159 = params.slot[(116i + _e1155)];
-                    if (_e1159.x > 0.5f) {
-                        let _e1163 = cover_1;
-                        let _e1164 = s_2;
-                        let _e1165 = fade;
-                        let _e1170 = params.slot[5];
-                        cover_1 = (_e1163 * step(_e1164, (_e1165 + (2f * _e1170.x))));
+                    let _e923 = i_8;
+                    let _e927 = params.slot[(80i + _e923)];
+                    n_2 = _e927;
+                    let _e929 = n_2;
+                    let _e934 = params.slot[8];
+                    let _e941 = params.slot[2];
+                    let _e945 = n_2;
+                    gapX = ((abs((_e929.x - _e934.x)) - _e941.x) - _e945.z);
+                    let _e949 = n_2;
+                    let _e955 = params.slot[2];
+                    let _e959 = n_2;
+                    gapY = ((abs(_e949.y) - _e955.y) - _e959.w);
+                    let _e963 = stacked;
+                    let _e966 = gapY;
+                    let _e967 = gapX;
+                    let _e972 = params.slot[2];
+                    let _e975 = n_2;
+                    stacked = max(_e963, smoothstep(0f, 1f, ((_e966 - _e967) / max(min(_e972.y, _e975.w), 0.001f))));
+                }
+                continuing {
+                    let _e911 = i_8;
+                    i_8 = (_e911 + 1i);
+                }
+            }
+            let _e983 = stacked;
+            if (_e983 > 0f) {
+                {
+                    let _e989 = params.slot[20];
+                    let _e997 = params.slot[65];
+                    alone = ((_e989.y > 0f) && (_e997.z > 0.5f));
+                    let _e1003 = local_10;
+                    let _e1008 = params.slot[32];
+                    nearAt = (_e1003 - vec2<f32>(0f, _e1008.x));
+                    let _e1013 = local_10;
+                    let _e1018 = params.slot[32];
+                    farAt = (_e1013 - vec2<f32>(0f, (_e1018.x * 1.6f)));
+                    let _e1031 = params.slot[31];
+                    let _e1033 = alone;
+                    if _e1033 {
+                        let _e1034 = nearAt;
+                        let _e1035 = bodyShape(_e1034);
+                        local_11 = _e1035;
                     } else {
-                        let _e1176 = cover_1;
-                        let _e1177 = fade;
-                        let _e1178 = fade;
-                        let _e1180 = s_2;
-                        cover_1 = (_e1176 * smoothstep(_e1177, -(_e1178), _e1180));
+                        let _e1036 = nearAt;
+                        let _e1037 = selfShape(_e1036);
+                        local_11 = _e1037;
+                    }
+                    let _e1039 = local_11;
+                    ownNear = (1f - smoothstep(-6f, _e1031.x, _e1039));
+                    let _e1049 = params.slot[31];
+                    let _e1053 = alone;
+                    if _e1053 {
+                        let _e1054 = farAt;
+                        let _e1055 = bodyShape(_e1054);
+                        local_12 = _e1055;
+                    } else {
+                        let _e1056 = farAt;
+                        let _e1057 = selfShape(_e1056);
+                        local_12 = _e1057;
+                    }
+                    let _e1059 = local_12;
+                    ownFar = (1f - smoothstep(-10f, (_e1049.x * 1.5f), _e1059));
+                    let _e1066 = local_10;
+                    let _e1071 = params.slot[2];
+                    ownFade = ((smoothstep(-0.1f, 0.9f, (_e1066.y / _e1071.y)) * 0.92f) + 0.08f);
+                    let _e1084 = mine;
+                    let _e1090 = params.slot[33];
+                    ownOutside = mix(smoothstep(-4f, 14f, _e1084), 1f, _e1090.x);
+                    let _e1094 = ownNear;
+                    let _e1095 = ownFar;
+                    let _e1100 = params.slot[30];
+                    let _e1103 = ownFade;
+                    let _e1105 = ownOutside;
+                    let _e1112 = border;
+                    own = (clamp(((((_e1094 + _e1095) * _e1100.x) * _e1103) * _e1105), 0f, 0.85f) * smoothstep(0f, 14f, _e1112));
+                    let _e1116 = sh;
+                    let _e1117 = own;
+                    let _e1118 = stacked;
+                    sh = mix(_e1116, _e1117, _e1118);
+                }
+            }
+        }
+    }
+    let _e1125 = sh;
+    let _e1127 = dim((1f - _e1125));
+    outsideCol = vec4<f32>(0f, 0f, 0f, (1f - _e1127));
+    let _e1136 = params.slot[60];
+    if (_e1136.w > 0f) {
+        {
+            let _e1140 = local_10;
+            let _e1144 = params.slot[60];
+            let _e1150 = params.slot[60];
+            gd_1 = ((_e1140 - _e1144.xy) / vec2(max(_e1150.z, 1f)));
+            let _e1160 = params.slot[60];
+            let _e1162 = gd_1;
+            let _e1163 = gd_1;
+            glowAt = (_e1160.w * exp(-(dot(_e1162, _e1163))));
+            let _e1171 = params.slot[61];
+            if (_e1171.x > 0.5f) {
+                {
+                    let _e1179 = params.slot[61];
+                    if (_e1179.x > 1.5f) {
+                        let _e1184 = local_10;
+                        let _e1188 = params.slot[19];
+                        let _e1194 = params.slot[19];
+                        let _e1199 = params.slot[20];
+                        let _e1202 = roundRect((_e1184 - _e1188.xy), _e1194.zw, _e1199.x);
+                        local_13 = _e1202;
+                    } else {
+                        let _e1203 = local_10;
+                        let _e1207 = params.slot[8];
+                        let _e1215 = params.slot[11];
+                        let _e1216 = bodyRect((_e1203 - vec2<f32>(_e1207.x, 0f)), _e1215);
+                        local_13 = _e1216;
+                    }
+                    let _e1218 = local_13;
+                    edgeDist = _e1218;
+                    let _e1220 = glowAt;
+                    let _e1224 = params.slot[61];
+                    let _e1228 = edgeDist;
+                    let _e1238 = border;
+                    halo = (((_e1220 * _e1224.y) * exp((-(max(_e1228, 0f)) / 28f))) * smoothstep(0f, 14f, _e1238));
+                    let _e1245 = params.slot[36];
+                    pageL = max(dot(_e1245.xyz, vec3<f32>(0.2126f, 0.7152f, 0.0722f)), 0.0001f);
+                    let _e1258 = params.slot[36];
+                    let _e1264 = params.slot[36];
+                    let _e1271 = params.slot[36];
+                    pageMax = max(max(_e1258.x, _e1264.y), _e1271.z);
+                    let _e1276 = pageL;
+                    let _e1279 = halo;
+                    let _e1283 = pageL;
+                    let _e1287 = pageMax;
+                    let _e1290 = pageMax;
+                    cover = clamp(((((pow(_e1276, (1f / (1f + _e1279))) / _e1283) - 1f) * _e1287) / max((1f - _e1290), 0.001f)), 0f, 1f);
+                    let _e1302 = params.slot[36];
+                    let _e1304 = pageMax;
+                    let _e1309 = cover;
+                    let _e1310 = ((_e1302.xyz / vec3(max(_e1304, 0.001f))) * _e1309);
+                    let _e1311 = cover;
+                    let _e1312 = outsideCol;
+                    let _e1315 = cover;
+                    outsideCol = vec4<f32>(_e1310.x, _e1310.y, _e1310.z, (_e1311 + (_e1312.w * (1f - _e1315))));
+                }
+            }
+        }
+    }
+    let _e1323 = dist;
+    let _e1324 = fwidth(_e1323);
+    aa = max(_e1324, 0.0001f);
+    let _e1329 = aa;
+    let _e1331 = aa;
+    let _e1332 = dist;
+    mask = (1f - smoothstep(-(_e1329), _e1331, _e1332));
+    let _e1341 = params.slot[79];
+    if (_e1341.x > 0f) {
+        {
+            let _e1345 = outsideCol;
+            let _e1346 = stacked;
+            if (_e1346 > 0f) {
+                let _e1349 = share;
+                let _e1351 = stacked;
+                local_14 = mix(_e1349, 1f, _e1351);
+            } else {
+                let _e1353 = share;
+                local_14 = _e1353;
+            }
+            let _e1355 = local_14;
+            outsideCol = (_e1345 * _e1355);
+            let _e1361 = params.slot[69];
+            fade = (4f * _e1361.x);
+            loop {
+                let _e1367 = i_9;
+                if !((_e1367 < 4i)) {
+                    break;
+                }
+                {
+                    let _e1374 = i_9;
+                    let _e1379 = params.slot[79];
+                    if (f32(_e1374) >= _e1379.x) {
+                        break;
+                    }
+                    let _e1382 = mine;
+                    let _e1383 = i_9;
+                    let _e1385 = nearD[_e1383];
+                    s_2 = (_e1382 - _e1385);
+                    let _e1389 = i_9;
+                    let _e1393 = params.slot[(116i + _e1389)];
+                    if (_e1393.x > 0.5f) {
+                        let _e1398 = cover_1;
+                        let _e1399 = s_2;
+                        let _e1400 = fade;
+                        let _e1405 = params.slot[5];
+                        cover_1 = (_e1398 * step(_e1399, (_e1400 + (2f * _e1405.x))));
+                    } else {
+                        let _e1411 = cover_1;
+                        let _e1412 = fade;
+                        let _e1413 = fade;
+                        let _e1415 = s_2;
+                        cover_1 = (_e1411 * smoothstep(_e1412, -(_e1413), _e1415));
                     }
                 }
                 continuing {
-                    let _e1137 = i_8;
-                    i_8 = (_e1137 + 1i);
+                    let _e1371 = i_9;
+                    i_9 = (_e1371 + 1i);
                 }
             }
-            let _e1183 = cover_1;
-            let _e1186 = pre;
-            if ((_e1183 <= 0f) && !(_e1186)) {
+            let _e1418 = cover_1;
+            let _e1421 = pre;
+            if ((_e1418 <= 0f) && !(_e1421)) {
                 {
-                    let _e1189 = outsideCol;
-                    let _e1191 = mask;
-                    outColor = (_e1189 * (1f - _e1191));
+                    let _e1424 = outsideCol;
+                    let _e1426 = mask;
+                    outColor = (_e1424 * (1f - _e1426));
                     return;
                 }
             }
         }
     }
-    let _e1194 = mask;
-    let _e1197 = pre;
-    if ((_e1194 <= 0f) && !(_e1197)) {
+    let _e1429 = mask;
+    let _e1432 = pre;
+    if ((_e1429 <= 0f) && !(_e1432)) {
         {
-            let _e1200 = outsideCol;
-            outColor = _e1200;
+            let _e1435 = outsideCol;
+            outColor = _e1435;
             return;
         }
     }
-    let _e1206 = params.slot[20];
-    if (_e1206.y > 0f) {
-        let _e1215 = local_10;
-        let _e1219 = params.slot[8];
-        let _e1227 = params.slot[11];
-        let _e1228 = bodyRect((_e1215 - vec2<f32>(_e1219.x, 0f)), _e1227);
-        lit = (1f - smoothstep(-2f, 8f, _e1228));
+    let _e1441 = params.slot[20];
+    if (_e1441.y > 0f) {
+        let _e1450 = local_10;
+        let _e1454 = params.slot[8];
+        let _e1462 = params.slot[11];
+        let _e1463 = bodyRect((_e1450 - vec2<f32>(_e1454.x, 0f)), _e1462);
+        lit = (1f - smoothstep(-2f, 8f, _e1463));
     }
-    let _e1232 = lit;
-    let _e1237 = params.slot[65];
-    own = ((1f - _e1232) * _e1237.z);
-    let _e1244 = params.slot[50];
-    let _e1249 = params.slot[64];
-    let _e1251 = own;
-    frostCover = mix(_e1244.x, _e1249.x, _e1251);
-    let _e1257 = params.slot[51];
-    let _e1262 = params.slot[64];
-    let _e1264 = own;
-    frostBlur = mix(_e1257.x, _e1262.y, _e1264);
-    let _e1270 = params.slot[55];
-    let _e1275 = params.slot[64];
-    let _e1277 = own;
-    bendCurve = mix(_e1270.x, _e1275.z, _e1277);
-    let _e1283 = params.slot[56];
-    let _e1288 = params.slot[64];
-    let _e1290 = own;
-    edgeBand = mix(_e1283.x, _e1288.w, _e1290);
-    let _e1294 = scale;
-    e = (1.25f * _e1294);
-    let _e1297 = local_10;
-    let _e1298 = bevel_2;
-    let _e1299 = height(_e1297, _e1298);
-    h_2 = _e1299;
-    let _e1301 = local_10;
-    let _e1302 = e;
-    let _e1306 = bevel_2;
-    let _e1307 = height((_e1301 + vec2<f32>(_e1302, 0f)), _e1306);
-    let _e1308 = h_2;
-    let _e1310 = local_10;
-    let _e1312 = e;
-    let _e1315 = bevel_2;
-    let _e1316 = height((_e1310 + vec2<f32>(0f, _e1312)), _e1315);
-    let _e1317 = h_2;
-    let _e1320 = e;
-    grad = (vec2<f32>((_e1307 - _e1308), (_e1316 - _e1317)) / vec2(_e1320));
-    let _e1324 = grad;
-    let _e1328 = scale;
-    let _e1329 = ((-(_e1324) * 42f) * _e1328);
-    normal = normalize(vec3<f32>(_e1329.x, _e1329.y, 1f));
-    let _e1337 = h_2;
-    depth = clamp((1f - _e1337), 0f, 1f);
-    let _e1345 = bevel_2;
-    let _e1346 = edgeBand;
-    let _e1348 = dist;
-    edge = (1f - smoothstep(0f, (_e1345 * _e1346), -(_e1348)));
-    let _e1353 = local_10;
-    let _e1354 = e;
-    let _e1358 = shape((_e1353 + vec2<f32>(_e1354, 0f)));
-    let _e1359 = dist;
-    let _e1361 = local_10;
-    let _e1363 = e;
-    let _e1366 = shape((_e1361 + vec2<f32>(0f, _e1363)));
-    let _e1367 = dist;
-    dir = normalize((vec2<f32>((_e1358 - _e1359), (_e1366 - _e1367)) + vec2(0.000001f)));
-    let _e1379 = params.slot[43];
-    let _e1386 = params.slot[58];
-    if ((_e1379.x > 0.5f) && (_e1386.x > 0f)) {
+    let _e1467 = lit;
+    let _e1472 = params.slot[65];
+    own_1 = ((1f - _e1467) * _e1472.z);
+    let _e1479 = params.slot[50];
+    let _e1484 = params.slot[64];
+    let _e1486 = own_1;
+    frostCover = mix(_e1479.x, _e1484.x, _e1486);
+    let _e1492 = params.slot[51];
+    let _e1497 = params.slot[64];
+    let _e1499 = own_1;
+    frostBlur = mix(_e1492.x, _e1497.y, _e1499);
+    let _e1505 = params.slot[55];
+    let _e1510 = params.slot[64];
+    let _e1512 = own_1;
+    bendCurve = mix(_e1505.x, _e1510.z, _e1512);
+    let _e1518 = params.slot[56];
+    let _e1523 = params.slot[64];
+    let _e1525 = own_1;
+    edgeBand = mix(_e1518.x, _e1523.w, _e1525);
+    let _e1529 = scale;
+    e = (1.25f * _e1529);
+    let _e1532 = local_10;
+    let _e1533 = bevel_2;
+    let _e1534 = height(_e1532, _e1533);
+    h_2 = _e1534;
+    let _e1536 = local_10;
+    let _e1537 = e;
+    let _e1541 = bevel_2;
+    let _e1542 = height((_e1536 + vec2<f32>(_e1537, 0f)), _e1541);
+    let _e1543 = h_2;
+    let _e1545 = local_10;
+    let _e1547 = e;
+    let _e1550 = bevel_2;
+    let _e1551 = height((_e1545 + vec2<f32>(0f, _e1547)), _e1550);
+    let _e1552 = h_2;
+    let _e1555 = e;
+    grad = (vec2<f32>((_e1542 - _e1543), (_e1551 - _e1552)) / vec2(_e1555));
+    let _e1559 = grad;
+    let _e1563 = scale;
+    let _e1564 = ((-(_e1559) * 42f) * _e1563);
+    normal = normalize(vec3<f32>(_e1564.x, _e1564.y, 1f));
+    let _e1572 = h_2;
+    depth = clamp((1f - _e1572), 0f, 1f);
+    let _e1580 = bevel_2;
+    let _e1581 = edgeBand;
+    let _e1583 = dist;
+    edge = (1f - smoothstep(0f, (_e1580 * _e1581), -(_e1583)));
+    let _e1588 = local_10;
+    let _e1589 = e;
+    let _e1593 = shape((_e1588 + vec2<f32>(_e1589, 0f)));
+    let _e1594 = dist;
+    let _e1596 = local_10;
+    let _e1598 = e;
+    let _e1601 = shape((_e1596 + vec2<f32>(0f, _e1598)));
+    let _e1602 = dist;
+    dir = normalize((vec2<f32>((_e1593 - _e1594), (_e1601 - _e1602)) + vec2(0.000001f)));
+    let _e1614 = params.slot[43];
+    let _e1621 = params.slot[58];
+    if ((_e1614.x > 0.5f) && (_e1621.x > 0f)) {
         {
-            let _e1391 = local_10;
-            let _e1392 = field(_e1391);
-            fd = _e1392;
-            let _e1394 = local_10;
-            let _e1395 = e;
-            let _e1399 = field((_e1394 + vec2<f32>(_e1395, 0f)));
-            let _e1400 = fd;
-            let _e1402 = local_10;
-            let _e1404 = e;
-            let _e1407 = field((_e1402 + vec2<f32>(0f, _e1404)));
-            let _e1408 = fd;
-            way = normalize((vec2<f32>((_e1399 - _e1400), (_e1407 - _e1408)) + vec2(0.000001f)));
-            let _e1416 = dist;
-            let _e1421 = params.slot[58];
-            x = clamp((-(_e1416) / _e1421.x), 0f, 1f);
-            let _e1431 = params.slot[58];
-            let _e1435 = x;
-            let _e1437 = x;
-            pull = (_e1431.y * (1f - sqrt(((2f - _e1435) * _e1437))));
-            let _e1446 = params.slot[1];
-            let _e1451 = params.slot[8];
-            middle = (_e1446.xy + vec2<f32>(_e1451.x, 0f));
-            let _e1457 = middle;
-            let _e1458 = local_10;
-            let _e1462 = params.slot[8];
-            let _e1470 = params.slot[58];
-            let _e1475 = way;
-            let _e1476 = pull;
-            base = ((_e1457 + ((_e1458 - vec2<f32>(_e1462.x, 0f)) / vec2(_e1470.z))) - (_e1475 * _e1476));
-            let _e1480 = way;
-            let _e1481 = pull;
-            let _e1486 = params.slot[58];
-            spread_2 = ((_e1480 * _e1481) * _e1486.w);
-            let _e1490 = spread_2;
-            let _e1491 = spread_2;
-            let _e1496 = params.slot[4];
-            let _e1502 = params.slot[4];
-            split_2 = (((dot(_e1490, _e1491) * _e1496.x) * _e1502.x) >= 0.04f);
-            let _e1508 = frostBlur;
-            let _e1511 = dist;
-            let _e1512 = frostReach;
-            if ((_e1508 > 0f) && (_e1511 < _e1512)) {
+            let _e1626 = local_10;
+            let _e1627 = field(_e1626);
+            fd = _e1627;
+            let _e1629 = local_10;
+            let _e1630 = e;
+            let _e1634 = field((_e1629 + vec2<f32>(_e1630, 0f)));
+            let _e1635 = fd;
+            let _e1637 = local_10;
+            let _e1639 = e;
+            let _e1642 = field((_e1637 + vec2<f32>(0f, _e1639)));
+            let _e1643 = fd;
+            way = normalize((vec2<f32>((_e1634 - _e1635), (_e1642 - _e1643)) + vec2(0.000001f)));
+            let _e1651 = dist;
+            let _e1656 = params.slot[58];
+            x = clamp((-(_e1651) / _e1656.x), 0f, 1f);
+            let _e1666 = params.slot[58];
+            let _e1670 = x;
+            let _e1672 = x;
+            pull = (_e1666.y * (1f - sqrt(((2f - _e1670) * _e1672))));
+            let _e1681 = params.slot[1];
+            let _e1686 = params.slot[8];
+            middle = (_e1681.xy + vec2<f32>(_e1686.x, 0f));
+            let _e1692 = middle;
+            let _e1693 = local_10;
+            let _e1697 = params.slot[8];
+            let _e1705 = params.slot[58];
+            let _e1710 = way;
+            let _e1711 = pull;
+            base = ((_e1692 + ((_e1693 - vec2<f32>(_e1697.x, 0f)) / vec2(_e1705.z))) - (_e1710 * _e1711));
+            let _e1715 = way;
+            let _e1716 = pull;
+            let _e1721 = params.slot[58];
+            spread_2 = ((_e1715 * _e1716) * _e1721.w);
+            let _e1725 = spread_2;
+            let _e1726 = spread_2;
+            let _e1731 = params.slot[4];
+            let _e1737 = params.slot[4];
+            split_2 = (((dot(_e1725, _e1726) * _e1731.x) * _e1737.x) >= 0.04f);
+            let _e1743 = frostBlur;
+            let _e1746 = dist;
+            let _e1747 = frostReach;
+            if ((_e1743 > 0f) && (_e1746 < _e1747)) {
                 {
-                    let _e1515 = dist;
-                    let _e1516 = frostDeep(_e1515);
-                    deep = _e1516;
-                    let _e1518 = deep;
-                    if (_e1518 > 0f) {
-                        let _e1521 = frostPicture();
-                        local_12 = _e1521;
+                    let _e1750 = dist;
+                    let _e1751 = frostDeep(_e1750);
+                    deep = _e1751;
+                    let _e1753 = deep;
+                    if (_e1753 > 0f) {
+                        let _e1756 = frostPicture();
+                        local_15 = _e1756;
                     } else {
-                        local_12 = vec3(0f);
+                        local_15 = vec3(0f);
                     }
-                    let _e1525 = local_12;
-                    frost = _e1525;
-                    let _e1527 = deep;
-                    if (_e1527 < 1f) {
+                    let _e1760 = local_15;
+                    frost = _e1760;
+                    let _e1762 = deep;
+                    if (_e1762 < 1f) {
                         {
-                            let _e1530 = split_2;
-                            if _e1530 {
-                                let _e1531 = base;
-                                let _e1532 = spread_2;
-                                let _e1536 = frostBlur;
-                                let _e1537 = frosted((_e1531 + (_e1532 * 0.7778f)), _e1536);
-                                let _e1539 = base;
-                                let _e1540 = frostBlur;
-                                let _e1541 = frosted(_e1539, _e1540);
-                                let _e1543 = base;
-                                let _e1544 = spread_2;
-                                let _e1548 = frostBlur;
-                                let _e1549 = frosted((_e1543 - (_e1544 * 0.7778f)), _e1548);
-                                local_13 = vec3<f32>(_e1537.x, _e1541.y, _e1549.z);
+                            let _e1765 = split_2;
+                            if _e1765 {
+                                let _e1766 = base;
+                                let _e1767 = spread_2;
+                                let _e1771 = frostBlur;
+                                let _e1772 = frosted((_e1766 + (_e1767 * 0.7778f)), _e1771);
+                                let _e1774 = base;
+                                let _e1775 = frostBlur;
+                                let _e1776 = frosted(_e1774, _e1775);
+                                let _e1778 = base;
+                                let _e1779 = spread_2;
+                                let _e1783 = frostBlur;
+                                let _e1784 = frosted((_e1778 - (_e1779 * 0.7778f)), _e1783);
+                                local_16 = vec3<f32>(_e1772.x, _e1776.y, _e1784.z);
                             } else {
-                                let _e1552 = base;
-                                let _e1553 = frostBlur;
-                                let _e1554 = frosted(_e1552, _e1553);
-                                local_13 = _e1554;
+                                let _e1787 = base;
+                                let _e1788 = frostBlur;
+                                let _e1789 = frosted(_e1787, _e1788);
+                                local_16 = _e1789;
                             }
-                            let _e1556 = local_13;
-                            here = _e1556;
-                            let _e1558 = here;
-                            let _e1559 = frost;
-                            let _e1560 = deep;
-                            frost = mix(_e1558, _e1559, vec3(_e1560));
+                            let _e1791 = local_16;
+                            here = _e1791;
+                            let _e1793 = here;
+                            let _e1794 = frost;
+                            let _e1795 = deep;
+                            frost = mix(_e1793, _e1794, vec3(_e1795));
                         }
                     }
-                    let _e1563 = pre;
-                    if _e1563 {
+                    let _e1798 = pre;
+                    if _e1798 {
                         {
-                            let _e1564 = frost;
-                            outColor = vec4<f32>(_e1564.x, _e1564.y, _e1564.z, 1f);
+                            let _e1799 = frost;
+                            outColor = vec4<f32>(_e1799.x, _e1799.y, _e1799.z, 1f);
                             return;
                         }
                     }
-                    let _e1570 = frost;
-                    glass = _e1570;
+                    let _e1805 = frost;
+                    glass = _e1805;
                 }
             } else {
-                let _e1571 = split_2;
-                if _e1571 {
+                let _e1806 = split_2;
+                if _e1806 {
                     {
-                        let _e1572 = spread_2;
-                        let _e1577 = params.slot[4];
-                        wide = max(log2(max(((length(_e1572) * _e1577.x) / 3f), 1f)), 0f);
-                        let _e1588 = base;
-                        let _e1589 = spread_2;
-                        let _e1591 = toUv((_e1588 + _e1589));
-                        let _e1592 = wide;
-                        let _e1593 = backdrop(_e1591, _e1592);
-                        a_5 = _e1593;
-                        let _e1595 = base;
-                        let _e1596 = spread_2;
-                        let _e1600 = toUv((_e1595 + (_e1596 * 0.6667f)));
-                        let _e1601 = wide;
-                        let _e1602 = backdrop(_e1600, _e1601);
-                        b_4 = _e1602;
-                        let _e1604 = base;
-                        let _e1605 = spread_2;
-                        let _e1609 = toUv((_e1604 + (_e1605 * 0.3333f)));
-                        let _e1610 = wide;
-                        let _e1611 = backdrop(_e1609, _e1610);
-                        c_3 = _e1611;
-                        let _e1613 = base;
-                        let _e1614 = toUv(_e1613);
-                        let _e1615 = wide;
-                        let _e1616 = backdrop(_e1614, _e1615);
-                        d_12 = _e1616;
-                        let _e1618 = base;
-                        let _e1619 = spread_2;
-                        let _e1623 = toUv((_e1618 - (_e1619 * 0.3333f)));
-                        let _e1624 = wide;
-                        let _e1625 = backdrop(_e1623, _e1624);
-                        f_3 = _e1625;
-                        let _e1627 = base;
-                        let _e1628 = spread_2;
-                        let _e1632 = toUv((_e1627 - (_e1628 * 0.6667f)));
-                        let _e1633 = wide;
-                        let _e1634 = backdrop(_e1632, _e1633);
-                        g = _e1634;
-                        let _e1636 = base;
-                        let _e1637 = spread_2;
-                        let _e1639 = toUv((_e1636 - _e1637));
-                        let _e1640 = wide;
-                        let _e1641 = backdrop(_e1639, _e1640);
-                        k_9 = _e1641;
-                        let _e1643 = a_5;
-                        let _e1645 = b_4;
-                        let _e1650 = c_3;
-                        let _e1657 = b_4;
-                        let _e1661 = c_3;
-                        let _e1666 = d_12;
-                        let _e1669 = f_3;
-                        let _e1674 = g;
-                        let _e1681 = f_3;
-                        let _e1685 = g;
-                        let _e1690 = k_9;
-                        glass = vec3<f32>((((_e1643.x + (_e1645.x * 0.6667f)) + (_e1650.x * 0.3333f)) * 0.5f), ((((((_e1657.y * 0.3333f) + (_e1661.y * 0.6667f)) + _e1666.y) + (_e1669.y * 0.6667f)) + (_e1674.y * 0.3333f)) / 3f), ((((_e1681.z * 0.3333f) + (_e1685.z * 0.6667f)) + _e1690.z) * 0.5f));
+                        let _e1807 = spread_2;
+                        let _e1812 = params.slot[4];
+                        wide = max(log2(max(((length(_e1807) * _e1812.x) / 3f), 1f)), 0f);
+                        let _e1823 = base;
+                        let _e1824 = spread_2;
+                        let _e1826 = toUv((_e1823 + _e1824));
+                        let _e1827 = wide;
+                        let _e1828 = backdrop(_e1826, _e1827);
+                        a_5 = _e1828;
+                        let _e1830 = base;
+                        let _e1831 = spread_2;
+                        let _e1835 = toUv((_e1830 + (_e1831 * 0.6667f)));
+                        let _e1836 = wide;
+                        let _e1837 = backdrop(_e1835, _e1836);
+                        b_4 = _e1837;
+                        let _e1839 = base;
+                        let _e1840 = spread_2;
+                        let _e1844 = toUv((_e1839 + (_e1840 * 0.3333f)));
+                        let _e1845 = wide;
+                        let _e1846 = backdrop(_e1844, _e1845);
+                        c_3 = _e1846;
+                        let _e1848 = base;
+                        let _e1849 = toUv(_e1848);
+                        let _e1850 = wide;
+                        let _e1851 = backdrop(_e1849, _e1850);
+                        d_12 = _e1851;
+                        let _e1853 = base;
+                        let _e1854 = spread_2;
+                        let _e1858 = toUv((_e1853 - (_e1854 * 0.3333f)));
+                        let _e1859 = wide;
+                        let _e1860 = backdrop(_e1858, _e1859);
+                        f_3 = _e1860;
+                        let _e1862 = base;
+                        let _e1863 = spread_2;
+                        let _e1867 = toUv((_e1862 - (_e1863 * 0.6667f)));
+                        let _e1868 = wide;
+                        let _e1869 = backdrop(_e1867, _e1868);
+                        g = _e1869;
+                        let _e1871 = base;
+                        let _e1872 = spread_2;
+                        let _e1874 = toUv((_e1871 - _e1872));
+                        let _e1875 = wide;
+                        let _e1876 = backdrop(_e1874, _e1875);
+                        k_9 = _e1876;
+                        let _e1878 = a_5;
+                        let _e1880 = b_4;
+                        let _e1885 = c_3;
+                        let _e1892 = b_4;
+                        let _e1896 = c_3;
+                        let _e1901 = d_12;
+                        let _e1904 = f_3;
+                        let _e1909 = g;
+                        let _e1916 = f_3;
+                        let _e1920 = g;
+                        let _e1925 = k_9;
+                        glass = vec3<f32>((((_e1878.x + (_e1880.x * 0.6667f)) + (_e1885.x * 0.3333f)) * 0.5f), ((((((_e1892.y * 0.3333f) + (_e1896.y * 0.6667f)) + _e1901.y) + (_e1904.y * 0.6667f)) + (_e1909.y * 0.3333f)) / 3f), ((((_e1916.z * 0.3333f) + (_e1920.z * 0.6667f)) + _e1925.z) * 0.5f));
                     }
                 } else {
                     {
-                        let _e1696 = base;
-                        let _e1697 = toUv(_e1696);
-                        let _e1699 = backdrop(_e1697, 0f);
-                        glass = _e1699;
+                        let _e1931 = base;
+                        let _e1932 = toUv(_e1931);
+                        let _e1934 = backdrop(_e1932, 0f);
+                        glass = _e1934;
                     }
                 }
             }
-            let _e1703 = params.slot[54];
-            if (_e1703.x != 1f) {
-                let _e1707 = glass;
-                let _e1714 = glass;
-                let _e1718 = params.slot[54];
-                glass = max(mix(vec3(dot(_e1707, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e1714, vec3(_e1718.x)), vec3(0f));
+            let _e1938 = params.slot[54];
+            if (_e1938.x != 1f) {
+                let _e1942 = glass;
+                let _e1949 = glass;
+                let _e1953 = params.slot[54];
+                glass = max(mix(vec3(dot(_e1942, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e1949, vec3(_e1953.x)), vec3(0f));
             }
         }
     } else {
-        let _e1728 = params.slot[43];
-        let _e1735 = params.slot[57];
-        let _e1743 = params.slot[57];
-        if ((_e1728.x > 0.5f) && ((_e1735.x > 0f) || (_e1743.y > 0f))) {
+        let _e1963 = params.slot[43];
+        let _e1970 = params.slot[57];
+        let _e1978 = params.slot[57];
+        if ((_e1963.x > 0.5f) && ((_e1970.x > 0f) || (_e1978.y > 0f))) {
             {
-                let _e1750 = dist;
-                let _e1751 = radialRatio(_e1750);
-                ratio = _e1751;
-                let _e1756 = params.slot[49];
-                sharpLod = max(_e1756.x, 0f);
-                let _e1764 = params.slot[51];
-                let _e1768 = dist;
-                let _e1769 = frostReach;
-                if ((_e1764.x > 0f) && (_e1768 < _e1769)) {
+                let _e1985 = dist;
+                let _e1986 = radialRatio(_e1985);
+                ratio = _e1986;
+                let _e1991 = params.slot[49];
+                sharpLod = max(_e1991.x, 0f);
+                let _e1999 = params.slot[51];
+                let _e2003 = dist;
+                let _e2004 = frostReach;
+                if ((_e1999.x > 0f) && (_e2003 < _e2004)) {
                     {
-                        let _e1772 = dist;
-                        let _e1773 = frostDeep(_e1772);
-                        deep_1 = _e1773;
-                        let _e1775 = deep_1;
-                        if (_e1775 > 0f) {
-                            let _e1778 = frostPicture();
-                            local_14 = _e1778;
+                        let _e2007 = dist;
+                        let _e2008 = frostDeep(_e2007);
+                        deep_1 = _e2008;
+                        let _e2010 = deep_1;
+                        if (_e2010 > 0f) {
+                            let _e2013 = frostPicture();
+                            local_17 = _e2013;
                         } else {
-                            local_14 = vec3(0f);
+                            local_17 = vec3(0f);
                         }
-                        let _e1782 = local_14;
-                        frost_1 = _e1782;
-                        let _e1784 = deep_1;
-                        if (_e1784 < 1f) {
-                            let _e1787 = local_10;
-                            let _e1788 = dist;
-                            let _e1792 = params.slot[51];
-                            let _e1798 = params.slot[53];
-                            let _e1800 = ratio;
-                            let _e1805 = frostedRadial(_e1787, _e1788, (_e1792.x * mix(1f, _e1798.x, pow(_e1800, 1.3f))));
-                            let _e1806 = frost_1;
-                            let _e1807 = deep_1;
-                            frost_1 = mix(_e1805, _e1806, vec3(_e1807));
+                        let _e2017 = local_17;
+                        frost_1 = _e2017;
+                        let _e2019 = deep_1;
+                        if (_e2019 < 1f) {
+                            let _e2022 = local_10;
+                            let _e2023 = dist;
+                            let _e2027 = params.slot[51];
+                            let _e2033 = params.slot[53];
+                            let _e2035 = ratio;
+                            let _e2040 = frostedRadial(_e2022, _e2023, (_e2027.x * mix(1f, _e2033.x, pow(_e2035, 1.3f))));
+                            let _e2041 = frost_1;
+                            let _e2042 = deep_1;
+                            frost_1 = mix(_e2040, _e2041, vec3(_e2042));
                         }
-                        let _e1810 = pre;
-                        if _e1810 {
+                        let _e2045 = pre;
+                        if _e2045 {
                             {
-                                let _e1811 = frost_1;
-                                outColor = vec4<f32>(_e1811.x, _e1811.y, _e1811.z, 1f);
+                                let _e2046 = frost_1;
+                                outColor = vec4<f32>(_e2046.x, _e2046.y, _e2046.z, 1f);
                                 return;
                             }
                         }
-                        let _e1820 = params.slot[52];
-                        if (_e1820.x < 1f) {
-                            let _e1827 = params.slot[1];
-                            let _e1829 = local_10;
-                            let _e1831 = local_10;
-                            let _e1832 = dist;
-                            let _e1833 = radialBend(_e1831, _e1832);
-                            let _e1837 = params.slot[46];
-                            let _e1841 = sharpLod;
-                            let _e1842 = bent((_e1827.xy + _e1829), _e1833, (_e1837.x * 0.35f), _e1841);
-                            let _e1843 = frost_1;
-                            let _e1847 = params.slot[52];
-                            local_15 = mix(_e1842, _e1843, vec3(_e1847.x));
+                        let _e2055 = params.slot[52];
+                        if (_e2055.x < 1f) {
+                            let _e2062 = params.slot[1];
+                            let _e2064 = local_10;
+                            let _e2066 = local_10;
+                            let _e2067 = dist;
+                            let _e2068 = radialBend(_e2066, _e2067);
+                            let _e2072 = params.slot[46];
+                            let _e2076 = sharpLod;
+                            let _e2077 = bent((_e2062.xy + _e2064), _e2068, (_e2072.x * 0.35f), _e2076);
+                            let _e2078 = frost_1;
+                            let _e2082 = params.slot[52];
+                            local_18 = mix(_e2077, _e2078, vec3(_e2082.x));
                         } else {
-                            let _e1851 = frost_1;
-                            local_15 = _e1851;
+                            let _e2086 = frost_1;
+                            local_18 = _e2086;
                         }
-                        let _e1853 = local_15;
-                        glass = _e1853;
+                        let _e2088 = local_18;
+                        glass = _e2088;
                     }
                 } else {
                     {
-                        let _e1857 = params.slot[1];
-                        let _e1859 = local_10;
-                        let _e1861 = local_10;
-                        let _e1862 = dist;
-                        let _e1863 = radialBend(_e1861, _e1862);
-                        let _e1867 = params.slot[46];
-                        let _e1871 = sharpLod;
-                        let _e1872 = bent((_e1857.xy + _e1859), _e1863, (_e1867.x * 0.35f), _e1871);
-                        glass = _e1872;
+                        let _e2092 = params.slot[1];
+                        let _e2094 = local_10;
+                        let _e2096 = local_10;
+                        let _e2097 = dist;
+                        let _e2098 = radialBend(_e2096, _e2097);
+                        let _e2102 = params.slot[46];
+                        let _e2106 = sharpLod;
+                        let _e2107 = bent((_e2092.xy + _e2094), _e2098, (_e2102.x * 0.35f), _e2106);
+                        glass = _e2107;
                     }
                 }
-                let _e1876 = params.slot[54];
-                if (_e1876.x != 1f) {
-                    let _e1880 = glass;
-                    let _e1887 = glass;
-                    let _e1891 = params.slot[54];
-                    glass = max(mix(vec3(dot(_e1880, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e1887, vec3(_e1891.x)), vec3(0f));
+                let _e2111 = params.slot[54];
+                if (_e2111.x != 1f) {
+                    let _e2115 = glass;
+                    let _e2122 = glass;
+                    let _e2126 = params.slot[54];
+                    glass = max(mix(vec3(dot(_e2115, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e2122, vec3(_e2126.x)), vec3(0f));
                 }
             }
         } else {
-            let _e1901 = params.slot[43];
-            if (_e1901.x > 0.5f) {
+            let _e2136 = params.slot[43];
+            if (_e2136.x > 0.5f) {
                 {
-                    let _e1905 = edge;
-                    bendEdge = _e1905;
-                    let _e1907 = dir;
-                    bendDir = _e1907;
-                    let _e1912 = params.slot[9];
-                    if (_e1912.x > 0f) {
+                    let _e2140 = edge;
+                    bendEdge = _e2140;
+                    let _e2142 = dir;
+                    bendDir = _e2142;
+                    let _e2147 = params.slot[9];
+                    if (_e2147.x > 0f) {
                         {
-                            let _e1916 = local_10;
-                            let _e1917 = field(_e1916);
-                            fd_1 = _e1917;
-                            let _e1919 = local_10;
-                            let _e1920 = e;
-                            let _e1924 = field((_e1919 + vec2<f32>(_e1920, 0f)));
-                            let _e1925 = fd_1;
-                            let _e1927 = local_10;
-                            let _e1929 = e;
-                            let _e1932 = field((_e1927 + vec2<f32>(0f, _e1929)));
-                            let _e1933 = fd_1;
-                            bendDir = normalize((vec2<f32>((_e1924 - _e1925), (_e1932 - _e1933)) + vec2(0.000001f)));
-                            let _e1945 = params.slot[9];
-                            let _e1947 = fd_1;
-                            bendEdge = (1f - smoothstep(0f, _e1945.x, -(_e1947)));
+                            let _e2151 = local_10;
+                            let _e2152 = field(_e2151);
+                            fd_1 = _e2152;
+                            let _e2154 = local_10;
+                            let _e2155 = e;
+                            let _e2159 = field((_e2154 + vec2<f32>(_e2155, 0f)));
+                            let _e2160 = fd_1;
+                            let _e2162 = local_10;
+                            let _e2164 = e;
+                            let _e2167 = field((_e2162 + vec2<f32>(0f, _e2164)));
+                            let _e2168 = fd_1;
+                            bendDir = normalize((vec2<f32>((_e2159 - _e2160), (_e2167 - _e2168)) + vec2(0.000001f)));
+                            let _e2180 = params.slot[9];
+                            let _e2182 = fd_1;
+                            bendEdge = (1f - smoothstep(0f, _e2180.x, -(_e2182)));
                         }
                     }
-                    let _e1951 = local_10;
-                    let _e1955 = params.slot[45];
-                    let _e1957 = h_2;
-                    magnified = (_e1951 / vec2(((_e1955.x * _e1957) + 1f)));
-                    let _e1964 = bendDir;
-                    let _e1966 = refract;
-                    let _e1968 = bendEdge;
-                    let _e1969 = bendCurve;
-                    bend_2 = ((-(_e1964) * _e1966) * pow(_e1968, _e1969));
-                    let _e1976 = params.slot[46];
-                    let _e1981 = own;
-                    split_3 = ((_e1976.x * 0.35f) * (1f - _e1981));
-                    let _e1988 = params.slot[47];
-                    let _e1993 = params.slot[48];
-                    let _e1995 = bendEdge;
-                    let _e1999 = blurShift;
-                    lod_6 = max((mix(_e1988.x, _e1993.x, pow(_e1995, 1.3f)) + _e1999), 0f);
-                    let _e2007 = params.slot[1];
-                    let _e2009 = magnified;
-                    at = (_e2007.xy + _e2009);
-                    let _e2012 = frostBlur;
-                    let _e2015 = dist;
-                    let _e2016 = frostReach;
-                    if ((_e2012 > 0f) && (_e2015 < _e2016)) {
+                    let _e2186 = local_10;
+                    let _e2190 = params.slot[45];
+                    let _e2192 = h_2;
+                    magnified = (_e2186 / vec2(((_e2190.x * _e2192) + 1f)));
+                    let _e2199 = bendDir;
+                    let _e2201 = refract;
+                    let _e2203 = bendEdge;
+                    let _e2204 = bendCurve;
+                    bend_2 = ((-(_e2199) * _e2201) * pow(_e2203, _e2204));
+                    let _e2211 = params.slot[46];
+                    let _e2216 = own_1;
+                    split_3 = ((_e2211.x * 0.35f) * (1f - _e2216));
+                    let _e2223 = params.slot[47];
+                    let _e2228 = params.slot[48];
+                    let _e2230 = bendEdge;
+                    let _e2234 = blurShift;
+                    lod_6 = max((mix(_e2223.x, _e2228.x, pow(_e2230, 1.3f)) + _e2234), 0f);
+                    let _e2242 = params.slot[1];
+                    let _e2244 = magnified;
+                    at = (_e2242.xy + _e2244);
+                    let _e2247 = frostBlur;
+                    let _e2250 = dist;
+                    let _e2251 = frostReach;
+                    if ((_e2247 > 0f) && (_e2250 < _e2251)) {
                         {
-                            let _e2019 = dist;
-                            let _e2020 = frostDeep(_e2019);
-                            deep_2 = _e2020;
-                            let _e2022 = deep_2;
-                            if (_e2022 > 0f) {
-                                let _e2025 = frostPicture();
-                                local_16 = _e2025;
+                            let _e2254 = dist;
+                            let _e2255 = frostDeep(_e2254);
+                            deep_2 = _e2255;
+                            let _e2257 = deep_2;
+                            if (_e2257 > 0f) {
+                                let _e2260 = frostPicture();
+                                local_19 = _e2260;
                             } else {
-                                local_16 = vec3(0f);
+                                local_19 = vec3(0f);
                             }
-                            let _e2029 = local_16;
-                            frost_2 = _e2029;
-                            let _e2031 = deep_2;
-                            if (_e2031 < 1f) {
-                                let _e2034 = at;
-                                let _e2035 = bend_2;
-                                let _e2037 = frostBlur;
-                                let _e2042 = params.slot[53];
-                                let _e2044 = bendEdge;
-                                let _e2049 = frosted((_e2034 + _e2035), (_e2037 * mix(1f, _e2042.x, pow(_e2044, 1.3f))));
-                                let _e2050 = frost_2;
-                                let _e2051 = deep_2;
-                                frost_2 = mix(_e2049, _e2050, vec3(_e2051));
+                            let _e2264 = local_19;
+                            frost_2 = _e2264;
+                            let _e2266 = deep_2;
+                            if (_e2266 < 1f) {
+                                let _e2269 = at;
+                                let _e2270 = bend_2;
+                                let _e2272 = frostBlur;
+                                let _e2277 = params.slot[53];
+                                let _e2279 = bendEdge;
+                                let _e2284 = frosted((_e2269 + _e2270), (_e2272 * mix(1f, _e2277.x, pow(_e2279, 1.3f))));
+                                let _e2285 = frost_2;
+                                let _e2286 = deep_2;
+                                frost_2 = mix(_e2284, _e2285, vec3(_e2286));
                             }
-                            let _e2054 = pre;
-                            if _e2054 {
+                            let _e2289 = pre;
+                            if _e2289 {
                                 {
-                                    let _e2055 = frost_2;
-                                    outColor = vec4<f32>(_e2055.x, _e2055.y, _e2055.z, 1f);
+                                    let _e2290 = frost_2;
+                                    outColor = vec4<f32>(_e2290.x, _e2290.y, _e2290.z, 1f);
                                     return;
                                 }
                             }
-                            let _e2064 = params.slot[52];
-                            if (_e2064.x < 1f) {
-                                let _e2068 = at;
-                                let _e2069 = bend_2;
-                                let _e2070 = split_3;
-                                let _e2071 = lod_6;
-                                let _e2072 = bent(_e2068, _e2069, _e2070, _e2071);
-                                let _e2073 = frost_2;
-                                let _e2077 = params.slot[52];
-                                local_17 = mix(_e2072, _e2073, vec3(_e2077.x));
+                            let _e2299 = params.slot[52];
+                            if (_e2299.x < 1f) {
+                                let _e2303 = at;
+                                let _e2304 = bend_2;
+                                let _e2305 = split_3;
+                                let _e2306 = lod_6;
+                                let _e2307 = bent(_e2303, _e2304, _e2305, _e2306);
+                                let _e2308 = frost_2;
+                                let _e2312 = params.slot[52];
+                                local_20 = mix(_e2307, _e2308, vec3(_e2312.x));
                             } else {
-                                let _e2081 = frost_2;
-                                local_17 = _e2081;
+                                let _e2316 = frost_2;
+                                local_20 = _e2316;
                             }
-                            let _e2083 = local_17;
-                            glass = _e2083;
+                            let _e2318 = local_20;
+                            glass = _e2318;
                         }
                     } else {
                         {
-                            let _e2084 = at;
-                            let _e2085 = bend_2;
-                            let _e2086 = split_3;
-                            let _e2087 = lod_6;
-                            let _e2088 = bent(_e2084, _e2085, _e2086, _e2087);
-                            glass = _e2088;
+                            let _e2319 = at;
+                            let _e2320 = bend_2;
+                            let _e2321 = split_3;
+                            let _e2322 = lod_6;
+                            let _e2323 = bent(_e2319, _e2320, _e2321, _e2322);
+                            glass = _e2323;
                         }
                     }
-                    let _e2092 = params.slot[54];
-                    let _e2097 = params.slot[66];
-                    let _e2099 = own;
-                    vivid = mix(_e2092.x, _e2097.w, _e2099);
-                    let _e2102 = vivid;
-                    if (_e2102 != 1f) {
-                        let _e2105 = glass;
-                        let _e2112 = glass;
-                        let _e2113 = vivid;
-                        glass = max(mix(vec3(dot(_e2105, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e2112, vec3(_e2113)), vec3(0f));
+                    let _e2327 = params.slot[54];
+                    let _e2332 = params.slot[66];
+                    let _e2334 = own_1;
+                    vivid = mix(_e2327.x, _e2332.w, _e2334);
+                    let _e2337 = vivid;
+                    if (_e2337 != 1f) {
+                        let _e2340 = glass;
+                        let _e2347 = glass;
+                        let _e2348 = vivid;
+                        glass = max(mix(vec3(dot(_e2340, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), _e2347, vec3(_e2348)), vec3(0f));
                     }
                 }
             } else {
                 {
-                    let _e2122 = params.slot[36];
-                    let _e2127 = params.slot[37];
-                    let _e2130 = edge;
-                    let _e2134 = params.slot[35];
-                    glass = mix(_e2122.xyz, _e2127.xyz, vec3((1f - (_e2130 * _e2134.x))));
+                    let _e2357 = params.slot[36];
+                    let _e2362 = params.slot[37];
+                    let _e2365 = edge;
+                    let _e2369 = params.slot[35];
+                    glass = mix(_e2357.xyz, _e2362.xyz, vec3((1f - (_e2365 * _e2369.x))));
                 }
             }
         }
     }
-    let _e2140 = pre;
-    if _e2140 {
+    let _e2375 = pre;
+    if _e2375 {
         {
             outColor = vec4(0f);
             return;
         }
     }
-    let _e2147 = ny;
-    let _e2151 = nx;
-    let _e2159 = params.slot[26];
-    let _e2167 = params.slot[27];
-    let _e2170 = lit;
-    top = ((((((1f - smoothstep(-0.05f, 0.75f, _e2147)) * (1f - (_e2151 * 0.12f))) * _e2159.x) * 0.6f) + _e2167.x) * _e2170);
-    let _e2178 = top;
-    let _e2182 = dim_1((vec3(1f) - (vec3<f32>(1f, 1f, 0.72f) * _e2178)));
-    topDim = _e2182;
-    let _e2184 = glass;
-    let _e2185 = topDim;
-    glass = (_e2184 * _e2185);
-    let _e2187 = glass;
-    seenThrough = _e2187;
-    let _e2189 = glass;
-    let _e2193 = params.slot[37];
-    let _e2198 = params.slot[66];
-    let _e2200 = own;
-    let _e2203 = frostCover;
-    let _e2208 = params.slot[43];
-    glass = mix(_e2189, mix(_e2193.xyz, _e2198.xyz, vec3(_e2200)), vec3((_e2203 * step(0.5f, _e2208.x))));
-    let _e2219 = params.slot[79];
-    if (_e2219.x > 0f) {
+    let _e2382 = ny;
+    let _e2386 = nx;
+    let _e2394 = params.slot[26];
+    let _e2402 = params.slot[27];
+    let _e2405 = lit;
+    top = ((((((1f - smoothstep(-0.05f, 0.75f, _e2382)) * (1f - (_e2386 * 0.12f))) * _e2394.x) * 0.6f) + _e2402.x) * _e2405);
+    let _e2413 = top;
+    let _e2417 = dim_1((vec3(1f) - (vec3<f32>(1f, 1f, 0.72f) * _e2413)));
+    topDim = _e2417;
+    let _e2419 = glass;
+    let _e2420 = topDim;
+    glass = (_e2419 * _e2420);
+    let _e2422 = glass;
+    seenThrough = _e2422;
+    let _e2424 = glass;
+    let _e2428 = params.slot[37];
+    let _e2433 = params.slot[66];
+    let _e2435 = own_1;
+    let _e2438 = frostCover;
+    let _e2443 = params.slot[43];
+    glass = mix(_e2424, mix(_e2428.xyz, _e2433.xyz, vec3(_e2435)), vec3((_e2438 * step(0.5f, _e2443.x))));
+    let _e2454 = params.slot[79];
+    if (_e2454.x > 0f) {
         {
-            let _e2223 = glass;
-            sumLook = _e2223;
+            let _e2458 = glass;
+            sumLook = _e2458;
             loop {
-                let _e2231 = i_9;
-                if !((_e2231 < 4i)) {
+                let _e2466 = i_10;
+                if !((_e2466 < 4i)) {
                     break;
                 }
                 {
-                    let _e2238 = i_9;
-                    let _e2243 = params.slot[79];
-                    if (f32(_e2238) >= _e2243.x) {
+                    let _e2473 = i_10;
+                    let _e2478 = params.slot[79];
+                    if (f32(_e2473) >= _e2478.x) {
                         break;
                     }
-                    let _e2247 = i_9;
-                    let _e2251 = params.slot[(96i + _e2247)];
-                    clearNear = (_e2251.y > 0.5f);
-                    let _e2256 = clearNear;
-                    let _e2260 = params.slot[43];
-                    if (_e2256 == (_e2260.x > 0.5f)) {
-                        let _e2265 = i_9;
-                        let _e2267 = nearT[_e2265];
-                        local_19 = _e2267;
+                    let _e2482 = i_10;
+                    let _e2486 = params.slot[(96i + _e2482)];
+                    clearNear = (_e2486.y > 0.5f);
+                    let _e2491 = clearNear;
+                    let _e2495 = params.slot[43];
+                    if (_e2491 == (_e2495.x > 0.5f)) {
+                        let _e2500 = i_10;
+                        let _e2502 = nearT[_e2500];
+                        local_22 = _e2502;
                     } else {
-                        let _e2268 = clearNear;
-                        if _e2268 {
-                            local_18 = 0f;
+                        let _e2503 = clearNear;
+                        if _e2503 {
+                            local_21 = 0f;
                         } else {
-                            let _e2272 = i_9;
-                            let _e2274 = nearT[_e2272];
-                            local_18 = min(1f, (2f * _e2274));
+                            let _e2507 = i_10;
+                            let _e2509 = nearT[_e2507];
+                            local_21 = min(1f, (2f * _e2509));
                         }
-                        let _e2278 = local_18;
-                        local_19 = _e2278;
+                        let _e2513 = local_21;
+                        local_22 = _e2513;
                     }
-                    let _e2280 = local_19;
-                    t_3 = _e2280;
-                    let _e2282 = t_3;
-                    let _e2284 = t_3;
-                    w_2 = (_e2282 / max((1f - _e2284), 0.0001f));
-                    let _e2290 = clearNear;
-                    if _e2290 {
-                        let _e2291 = seenThrough;
-                        let _e2293 = i_9;
-                        let _e2297 = params.slot[(88i + _e2293)];
-                        let _e2300 = i_9;
-                        let _e2304 = params.slot[(88i + _e2300)];
-                        local_20 = mix(_e2291, _e2297.xyz, vec3(_e2304.w));
+                    let _e2515 = local_22;
+                    t_3 = _e2515;
+                    let _e2517 = t_3;
+                    let _e2519 = t_3;
+                    w_2 = (_e2517 / max((1f - _e2519), 0.0001f));
+                    let _e2525 = clearNear;
+                    if _e2525 {
+                        let _e2526 = seenThrough;
+                        let _e2528 = i_10;
+                        let _e2532 = params.slot[(88i + _e2528)];
+                        let _e2535 = i_10;
+                        let _e2539 = params.slot[(88i + _e2535)];
+                        local_23 = mix(_e2526, _e2532.xyz, vec3(_e2539.w));
                     } else {
-                        let _e2311 = params.slot[36];
-                        let _e2314 = i_9;
-                        let _e2318 = params.slot[(88i + _e2314)];
-                        let _e2321 = edge;
-                        let _e2325 = params.slot[35];
-                        let _e2331 = topDim;
-                        local_20 = (mix(_e2311.xyz, _e2318.xyz, vec3((1f - (_e2321 * _e2325.x)))) * _e2331);
+                        let _e2546 = params.slot[36];
+                        let _e2549 = i_10;
+                        let _e2553 = params.slot[(88i + _e2549)];
+                        let _e2556 = edge;
+                        let _e2560 = params.slot[35];
+                        let _e2566 = topDim;
+                        local_23 = (mix(_e2546.xyz, _e2553.xyz, vec3((1f - (_e2556 * _e2560.x)))) * _e2566);
                     }
-                    let _e2334 = local_20;
-                    look = _e2334;
-                    let _e2336 = sumLook;
-                    let _e2337 = w_2;
-                    let _e2338 = look;
-                    sumLook = (_e2336 + (_e2337 * _e2338));
-                    let _e2341 = sumW;
-                    let _e2342 = w_2;
-                    sumW = (_e2341 + _e2342);
-                    let _e2344 = sumMirrors;
-                    let _e2345 = w_2;
-                    let _e2347 = i_9;
-                    let _e2351 = params.slot[(104i + _e2347)];
-                    sumMirrors = (_e2344 + (_e2345 * _e2351.w));
+                    let _e2569 = local_23;
+                    look = _e2569;
+                    let _e2571 = sumLook;
+                    let _e2572 = w_2;
+                    let _e2573 = look;
+                    sumLook = (_e2571 + (_e2572 * _e2573));
+                    let _e2576 = sumW;
+                    let _e2577 = w_2;
+                    sumW = (_e2576 + _e2577);
+                    let _e2579 = sumMirrors;
+                    let _e2580 = w_2;
+                    let _e2582 = i_10;
+                    let _e2586 = params.slot[(104i + _e2582)];
+                    sumMirrors = (_e2579 + (_e2580 * _e2586.w));
                 }
                 continuing {
-                    let _e2235 = i_9;
-                    i_9 = (_e2235 + 1i);
+                    let _e2470 = i_10;
+                    i_10 = (_e2470 + 1i);
                 }
             }
-            let _e2355 = sumLook;
-            let _e2356 = sumW;
-            glass = (_e2355 / vec3(_e2356));
-            let _e2359 = sumMirrors;
-            let _e2360 = sumW;
-            mirrorShare = (_e2359 / _e2360);
+            let _e2590 = sumLook;
+            let _e2591 = sumW;
+            glass = (_e2590 / vec3(_e2591));
+            let _e2594 = sumMirrors;
+            let _e2595 = sumW;
+            mirrorShare = (_e2594 / _e2595);
             loop {
-                let _e2364 = i_10;
-                if !((_e2364 < 4i)) {
+                let _e2599 = i_11;
+                if !((_e2599 < 4i)) {
                     break;
                 }
                 {
-                    let _e2371 = i_10;
-                    let _e2376 = params.slot[79];
-                    if (f32(_e2371) >= _e2376.x) {
+                    let _e2606 = i_11;
+                    let _e2611 = params.slot[79];
+                    if (f32(_e2606) >= _e2611.x) {
                         break;
                     }
-                    let _e2379 = mirrorShare;
-                    let _e2382 = i_10;
-                    let _e2384 = nearT[_e2382];
-                    let _e2387 = i_10;
-                    let _e2389 = nearT[_e2387];
-                    mirrorShare = (_e2379 * (1f - ((4f * _e2384) * (1f - _e2389))));
+                    let _e2614 = mirrorShare;
+                    let _e2617 = i_11;
+                    let _e2619 = nearT[_e2617];
+                    let _e2622 = i_11;
+                    let _e2624 = nearT[_e2622];
+                    mirrorShare = (_e2614 * (1f - ((4f * _e2619) * (1f - _e2624))));
                 }
                 continuing {
-                    let _e2368 = i_10;
-                    i_10 = (_e2368 + 1i);
+                    let _e2603 = i_11;
+                    i_11 = (_e2603 + 1i);
                 }
             }
         }
     }
-    let _e2394 = dir;
-    up = clamp(-(_e2394.y), 0f, 1f);
-    let _e2401 = dir;
-    right = clamp(_e2401.x, 0f, 1f);
-    let _e2407 = dir;
-    left = clamp(-(_e2407.x), 0f, 1f);
-    let _e2414 = dir;
-    down = clamp(_e2414.y, 0f, 1f);
-    let _e2423 = params.slot[25];
-    let _e2425 = lit;
-    inner = (_e2423.x * _e2425);
-    let _e2428 = bevel_2;
-    let _e2432 = bevel_2;
-    let _e2436 = dist;
-    innerBand = smoothstep((_e2428 * -0.19f), (_e2432 * -0.024f), _e2436);
-    let _e2439 = glass;
-    let _e2441 = innerBand;
-    let _e2442 = up;
-    let _e2443 = left;
-    let _e2447 = right;
-    let _e2451 = down;
-    let _e2456 = inner;
-    let _e2461 = dim((1f - (((_e2441 * (((_e2442 + (_e2443 * 0.6f)) + (_e2447 * 0.3f)) + (_e2451 * 0.15f))) * _e2456) * 2.2f)));
-    glass = (_e2439 * _e2461);
-    let _e2463 = bevel_2;
-    let _e2467 = bevel_2;
-    let _e2471 = dist;
-    deepBand = smoothstep((_e2463 * -0.73f), (_e2467 * -0.13f), _e2471);
-    let _e2474 = glass;
-    let _e2476 = deepBand;
-    let _e2477 = left;
-    let _e2479 = inner;
-    let _e2484 = dim((1f - (((_e2476 * _e2477) * _e2479) * 2f)));
-    glass = (_e2474 * _e2484);
-    let _e2486 = dist;
-    let _e2487 = bevel_2;
-    let _e2491 = bevel_2;
-    hx = ((_e2486 + (_e2487 * 0.45f)) / (_e2491 * 0.26f));
-    let _e2496 = hx;
-    let _e2498 = hx;
-    ring = exp((-(_e2496) * _e2498));
-    let _e2502 = glass;
-    let _e2504 = ring;
-    let _e2505 = right;
-    let _e2508 = up;
-    let _e2512 = left;
-    let _e2516 = down;
-    let _e2521 = inner;
-    let _e2526 = dim((1f - (((_e2504 * ((((_e2505 * 0.9f) + (_e2508 * 0.5f)) + (_e2512 * 0.4f)) + (_e2516 * 0.3f))) * _e2521) * 1.5f)));
-    glass = (_e2502 * _e2526);
-    let _e2529 = normal;
-    fresnel = pow(clamp((1f - _e2529.z), 0f, 1f), 6f);
-    let _e2541 = params.slot[5];
-    let _e2545 = scale;
-    let _e2550 = params.slot[28];
-    rimW = (max((_e2541.x * 1.1f), _e2545) * _e2550.x);
-    let _e2556 = rimW;
-    let _e2559 = dist;
-    let _e2560 = rimW;
-    rimLine = (1f - smoothstep(0f, (_e2556 * 1.6f), abs((_e2559 + (_e2560 * 1.8f)))));
-    let _e2568 = ly;
-    let _e2570 = scale;
-    let _e2574 = ly;
-    let _e2576 = scale;
-    fall = exp((-((_e2568 / (30f * _e2570))) * (_e2574 / (30f * _e2576))));
-    let _e2582 = right;
-    let _e2583 = right;
-    let _e2585 = fall;
-    let _e2589 = down;
-    let _e2590 = down;
-    let _e2595 = left;
-    let _e2596 = left;
-    studio = (((((_e2582 * _e2583) * _e2585) * 0.9f) + ((_e2589 * _e2590) * 0.2f)) + ((_e2595 * _e2596) * 0.55f));
-    let _e2602 = dir;
-    let _e2603 = lightDir;
-    lightCos = dot(_e2602, _e2603);
-    let _e2606 = lightCos;
-    facing = clamp(_e2606, 0f, 1f);
-    let _e2611 = lightCos;
-    away = clamp(-(_e2611), 0f, 1f);
-    let _e2617 = facing;
-    let _e2618 = facing;
-    let _e2622 = away;
-    let _e2623 = away;
-    aimed = (((_e2617 * _e2618) * 0.9f) + ((_e2622 * _e2623) * 0.55f));
-    let _e2632 = params.slot[34];
-    lean = (_e2632.x * 0.4f);
-    let _e2637 = studio;
-    let _e2638 = aimed;
-    let _e2639 = lean;
-    rimDir = mix(_e2637, _e2638, _e2639);
-    let _e2642 = right;
-    let _e2643 = facing;
-    let _e2644 = lean;
-    front = mix(_e2642, _e2643, _e2644);
-    let _e2647 = left;
-    let _e2648 = away;
-    let _e2649 = lean;
-    back_1 = mix(_e2647, _e2648, _e2649);
-    let _e2652 = dist;
-    let _e2654 = mirrorShape;
-    into = clamp((-(_e2652) / _e2654.x), 0f, 1f);
-    let _e2661 = mirrorShape;
-    let _e2664 = into;
-    look_1 = (_e2661.y * (1f - _e2664));
-    let _e2671 = params.slot[1];
-    let _e2673 = local_10;
-    let _e2675 = dir;
-    let _e2676 = dist;
-    rimAt = ((_e2671.xy + _e2673) - (_e2675 * _e2676));
-    let _e2680 = dir;
-    let _e2683 = dir;
-    let _e2686 = mirrorShape;
-    across = ((vec2<f32>(-(_e2680.y), _e2683.x) * _e2686.z) * 0.7f);
-    let _e2695 = params.slot[73];
-    let _e2700 = params.slot[73];
-    let _e2705 = into;
-    mirrors = (((_e2695.x + _e2700.y) > 0f) && (_e2705 < 1f));
-    let _e2713 = params.slot[2];
-    let _e2719 = params.slot[2];
-    inside = min(_e2713.x, _e2719.y);
-    let _e2727 = mirrors;
-    if _e2727 {
-        local_21 = vec3(0f);
+    let _e2629 = dir;
+    up = clamp(-(_e2629.y), 0f, 1f);
+    let _e2636 = dir;
+    right = clamp(_e2636.x, 0f, 1f);
+    let _e2642 = dir;
+    left = clamp(-(_e2642.x), 0f, 1f);
+    let _e2649 = dir;
+    down = clamp(_e2649.y, 0f, 1f);
+    let _e2658 = params.slot[25];
+    let _e2660 = lit;
+    inner = (_e2658.x * _e2660);
+    let _e2663 = bevel_2;
+    let _e2667 = bevel_2;
+    let _e2671 = dist;
+    innerBand = smoothstep((_e2663 * -0.19f), (_e2667 * -0.024f), _e2671);
+    let _e2674 = glass;
+    let _e2676 = innerBand;
+    let _e2677 = up;
+    let _e2678 = left;
+    let _e2682 = right;
+    let _e2686 = down;
+    let _e2691 = inner;
+    let _e2696 = dim((1f - (((_e2676 * (((_e2677 + (_e2678 * 0.6f)) + (_e2682 * 0.3f)) + (_e2686 * 0.15f))) * _e2691) * 2.2f)));
+    glass = (_e2674 * _e2696);
+    let _e2698 = bevel_2;
+    let _e2702 = bevel_2;
+    let _e2706 = dist;
+    deepBand = smoothstep((_e2698 * -0.73f), (_e2702 * -0.13f), _e2706);
+    let _e2709 = glass;
+    let _e2711 = deepBand;
+    let _e2712 = left;
+    let _e2714 = inner;
+    let _e2719 = dim((1f - (((_e2711 * _e2712) * _e2714) * 2f)));
+    glass = (_e2709 * _e2719);
+    let _e2721 = dist;
+    let _e2722 = bevel_2;
+    let _e2726 = bevel_2;
+    hx = ((_e2721 + (_e2722 * 0.45f)) / (_e2726 * 0.26f));
+    let _e2731 = hx;
+    let _e2733 = hx;
+    ring = exp((-(_e2731) * _e2733));
+    let _e2737 = glass;
+    let _e2739 = ring;
+    let _e2740 = right;
+    let _e2743 = up;
+    let _e2747 = left;
+    let _e2751 = down;
+    let _e2756 = inner;
+    let _e2761 = dim((1f - (((_e2739 * ((((_e2740 * 0.9f) + (_e2743 * 0.5f)) + (_e2747 * 0.4f)) + (_e2751 * 0.3f))) * _e2756) * 1.5f)));
+    glass = (_e2737 * _e2761);
+    let _e2764 = normal;
+    fresnel = pow(clamp((1f - _e2764.z), 0f, 1f), 6f);
+    let _e2776 = params.slot[5];
+    let _e2780 = scale;
+    let _e2785 = params.slot[28];
+    rimW = (max((_e2776.x * 1.1f), _e2780) * _e2785.x);
+    let _e2791 = rimW;
+    let _e2794 = dist;
+    let _e2795 = rimW;
+    rimLine = (1f - smoothstep(0f, (_e2791 * 1.6f), abs((_e2794 + (_e2795 * 1.8f)))));
+    let _e2803 = ly;
+    let _e2805 = scale;
+    let _e2809 = ly;
+    let _e2811 = scale;
+    fall = exp((-((_e2803 / (30f * _e2805))) * (_e2809 / (30f * _e2811))));
+    let _e2817 = right;
+    let _e2818 = right;
+    let _e2820 = fall;
+    let _e2824 = down;
+    let _e2825 = down;
+    let _e2830 = left;
+    let _e2831 = left;
+    studio = (((((_e2817 * _e2818) * _e2820) * 0.9f) + ((_e2824 * _e2825) * 0.2f)) + ((_e2830 * _e2831) * 0.55f));
+    let _e2837 = dir;
+    let _e2838 = lightDir;
+    lightCos = dot(_e2837, _e2838);
+    let _e2841 = lightCos;
+    facing = clamp(_e2841, 0f, 1f);
+    let _e2846 = lightCos;
+    away = clamp(-(_e2846), 0f, 1f);
+    let _e2852 = facing;
+    let _e2853 = facing;
+    let _e2857 = away;
+    let _e2858 = away;
+    aimed = (((_e2852 * _e2853) * 0.9f) + ((_e2857 * _e2858) * 0.55f));
+    let _e2867 = params.slot[34];
+    lean = (_e2867.x * 0.4f);
+    let _e2872 = studio;
+    let _e2873 = aimed;
+    let _e2874 = lean;
+    rimDir = mix(_e2872, _e2873, _e2874);
+    let _e2877 = right;
+    let _e2878 = facing;
+    let _e2879 = lean;
+    front = mix(_e2877, _e2878, _e2879);
+    let _e2882 = left;
+    let _e2883 = away;
+    let _e2884 = lean;
+    back_1 = mix(_e2882, _e2883, _e2884);
+    let _e2887 = dist;
+    let _e2889 = mirrorShape;
+    into = clamp((-(_e2887) / _e2889.x), 0f, 1f);
+    let _e2896 = mirrorShape;
+    let _e2899 = into;
+    look_1 = (_e2896.y * (1f - _e2899));
+    let _e2906 = params.slot[1];
+    let _e2908 = local_10;
+    let _e2910 = dir;
+    let _e2911 = dist;
+    rimAt = ((_e2906.xy + _e2908) - (_e2910 * _e2911));
+    let _e2915 = dir;
+    let _e2918 = dir;
+    let _e2921 = mirrorShape;
+    across = ((vec2<f32>(-(_e2915.y), _e2918.x) * _e2921.z) * 0.7f);
+    let _e2930 = params.slot[73];
+    let _e2935 = params.slot[73];
+    let _e2940 = into;
+    mirrors = (((_e2930.x + _e2935.y) > 0f) && (_e2940 < 1f));
+    let _e2948 = params.slot[2];
+    let _e2954 = params.slot[2];
+    inside = min(_e2948.x, _e2954.y);
+    let _e2962 = mirrors;
+    if _e2962 {
+        local_24 = vec3(0f);
     } else {
-        let _e2733 = params.slot[36];
-        local_21 = _e2733.xyz;
+        let _e2968 = params.slot[36];
+        local_24 = _e2968.xyz;
     }
-    let _e2736 = local_21;
-    under = _e2736;
+    let _e2971 = local_24;
+    under = _e2971;
     loop {
-        let _e2740 = i_11;
-        if !((_e2740 < 3i)) {
+        let _e2975 = i_12;
+        if !((_e2975 < 3i)) {
             break;
         }
         {
-            let _e2747 = look_1;
-            let _e2750 = i_11;
-            ahead = (_e2747 * (0.4f + (0.3f * f32(_e2750))));
-            let _e2756 = rimAt;
-            let _e2757 = dir;
-            let _e2758 = ahead;
-            at_1 = (_e2756 + (_e2757 * _e2758));
-            let _e2762 = seen;
-            let _e2763 = at_1;
-            let _e2764 = mirrorShape;
-            let _e2766 = around(_e2763, _e2764.z);
-            let _e2769 = at_1;
-            let _e2770 = across;
-            let _e2772 = mirrorShape;
-            let _e2774 = around((_e2769 + _e2770), _e2772.z);
-            let _e2778 = at_1;
-            let _e2779 = across;
-            let _e2781 = mirrorShape;
-            let _e2783 = around((_e2778 - _e2779), _e2781.z);
-            let _e2787 = i_11;
-            let _e2792 = params.slot[74][_e2787];
-            seen = (_e2762 + ((((_e2766 * 0.4f) + (_e2774 * 0.3f)) + (_e2783 * 0.3f)) * _e2792));
-            let _e2795 = mirrors;
-            if _e2795 {
+            let _e2982 = look_1;
+            let _e2985 = i_12;
+            ahead = (_e2982 * (0.4f + (0.3f * f32(_e2985))));
+            let _e2991 = rimAt;
+            let _e2992 = dir;
+            let _e2993 = ahead;
+            at_1 = (_e2991 + (_e2992 * _e2993));
+            let _e2997 = seen;
+            let _e2998 = at_1;
+            let _e2999 = mirrorShape;
+            let _e3001 = around(_e2998, _e2999.z);
+            let _e3004 = at_1;
+            let _e3005 = across;
+            let _e3007 = mirrorShape;
+            let _e3009 = around((_e3004 + _e3005), _e3007.z);
+            let _e3013 = at_1;
+            let _e3014 = across;
+            let _e3016 = mirrorShape;
+            let _e3018 = around((_e3013 - _e3014), _e3016.z);
+            let _e3022 = i_12;
+            let _e3027 = params.slot[74][_e3022];
+            seen = (_e2997 + ((((_e3001 * 0.4f) + (_e3009 * 0.3f)) + (_e3018 * 0.3f)) * _e3027));
+            let _e3030 = mirrors;
+            if _e3030 {
                 {
-                    let _e2796 = rimAt;
-                    let _e2797 = dir;
-                    let _e2798 = ahead;
-                    let _e2799 = inside;
-                    below = (_e2796 - (_e2797 * min(_e2798, _e2799)));
-                    let _e2804 = under;
-                    let _e2805 = below;
-                    let _e2806 = mirrorShape;
-                    let _e2808 = around(_e2805, _e2806.z);
-                    let _e2811 = below;
-                    let _e2812 = across;
-                    let _e2814 = mirrorShape;
-                    let _e2816 = around((_e2811 + _e2812), _e2814.z);
-                    let _e2820 = below;
-                    let _e2821 = across;
-                    let _e2823 = mirrorShape;
-                    let _e2825 = around((_e2820 - _e2821), _e2823.z);
-                    let _e2829 = i_11;
-                    let _e2834 = params.slot[74][_e2829];
-                    under = (_e2804 + ((((_e2808 * 0.4f) + (_e2816 * 0.3f)) + (_e2825 * 0.3f)) * _e2834));
+                    let _e3031 = rimAt;
+                    let _e3032 = dir;
+                    let _e3033 = ahead;
+                    let _e3034 = inside;
+                    below = (_e3031 - (_e3032 * min(_e3033, _e3034)));
+                    let _e3039 = under;
+                    let _e3040 = below;
+                    let _e3041 = mirrorShape;
+                    let _e3043 = around(_e3040, _e3041.z);
+                    let _e3046 = below;
+                    let _e3047 = across;
+                    let _e3049 = mirrorShape;
+                    let _e3051 = around((_e3046 + _e3047), _e3049.z);
+                    let _e3055 = below;
+                    let _e3056 = across;
+                    let _e3058 = mirrorShape;
+                    let _e3060 = around((_e3055 - _e3056), _e3058.z);
+                    let _e3064 = i_12;
+                    let _e3069 = params.slot[74][_e3064];
+                    under = (_e3039 + ((((_e3043 * 0.4f) + (_e3051 * 0.3f)) + (_e3060 * 0.3f)) * _e3069));
                 }
             }
         }
         continuing {
-            let _e2744 = i_11;
-            i_11 = (_e2744 + 1i);
+            let _e2979 = i_12;
+            i_12 = (_e2979 + 1i);
         }
     }
-    let _e2837 = under;
-    let _e2841 = params.slot[36];
-    lies = abs((_e2837 - _e2841.xyz));
-    let _e2849 = params.slot[36];
-    let _e2851 = under;
-    let _e2855 = params.slot[78];
-    let _e2861 = params.slot[78];
-    let _e2864 = lies;
-    let _e2866 = lies;
-    let _e2869 = lies;
-    under = mix(_e2849.xyz, _e2851, vec3(smoothstep(_e2855.x, _e2861.y, max(max(_e2864.x, _e2866.y), _e2869.z))));
-    let _e2875 = seen;
-    let _e2877 = seen;
-    let _e2880 = seen;
-    seenMax = max(max(_e2875.x, _e2877.y), _e2880.z);
-    let _e2886 = seen;
-    let _e2887 = seenMax;
-    let _e2894 = seenMax;
-    let _e2899 = params.slot[75];
-    bounce = mix(vec3(1f), (_e2886 / vec3(max(_e2887, 0.001f))), vec3((smoothstep(0.08f, 0.5f, _e2894) * _e2899.y)));
-    let _e2908 = bounce;
-    let _e2909 = down;
-    rimCol = mix(vec3(1f), _e2908, vec3((_e2909 * 0.6f)));
-    let _e2915 = rimCol;
-    let _e2916 = bounce;
-    let _e2920 = params.slot[75];
-    let _e2924 = back_1;
-    rimCol = mix(_e2915, (_e2916 * _e2920.x), vec3((_e2924 * 0.85f)));
-    let _e2929 = glass;
-    let _e2930 = rimCol;
-    let _e2931 = rimLine;
-    let _e2932 = rimDir;
-    let _e2937 = params.slot[23];
-    let _e2940 = fresnel;
-    let _e2941 = front;
-    let _e2946 = params.slot[29];
-    let _e2953 = params.slot[23];
-    let _e2959 = lit;
-    glass = (_e2929 + ((_e2930 * (((_e2931 * _e2932) * _e2937.x) + (((_e2940 * _e2941) * _e2946.x) * step(0.001f, _e2953.x)))) * _e2959));
-    let _e2962 = seen;
-    let _e2963 = under;
-    let _e2968 = params.slot[74];
-    differs = ((_e2962 - _e2963) * _e2968.w);
-    let _e2972 = differs;
-    let _e2975 = differs;
-    let _e2979 = differs;
-    much = max(max(abs(_e2972.x), abs(_e2975.y)), abs(_e2979.z));
-    let _e2984 = differs;
-    let _e2985 = much;
-    hue = (_e2984 / vec3(max(_e2985, 0.0001f)));
-    let _e2991 = much;
-    much = min(_e2991, 1f);
-    let _e2995 = into;
-    let _e3000 = params.slot[76];
-    let _e3006 = params.slot[73];
-    let _e3010 = rimW;
-    let _e3013 = dist;
-    band_1 = ((pow((1f - _e2995), _e3000.x) * _e3006.y) * smoothstep(0f, (_e3010 * 1.8f), -(_e3013)));
-    let _e3018 = lit;
-    let _e3019 = rimLine;
-    let _e3023 = params.slot[73];
-    let _e3026 = band_1;
-    let _e3031 = much;
-    let _e3033 = mirrorShare;
-    mirror = ((min((_e3018 * max((_e3019 * _e3023.x), _e3026)), 1f) * _e3031) * _e3033);
-    let _e3036 = glass;
-    let _e3038 = hue;
-    let _e3043 = mirror;
-    let _e3048 = params.slot[73];
-    glass = (_e3036 * (vec3(1f) - ((max(-(_e3038), vec3(0f)) * _e3043) * _e3048.w)));
-    let _e3054 = glass;
-    let _e3055 = under;
-    let _e3056 = hue;
-    let _e3063 = glass;
-    let _e3068 = mirror;
-    glass = (_e3054 + (max((clamp((_e3055 + _e3056), vec3(0f), vec3(1f)) - _e3063), vec3(0f)) * _e3068));
-    let _e3071 = glass;
-    glassL = max(dot(_e3071, vec3<f32>(0.2126f, 0.7152f, 0.0722f)), 0.0001f);
-    let _e3080 = glowAt;
-    let _e3084 = params.slot[62];
-    let _e3087 = lit;
-    glowHere = (_e3080 * mix(_e3084.x, 1f, _e3087));
-    let _e3094 = params.slot[79];
-    if (_e3094.x > 0f) {
-        let _e3098 = glowHere;
-        let _e3099 = ownLight;
-        let _e3101 = glowNear;
-        glowHere = ((_e3098 * _e3099) + _e3101);
+    let _e3072 = under;
+    let _e3076 = params.slot[36];
+    lies = abs((_e3072 - _e3076.xyz));
+    let _e3084 = params.slot[36];
+    let _e3086 = under;
+    let _e3090 = params.slot[78];
+    let _e3096 = params.slot[78];
+    let _e3099 = lies;
+    let _e3101 = lies;
+    let _e3104 = lies;
+    under = mix(_e3084.xyz, _e3086, vec3(smoothstep(_e3090.x, _e3096.y, max(max(_e3099.x, _e3101.y), _e3104.z))));
+    let _e3110 = seen;
+    let _e3112 = seen;
+    let _e3115 = seen;
+    seenMax = max(max(_e3110.x, _e3112.y), _e3115.z);
+    let _e3121 = seen;
+    let _e3122 = seenMax;
+    let _e3129 = seenMax;
+    let _e3134 = params.slot[75];
+    bounce = mix(vec3(1f), (_e3121 / vec3(max(_e3122, 0.001f))), vec3((smoothstep(0.08f, 0.5f, _e3129) * _e3134.y)));
+    let _e3143 = bounce;
+    let _e3144 = down;
+    rimCol = mix(vec3(1f), _e3143, vec3((_e3144 * 0.6f)));
+    let _e3150 = rimCol;
+    let _e3151 = bounce;
+    let _e3155 = params.slot[75];
+    let _e3159 = back_1;
+    rimCol = mix(_e3150, (_e3151 * _e3155.x), vec3((_e3159 * 0.85f)));
+    let _e3164 = glass;
+    let _e3165 = rimCol;
+    let _e3166 = rimLine;
+    let _e3167 = rimDir;
+    let _e3172 = params.slot[23];
+    let _e3175 = fresnel;
+    let _e3176 = front;
+    let _e3181 = params.slot[29];
+    let _e3188 = params.slot[23];
+    let _e3194 = lit;
+    glass = (_e3164 + ((_e3165 * (((_e3166 * _e3167) * _e3172.x) + (((_e3175 * _e3176) * _e3181.x) * step(0.001f, _e3188.x)))) * _e3194));
+    let _e3197 = seen;
+    let _e3198 = under;
+    let _e3203 = params.slot[74];
+    differs = ((_e3197 - _e3198) * _e3203.w);
+    let _e3207 = differs;
+    let _e3210 = differs;
+    let _e3214 = differs;
+    much = max(max(abs(_e3207.x), abs(_e3210.y)), abs(_e3214.z));
+    let _e3219 = differs;
+    let _e3220 = much;
+    hue = (_e3219 / vec3(max(_e3220, 0.0001f)));
+    let _e3226 = much;
+    much = min(_e3226, 1f);
+    let _e3230 = into;
+    let _e3235 = params.slot[76];
+    let _e3241 = params.slot[73];
+    let _e3245 = rimW;
+    let _e3248 = dist;
+    band_1 = ((pow((1f - _e3230), _e3235.x) * _e3241.y) * smoothstep(0f, (_e3245 * 1.8f), -(_e3248)));
+    let _e3253 = lit;
+    let _e3254 = rimLine;
+    let _e3258 = params.slot[73];
+    let _e3261 = band_1;
+    let _e3266 = much;
+    let _e3268 = mirrorShare;
+    mirror = ((min((_e3253 * max((_e3254 * _e3258.x), _e3261)), 1f) * _e3266) * _e3268);
+    let _e3271 = glass;
+    let _e3273 = hue;
+    let _e3278 = mirror;
+    let _e3283 = params.slot[73];
+    glass = (_e3271 * (vec3(1f) - ((max(-(_e3273), vec3(0f)) * _e3278) * _e3283.w)));
+    let _e3289 = glass;
+    let _e3290 = under;
+    let _e3291 = hue;
+    let _e3298 = glass;
+    let _e3303 = mirror;
+    glass = (_e3289 + (max((clamp((_e3290 + _e3291), vec3(0f), vec3(1f)) - _e3298), vec3(0f)) * _e3303));
+    let _e3306 = glass;
+    glassL = max(dot(_e3306, vec3<f32>(0.2126f, 0.7152f, 0.0722f)), 0.0001f);
+    let _e3315 = glowAt;
+    let _e3319 = params.slot[62];
+    let _e3322 = lit;
+    glowHere = (_e3315 * mix(_e3319.x, 1f, _e3322));
+    let _e3329 = params.slot[79];
+    if (_e3329.x > 0f) {
+        let _e3333 = glowHere;
+        let _e3334 = ownLight;
+        let _e3336 = glowNear;
+        glowHere = ((_e3333 * _e3334) + _e3336);
     }
-    let _e3103 = glass;
-    let _e3104 = glassL;
-    let _e3107 = glowHere;
-    let _e3111 = glassL;
-    glass = (_e3103 * (pow(_e3104, (1f / (1f + _e3107))) / _e3111));
-    let _e3117 = params.slot[63];
-    if (_e3117.w > 0f) {
-        let _e3124 = params.slot[63];
-        let _e3127 = local_10;
-        let _e3131 = params.slot[63];
-        let _e3138 = params.slot[63];
-        local_22 = (_e3124.w * max((1f - (length((_e3127 - _e3131.xy)) / max(_e3138.z, 0.001f))), 0f));
+    let _e3338 = glass;
+    let _e3339 = glassL;
+    let _e3342 = glowHere;
+    let _e3346 = glassL;
+    glass = (_e3338 * (pow(_e3339, (1f / (1f + _e3342))) / _e3346));
+    let _e3352 = params.slot[63];
+    if (_e3352.w > 0f) {
+        let _e3359 = params.slot[63];
+        let _e3362 = local_10;
+        let _e3366 = params.slot[63];
+        let _e3373 = params.slot[63];
+        local_25 = (_e3359.w * max((1f - (length((_e3362 - _e3366.xy)) / max(_e3373.z, 0.001f))), 0f));
     } else {
-        local_22 = 0f;
+        local_25 = 0f;
     }
-    let _e3149 = local_22;
-    white = _e3149;
-    let _e3154 = params.slot[79];
-    if (_e3154.x > 0f) {
-        let _e3158 = white;
-        let _e3159 = ownLight;
-        let _e3161 = lightNear;
-        white = ((_e3158 * _e3159) + _e3161);
+    let _e3384 = local_25;
+    white = _e3384;
+    let _e3389 = params.slot[79];
+    if (_e3389.x > 0f) {
+        let _e3393 = white;
+        let _e3394 = ownLight;
+        let _e3396 = lightNear;
+        white = ((_e3393 * _e3394) + _e3396);
     }
-    let _e3163 = white;
-    if (_e3163 > 0f) {
-        let _e3166 = glass;
-        let _e3169 = white;
-        glass = mix(_e3166, vec3(1f), vec3(min(_e3169, 1f)));
+    let _e3398 = white;
+    if (_e3398 > 0f) {
+        let _e3401 = glass;
+        let _e3404 = white;
+        glass = mix(_e3401, vec3(1f), vec3(min(_e3404, 1f)));
     }
-    let _e3174 = glass;
-    let _e3181 = depth;
-    let _e3184 = down;
-    let _e3189 = params.slot[24];
-    let _e3192 = lit;
-    glass = (_e3174 + ((((vec3<f32>(1f, 0.92f, 0.86f) * smoothstep(0.72f, 0.98f, _e3181)) * _e3184) * _e3189.x) * _e3192));
-    let _e3195 = glass;
-    let _e3196 = lineColor;
-    let _e3197 = lineWidth;
-    let _e3199 = aa;
-    let _e3201 = lineWidth;
-    let _e3203 = aa;
-    let _e3205 = dist;
-    let _e3207 = lineAlpha;
-    glass = mix(_e3195, _e3196, vec3((smoothstep((-(_e3197) - _e3199), (-(_e3201) + _e3203), _e3205) * _e3207)));
-    let _e3214 = params.slot[42];
-    if (_e3214.x > 0f) {
-        let _e3218 = glass;
-        let _e3222 = params.slot[41];
-        let _e3227 = params.slot[42];
-        let _e3230 = aa;
-        let _e3235 = params.slot[42];
-        let _e3238 = aa;
-        let _e3240 = dist;
-        let _e3245 = params.slot[41];
-        glass = mix(_e3218, _e3222.xyz, vec3((smoothstep((-(_e3227.x) - _e3230), (-(_e3235.x) + _e3238), _e3240) * _e3245.w)));
+    let _e3409 = glass;
+    let _e3416 = depth;
+    let _e3419 = down;
+    let _e3424 = params.slot[24];
+    let _e3427 = lit;
+    glass = (_e3409 + ((((vec3<f32>(1f, 0.92f, 0.86f) * smoothstep(0.72f, 0.98f, _e3416)) * _e3419) * _e3424.x) * _e3427));
+    let _e3430 = glass;
+    let _e3431 = lineColor;
+    let _e3432 = lineWidth;
+    let _e3434 = aa;
+    let _e3436 = lineWidth;
+    let _e3438 = aa;
+    let _e3440 = dist;
+    let _e3442 = lineAlpha;
+    glass = mix(_e3430, _e3431, vec3((smoothstep((-(_e3432) - _e3434), (-(_e3436) + _e3438), _e3440) * _e3442)));
+    let _e3449 = params.slot[42];
+    if (_e3449.x > 0f) {
+        let _e3453 = glass;
+        let _e3457 = params.slot[41];
+        let _e3462 = params.slot[42];
+        let _e3465 = aa;
+        let _e3470 = params.slot[42];
+        let _e3473 = aa;
+        let _e3475 = dist;
+        let _e3480 = params.slot[41];
+        glass = mix(_e3453, _e3457.xyz, vec3((smoothstep((-(_e3462.x) - _e3465), (-(_e3470.x) + _e3473), _e3475) * _e3480.w)));
     }
-    let _e3253 = params.slot[59];
-    if (_e3253.x > 0f) {
+    let _e3488 = params.slot[59];
+    if (_e3488.x > 0f) {
         {
-            let _e3257 = dir;
-            let _e3259 = dir;
-            toLight = abs((_e3257.x + _e3259.y));
-            let _e3264 = dist;
-            let _e3272 = params.slot[69];
-            let _e3276 = toLight;
-            along = (max(-(_e3264), 0f) / ((1.22f * _e3272.x) * sqrt(max(1f, _e3276))));
-            let _e3282 = along;
-            if (_e3282 < 1f) {
-                let _e3285 = glass;
-                let _e3291 = params.slot[59];
-                let _e3294 = toLight;
-                let _e3300 = along;
-                glass = mix(_e3285, vec3(1f), vec3(((_e3291.x * pow(min(1f, _e3294), 1.5f)) * (1f - pow(_e3300, 1.5f)))));
+            let _e3492 = dir;
+            let _e3494 = dir;
+            toLight = abs((_e3492.x + _e3494.y));
+            let _e3499 = dist;
+            let _e3507 = params.slot[69];
+            let _e3511 = toLight;
+            along = (max(-(_e3499), 0f) / ((1.22f * _e3507.x) * sqrt(max(1f, _e3511))));
+            let _e3517 = along;
+            if (_e3517 < 1f) {
+                let _e3520 = glass;
+                let _e3526 = params.slot[59];
+                let _e3529 = toLight;
+                let _e3535 = along;
+                glass = mix(_e3520, vec3(1f), vec3(((_e3526.x * pow(min(1f, _e3529), 1.5f)) * (1f - pow(_e3535, 1.5f)))));
             }
         }
     }
-    let _e3307 = glass;
-    let _e3311 = params.slot[65];
-    let _e3317 = params.slot[65];
-    let _e3320 = aa;
-    let _e3325 = params.slot[65];
-    let _e3328 = aa;
-    let _e3330 = dist;
-    let _e3335 = params.slot[65];
-    let _e3338 = own;
-    glass = mix(_e3307, vec3(_e3311.w), vec3(((smoothstep((-(_e3317.x) - _e3320), (-(_e3325.x) + _e3328), _e3330) * _e3335.y) * _e3338)));
-    let _e3342 = outsideCol;
-    let _e3343 = glass;
-    let _e3348 = clamp(_e3343, vec3(0f), vec3(1f));
-    let _e3354 = mask;
-    let _e3355 = cover_1;
-    col = mix(_e3342, vec4<f32>(_e3348.x, _e3348.y, _e3348.z, 1f), vec4((_e3354 * _e3355)));
-    let _e3360 = gl_FragCoord_1;
-    let _e3365 = params.slot[67];
-    if (_e3365.x == 1f) {
-        let _e3369 = gl_FragCoord_1;
-        local_23 = _e3369.y;
+    let _e3542 = glass;
+    let _e3546 = params.slot[65];
+    let _e3552 = params.slot[65];
+    let _e3555 = aa;
+    let _e3560 = params.slot[65];
+    let _e3563 = aa;
+    let _e3565 = dist;
+    let _e3570 = params.slot[65];
+    let _e3573 = own_1;
+    glass = mix(_e3542, vec3(_e3546.w), vec3(((smoothstep((-(_e3552.x) - _e3555), (-(_e3560.x) + _e3563), _e3565) * _e3570.y) * _e3573)));
+    let _e3577 = outsideCol;
+    let _e3578 = glass;
+    let _e3583 = clamp(_e3578, vec3(0f), vec3(1f));
+    let _e3589 = mask;
+    let _e3590 = cover_1;
+    col = mix(_e3577, vec4<f32>(_e3583.x, _e3583.y, _e3583.z, 1f), vec4((_e3589 * _e3590)));
+    let _e3595 = gl_FragCoord_1;
+    let _e3600 = params.slot[67];
+    if (_e3600.x == 1f) {
+        let _e3604 = gl_FragCoord_1;
+        local_26 = _e3604.y;
     } else {
-        let _e3374 = params.slot[0];
-        let _e3377 = gl_FragCoord_1;
-        local_23 = (_e3374.y - _e3377.y);
+        let _e3609 = params.slot[0];
+        let _e3612 = gl_FragCoord_1;
+        local_26 = (_e3609.y - _e3612.y);
     }
-    let _e3381 = local_23;
-    let _e3386 = params.slot[0];
-    let _e3389 = textureSample(texuFront, glassSampler, (vec2<f32>(_e3360.x, _e3381) / _e3386.xy));
-    let _e3390 = mask;
-    let _e3392 = cover_1;
-    let _e3397 = params.slot[50];
-    let _e3404 = params.slot[43];
-    fg = ((((_e3389 * _e3390) * _e3392) * _e3397.x) * step(0.5f, _e3404.x));
-    let _e3409 = fg;
-    let _e3410 = col;
-    let _e3412 = fg;
-    outColor = (_e3409 + (_e3410 * (1f - _e3412.w)));
+    let _e3616 = local_26;
+    let _e3621 = params.slot[0];
+    let _e3624 = textureSample(texuFront, glassSampler, (vec2<f32>(_e3595.x, _e3616) / _e3621.xy));
+    let _e3625 = mask;
+    let _e3627 = cover_1;
+    let _e3632 = params.slot[50];
+    let _e3639 = params.slot[43];
+    fg = ((((_e3624 * _e3625) * _e3627) * _e3632.x) * step(0.5f, _e3639.x));
+    let _e3644 = fg;
+    let _e3645 = col;
+    let _e3647 = fg;
+    outColor = (_e3644 + (_e3645 * (1f - _e3647.w)));
     return;
 }
 

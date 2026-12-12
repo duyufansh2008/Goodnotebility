@@ -49,7 +49,7 @@ export function preview(config,googleAdminEmail){
     server.httpServer.on('close',()=>access?.close());
     server.middlewares.use((req,res,next)=>{
       if(req.url==='/write/offline-key.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(publicKey));return;}
-      if(!/^\/write\/api\/(?:session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
+      if(!/^\/write\/api\/(?:render-performance|session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
       const origin='http://127.0.0.1:'+server.httpServer.address().port;
       access??=openAccess({filename:':memory:',credentials,origin,...testGoogle(origin)});
       res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
@@ -81,7 +81,7 @@ export async function installPaperReader(page){
           post(message,...args);
         };
         const drop=()=>{pending-=outstanding;outstanding=0;};
-        this.addEventListener('message',e=>{if((e.data==='drawn' || typeof e.data==='object') && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
+        this.addEventListener('message',e=>{if((e.data==='drawn' || e.data?.type==='drawn') && outstanding){outstanding--;pending--;}else if(e.data==='failed')drop();});
         this.addEventListener('error',drop);
         const terminate=this.terminate.bind(this);
         this.terminate=()=>{drop();terminate();};
@@ -116,6 +116,20 @@ export async function enter(page,url,role='user'){
   await page.waitForFunction(()=>{
     const c=document.querySelector('canvas.paper.ready');
     return c && c.dataset.renderer!=='initializing';
+  });
+  await page.evaluate(()=>window.paperSettled());
+}
+
+// Exercise the published frontend without sending notes or performance data.
+export async function enterRenderFixture(page,url){
+  if(!process.env.WRITE_URL)return enter(page,url);
+  await installPaperReader(page);
+  await page.route('**/write/api/**',route=>route.fulfill({json:{role:'user',subject:'fixture-preview'}}));
+  await page.addInitScript(()=>localStorage.setItem('miles-write-tutorial-seen:fixture-preview','yes'));
+  await page.goto(new URL(workspacePath,url).href);
+  await page.waitForFunction(()=>{
+    const paper=document.querySelector('canvas.paper.ready');
+    return paper && paper.dataset.renderer!=='initializing';
   });
   await page.evaluate(()=>window.paperSettled());
 }
