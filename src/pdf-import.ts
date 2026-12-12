@@ -1,3 +1,4 @@
+import {cacheBudget} from './render/cache-budget';
 import {tr} from './i18n.ts';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -105,7 +106,7 @@ export function pageSurface(source:string,index:number,signal?:AbortSignal){
       const canvas=await paintPage(page,signal);
       signal?.throwIfAborted();
       recent.push({index,canvas});
-      while(recent.length>8 || recent.reduce((n,p)=>n+p.canvas.width*p.canvas.height,0)>8*1024*1024)recent.shift();
+      while(recent.length>8 || recent.reduce((n,p)=>n+p.canvas.width*p.canvas.height,0)>cacheBudget.pages*512*512)recent.shift();
       return canvas;
     }finally{
       idle=setTimeout(()=>{

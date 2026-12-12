@@ -145,3 +145,8 @@
 }
 
 .document-page > canvas {display:block;width:100%;height:100%}
+
+.frame-readout {max-width:calc(100% - 28px);white-space:normal;text-align:center}
+@media (max-width:540px) {
+  .frame-readout {bottom:calc(max(8px,env(safe-area-inset-bottom)) + 54px);max-width:calc(100% - 96px);width:max-content}
+}

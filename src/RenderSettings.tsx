@@ -4,8 +4,8 @@ import {Switch} from './components/liquid-glass/controls/Switch';
 import {GlassSelect} from './components/liquid-glass/glass-select';
 import {tr} from './i18n';
 import {readRenderSettings,renderVariant,settingsKey, type RenderMode, type RenderSettings as Preferences} from './render/preferences.mjs';
-import {readReports,saveReports,flush,uploadReports,type Metric,type RenderReport} from './render/diagnostics';
-import {bins,edgesFor,histogramSize,percentile} from './render/report-shape.mjs';
+import {readReports,saveReports,flush,uploadReports,type Histograms,type Metric,type RenderReport} from './render/diagnostics';
+import {bins,edgesFor,histogramSize,mergeMetrics,percentile} from './render/report-shape.mjs';
 import './render-settings.css';
 
 const names:Record<RenderMode,string>={auto:'自动选择',previous:'原版渲染',webgpu:'最新版 WebGPU'};
@@ -36,14 +36,15 @@ function Distribution({report,metric}: {report:RenderReport;metric:Metric}) {
   const total=histogramSize(values);
   const edges=edgesFor(metric,values);
   const stride=edges.length>100?6:1;
-  const bars=Array.from({length:Math.ceil(values.length/stride)},(_,i)=>histogramSize(values.slice(i*stride,(i+1)*stride)));
+  const bars=Array.from({length:Math.ceil(edges.length/stride)},(_,i)=>histogramSize(values.slice(i*stride,Math.min(edges.length,(i+1)*stride))));
+  bars.push(values[edges.length]??0);
   const highest=Math.max(1,...bars);
   return <article className="render-chart">
     <h4>{tr(name)}{unit && <small> {unit}</small>}</h4>
     {total ? <>
       <div className="render-histogram" aria-hidden="true">
         {bars.map((count,i)=><i key={i} style={{'--bar':count/highest} as React.CSSProperties}
-          title={`${i*stride===edges.length?'> ': '≤ '}${edges[Math.min((i+1)*stride-1,edges.length-1)]} ${unit} · ${count}`}/>)}
+          title={`${i*stride>=edges.length?'> ': '≤ '}${edges[Math.min((i+1)*stride-1,edges.length-1)]} ${unit} · ${count}`}/>)}
       </div>
       <div className="render-axis" aria-hidden="true"><span>0</span><span>{bins[metric].at(-1)}{unit && ' '+unit}+</span></div>
       <dl className="render-percentiles">
@@ -52,6 +53,23 @@ function Distribution({report,metric}: {report:RenderReport;metric:Metric}) {
       <p>{tr('{0} 个样本',total)}</p>
     </> : <p>{tr('此模式暂无可用样本')}</p>}
   </article>;
+}
+
+const rates=['frameFps','navigationFps','writingFps'] as const;
+function frameSummary(current:RenderReport,groups:[string,RenderReport][]){
+  // The navigation atlas is hidden during writing. Combine frame counts
+  // for this paper profile while keeping the per-backend detail intact.
+  if(current.powerSaving===undefined)return current.metrics;
+  const summary:Histograms={};
+  for(const [,group] of groups){
+    if(group.build!==current.build || group.device!==current.device || group.mode!==current.mode ||
+       group.variant!==current.variant || group.paper!==current.paper || group.powerSaving!==current.powerSaving)continue;
+    for(const key of rates){
+      const counts=group.metrics[key];
+      if(counts)mergeMetrics(summary,{[key]:counts});
+    }
+  }
+  return summary;
 }
 
 export function RenderSettings() {
@@ -76,9 +94,12 @@ export function RenderSettings() {
   const groups=Object.entries(report.local).reverse();
   const build=document.documentElement.dataset.renderBuild;
   const current=groups.find(([key])=>key===selected) ??
+    groups.find(([,group])=>group.build===build && group.mode===settings.mode && group.powerSaving===settings.powerSaving &&
+      (group.metrics.frameFps || group.metrics.navigationFps || group.metrics.writingFps)) ??
     groups.find(([,group])=>group.build===build && group.mode===settings.mode && group.powerSaving===settings.powerSaving) ??
     groups.find(([,group])=>group.build===build && group.mode===settings.mode) ??
     groups.find(([,group])=>group.mode===settings.mode) ?? groups.at(0);
+  const summary=current && frameSummary(current[1],groups);
   const save=(next:Preferences,reload=false)=>{
     try {localStorage.setItem(settingsKey,JSON.stringify(next));}
     catch {setError(true);resetSwitch(n=>n+1);return;}
@@ -118,20 +139,20 @@ export function RenderSettings() {
         </GlassButton>
       </div>
       <p>{tr(settings.recording?'采样已开启。返回画板写几笔、平移或缩放，再打开这里查看。':'开始后返回画板，用 Apple Pencil 落笔、连续书写，再平移和缩放。切换模式后可重复同一组动作。')}</p>
-      {current && <div className="frame-summary">
-        {(['frameFps','navigationFps','writingFps'] as const).filter(key=>key!=='writingFps' || current[1].metrics.writingFps).map(key=><div key={key}>
+      {summary && <div className="frame-summary">
+        {rates.filter(key=>key!=='writingFps' || summary.writingFps).map(key=><div key={key}>
           <span>{tr(metrics[key][0])} · P50</span>
-          <strong>{metricValue(current[1].metrics[key]??[],key,.5)} FPS</strong>
-          <small>{tr('{0} 个样本',histogramSize(current[1].metrics[key]??[]))}</small>
+          <strong>{metricValue(summary[key]??[],key,.5)} FPS</strong>
+          <small>{tr('{0} 个样本',histogramSize(summary[key]??[]))}</small>
         </div>)}
       </div>}
       {current && <p className="report-source">{title(current[1])} · {current[1].build}{current[1].build!==build && ' · '+tr('历史版本')}</p>}
-      <p>{tr('画板上的数字显示最近一次采样。平移或缩放至少跨两帧才有读数。网页无法强制屏幕以 120 Hz 刷新。')}</p>
+      <p>{tr('画板显示最近一次采样。书写、平移或缩放至少跨两帧才有读数。网页无法强制屏幕以 120 Hz 刷新。')}</p>
       <div className="render-switch">
         <Switch key={switchKey} label={tr('把性能统计发送给 Miles Write')} checked={settings.share} size="lg" labelSide="left"
           onChange={share=>save({...settings,share})}/>
       </div>
-      <p>{tr('上报包含设备类别、渲染版本、后端和直方图。画板内容、触笔坐标、压力和账户标识不会写入性能记录。服务端保留 30 天。')}</p>
+      <p>{tr('上报包含设备类别、渲染版本、后端、省电模式和直方图。画板内容、触笔坐标、压力和账户标识不会写入性能记录。服务端保留 30 天。')}</p>
       <p role="status">{settings.share ? tr('本机待上传 {0} 批 · 已收到 {1} 批',report.queue.length,report.uploaded) : tr('采样只保存在此浏览器')}</p>
       <p className="render-method">{tr('触笔延迟从真实触笔事件的时间戳算到墨迹 Canvas 绘制或 Worker 交付。浏览器帧回调间隔、GPU 时戳和队列完成时间分别统计。屏幕实际出光延迟、整机内存和功耗无法由此报告测量。')}</p>
       {current ? <>
@@ -142,7 +163,7 @@ export function RenderSettings() {
             <tbody>{groups.map(([key,group])=><tr key={key}>
               <th scope="row"><button type="button" aria-pressed={key===current[0]} onClick={()=>setSelected(key)}>{title(group)}
                 {groups.some(([otherKey,other])=>otherKey!==key && other.mode===group.mode && other.paper===group.paper)
-                  && <small className="render-build">{group.build}</small>}
+                  && <small className="render-build">{group.build} · {tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',group.glass,group.atlas,group.controls)}</small>}
               </button></th>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.5)} <small>ms</small></td>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.95)} <small>ms</small></td>
@@ -153,8 +174,8 @@ export function RenderSettings() {
         </div>
         <h3>{title(current[1])}</h3>
         <p>{tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',current[1].glass,current[1].atlas,current[1].controls)} · <code>{current[1].build}</code></p>
-        <p>{tr('分位数按直方图区间上界显示。GPU 时戳和纹理占用只在后端提供数据时显示。')}</p>
-        <p>{tr('按半秒或短手势统计浏览器动画回调和画板视野更新。同一帧只计一次。P5 表示较慢时段。')}</p>
+        <p>{tr('新版帧率精确到整数，≤ 表示旧帧率或其他指标的区间上界。GPU 数据按设备能力显示。')}</p>
+        <p>{tr('每半秒或手势结束时统计浏览器回调、书写和视野更新。同一帧只计一次。P5 表示较慢时段。')}</p>
         <div className="render-charts">{keys.map(key=><Distribution key={key} metric={key} report={current[1]}/>)}</div>
         {confirmClear ? <div className="settings-row"><p>{tr('删除本机统计和待传批次？')}</p><GlassButton size="lg" onClick={()=>setConfirmClear(false)}>{tr('取消')}</GlassButton>
           <GlassButton size="lg" onClick={()=>{saveReports({local:{},queue:[],uploaded:0});setConfirmClear(false);}}>{tr('确认清除')}</GlassButton></div>

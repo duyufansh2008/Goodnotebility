@@ -51,6 +51,8 @@ export function discardPencil(canvas:HTMLCanvasElement) {
 }
 
 let recentInteraction=-Infinity;
+let lastInput=-Infinity;
+const quietFrames:number[]=[];
 let raf=0, previousFrame=0, flushTimer=0, retryTimer=0, uploading=false;
 let lastGroup:ReturnType<typeof group>,groupAt=-Infinity;
 const batches=new Map<string,RenderReport>();
@@ -70,7 +72,7 @@ function group() {
 const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.device,report.paper,report.glass,report.atlas,report.controls,report.build,report.powerSaving].join('/');
 export function metric(key:Metric,value:number) {
   if (!recording || location.pathname!==workspacePath || document.hidden || !Number.isFinite(value) || value<0) return;
-  if (key!=='inkMs' && performance.now()-recentInteraction>750) return;
+  if (!key.endsWith('Fps') && key!=='inkMs' && performance.now()-recentInteraction>750) return;
   const now=performance.now();
   // One set of DOM and storage reads per sample window, even if several GPU
   // measurements and a frame callback arrive together.
@@ -183,6 +185,7 @@ export function finishWriting(){writingRate.finish();}
 function endInteraction(){
   cancelAnimationFrame(raf);
   raf=previousFrame=0;
+  lastInput=-Infinity;quietFrames.length=0;
   browserRate.finish();
   navigationRate.finish();
   writingRate.finish();
@@ -194,17 +197,22 @@ export function finishDiagnostics(){
   groupAt=-Infinity;
   flush();
 }
-let sampledInput=0,input=0;
+
 function tick(now:number){
-  if(document.hidden || location.pathname!==workspacePath || now-recentInteraction>250 && sampledInput===input){
+  if(document.hidden || location.pathname!==workspacePath || now-recentInteraction>160 && previousFrame!==0){
     endInteraction();return;
   }
-  // Do not inflate a short gesture with idle callbacks after release.
-  if(sampledInput!==input){
-    if(previousFrame && now>previousFrame)metric('frameMs',now-previousFrame);
-    browserRate.tick(now);
-    previousFrame=now;
-    sampledInput=input;
+  // Count callbacks between successive inputs. Exclude callbacks after
+  // the final event so that an idle tail cannot inflate a short sample.
+  quietFrames.push(now);
+  if(lastInput!==recentInteraction){
+    for(const stamp of quietFrames){
+      if(previousFrame && stamp>previousFrame)metric('frameMs',stamp-previousFrame);
+      browserRate.tick(stamp);
+      previousFrame=stamp;
+    }
+    quietFrames.length=0;
+    lastInput=recentInteraction;
   }
   raf=requestAnimationFrame(tick);
 }
@@ -213,7 +221,9 @@ function observeInput(event:Event) {
   const target=event.target;
   if (!(target instanceof Element) || target.closest('button,input,textarea,select') || !target.closest('main')?.querySelector('canvas.paper.ready')) return;
   if (event.type==='pointermove' && !(event as PointerEvent).buttons) return;
-  input++;recentInteraction=performance.now();
+  const now=performance.now();
+  if(raf && now-recentInteraction>250 && quietFrames.length)endInteraction();
+  recentInteraction=now;
   if(!raf)raf=requestAnimationFrame(tick);
 }
 export function reportPaperGPU(v:GPUStats) {

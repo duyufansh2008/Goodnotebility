@@ -84,13 +84,13 @@ try {
       assert.deepEqual([...new Set(Object.values(result.local).map(g=>g.variant))].sort(),['current','previous']);
       for(const [key,g] of Object.entries(result.local)){
         assert.equal(g.device,'ipad');
-        assert.equal(key,[g.mode,g.variant,g.device,g.paper,g.glass,g.atlas,g.controls,g.build].join('/'));
+        assert.equal(key,[g.mode,g.variant,g.device,g.paper,g.glass,g.atlas,g.controls,g.build,g.powerSaving].join('/'));
       }
       // A fallback can split pen and navigation samples between backends.
       for(const variant of ['current','previous']){
         const groups=Object.values(result.local).filter(g=>g.variant===variant);
         const sampled=metric=>groups.some(g=>g.metrics[metric]?.some(n=>n>0));
-        for(const metric of ['frameMs','frameFps','navigationFps'])assert(sampled(metric),variant+' '+metric);
+        for(const metric of ['frameMs','frameFps','navigationFps','writingFps'])assert(sampled(metric),variant+' '+metric);
         assert.equal(sampled('inkMs'),!!CDP,'only trusted pen events are sampled');
       }
       const toggle=page.getByRole('switch',{name:'把性能统计发送给 Miles Write'});
@@ -124,6 +124,16 @@ try {
       assert.equal((await post(batch)).status(),204);
       const dedup=await (await admin.request.get(origin+reportPath+'?device=other')).json();
       assert.equal(dedup.groups.find(g=>g.build===batch.build).batches,1);
+      const fps=Array(bins.frameFps.length+1).fill(0);
+      fps[111]=3;
+      for(const powerSaving of [false,true]){
+        assert.equal((await post({...batch,id:crypto.randomUUID(),powerSaving,metrics:{frameFps:fps,writingFps:fps}})).status(),204);
+      }
+      assert.equal((await post({...batch,id:crypto.randomUUID(),powerSaving:"false"})).status(),422);
+      const saved=await (await admin.request.get(origin+reportPath+'?device=other')).json();
+      const rates=saved.groups.filter(g=>g.build===batch.build && g.powerSaving!==undefined);
+      assert.equal(rates.length,2);
+      assert(rates.every(g=>g.metrics.frameFps.p50.value===111 && g.metrics.writingFps.p50.value===111));
       const oldBuild='index-ByY6bSrq';
       const histogram=key=>[1,...bins[key].map(()=>0)];
       assert.equal((await post({...batch,id:crypto.randomUUID(),build:oldBuild,variant:'current',mode:'webgpu',

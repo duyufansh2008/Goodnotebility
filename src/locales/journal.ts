@@ -542,4 +542,6 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "以前把字移到擦過的位置，筆畫可能缺一塊，附近的字也可能被誤擦。現在移動和縮放會保留原來的缺口，不影響其他筆跡。改善了深色模式和不同紙色下的工具列與目錄對比度，修復了連續切換頁面偶爾無回應的問題，效能報告也會區分不同的算繪後端。",
     "Moving handwriting over an old eraser mark could hide parts of a stroke or erase nearby ink. Moving and resizing now preserve existing gaps without cutting into other strokes. Toolbars and the contents list are easier to read across themes and paper colors. Rapid page changes no longer stall during initialization, and performance reports separate rendering backends."
   ],
+  '2026-12-12-ink-tiles-title':['連續縮放時保持註記對齊，書寫幀率獨立顯示','Keep annotations aligned while zooming and track writing FPS separately'],
+  '2026-12-12-ink-tiles-body':['快速反向縮放時，上一幀可能晚到，讓筆跡短暫錯位。新版會捨棄過期畫面，等新畫面就緒再一起切換。瀏覽 PDF 時可直接顯示已繪製的頁面。效能頁分別記錄瀏覽器、書寫和平移縮放幀率，省電模式的樣本也會分開儲存。','Quickly reversing a pinch could briefly shift ink when an older frame arrived late. Write now discards stale frames and switches layers when the new view is ready. PDF pages appear directly after rendering. Performance shows browser, writing and pan/zoom FPS separately and keeps power-saving samples in a separate group.'],
 };

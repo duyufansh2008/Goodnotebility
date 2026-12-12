@@ -19,7 +19,7 @@ function validate(data) {
   const metrics={};
   for (const [key,counts] of Object.entries(data.metrics)) {
     if (!Object.hasOwn(bins,key) || !Array.isArray(counts) ||
-        counts.length!==edgesFor(key,counts).length+1 || !counts.every(n=>Number.isInteger(n) && n>=0 && n<=10000) ||
+        counts.length!==(data.powerSaving===undefined ? edgesFor(key,counts) : bins[key]).length+1 || !counts.every(n=>Number.isInteger(n) && n>=0 && n<=10000) ||
         histogramSize(counts)>10000) throw fail(422,'Invalid metric histogram');
     if (histogramSize(counts)) metrics[key]=counts;
   }
@@ -76,14 +76,17 @@ export function openRenderPerformance(db,origin) {
         const [mode,power]=dimensions.mode.split('/');
         dimensions.mode=mode;
         if(power)dimensions.powerSaving=power==='saving';
-        const key=JSON.stringify(dimensions);
+        const histogram=JSON.parse(metrics);
+        // An old cached client can still flush a legacy 21-bin FPS batch.
+        const legacy=Object.entries(histogram).some(([metric,values])=>metric.endsWith('Fps') && values.length!==bins[metric].length+1);
+        const key=JSON.stringify([dimensions,legacy]);
         let group=groups.get(key);
         if (!group) {
           if (groups.size>=300) continue;
           group={...dimensions,batches:0,metrics:{}};groups.set(key,group);
         }
         group.batches++;
-        mergeMetrics(group.metrics,comparableMetrics(dimensions.build,JSON.parse(metrics)));
+        mergeMetrics(group.metrics,comparableMetrics(dimensions.build,histogram));
       }
       return res.end(JSON.stringify({device,days:30,groups:[...groups.values()].map(({metrics,...group})=>({
         ...group,metrics:Object.fromEntries(Object.entries(metrics).map(([key,values])=>[key,{

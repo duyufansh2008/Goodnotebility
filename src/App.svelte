@@ -352,7 +352,7 @@
     finally{naming=undefined;if(doc)scheduleNames();}
   }
   let stopReveal=()=>{};
-  let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
+  let camera=$state.raw<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
   let canvas=$state<HTMLCanvasElement>(null!), cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
@@ -447,7 +447,7 @@
     });
   });
   function moved(c:Camera,moving=false) {
-    camera=c;
+    if(c.x!==camera.x || c.y!==camera.y || c.zoom!==camera.zoom)camera=c;
     if(!moving || c.zoom<gridZoom*.8 || c.zoom>gridZoom*1.25)gridZoom=c.zoom;
     if(loaded)remember();
   }

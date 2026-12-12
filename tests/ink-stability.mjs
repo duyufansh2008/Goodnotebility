@@ -97,3 +97,12 @@ for(let i=0;i<6;i++)sample(atlas,{...origin,x:-i},-2,-2,90,180);
 assert.equal(uploads,1);
 sample(atlas,{...origin,x:350},0,0,90,180);
 assert.equal(uploads,2);
+
+const {bins,percentile}=await import('../src/render/report-shape.mjs');
+const legacy=Array(21).fill(0);legacy[16]=1;
+assert.equal(percentile(legacy,'frameFps',.5).value,120);
+for(const n of [24,59,61,110,111,119,120,121]){
+  const counts=Array(bins.frameFps.length+1).fill(0);
+  counts[n]=1;
+  assert.equal(percentile(counts,'frameFps',.5).value,n);
+}

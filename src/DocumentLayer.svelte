@@ -9,27 +9,49 @@
   let {documents,camera,jump,children,arriving=''}:{children:Snippet;arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
   const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map(f=>({...f,id:doc.id+'-'+f.index,label:doc.name+' · '+(f.index+1)}))));
-  // A single pass keeps the visible pages and the four nearest prefetch candidates.
+  // The ordered page list of each document admits a binary search. Only
+  // visit the range in the viewport and one screen of prefetch on either side.
+  const ranges=$derived.by(()=>{
+    const spans:{start:number;end:number;ordered:boolean}[]=[];
+    for(let start=0;start<frames.length;){
+      const end=start+frames[start].doc.pages.length;
+      spans.push({start,end,ordered:!frames[start].doc.rotation});start=end;
+    }
+    return spans;
+  });
+  let lastMounted:typeof frames=[];
+  // Keep the visible pages and the four nearest prefetch candidates.
   // Frame indexes preserve the document paint order, including overlapping pages.
   const viewPages=$derived.by(()=>{
     const visible:typeof frames=[],indexes:number[]=[],nearby:{index:number;distance:number}[]=[];
     const w=width/camera.zoom,h=height/camera.zoom,right=camera.x+w,bottom=camera.y+h;
-    for(let index=0;index<frames.length;index++){
-      const frame=frames[index],b=frame.box;
-      if(b.right>camera.x && b.bottom>camera.y && b.x<right && b.y<bottom){
-        visible.push(frame);indexes.push(index);continue;
+    for(const span of ranges){
+      let lo=span.start,hi=span.end;
+      while(span.ordered && lo<hi){
+        const mid=(lo+hi)>>>1;
+        if(frames[mid].box.bottom<camera.y-h)lo=mid+1;
+        else hi=mid;
       }
-      const distance=Math.max(0,(camera.x-b.right)/w,(b.x-right)/w,(camera.y-b.bottom)/h,(b.y-bottom)/h);
-      if(distance>1 || nearby.length===4 && distance>=nearby[3].distance)continue;
-      const at=nearby.findIndex(p=>p.distance>distance);
-      nearby.splice(at<0?nearby.length:at,0,{index,distance});
-      if(nearby.length>4)nearby.pop();
+      for(let index=lo;index<span.end && (!span.ordered || frames[index].box.y<=bottom+h);index++){
+        const frame=frames[index],b=frame.box;
+        if(b.right>camera.x && b.bottom>camera.y && b.x<right && b.y<bottom){
+          visible.push(frame);indexes.push(index);continue;
+        }
+        const distance=Math.max(0,(camera.x-b.right)/w,(b.x-right)/w,(camera.y-b.bottom)/h,(b.y-bottom)/h);
+        if(distance>1 || nearby.length===4 && distance>=nearby[3].distance)continue;
+        const at=nearby.findIndex(p=>p.distance>distance);
+        nearby.splice(at<0?nearby.length:at,0,{index,distance});
+        if(nearby.length>4)nearby.pop();
+      }
     }
     for(const {index} of nearby){
       const at=indexes.findIndex(i=>i>index);
       indexes.splice(at<0?indexes.length:at,0,index);
     }
-    return {visible,mounted:indexes.map(i=>frames[i])};
+    if(indexes.length!==lastMounted.length || indexes.some((index,i)=>frames[index]!==lastMounted[i])){
+      lastMounted=indexes.map(i=>frames[i]);
+    }
+    return {visible,mounted:lastMounted};
   });
   const visible=$derived(viewPages.visible),mounted=$derived(viewPages.mounted);
   const current=$derived.by(()=>{
@@ -46,7 +68,7 @@
   });
   // Prioritize visible pages over speculative work, including on a jump.
   function pageSource(host:HTMLDivElement,initial:typeof frames[number]){
-    let frame=initial,controller:AbortController|undefined,glass:ReturnType<typeof glassPage>|undefined;
+    let frame=$state.raw(initial),controller:AbortController|undefined,glass:ReturnType<typeof glassPage>|undefined;
     let timer:ReturnType<typeof setTimeout>|undefined;
     function clear(){
       clearTimeout(timer);controller?.abort();controller=undefined;
@@ -55,7 +77,8 @@
     }
     async function load(){
       timer=undefined;
-      const {signal}=controller=new AbortController();
+      controller=new AbortController();
+      const {signal}=controller;
       try{
         const {pageSurface}=await import('./pdf-import');
         if(signal.aborted)return;
@@ -81,7 +104,7 @@
       else timer??=setTimeout(load,100);
     }
     $effect(()=>{
-      const inView=visible.includes(initial);
+      const inView=visible.includes(frame);
       if(inView)untrack(()=>{if(timer!==undefined){clearTimeout(timer);void load();}});
     });
     update(initial);

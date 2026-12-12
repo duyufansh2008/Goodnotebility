@@ -30,3 +30,7 @@
 .frame-summary > div {display:grid;align-content:start;gap:4px}
 .frame-summary strong {font-size:clamp(1.2rem,5cqw,1.8rem);font-variant-numeric:tabular-nums}
 .frame-summary span,.frame-summary small,.render-settings .report-source {font-size:.8rem;color:var(--write-muted,#45586b)}
+
+@container (min-width:560px) {
+  .frame-summary:has(> :nth-child(3)) {grid-template-columns:repeat(3,minmax(0,1fr))}
+}

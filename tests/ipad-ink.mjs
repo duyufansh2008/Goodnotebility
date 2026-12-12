@@ -3,6 +3,7 @@ import {chromium,webkit} from 'playwright';
 import {enter,preview} from './accounts.mjs';
 
 const baseline=process.env.WRITE_BASE_DIST;
+const variant=process.env.WRITE_BASE_VARIANT || (baseline?'previous':'current');
 const server=await preview({build:{outDir:baseline || 'dist'},preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 try {
@@ -77,12 +78,12 @@ try {
           endInk,restored,writing:summary(times),pinch:summary(pinch)};
       });
       console.log(name,JSON.stringify(report));
-      assert.equal(report.variant,baseline?'previous':'current');
+      assert.equal(report.variant,variant);
       assert.equal(report.samples,292);
       assert(report.positions && report.endInk>30 && report.restored>30);
-      if(name==='chromium' || !baseline)assert(report.immediate);
+      if(name==='chromium' || variant==='current')assert(report.immediate);
       if(name==='chromium'){
-        if(!baseline)assert(report.tipPasses>0 && report.tipPasses<=48,'one tip pass per burst');
+        if(variant==='current')assert(report.tipPasses>0 && report.tipPasses<=48,'one tip pass per burst');
       }
       assert.deepEqual(errors,[]);
     }finally{await browser.close();}

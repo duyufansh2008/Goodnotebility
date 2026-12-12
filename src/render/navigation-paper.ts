@@ -34,7 +34,7 @@ export class NavigationPaper {
     cancelAnimationFrame(this.handoff);
     this.handoff=0;
   }
-  hide(worker:boolean){
+  hide(worker=false){
     if(!this.host.hasAttribute('data-navigating'))return;
     if(!worker){
       this.cancelHandoff();
@@ -74,7 +74,7 @@ export class NavigationPaper {
       // density change while zooming out would invalidate the entire grid.
       const native=this.nativeDensity(dpr,width,height);
       const limit=Math.min(4096/Math.max(boxWidth,boxHeight),Math.sqrt(4*1024*1024/(boxWidth*boxHeight)));
-      const density=settled ? native : Math.min(native,this.density || dpr,2**(Math.floor(Math.log2(limit)*2)/2));
+      const density=settled ? native : this.movingDensity(Math.min(native,this.density || dpr),limit);
       if(resized || scaleChanged || restore || !this.anchor || density!==this.density){
         this.density=density;
         this.tileQuality=quality;
@@ -116,7 +116,25 @@ export class NavigationPaper {
       this.visible.push({canvas,x:x/density-dx,y:y/density-dy,w:w/density,h:h/density});
     },this.tileQuality);
     for(const canvas of old)canvas.remove();
+    if(old.size)scene.trim?.(); // The compatibility renderer has its own eviction policy.
     this.lastPaint=area;this.revision++;
+  }
+  get active(){return this.host.hasAttribute('data-navigating');}
+  // Keep native density when it fits. Quantizing 3x down to sqrt(8)
+  // unnecessarily reduced sharpness even during a straight pan.
+  private movingDensity(native:number,limit:number){
+    return native<=limit ? native : 2**(Math.floor(Math.log2(limit)*2)/2);
+  }
+  needsRefinement(view:Camera){
+    if(!this.origin)return true;
+    const target=this.nativeDensity(this.dpr,this.width,this.height)*view.zoom;
+    const actual=2**(Math.ceil(Math.log2(this.origin.zoom*this.density*this.tileQuality)*4)/4);
+    return actual<target;
+  }
+  densityForZoomOut(){
+    const limit=Math.min(4096/Math.max(this.width,this.height),Math.sqrt(4*1024*1024/(this.width*this.height)));
+    const density=this.movingDensity(this.nativeDensity(this.dpr,this.width,this.height),limit);
+    return 2**(Math.ceil(Math.log2(density)*4)/4);
   }
   private nativeDensity(dpr:number,width:number,height:number){
     return Math.min(dpr,4096/Math.max(width,height),Math.sqrt(6*1024*1024/(width*height)));
