@@ -1,11 +1,10 @@
-import { selectWebGPU, type GPUBackend } from '../../render/dispatch'
+// Liquid Glass animation and optics orchestration, MIT — https://github.com/bilalgursen/liquid-glass
 import { openWebGL2 } from '../../render/webgl2'
+import type { openWebGPU } from '../../render/webgpu'
+import type { GlassFrame, Rect as Part } from '../../render/frame'
+import { recordLens, setLensBackend } from '../../render/live-lens'
+import { detailedRendering, recordRenderLayer } from '../../render/pacing'
 import layout from '../../render/generated/layout.json'
-import type { Rect } from '../../render/frame'
-
-// Liquid Glass optics and animation, adapted from https://github.com/bilalgursen/liquid-glass (MIT).
-// Layout and input stay in the DOM. Both GPU backends draw the same lens into each view's canvas.
-// The scheduler sleeps at rest and respects visibility and reduced motion.
 
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]
@@ -144,7 +143,8 @@ export type GlassLens = {
    * shows on the rim that faces it, and the rim light's far side takes its colour. Without it the
    * glass mirrors the surface colour alone, which shows nothing. The picture is small and taken
    * rarely: when sizes and colours are re-read and when the canvas changes size, a few times a
-   * second at most. `live` takes it again while the glass moves, too.
+   * second at most. `live` takes it again while the glass moves, too. A picture that shows
+   * something new does not replace the last one at once: the rim goes over to it (MIRROR.fade).
    */
   reflection?: { paint: (around: CanvasRenderingContext2D, reach: number) => void; height: number; live?: boolean }
   /** Fine-tuning of the look. Every field defaults to the kit's own value, noted in brackets. */
@@ -203,6 +203,17 @@ export type GlassView = {
    * itself has not, as on scroll: the layers are painted again, sizes and colours are not re-read.
    */
   repaint?: boolean
+  eventBackdrop?: boolean
+  /**
+   * What surrounds the glass, when it changes and neither the glass nor what lies behind it
+   * does, as a box that scrolls beside it. `'moving'` while it changes: the picture the rim
+   * mirrors (see `reflection`) is not taken until it rests, whoever asks for it. `'changed'` (and
+   * wake the engine) once it has come to rest: that picture is taken again, and nothing else is
+   * read. The glasses told so on one frame go over to their new pictures together, a frame apart.
+   * The engine sets both itself for a box that scrolls beside glass that mirrors (AROUND_REST);
+   * whoever changes the surroundings some other way sets `'changed'`.
+   */
+  around?: 'moving' | 'changed'
   visible: boolean
   /** Advance springs; return true while anything still moves. */
   step: (dt: number, reducedMotion: boolean) => boolean
@@ -431,6 +442,14 @@ export const MIRROR = {
   /** The rim light's far side: its brightness (× the lit side's), and how much of the surroundings' colour it takes (0 = always white). */
   bounce: 0.6,
   tint: 1,
+  /**
+   * A new picture of the surroundings does not take the old one's place at once: the rim goes
+   * over to it in this long (ms), slowly out of the old colours and slowly into the new ones, as
+   * a breath (0 = at once). The two pictures are mixed into the one the glass reads, a few
+   * thousand texels: the glass itself reads no more than before. A picture that shows what the
+   * last one showed starts nothing.
+   */
+  fade: 600,
 }
 
 /**
@@ -556,7 +575,8 @@ export const PULL = {
  * `button: true` (GlassLayer's, so Button, Action Button and Button Group). A surface (a card, a
  * menu, a lens) never melts, and a button never melts into glass it sits inside. Each canvas
  * draws its own side of the bridge, up to the line where the two glasses are as near, and across
- * the bridge they share their looks (bevel, bend, tint, shadow), so the line does not show. Joined,
+ * the bridge they share their looks (bevel, bend, tint, shadow), so the line does not show (one
+ * over the other, each casts its own shadow whole instead: the upper one's falls across the line). Joined,
  * the light of a press on one runs on into the other (`light` says how much of it), as far as it
  * reaches (GLOW and LIGHT, measured from where the press landed). The shape is a smooth union of
  * the glasses' distance fields, the fusion of Liquid Glass Studio (MIT,
@@ -810,51 +830,73 @@ export const MORPH = {
 }
 
 /**
- * The growing popup: a control whose glass becomes its menu. One shape on one spring: the
- * control's own outline grows into the menu's, wherever the menu lies (below, above or beside
- * it), and shrinks back along the same path to close. The side the menu lies on runs ahead and
- * the other follows, so the glass pours towards its place instead of scaling up. The control's
- * label goes as the glass leaves it; the menu's content stays where it is and the glass opens
- * over it. A close that is interrupted carries on from where it is, at the speed it has. It takes
- * no light from a press (GLOW is not used here). Used by
- * GlassPopup with `opening: 'grow'` (`glass-popup.tsx`). The motion and its numbers are those of
- * Glass HQ's liquid-glass 0.0.2 (MIT, https://github.com/Glass-HQ/liquid-glass). These values
- * are the look: do not tune them casually.
+ * The growing popup: a control whose glass becomes its menu. The control's own outline is thrown
+ * towards where the menu lies (below, above or beside it) and swells into it as it goes: the edge
+ * that leads runs on one spring and the size on another, on each of the two axes, so the edge on
+ * the control's side is carried along behind the body before it comes back to its place, and the
+ * glass lands past the menu and settles. On the way it is a pill, round all the way, and takes
+ * the menu's own corners once it is there. The control's label goes at once and its clear glass gives
+ * way to the card's early on; the menu's content comes into focus
+ * under the glass a little larger than it is, from the edge by the control, and settles to its
+ * size. Closing, every spring runs back as one: the shape shrinks into the control, box to box.
+ * A close that is interrupted carries on from where it is, at the speed it has. It takes no light
+ * from a press (GLOW is not used here). Used by GlassPopup with `opening: 'grow'`
+ * (`glass-popup.tsx`). The opening is the context menu of iOS 26, measured frame by frame on a
+ * screen recording (the box of the glass, its corners and the size of the content on every frame
+ * of five openings) and played over this menu's own time; the springs below are the fits. The
+ * growing shape itself, and what lies on it, came with Glass HQ's liquid-glass 0.0.2 (MIT,
+ * https://github.com/Glass-HQ/liquid-glass). These values are the look: do not tune them casually.
  */
 export const MENU = {
   /**
-   * The opening spring's period in seconds (`open`); it lands a little past the menu (`openBounce`:
-   * 0 = not at all, towards 1 = more). 0.94 settles in about 0.59 s, as Popover's shape does.
+   * The pace of the opening, a spring's period in seconds (`open`) and its bounce: what lies on
+   * the glass follows it (the label, the content, the frost, the corners). 0.94 settles in about
+   * 0.59 s, as Popover's shape does.
    */
   open: 0.94,
   openBounce: 0.18,
-  /** Closing: the same, on its own spring. 0.56 settles in about 0.42 s, as Popover's closing does. */
+  /** Closing: one spring for everything. 0.56 settles in about 0.42 s, as Popover's closing does. */
   close: 0.56,
   closeBounce: 0.1,
   /**
-   * The side the menu lies on leads and the other follows, both as exponents: the leading side
-   * goes as 1 − (1 − p)^lead, the other as p^follow (1 and 1: both sides grow evenly).
+   * The shape, opening, along the way to the menu: the edge that leads (`reach`, a period in
+   * seconds, and how far past the menu it lands, `reachBounce`) and the size (`size`,
+   * `sizeBounce`). The size is there first and the edge lands past its place, so the whole body
+   * is thrown past the menu and comes back.
    */
-  lead: 1.6,
-  follow: 1.4,
+  reach: 0.43,
+  reachBounce: 0.47,
+  size: 0.33,
+  sizeBounce: 0,
+  /** The same across it: slower, and only a little past the menu. */
+  reachAcross: 0.54,
+  reachAcrossBounce: 0.28,
+  sizeAcross: 0.58,
+  sizeAcrossBounce: 0.2,
   /**
-   * On the way the corners stay round: no tighter than `round` × the shape's shorter side, until
-   * the motion is `roundFrom` of the way (0–1), easing to the menu's own corners by `roundUntil`.
+   * On the way the corners stay round: no tighter than `round` × the shape's shorter side (0.5: a
+   * pill), until the pace is `roundFrom` of the way (0–1), easing to the menu's own corners by `roundUntil`.
    */
-  round: 0.34,
-  roundFrom: 0.35,
-  roundUntil: 0.8,
+  round: 0.5,
+  roundFrom: 0.55,
+  roundUntil: 0.85,
   /** The control's label goes between these two points of the way (0–1), softening by `labelBlur` CSS px. */
-  labelFrom: 0.02,
-  labelTo: 0.3,
+  labelFrom: 0.01,
+  labelTo: 0.12,
   labelBlur: 3,
   /** The menu's content shows between these two points, coming out of a blur of `contentBlur` CSS px (0 = none: the cheapest). */
-  contentFrom: 0.4,
-  contentTo: 0.9,
+  contentFrom: 0.3,
+  contentTo: 0.7,
   /** Closing, the content does not wait for the glass: it is gone this long (seconds) after the close begins. */
   closeFade: 0.12,
-  contentBlur: 6,
-  /** The control's glass (clear, lit) gives way to the card's between these two points. Done by `labelTo`, so the label is gone before the menu's layer takes the glass over. */
+  contentBlur: 8,
+  /**
+   * The content shows larger than it is by `contentZoom` (0.2: a fifth), from the edge by the
+   * control, and is its own size by the end of the way; it starts to settle `contentZoomFrom` of the way along.
+   */
+  contentZoom: 0.22,
+  contentZoomFrom: 0.45,
+  /** The control's glass (clear, lit) gives way to the card's between these two points. */
   frostFrom: 0,
   frostTo: 0.3,
 }
@@ -892,7 +934,6 @@ function createEngine(): GlassEngine | null {
     const canvas = document.createElement('canvas')
     return { canvas, ctx: canvas.getContext('2d') }
   }
-  type Part = Rect
   const back = layer()
   const front = layer()
   if (!back.ctx || !front.ctx) return null
@@ -946,19 +987,75 @@ function createEngine(): GlassEngine | null {
     return soft > 0 ? clamp(Math.floor(Math.log2(soft * 0.8) - 0.5), 0, BACK_SKIP.most) : 0
   }
   /** `held`: what of the page's picture its texture holds (refraction.part), null = all of it. */
-  type Painted = { w: number; h: number; skip: number; at: number; held: Part | null }
+  type Painted = { w: number; h: number; skip: number; at: number; held: Part | null; near: number }
   const painted = new Map<GlassView, Painted>()
   // A third, small one for what surrounds a lens (its reflection), and each view's own texture of it:
   // where the picture was taken (the canvas's box then, CSS px) and how far past it it reaches.
   const around = layer()
   if (!around.ctx) return null
-  /** `busy`: a picture is due (or was taken) while something on the page moved or was lit: it is taken once all is still. */
-  type Mirrored = { w: number; h: number; at: number; left: number; top: number; reach: number; due: boolean; timer: number; busy: boolean }
+  /**
+   * `busy`: a picture is due (or was taken) while something on the page moved or was lit: it is taken once all is still.
+   * `pic` is the picture the glass reads. While the rim goes over to a new one (MIRROR.fade) it is
+   * two pictures mixed: `was`, what it held when that began, and `next`, the new one. `since`:
+   * when it began (0 = it is not under way), `over`: how long it takes (ms), `even`: at an even
+   * pace (`live` glass, whose pictures follow one another) and not as a breath, `dx`, `dy`:
+   * where `was` lies from the new picture, in its widths and heights. `glance`: the last picture
+   * taken, very small, to tell whether the next one shows anything new.
+   */
+  type Mirrored = {
+    ready: boolean
+    since: number
+    over: number
+    even: boolean
+    dx: number
+    dy: number
+    glance: Uint8ClampedArray | null
+    w: number
+    h: number
+    at: number
+    left: number
+    top: number
+    reach: number
+    due: boolean
+    timer: number
+    busy: boolean
+  }
   /** The pictures of the surroundings taken on this frame. */
   const pictured: Mirrored[] = []
   const mirrored = new Map<GlassView, Mirrored>()
   /** Texels per CSS px of that picture: it is only ever seen blurred. */
   const AROUND_SCALE = 0.5
+  /** The views whose picture of the surroundings is going over to a new one: each is drawn on every frame until it has. */
+  const turning = new Set<GlassView>()
+  /**
+   * A picture at a glance: a quarter of its size each way, which is still finer than the glass
+   * ever sees it (the rim reads it blurred over its reach). Two pictures alike at a glance, to
+   * within `GLANCE_APART` levels of 255, show the same on the rim: the new one starts no fade.
+   * The canvas only grows, and is read on the CPU (it is never drawn on the GPU).
+   */
+  const GLANCE = 0.25
+  const GLANCE_APART = 2
+  const glance = document.createElement('canvas')
+  const glanceCtx = glance.getContext('2d', { willReadFrequently: true })
+  const glanceOf = (from: HTMLCanvasElement) => {
+    if (!glanceCtx) return null
+    const w = Math.max(1, Math.round(from.width * GLANCE))
+    const h = Math.max(1, Math.round(from.height * GLANCE))
+    if (glance.width < w || glance.height < h) {
+      glance.width = Math.max(glance.width, w)
+      glance.height = Math.max(glance.height, h)
+    }
+    glanceCtx.globalCompositeOperation = 'copy'
+    glanceCtx.imageSmoothingQuality = 'high'
+    // ('copy' clears the whole canvas first: what is read is this picture alone.)
+    glanceCtx.drawImage(from, 0, 0, from.width, from.height, 0, 0, w, h)
+    return glanceCtx.getImageData(0, 0, w, h).data
+  }
+  const unlike = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+    if (a.length !== b.length) return true
+    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > GLANCE_APART) return true
+    return false
+  }
   /** It is taken again this often, at most (ms). */
   const AROUND_EVERY = 400
   /**
@@ -972,6 +1069,13 @@ function createEngine(): GlassEngine | null {
   let ranLast = false
   /** The page behind a still lens is read again this often while only the light moves (ms). */
   const REPAINT_EVERY = 120
+  /**
+   * While only the light moves, that is for what the pointer changes on the page (a hover under it,
+   * and the hover it leaves behind): glass the pointer is not near reads nothing new, so it keeps the
+   * picture it has. Near is within this much of the glass's canvas (CSS px), or there this recently
+   * (ms: a hover's way out, once the pointer has gone).
+   */
+  const POINTER_NEAR = { reach: 48, after: 600 }
   /**
    * The frost's own pass. Frost is 32 readings of the page for every pixel of the glass, most of
    * what the GPU does for a frosted card. From `area` device px of glass up, and where the frost
@@ -996,6 +1100,7 @@ function createEngine(): GlassEngine | null {
     sizes.push(b === undefined ? 1 : c === undefined ? 2 : d === undefined ? 3 : 4)
     sent.push(a, b ?? 0, c ?? 0, d ?? 0)
   }
+  const held = new Map<string, [number, number, number, number]>()
   /** What a view's canvas shows now: its uniforms (empty = nothing usable) and its CSS box. */
   const shown = new WeakMap<GlassView, { sent: number[]; box: string }>()
 
@@ -1363,6 +1468,8 @@ function createEngine(): GlassEngine | null {
       du: m.unit * g,
     }
   }
+  /** A host's own z-index (0 when it has none): read for the glasses that melt only, two a pair. */
+  const stackOf = (host: Element) => Number.parseInt(getComputedStyle(host).zIndex) || 0
   /**
    * What glass `a` takes for its neighbour `b` (see uNear… in FRAGMENT), in a's design units, at
    * bridge softness `k` (screen px), the two `join`ed this much (0 = apart, 1 = one body for the light).
@@ -1390,8 +1497,9 @@ function createEngine(): GlassEngine | null {
     const light = lit ? shineOf(lit, m) : null
     if (light) out.push((b.sx + light[0] * b.g - a.sx) * to, (b.sy + light[1] * b.g - a.sy) * to, light[2] * b.g * to, light[3])
     else out.push(0, 0, 1, 0)
-    // Glass later on the page is painted over glass before it.
-    out.push(a.host.compareDocumentPosition(b.host) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : 0, join)
+    // Glass later on the page is painted over glass before it, unless a z-index of theirs says otherwise.
+    const [under, over] = [stackOf(a.host), stackOf(b.host)]
+    out.push((under !== over ? over > under : a.host.compareDocumentPosition(b.host) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : 0, join)
   }
   /**
    * Measures every button on screen and works out each one's neighbours. `lensOf` holds the lenses
@@ -1535,22 +1643,20 @@ function createEngine(): GlassEngine | null {
     return (x1 - x0) * (y1 - y0) < SHOWN.most * devW * devH ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null
   }
 
-  let gpu: GPUBackend | undefined
+  /**
+   * `kept`: nothing asked for this frame but a picture of the surroundings on its way to the next: the page's picture is kept, whatever its age.
+   * `lightOnly`: only the light moved; the page's picture is kept too while the pointer is not near (POINTER_NEAR).
+   */
+  let gpu: Awaited<ReturnType<typeof openWebGPU>> | undefined
   let legacy: ReturnType<typeof openWebGL2> = null
-  let nextId = 0
-  const surfaces = new Map<GlassView, { id: number; pending: boolean; redraw: boolean; sameFrame: boolean }>()
-  const slots: Record<string, number> = layout.uniforms
-  const bufferLength = Object.keys(slots).length * 4
-  const draw = (v: GlassView, refresh: boolean, repaint: boolean, read?: GlassLens | null) => {
-    const surface = surfaces.get(v)
-    if (!surface || (!gpu && !legacy)) return
-    if (surface.pending) {
-      surface.redraw = true
-      v.dirty ||= refresh
-      v.repaint ||= repaint
-      return
-    }
-    surface.redraw = false
+  const ids=new Map<GlassView,number>()
+  let nextId=0
+  const gpuSlots: Record<string,number> = layout.uniforms
+  const gpuUniforms = Object.keys(gpuSlots).length * 4
+  const draw = (v: GlassView, refresh: boolean, repaint: boolean, read?: GlassLens | null, kept = false, lightOnly = false) => {
+    if(!gpu && !legacy)return
+    const id=ids.get(v)!
+    const started = detailedRendering ? performance.now() : 0
     const m = read !== undefined ? read : v.lens(refresh)
     let on = shown.get(v)
     if (!on) shown.set(v, (on = { sent: [], box: '' }))
@@ -1594,12 +1700,14 @@ function createEngine(): GlassEngine | null {
     const part = r?.part ? partOf(v, m, dpr, devW, devH, skip) : null
     if (r) {
       p = painted.get(v)
-      if (!p) painted.set(v, (p = { w: 0, h: 0, skip: 0, at: 0, held: null }))
+      if (!p) painted.set(v, (p = { w: 0, h: 0, skip: 0, at: 0, held: null, near: -Infinity }))
       const now = performance.now()
       const sized = p.w === devW && p.h === devH && p.skip === skip
       // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
       const held = holds(p.held, part)
-      fresh = !repaint && sized && held && now - p.at < REPAINT_EVERY
+      if (pointer.active && Math.abs(pointer.x - m.screenX) <= m.width / 2 + POINTER_NEAR.reach && Math.abs(pointer.y - m.screenY) <= m.height / 2 + POINTER_NEAR.reach) p.near = now
+      const away = lightOnly && now - p.near > POINTER_NEAR.after
+      fresh = !repaint && sized && held && (v.eventBackdrop || kept || away || now - p.at < REPAINT_EVERY)
       if (!fresh) {
         // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
         // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
@@ -1647,16 +1755,50 @@ function createEngine(): GlassEngine | null {
     }
     /** A picture of the surroundings taken on this frame, to upload. */
     let picture: Mirrored | undefined
+    /** That picture shows something new: the rim goes over to it from this frame on (MIRROR.fade). */
+    let begun = false, settled = false
+    /** The surroundings this view has, and how much of the new picture is in them on this frame (-1 = all of it, as ever). */
+    let seen: Mirrored | undefined
+    let share = -1
     if (f) {
       let a = mirrored.get(v)
-      if (!a) mirrored.set(v, (a = { w: 0, h: 0, at: 0, left: 0, top: 0, reach: 0, due: true, timer: 0, busy: false }))
+      if (!a) {
+        // What mixes two pictures is made with the first picture, as the glass comes in, and
+        // not on the frame a neighbour first changes colour.
+
+        mirrored.set(
+          v,
+          (a = {
+            ready: false,
+            since: 0,
+            over: 0,
+            even: false,
+            dx: 0,
+            dy: 0,
+            glance: null,
+            w: 0,
+            h: 0,
+            at: 0,
+            left: 0,
+            top: 0,
+            reach: 0,
+            due: true,
+            timer: 0,
+            busy: false,
+          }),
+        )
+      }
+      seen = a
       const taken = a
       const reach = clamp(f.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax))
       const aw = Math.max(2, Math.ceil((m.width + 2 * reach) * AROUND_SCALE))
       const ah = Math.max(2, Math.ceil((m.height + 2 * reach) * AROUND_SCALE))
       const now = performance.now()
       if (refresh || (f.live && repaint) || a.w !== aw || a.h !== ah || a.reach !== reach) a.due = true
-      if (a.due && a.w && busy && !f.live && now - a.at < AROUND_WAIT) {
+      if (a.due && a.w && v.around === 'moving' && !f.live) {
+        // What surrounds it is still changing (see `around` on GlassView): the picture it has is
+        // kept until that rests, and the one who said so says when.
+      } else if (a.due && a.w && busy && !f.live && now - a.at < AROUND_WAIT) {
         // It waits for all to be still (see AROUND_WAIT): the picture it has is kept meanwhile.
         a.busy = true
       } else if (a.due && a.w && now - a.at < AROUND_EVERY) {
@@ -1682,6 +1824,24 @@ function createEngine(): GlassEngine | null {
         c.setTransform(AROUND_SCALE, 0, 0, AROUND_SCALE, reach * AROUND_SCALE, reach * AROUND_SCALE)
         f.paint(c, reach)
         picture = a
+        // A picture of the same place that shows something new does not take the old one's place
+        // at once (MIRROR.fade). One taken during a fade is where that fade now ends: the rim
+        // goes on from what it shows on this frame. `live` glass takes one picture after another,
+        // and goes from each to the next at an even pace, in the time between two.
+        if (a.since && now - a.since >= a.over) { a.since=0; settled=true }
+        const over = Math.max(0, f.live ? Math.min(MIRROR.fade, AROUND_EVERY) : MIRROR.fade)
+        const same = a.ready && a.w === aw && a.h === ah && a.reach === reach
+        const glanced = over > 0 ? glanceOf(around.canvas) : null
+        if (same && glanced && a.glance && unlike(glanced, a.glance)) {
+          begun = true
+          a.since = now
+          a.over = over
+          a.even = !!f.live
+          a.dx = ((m.left - a.left) * AROUND_SCALE) / aw
+          a.dy = (-(m.top - a.top) * AROUND_SCALE) / ah
+        } else if (!same) a.since = 0
+        a.ready=true
+        a.glance = glanced
         a.w = aw
         a.h = ah
         a.at = now
@@ -1690,6 +1850,13 @@ function createEngine(): GlassEngine | null {
         a.reach = reach
         pictured.push(a)
         fresh = false
+      }
+      // On its way to a new picture: this frame is drawn, and the next one too.
+      if (a.since) {
+        fresh = false
+        const t = (now - a.since) / a.over
+        share = t >= 1 ? 1 : a.even ? t : 0.5 - 0.5 * Math.cos(Math.PI * t)
+        if (t < 1) turning.add(v)
       }
       set('uAroundBox', (a.left - m.left - a.reach) / unit, (a.top - m.top - a.reach) / unit, a.w / AROUND_SCALE / unit, a.h / AROUND_SCALE / unit)
       set('uAroundScale', AROUND_SCALE * unit)
@@ -1850,34 +2017,40 @@ function createEngine(): GlassEngine | null {
     on.sent = sent.slice()
     const sigma = r && !blob?.material ? Math.max(0, r.blur ?? 0) * Math.min(1, Math.max(0.05, k.frostEdge ?? 1)) * dpr : 0
     const texel = sigma >= FROST_PASS.sigma && 4 * m.hx * m.hy * dpr * dpr >= FROST_PASS.area ? Math.min(FROST_PASS.most, Math.floor(sigma / FROST_PASS.texel)) : 0
-    const clip = shownOf(m, dpr, devW, devH, count, !!glow?.halo)
-    const images = { back: layers?.back.canvas, front: fronted ? layers?.front?.canvas : undefined, around: picture ? around.canvas : undefined }
-    if (legacy) {
-      const held = legacy.draw(surface.id, v.ctx, images, names, sizes, sent, fronted, !!f, texel, clip, part)
-      if (p && layers) p.held = held
-      v.drawn?.()
+    const only = shownOf(m, dpr, devW, devH, count, !!glow?.halo)
+    const values=new Float32Array(gpuUniforms)
+    for(let i=0;i<names.length;i++){
+      const a=gpuSlots[names[i]]*4,b=i*4
+      values[a]=sent[b];values[a+1]=sent[b+1];values[a+2]=sent[b+2];values[a+3]=sent[b+3]
+    }
+    const reflection=seen?{settled,begun,blend:seen.since ? {dx:seen.dx,dy:seen.dy,share} : undefined}:undefined
+    if(seen?.since && share>=1)seen.since=0
+    const frame:GlassFrame={id,width:devW,height:devH,values,front:fronted,around:!!seen,frost:texel,clip:only,part,reflection}
+    const images={back:layers?.back.canvas,front:fronted?layers?.front?.canvas:undefined,around:picture?around.canvas:undefined}
+    try{
+      if(gpu){
+        const output=gpu.draw(frame,images,detailedRendering?timing=>{
+          window.dispatchEvent(new CustomEvent('write-gpu-metrics',{detail:{layer:'glass-window',...timing}}))
+        }:undefined)
+        const operation=v.ctx.globalCompositeOperation
+        v.ctx.globalCompositeOperation='copy'
+        v.ctx.drawImage(output,0,0)
+        v.ctx.globalCompositeOperation=operation
+        if(p && layers)p.held=part
+      }else if(legacy){
+        const held=legacy.draw(frame,v.ctx,images,names,sizes,sent)
+        if(p && layers)p.held=held??null
+      }
+    }catch(error){
+      if(detailedRendering)console.warn('[liquid-glass] renderer lost',error)
+      if(gpu)fallback()
+      else loseGlass()
       return
     }
-    const backend = gpu!
-    const values = new Float32Array(bufferLength)
-    for (let i = 0; i < names.length; i++) {
-      const offset = slots[names[i]] * 4
-      for (let j = 0; j < 4; j++) values[offset + j] = sent[i * 4 + j]
-    }
-    if (p && layers) p.held = null
-    surface.pending = true
-    try {
-      backend.draw({ id: surface.id, width: devW, height: devH, values, front: fronted, around: !!f, frost: texel, clip }, images, source => {
-        if (gpu !== backend || surfaces.get(v) !== surface) return
-        surface.pending = false
-        if (v.visible && v.canvas.width === devW && v.canvas.height === devH) {
-          v.ctx.clearRect(0, 0, devW, devH)
-          v.ctx.drawImage(source, 0, 0)
-          v.drawn?.()
-        } else shown.delete(v)
-        if (surface.redraw) wake()
-      }, surface.sameFrame)
-    } catch { fallback() }
+    v.canvas.dataset.renderer=gpu?'webgpu':'webgl2'
+    if(v.eventBackdrop)recordLens(v.canvas,values)
+    v.drawn?.()
+    if (detailedRendering) recordRenderLayer('glass',performance.now()-started)
   }
 
   /** Motion handed over from outside (see `drive` on GlassEngine): stepped first on every frame, until it rests. */
@@ -1911,8 +2084,7 @@ function createEngine(): GlassEngine | null {
   let last = 0
   const frame = (now: number) => {
     raf = 0
-    // Backend initialization wakes the loop. Keep the first visible spring step for that paint.
-    if (dead || (!gpu && !legacy)) return
+    if (dead) return
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const still = reduced.matches
@@ -1936,7 +2108,10 @@ function createEngine(): GlassEngine | null {
       }
       nears.clear()
     }
-    const due: { v: GlassView; refresh: boolean; repaint: boolean }[] = []
+    const due: { v: GlassView; refresh: boolean; repaint: boolean; kept: boolean; lightOnly: boolean }[] = []
+    /** A picture of the surroundings was asked for on this frame (`around`), and other glass waits for the next frame to ask for its own. */
+    let walked = false
+    let waiting = false
     let regroup = meltsChanged
     meltsChanged = false
     for (const v of views) {
@@ -1951,22 +2126,35 @@ function createEngine(): GlassEngine | null {
       if (moving || glowing) running = busy = true
       const melts = melting && v.button === true
       if (melts && v.visible !== shownButtons.has(v)) regroup = true
+      // Its picture of the surroundings is on its way to the next (MIRROR.fade): it is drawn on
+      // this frame too, and puts itself back for as long as that lasts. (Glass out of sight is
+      // not drawn: its fade is over by the time it is seen again.)
+      let fading = turning.delete(v)
       if (!v.visible) continue
       const again = v.repaint === true
-      const surface = surfaces.get(v)
-      if (moving || glowing || v.dirty || again || relight || surface?.redraw) {
-        // Keep the newest invalidation until the worker presents its outstanding frame.
-        if (surface?.pending) {
-          surface.redraw = true
-          v.repaint ||= moving
-          continue
+      // What surrounds it has changed (`around`): its picture of that is due, and the glass is
+      // drawn for it as for a fade, with the layers it has. Glass that mirrors nothing has none.
+      // One such picture a frame: each is a walk of the page around the glass, and the glasses
+      // told on one frame (the buttons beside one list) take theirs a frame apart, which in a
+      // fade of MIRROR.fade does not show; all on one frame made that frame late.
+      if (v.around === 'changed') {
+        const a = mirrored.get(v)
+        if (a && walked) waiting = true
+        else {
+          v.around = undefined
+          if (a) walked = fading = a.due = true
         }
+      }
+      if (moving || glowing || v.dirty || again || relight || fading) {
+        // Nothing but that fade: the page's picture is not read again for it.
+        const kept = !(moving || glowing || v.dirty || again || relight)
         const refresh = v.dirty
         v.dirty = false
         v.repaint = false
         // Only the light moved: the layers are as they were, so they are not painted again.
-        if (melts) due.push({ v, refresh, repaint: moving || refresh || again })
-        else draw(v, refresh, moving || refresh || again)
+        const lightOnly = !(moving || glowing || refresh || again)
+        if (melts) due.push({ v, refresh, repaint: moving || refresh || again, kept, lightOnly })
+        else draw(v, refresh, moving || refresh || again, undefined, kept, lightOnly)
       }
     }
     if (melting && (due.length || regroup)) {
@@ -1975,7 +2163,7 @@ function createEngine(): GlassEngine | null {
       const { changed, regrouped } = cohere(lensOf)
       // A button whose neighbours moved is drawn again too; one that melts into other glass now (or
       // no longer) paints what lies behind it again, leaving that glass out (or taking it back in).
-      for (const d of due) draw(d.v, d.refresh, d.repaint || regrouped.has(d.v), lensOf.get(d.v))
+      for (const d of due) draw(d.v, d.refresh, d.repaint || regrouped.has(d.v), lensOf.get(d.v), d.kept, d.lightOnly && !changed.has(d.v) && !regrouped.has(d.v))
       for (const v of changed) if (v.visible && !due.some((d) => d.v === v)) draw(v, false, regrouped.has(v), lensOf.get(v))
     }
     // A view may have woken the engine during this frame (a popup that has just gone back in
@@ -2004,6 +2192,9 @@ function createEngine(): GlassEngine | null {
       }
       if (again) wake()
     }
+    // A fade of the surroundings asks for the next frame and for nothing else: it is no motion on
+    // the page, and no picture waits for it to end.
+    if (turning.size || waiting) wake()
   }
   const wake = () => {
     if (!raf && !dead) raf = requestAnimationFrame(frame)
@@ -2012,6 +2203,58 @@ function createEngine(): GlassEngine | null {
     for (const v of views) v.dirty = true
     wake()
   }
+
+  // A box that scrolls within a rim's reach changes what that rim mirrors, under the glass or
+  // beside it (a column of slides next to a button), and tells the glass nothing. So the engine
+  // listens for every glass that mirrors, whatever it is made of. No picture of the surroundings
+  // is taken while the box scrolls, not even one the glass asks for itself (a dot chosen in it):
+  // once no scroll has been heard for AROUND_REST the box has come to rest, and every glass
+  // beside it takes its picture again, one for the whole scroll (see `around` on GlassView). A
+  // box is measured against the glass once, on the first scroll of a run; after that a scroll
+  // costs nothing. A page that scrolls takes the glass and its surroundings along, and a box
+  // with the glass inside it is its owner's to follow: neither is heard here.
+  const AROUND_REST = 120
+  const scrolling = { at: 0, timer: 0, boxes: new Set<Element>(), beside: new Set<GlassView>() }
+  const rested = () => {
+    const left = AROUND_REST - (performance.now() - scrolling.at)
+    if (left > 1) {
+      scrolling.timer = window.setTimeout(rested, left)
+      return
+    }
+    scrolling.timer = 0
+    scrolling.boxes.clear()
+    let any = false
+    for (const v of scrolling.beside) {
+      if (!views.has(v)) continue
+      v.around = 'changed'
+      any = true
+    }
+    scrolling.beside.clear()
+    if (any) wake()
+  }
+  window.addEventListener(
+    'scroll',
+    (e) => {
+      const box = e.target instanceof Element ? e.target : null
+      if (!box || !mirrored.size) return
+      if (!scrolling.boxes.has(box)) {
+        scrolling.boxes.add(box)
+        let b: DOMRect | undefined
+        for (const [v, a] of mirrored) {
+          if (!v.visible || !a.w || scrolling.beside.has(v) || box.contains(v.canvas)) continue
+          b ??= box.getBoundingClientRect()
+          const c = v.canvas.getBoundingClientRect()
+          if (!(b.right > c.left - a.reach && b.left < c.right + a.reach && b.bottom > c.top - a.reach && b.top < c.bottom + a.reach)) continue
+          scrolling.beside.add(v)
+          v.around = 'moving'
+        }
+      }
+      // (The event's own time; the wait runs for the boxes too, so that each is measured again on its next run.)
+      scrolling.at = e.timeStamp
+      if (!scrolling.timer) scrolling.timer = window.setTimeout(rested, AROUND_REST)
+    },
+    { passive: true, capture: true },
+  )
 
   window.addEventListener(
     'pointermove',
@@ -2234,68 +2477,80 @@ function createEngine(): GlassEngine | null {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
   // A radial bend scales with the viewport.
   window.addEventListener('resize', invalidateAll, { passive: true })
-  const loseGlass = () => {
-    document.documentElement.dataset.glassRenderer = 'css'
-    dead = true
-    for (const v of views) {
+  const loseGlass=()=>{
+    dead=true
+    gpu?.close()
+    gpu=undefined
+    legacy?.close()
+    legacy=null
+    document.documentElement.dataset.glassRenderer='css'
+    setLensBackend(undefined)
+    for(const v of views){
+      v.canvas.dataset.renderer='css'
       v.lost()
-      v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
+      v.ctx.clearRect(0,0,v.canvas.width,v.canvas.height)
     }
-    // No frame comes after this: the hosts get back what the engine wrote on them.
-    for (const [v, p] of pulls) {
-      const host = hostOf(v)
-      v.held = false
-      if (host && p.moved) host.style.translate = ''
-      if (host && p.scaled) host.style.scale = ''
+    for(const [v,p] of pulls){
+      const host=hostOf(v)
+      v.held=false
+      if(host && p.moved)host.style.translate=''
+      if(host && p.scaled)host.style.scale=''
     }
     pulls.clear()
     startCoast()
-    engine = null
   }
-  const fallback = () => {
-    if (legacy || dead) return
+  const fallback=(reason='webgpu-unavailable')=>{
     gpu?.close()
-    gpu = undefined
-    for (const [view, surface] of surfaces) {
-      surface.pending = surface.redraw = false
-      shown.delete(view)
-      painted.delete(view)
-      const reflection = mirrored.get(view)
-      if (reflection) clearTimeout(reflection.timer)
-      mirrored.delete(view)
+    gpu=undefined
+    if(dead)return
+    legacy??=openWebGL2(loseGlass)
+    if(!legacy){loseGlass();return}
+    document.documentElement.dataset.glassRenderer='webgl2'
+    setLensBackend(null,reason)
+    for(const [v,a] of mirrored){
+      clearTimeout(a.timer)
+      turning.delete(v)
     }
-    legacy = openWebGL2(loseGlass)
-    if (!legacy) { loseGlass(); return }
-    document.documentElement.dataset.glassRenderer = 'webgl2'
+    mirrored.clear()
+    for(const v of views)shown.delete(v)
+    painted.clear()
     invalidateAll()
   }
-  if (navigator.gpu) {
-    void selectWebGPU(fallback).then(backend => {
-      if (legacy || dead) { backend.close(); return }
-      gpu = backend
-      document.documentElement.dataset.glassRenderer = backend.name
+  const useWebGPU=async(recover=false)=>{
+    let lost=false
+    try{
+      const {openWebGPU}=await import('../../render/webgpu')
+      const backend=await openWebGPU(()=>document.createElement('canvas'),()=>{
+        lost=true
+        if(!gpu)return
+        fallback('webgpu-device-lost')
+        if(!dead)setTimeout(()=>void useWebGPU(true),2000)
+      })
+      if(dead || lost){backend.close();if(lost && !recover)fallback('webgpu-device-lost');return}
+      gpu=backend
+      document.documentElement.dataset.glassRenderer='webgpu'
+      setLensBackend(backend.swiftShader?null:backend,backend.swiftShader?'swiftshader-profile':undefined)
+      legacy?.close()
+      legacy=null
+      painted.clear()
       invalidateAll()
-    }, fallback)
-  } else {
-    fallback()
-    if (!legacy) return null
+    }catch{if(!recover)fallback()}
   }
+  if(navigator.gpu){
+    document.documentElement.dataset.glassRenderer='initializing'
+    void useWebGPU()
+  }else fallback()
 
   return {
     add: (v) => {
-      const sameFrame = !!hostOf(v)?.matches('[data-glass-anchor], [data-glass-popup]')
-      surfaces.set(v, { id: ++nextId, pending: false, redraw: false, sameFrame })
+      ids.set(v,++nextId)
       views.add(v)
       meltsChanged = true
       wake()
     },
     remove: (v) => {
-      const surface = surfaces.get(v)
-      if (surface) {
-        gpu?.remove(surface.id)
-        legacy?.remove(surface.id)
-        surfaces.delete(v)
-      }
+      const id=ids.get(v)
+      if(id!==undefined){gpu?.remove(id);legacy?.remove(id);ids.delete(v)}
       views.delete(v)
       lights.delete(v)
       flashes.delete(v)
@@ -2318,6 +2573,7 @@ function createEngine(): GlassEngine | null {
       const a = mirrored.get(v)
       if (a) {
         mirrored.delete(v)
+        turning.delete(v)
         clearTimeout(a.timer)
       }
       painted.delete(v)
@@ -2341,7 +2597,7 @@ function createEngine(): GlassEngine | null {
 
 let engine: GlassEngine | null | undefined
 
-/** The client-only shared engine. CSS stays visible until a backend presents the first frame. */
+/** The shared engine (created on first use, client only). `null` = no renderer: use the CSS look. */
 export function getGlassEngine(): GlassEngine | null {
   if (typeof window === 'undefined') return null
   if (engine === undefined) engine = createEngine()

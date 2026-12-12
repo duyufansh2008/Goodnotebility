@@ -1,3 +1,4 @@
+import {startDiagnostics} from './render/diagnostics';
 import { mount } from 'svelte';
 import Entrance from './Entrance.svelte';
 import App from './App.svelte';
@@ -7,6 +8,8 @@ import {policyAt} from './policies';
 import {privacyBoardPath} from './privacy-copy';
 import {homeCopy} from './home';
 import {appName,isHome} from './routes';
+import './appearance.css';
+startDiagnostics();
 const target=document.getElementById('app')!;
 const policy=policyAt(location.pathname);
 const boardLanguage=location.pathname===privacyBoardPath && new URLSearchParams(location.search).get('lang');
@@ -27,8 +30,10 @@ if(policy){
   mount(Entrance,{target});
 }
 if (!policy && import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
+  const register=()=>{
     const worker=document.querySelector<HTMLMetaElement>('meta[name="write-worker"]');
     if(worker) navigator.serviceWorker.register(worker.content, { scope: './', updateViaCache: 'none' }).catch(() => {});
-  });
+  };
+  if(document.readyState==='complete')register();
+  else window.addEventListener('load',register,{once:true});
 }

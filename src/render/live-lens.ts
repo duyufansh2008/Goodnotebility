@@ -3,43 +3,32 @@
 import fragment from './glass.frag?raw';
 import layout from './generated/layout.json';
 import type { Box, Camera } from '../ink';
-import type { GlassFrame } from './frame';
-
+import type { Rect } from './frame';
+import type { openWebGPU } from './webgpu';
+import { detailedRendering,recordRenderLayer } from './pacing';
 import { lensTexture, type LensAtlas } from './lens-texture';
 
 const slots:Record<string,number>=layout.uniforms;
 type Lens={revision:number;display:HTMLCanvasElement;values?:Float32Array;w:number;h:number};
-const backdrops=new WeakMap<HTMLCanvasElement,Lens>();
+type LensDraw={rect:Rect;values:Float32Array};
+type AtlasRenderer={
+  max:number;
+  upload(image:HTMLCanvasElement,w:number,h:number,area:Rect,x:number,y:number):void;
+  draw(lenses:LensDraw[]):boolean;
+  close():void;
+};
 const displays=new Map<HTMLCanvasElement,Lens>();
-const gpuViews=new Map<number,Lens>();
-
-export function recordLensGPU(frame:GlassFrame,back?:HTMLCanvasElement){
-  if(back){
-    const owner=backdrops.get(back);
-    if(owner)gpuViews.set(frame.id,owner);
-    backdrops.delete(back);
-  }
-  const lens=gpuViews.get(frame.id);
-  if(lens){
-    (lens.values??=new Float32Array(frame.values.length)).set(frame.values);
-    lens.revision++;lens.w=frame.width;lens.h=frame.height;
-  }
-}
-export function recordLensGL(display:HTMLCanvasElement,names:string[],values:number[]){
+let backend:Awaited<ReturnType<typeof openWebGPU>>|null|undefined;
+let reason:string|undefined;
+export function recordLens(display:HTMLCanvasElement,values:Float32Array){
   const lens=displays.get(display);
   if(!lens)return;
-  const state=lens.values??=new Float32Array(Object.keys(slots).length*4);
-  for(let i=0;i<names.length;i++){
-    const at=slots[names[i]]*4;
-    for(let n=0;n<4;n++)state[at+n]=values[i*4+n];
-  }
-  lens.revision++;lens.w=display.width;lens.h=display.height;
+  if(lens.w===display.width && lens.h===display.height && lens.values &&
+    values.subarray(0,slots.uPaperUV*4).every((value,i)=>value===lens.values![i]))return;
+  lens.values=values;lens.revision++;lens.w=display.width;lens.h=display.height;
 }
 
-function compositor(group:HTMLElement){
-  const lenses:Lens[]=[];
-  const canvas=document.createElement('canvas');
-  canvas.className='live-lenses';canvas.hidden=true;canvas.setAttribute('aria-hidden','true');
+function webglAtlas(canvas:HTMLCanvasElement):AtlasRenderer|undefined{
   const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,powerPreference:'low-power'});
   if(!gl)return;
   const program=gl.createProgram()!;
@@ -63,40 +52,32 @@ function compositor(group:HTMLElement){
     }
   }
   const held=new Float32Array(Object.keys(slots).length*4).fill(NaN);
-  const uv=gl.getUniformLocation(program,'uPaperUV'),lod=gl.getUniformLocation(program,'uPaperLod');
-  const viewport=gl.getUniformLocation(program,'uPaperViewport');
-  const back=lensTexture(gl);
+  const texture=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-  const max=gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-  let uploaded:LensAtlas|undefined,lastView:Camera|undefined,lastShape=-1,lastX=0,lastY=0;
-  const hide=()=>{lastView=undefined;canvas.hidden=true;for(const lens of lenses)lens.display.hidden=false;};
-  canvas.addEventListener('webglcontextlost',hide);
-  group.prepend(canvas);
+  let width=0,height=0;
   return {
-    lenses,
-    draw(atlas:LensAtlas,camera:Camera){
-      if(gl.isContextLost()){hide();return;}
-      const rect=group.getBoundingClientRect();
-      const originX=rect.left-8,originY=rect.top-8,width=rect.width+16,height=rect.height+16;
-      const dpr=Math.min(devicePixelRatio||1,2,max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)));
-      const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(height*dpr));
-
-      const shape=lenses.reduce((n,lens)=>n+lens.revision,0);
-      if(!canvas.hidden && uploaded===atlas && lastView?.x===camera.x && lastView.y===camera.y && lastView.zoom===camera.zoom &&
-         shape===lastShape && originX===lastX && originY===lastY && canvas.width===w && canvas.height===h)return;
-      lastView={...camera};lastShape=shape;lastX=originX;lastY=originY;
-      if(canvas.width!==w)canvas.width=w;
-      if(canvas.height!==h)canvas.height=h;
-      const patch=back.update(atlas,camera,originX,originY,width,height);
-      uploaded=atlas;
+    max:gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
+    upload(image,w,h,area,x,y){
+      if(width!==w || height!==h){
+        width=w;height=h;
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      }
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,area.x);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS,area.y);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,x,y,area.w,area.h,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    },
+    draw(lenses){
+      if(gl.isContextLost())return false;
       gl.clear(gl.COLOR_BUFFER_BIT);
-      // Background glass is below the selected tool's lens regardless of Svelte mount order.
-      for(const {display,values,w:lw,h:lh} of lenses){
-        const host=display.parentElement;
-        if(!host || !values || !host.hasAttribute('data-glass-ready'))continue;
-        const box=host.getBoundingClientRect(),cssW=parseFloat(display.style.width),cssH=parseFloat(display.style.height);
-        if(!(cssW>0 && cssH>0) || lw!==display.width || lh!==display.height){display.hidden=false;continue;}
-        const x=box.left+host.clientLeft+parseFloat(display.style.left),y=box.top+host.clientTop+parseFloat(display.style.top);
+      for(const {rect,values} of lenses){
         for(const {at,loc,size} of bindings){
           const a=values[at],b=values[at+1],c=values[at+2],d=values[at+3];
           if(held[at]===a && held[at+1]===b && held[at+2]===c && held[at+3]===d)continue;
@@ -104,46 +85,139 @@ function compositor(group:HTMLElement){
           if(size===1)gl.uniform1f(loc,a);else if(size===2)gl.uniform2f(loc,a,b);
           else if(size===3)gl.uniform3f(loc,a,b,c);else gl.uniform4f(loc,a,b,c,d);
         }
-        const u=patch.x+(x-originX)*patch.sx,v=patch.y+(y-originY)*patch.sy;
-        const sw=cssW*patch.sx,sh=cssH*patch.sy;
-        gl.uniform4f(uv,u,v+sh,sw,-sh);gl.uniform1f(lod,Math.log2(cssW*patch.pixels/lw));
-        const left=Math.round((x-originX)*w/width),bottom=h-Math.round((y-originY+cssH)*h/height);
-        const vw=Math.round(cssW*w/width),vh=Math.round(cssH*h/height);
-        gl.uniform4f(viewport,left,bottom,lw/vw,lh/vh);
-        gl.viewport(left,bottom,vw,vh);
+        gl.viewport(rect.x,canvas.height-rect.y-rect.h,rect.w,rect.h);
         gl.drawArrays(gl.TRIANGLES,0,3);
-        display.hidden=true;
       }
-      canvas.hidden=!lenses.some(lens=>lens.display.hidden);
+      return lenses.length>0;
     },
-    hide,
-    close(){hide();canvas.remove();back.close();gl.deleteProgram(program);gl.getExtension('WEBGL_lose_context')?.loseContext();}
+    close(){
+      gl.deleteTexture(texture);gl.deleteProgram(program);gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
   };
 }
-const groups=new Map<HTMLElement,NonNullable<ReturnType<typeof compositor>>>();
-export function drawPaperLenses(atlas:LensAtlas,camera:Camera){
-  for(const screen of groups.values())screen.draw(atlas,camera);
+
+function compositor(group:HTMLElement){
+  const lenses:Lens[]=[];
+  let canvas:HTMLCanvasElement|undefined,renderer:AtlasRenderer|undefined;
+  let update:ReturnType<typeof lensTexture>|undefined;
+  let uploaded:LensAtlas|undefined,lastView:Camera|undefined,lastShape=-1,lastX=0,lastY=0;
+  function hide(){
+    lastView=undefined;
+    if(canvas)canvas.hidden=true;
+    for(const lens of lenses)lens.display.hidden=false;
+  }
+  function reset(){
+    hide();
+    const previous=canvas;
+    canvas=undefined;
+    renderer?.close();renderer=undefined;update=undefined;
+    previous?.remove();
+  }
+  function open(){
+    if(!canvas && backend!==undefined){
+      let output=document.createElement('canvas');
+      let fallbackReason=reason;
+      if(backend){
+        try{renderer=backend.createAtlas(output);}
+        catch{
+          output=document.createElement('canvas');
+          fallbackReason='webgpu-presentation-unavailable';
+        }
+      }
+      const webgpu=!!renderer;
+      renderer??=webglAtlas(output);
+      if(!renderer)return false;
+      output.className='live-lenses';output.hidden=true;
+      output.setAttribute('aria-hidden','true');
+      output.dataset.renderer=webgpu?'webgpu':'webgl2';
+      if(fallbackReason)output.dataset.rendererReason=fallbackReason;
+      canvas=output;
+      update=lensTexture(renderer.upload);
+      output.addEventListener('webglcontextlost',()=>{
+        if(canvas===output)reset();
+      },{once:true});
+      group.prepend(output);
+    }
+    return !!canvas;
+  }
+  return {lenses,hide,reset,
+    draw(atlas:LensAtlas,camera:Camera,quality:number){
+      if(!open())return;
+      const output=canvas!;
+      const webgpu=output.dataset.renderer==='webgpu';
+      const rect=group.getBoundingClientRect();
+      const originX=rect.left-8,originY=rect.top-8,width=rect.width+16,height=rect.height+16;
+      const dpr=Math.min(devicePixelRatio||1,2,renderer!.max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)))*quality;
+      const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(height*dpr));
+      const shape=lenses.reduce((n,lens)=>n+lens.revision,0);
+      if(!output.hidden && uploaded===atlas && lastView?.x===camera.x && lastView.y===camera.y && lastView.zoom===camera.zoom &&
+        shape===lastShape && originX===lastX && originY===lastY && output.width===w && output.height===h)return;
+      const started=detailedRendering?performance.now():0;
+      lastView={...camera};lastShape=shape;lastX=originX;lastY=originY;
+      if(output.width!==w)output.width=w;
+      if(output.height!==h)output.height=h;
+      const patch=update!(atlas,camera,originX,originY,width,height);
+      uploaded=atlas;
+      const draws:LensDraw[]=[],hidden:HTMLCanvasElement[]=[];
+      // Background glass is below the selected lens regardless of component mount order.
+      for(const {display,values,w:lw,h:lh} of lenses){
+        const host=display.parentElement;
+        if(!host || !values || !host.hasAttribute('data-glass-ready')){display.hidden=false;continue;}
+        const box=host.getBoundingClientRect(),cssW=parseFloat(display.style.width),cssH=parseFloat(display.style.height);
+        if(!(cssW>0 && cssH>0) || lw!==display.width || lh!==display.height){display.hidden=false;continue;}
+        const x=box.left+host.clientLeft+parseFloat(display.style.left),y=box.top+host.clientTop+parseFloat(display.style.top);
+        const u=patch.x+(x-originX)*patch.sx,v=patch.y+(y-originY)*patch.sy;
+        const sw=cssW*patch.sx,sh=cssH*patch.sy;
+        const left=Math.round((x-originX)*w/width),top=Math.round((y-originY)*h/height);
+        const vw=Math.round(cssW*w/width),vh=Math.round(cssH*h/height);
+        if(vw<=0 || vh<=0)continue;
+        values.set([u,v+sh,sw,-sh],slots.uPaperUV*4);
+        values.set([left,webgpu ? top : h-Math.round((y-originY+cssH)*h/height),lw/vw,lh/vh],slots.uPaperViewport*4);
+        values[slots.uPaperLod*4]=Math.log2(cssW*patch.pixels/lw);
+        const x0=Math.max(0,left),y0=Math.max(0,top);
+        const x1=Math.min(w,left+vw),y1=Math.min(h,top+vh);
+        if(x1<=x0 || y1<=y0)continue;
+        draws.push({rect:webgpu?{x:x0,y:y0,w:x1-x0,h:y1-y0}:{x:left,y:top,w:vw,h:vh},values});
+        hidden.push(display);
+      }
+      // Attach the compositor surface before asking it for a swap-chain texture.
+      // A hidden WebGPU canvas can expose an empty first snapshot after it is revealed.
+      if(draws.length)output.hidden=false;
+      if(renderer!.draw(draws)){
+        for(const display of hidden)display.hidden=true;
+      }else hide();
+      if(detailedRendering)recordRenderLayer('glass-atlas',performance.now()-started);
+    },
+    get visible(){return !!canvas && !canvas.hidden;}
+  };
+}
+
+const groups=new Map<HTMLElement,ReturnType<typeof compositor>>();
+export function setLensBackend(next:typeof backend,nextReason?:string){
+  if(backend===next && reason===nextReason)return;
+  for(const screen of groups.values())screen.reset();
+  backend=next;reason=nextReason;
+}
+export function drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){
+  for(const screen of groups.values())screen.draw(atlas,camera,quality);
 }
 export function previewInk(area:Box){
   for(const [group,screen] of groups){
+    if(!screen.visible)continue;
     const box=group.getBoundingClientRect();
     if(area.right>box.left-8 && area.x<box.right+8 && area.bottom>box.top-8 && area.y<box.bottom+8)screen.hide();
   }
 }
 export function liveLens(display:HTMLCanvasElement){
   const host=display.parentElement!,group=host.closest<HTMLElement>('.tools,.edits')!;
-  const screen=groups.get(group) ?? compositor(group);
-  if(!screen)return;
+  if(!group)return;
+  const screen=groups.get(group)??compositor(group);
   groups.set(group,screen);
   const lens:Lens={display,w:0,h:0,revision:0};
   if(host===group)screen.lenses.unshift(lens);else screen.lenses.push(lens);
   displays.set(display,lens);
-  return {
-    observe(back:HTMLCanvasElement){backdrops.set(back,lens);},
-    close(){
-      for(const [id,owner] of gpuViews)if(owner===lens)gpuViews.delete(id);
-      displays.delete(display);screen.lenses.splice(screen.lenses.indexOf(lens),1);
-      if(!screen.lenses.length){screen.close();groups.delete(group);}
-    }
-  };
+  return {close(){
+    displays.delete(display);screen.lenses.splice(screen.lenses.indexOf(lens),1);
+    if(!screen.lenses.length){screen.reset();groups.delete(group);}
+  }};
 }

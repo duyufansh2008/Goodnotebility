@@ -1,7 +1,8 @@
 <script lang="ts">
   import {tr} from './i18n';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import App from './App.svelte';
+  import {finishDiagnostics} from './render/diagnostics';
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
@@ -99,6 +100,7 @@
     channel?.postMessage('deleted');
   }
   function select(id:number|'settings',doc=''){
+    if(id!==view && typeof view==='number' && view>0)finishDiagnostics();
     initialDoc=doc;view=id;
     const personal=typeof id==='number' && id>0;
     if(personal){
@@ -106,27 +108,60 @@
       try{localStorage.setItem(activeKey,String(id));}catch{}
     }
     const url=new URL(location.href);
+    if(url.pathname===settingsPath && id!=='settings')url.hash='';
     url.pathname=id==='settings'?settingsPath:personal?workspacePath:journalPath;
     history.replaceState(null,'',url);
     document.title=tr(id==='settings'?'设置 · Miles':id===0?'画布更新记录 · Miles':'手写画布 · Miles');
   }
+  const settingsModule=()=>import('./SettingsBoard');
+  let finishSettingsMount=()=>{};
+  let movingToSettings=false;
+  let fallbackMotion=$state<'enter'|'leave'>();
+  async function navigate(id:number|'settings'){
+    if(movingToSettings || view===id)return;
+    fallbackMotion=undefined;
+    if(id!=='settings' && view!=='settings'){select(id);return;}
+    movingToSettings=true;
+    const entering=id==='settings';
+    const motion=entering?'enter':'leave';
+    try{
+      if(entering)await settingsModule().catch(()=>{});
+      if(matchMedia('(prefers-reduced-motion: reduce)').matches){select(id);return;}
+      if(!document.startViewTransition){
+        fallbackMotion=motion;
+        select(id);
+        return;
+      }
+      const root=document.documentElement;
+      root.dataset.settingsTransition=motion;
+      const transition=document.startViewTransition(async ()=>{
+        const mounted=entering?new Promise<void>(resolve=>{finishSettingsMount=resolve;}):undefined;
+        select(id);
+        await tick();
+        await mounted;
+      });
+      try{await transition.finished;}catch{}
+      finally{delete root.dataset.settingsTransition;}
+    }finally{movingToSettings=false;}
+  }
   let settings=$state.raw<ReturnType<typeof settingsBoard>>();
   function mountSettings(host:HTMLElement){
     let mounted=true,control:ReturnType<typeof settingsBoard>|undefined;
-    void import('./SettingsBoard').then(module=>{
+    void settingsModule().then(module=>{
       if(mounted)settings=control=module.settingsBoard(host);
     }).catch(()=>{
       if(!mounted)return;
       const back=document.createElement('a');
       back.href=workspacePath;back.textContent=tr('返回画板');host.append(back);
+      finishSettingsMount();
     });
-    return {destroy:()=>{mounted=false;control?.destroy();settings=undefined;}};
+    return {destroy:()=>{mounted=false;finishSettingsMount();control?.destroy();settings=undefined;}};
   }
   $effect(()=>{
     settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
       boards:boards.map(id=>({id,name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
       remove:deleteBoard,create:()=>create(),toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),
-      tutorial:openTutorial,back:lastPersonal?()=>select(lastPersonal):undefined});
+      tutorial:openTutorial,ready:()=>finishSettingsMount(),back:lastPersonal?()=>void navigate(lastPersonal):undefined});
   });
   async function create(doc?:DocumentItem){
     if(!catalog)throw Error(tr("无法保存新画板，请检查浏览器存储空间"));
@@ -166,7 +201,7 @@
           }
           configure();
           if(errorMessages[authResult])cloudStatus=errorMessages[authResult];
-          if(authResult)history.replaceState(null,'',location.pathname);
+          if(authResult)history.replaceState(null,'',location.pathname+(entryPath===settingsPath?'#account':''));
           void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
         }
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}
@@ -179,11 +214,13 @@
   });
 </script>
 {#if ready}
+  <div class="workspace" class:settings-enter={fallbackMotion==='enter'} class:settings-leave={fallbackMotion==='leave'}>
   {#if view==='settings'}
     <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
   {:else if !tutorial}
-    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={select} createBoard={create}/>{/key}
+    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}
   {/if}
+  </div>
   {#if tutorial}
     <main class="tutorial-screen" aria-label={tr('入门教程')} use:mountTutorial></main>
   {/if}

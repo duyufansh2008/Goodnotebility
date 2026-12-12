@@ -16,7 +16,7 @@ struct Vertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(2) var base:texture_2d<f32>;
 @group(0) @binding(3) var mask:texture_2d<f32>;
 struct Settings {
-  screen:vec4f, color:vec4f, paper:vec4f, shape:vec4f, rotation:vec4f
+  screen:vec4f, color:vec4f, paper:vec4f, shape:vec4f, rotation:vec4f, baseOrigin:vec4f
 }
 @group(0) @binding(4) var<uniform> u:Settings;
 @group(0) @binding(5) var tip:texture_2d<f32>;
@@ -54,7 +54,7 @@ fn local(p:vec2f,rotation:vec2f)->vec2f {
 }
 @fragment fn inkPixel(@builtin(position) fragmentPosition:vec4f) -> @location(0) vec4f {
   let point=fragmentPosition.xy+u.paper.zw;
-  let p=vec2i(point.xy);let dst=textureLoad(base,p,0);
+  let p=vec2i(point.xy);let dst=textureLoad(base,p-vec2i(u.baseOrigin.xy),0);
   let tool=u32(u.screen.w);
   if(tool==0u){return dst;}
   var coverage=max(textureLoad(mask,p,0).r,textureLoad(tip,p,0).r);

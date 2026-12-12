@@ -1,3 +1,4 @@
+import {renderLoader} from './scripts/render-loader.mjs';
 import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -11,10 +12,10 @@ import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
 import { homeContent } from './src/home.ts';
 import { appName, homePath, journalPath, settingsPath, workspacePath } from './src/routes.ts';
 
-function writePolicyPages(shell){
+function writePolicyPages(shell,appearancePath){
   for(const [language,path] of Object.entries(privacyPages)){
     const file=path===privacyPath?path+'.html':path;
-    writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language));
+    writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language).replace('/write/appearance.js',appearancePath));
   }
   cpSync('src/privacy-reader.css','dist/privacy-reader.css');
   for(const policy of policies){
@@ -98,6 +99,7 @@ export default defineConfig({
   }, {
     name: 'write-offline', apply: 'build',
     closeBundle() {
+      if(process.env.WRITE_PREVIOUS_BUILD==='1')return;
       const pdfDir='assets/pdfjs-'+JSON.parse(readFileSync('node_modules/pdfjs-dist/package.json','utf8')).version;
       cpSync('node_modules/@web-ppt/core/LICENSE','dist/assets/LICENSE-web-ppt.txt');
       cpSync('node_modules/fflate/LICENSE','dist/assets/LICENSE-fflate.txt');
@@ -106,7 +108,12 @@ export default defineConfig({
       for(const dir of ['cmaps','standard_fonts'])for(const name of readdirSync('node_modules/pdfjs-dist/'+dir)){
         if(name.startsWith('LICENSE'))cpSync('node_modules/pdfjs-dist/'+dir+'/'+name,'dist/'+pdfDir+'/'+dir+'/'+name);
       }
-      const baseHtml=readFileSync('dist/index.html','utf8');
+      const appearance=readFileSync('dist/appearance.js');
+      const appearanceAsset='assets/appearance-'+createHash('sha256').update(appearance).digest('hex').slice(0,16)+'.js';
+      const appearancePath='/write/'+appearanceAsset;
+      writeFileSync('dist/'+appearanceAsset,appearance);
+      let baseHtml=readFileSync('dist/index.html','utf8').replace('/write/appearance.js',appearancePath);
+      if(process.env.WRITE_PREVIOUS_DIST)baseHtml=renderLoader(baseHtml,process.env.WRITE_PREVIOUS_DIST);
       const landing=homeHtml(baseHtml);
       writeFileSync('dist/index.html',landing);
       writeFileSync('dist/open.html',baseHtml);
@@ -126,7 +133,7 @@ export default defineConfig({
       writeFileSync('dist/'+worker,script);
       // Existing registrations still check the original path.
       writeFileSync('dist/sw.js',script);
-      writePolicyPages(baseHtml);
+      writePolicyPages(baseHtml,appearancePath);
       const workerMeta='<meta name="write-worker" content="./'+worker+'"></head>';
       const html=baseHtml.replace('</head>',workerMeta);
       writeFileSync('dist/index.html',landing.replace('</head>',workerMeta));

@@ -1,15 +1,27 @@
-*{box-sizing:border-box}
-:root{color-scheme:light;font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:#252831;background:#f6f7f9}
-body{margin:0;overflow:hidden}
 @property --grid{syntax:'<length>';inherits:false;initial-value:24px}
 @property --gx{syntax:'<length>';inherits:false;initial-value:0px}
 @property --gy{syntax:'<length>';inherits:false;initial-value:0px}
+*{box-sizing:border-box}
+:root{color-scheme:light;font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:#252831;background:#f6f7f9}
+body{margin:0;overflow:hidden}
 main{position:fixed;inset:0;overflow:clip;isolation:isolate;background:#f6f7f9}
-.paper-grid{position:absolute;pointer-events:none;background:radial-gradient(circle,#c9cdd3 .65px,transparent .95px);will-change:transform}
+@media (prefers-reduced-motion:no-preference){
+  .personal-paper[data-board-reveal="loading"] > :is(.paper-grid,.document-layer,.paper,.gpu-paper,.navigation-paper,.pencil-tip,.live-lenses,.board-controls,aside,.edits,.page-control){
+    opacity:0;
+  }
+  .personal-paper[data-board-reveal="entering"] > :is(.paper-grid,.document-layer,.paper,.gpu-paper,.navigation-paper,.pencil-tip,.live-lenses){
+    animation:reveal-paper 340ms cubic-bezier(.21,.72,.24,1) backwards;
+  }
+  .personal-paper[data-board-reveal="entering"] > :is(.board-controls,aside,.edits,.page-control){
+    animation:reveal-paper 260ms 45ms cubic-bezier(.21,.72,.24,1) backwards;
+  }
+}
+@keyframes reveal-paper{from{opacity:0}}
+.paper-grid{position:absolute;pointer-events:none;transform-origin:0 0;background:radial-gradient(circle,#c9cdd3 .65px,transparent .95px);will-change:transform}
 .paper,.gpu-paper,.navigation-paper{position:absolute;inset:0;width:100%;height:100%;touch-action:none;pointer-events:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-.paper[data-renderer="webgpu"]{opacity:0}
+.paper[data-renderer="webgpu"]:not([data-pencil-preview]){opacity:0}
 :is(main,.demo-board)[data-navigating] :is(.paper,.gpu-paper){opacity:0}
-:is(main,.demo-board)[data-navigating] .paper[data-renderer='webgpu-worker'][data-pencil-preview]{opacity:1}
+:is(main,.demo-board)[data-navigating] .paper[data-renderer^='webgpu'][data-pencil-preview]{opacity:1}
 .navigation-paper{inset:0 auto auto 0;transform-origin:0 0;will-change:transform}
 :is(main,.demo-board):not([data-navigating]) .navigation-paper{visibility:hidden}
 .navigation-paper>canvas{position:absolute;display:block}
@@ -170,7 +182,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .paper.readonly{cursor:grab}.paper.readonly:active{cursor:grabbing}
 
 @media(max-height:440px){
-  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/8),48px)}
+  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/9),48px)}
   .tools.personal .tool{height:var(--tool-step)}
   .tools.personal .selection{height:var(--tool-step);transform:translateY(calc(var(--slot)*var(--tool-step)))}
 }
@@ -193,6 +205,7 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 }
 .settings-content{
   display:grid;
+  grid-template-columns:minmax(0,1fr);
   gap:12px;
   max-width:36rem;
   margin-inline:auto;
@@ -229,3 +242,5 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .settings-board-actions{flex-shrink:0}
 
 .tutorial-screen{z-index:4;background:#edf2fa;overflow:auto}
+
+:root.dark .lasso-stage, :root[data-paper-color="black"] .lasso-stage{--lasso-accent:#9ac6ff}

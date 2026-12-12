@@ -1,6 +1,7 @@
 <script lang="ts">
   let {name}:{name:string}=$props();
   const paths:Record<string,string>={
+    lasso:'M7 17c-2.3 1-2.5 3.6-.6 4 1.8.4 3.1-1.7 1-3.9C5 14.7 2.8 14 3 10.5 3.3 6.8 8 4 13 4c4.3 0 8 2.3 8 5.8 0 3.7-4.8 6.7-11 6.7-1.2 0-2.2-.3-3-.7',
     select:'m5 3 14 10-7 1.2L9 21 5 3Z',plus:'M5 12h14M12 5v14',minus:'M5 12h14',
     rotate:'M4 4v6h6M4.5 10A8 8 0 1 1 6 18',
     trash:'M4 7h16m-13 0 1 14h8l1-14M9 7V4h6v3M10 10v7m4-7v7',

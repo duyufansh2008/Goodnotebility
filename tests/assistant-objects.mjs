@@ -121,7 +121,8 @@ async function exercise(engine){
     await page.getByLabel('导入本机文件',{exact:true}).setInputFiles(photo);await btn('新建画板').click();
     await page.locator('img[alt="采购资料.png · 1"]').waitFor();
     assert.equal(names.at(-1).pages.length,1);
-    await page.keyboard.press('Escape');await btn('更新日志').click();await page.waitForURL('**/changes.html');
+    await page.keyboard.press('Escape');
+    await btn('设置').click();await btn('查看更新日志').click();await page.waitForURL('**/changes.html');
     assert.equal(await btn('搜索 · 询问画布助教').count(),0);
     const select=page.getByRole('combobox');await select.click();
     await page.getByRole('option',{name:'采购计划笔记',exact:true}).first().waitFor();

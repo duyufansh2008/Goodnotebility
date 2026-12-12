@@ -1,0 +1,32 @@
+.render-settings { container-type: inline-size; }
+.render-settings p { margin: 0; max-width: 72ch; }
+.render-settings .render-active { display: flex; gap: .5rem; flex-wrap: wrap; }
+.render-report-heading { flex-wrap: wrap; }
+.render-switch {width:100%}
+.render-method { padding-inline-start: .8rem; border-inline-start: 2px solid color-mix(in srgb, currentColor 20%, transparent); }
+.render-compare-wrap { overflow-x: auto; }
+.render-compare { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .88rem; }
+.render-compare caption { text-align: start; font-weight: 650; margin-block: .5rem; }
+.render-compare :is(th,td) { text-align: start; padding: .45rem .35rem; border-block-end: 1px solid color-mix(in srgb, currentColor 13%, transparent); }
+.render-compare :is(td,thead th) { white-space: nowrap; }
+.render-compare button { text-align: start; color: inherit; padding: .4rem .45rem; border-radius: .55rem; }
+.render-compare button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
+.render-charts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .7rem; }
+.render-chart { padding: .85rem; border-radius: 1rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); }
+.render-chart :is(h4,p,dl,dd) { margin: 0; }
+.render-chart h4 { font-size: .95rem; font-weight: 650; }
+.render-chart p,.render-chart small,.render-compare small { font-size: .76rem; opacity: .76; }
+.render-histogram { display: flex; align-items: end; gap: 2px; height: 3rem; margin-top: .55rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+.render-histogram i { flex: 1; height: calc(100% * var(--bar)); background: light-dark(#397bb1,#8bc4ee); border-radius: 2px 2px 0 0; }
+.render-axis { display: flex; justify-content: space-between; font-size: .68rem; }
+.render-percentiles { display: grid; grid-template-columns: repeat(3,1fr); padding-block: .45rem; font-variant-numeric: tabular-nums; }
+.render-percentiles dt { font-size: .74rem; opacity: .8; }
+.render-percentiles dd { font-weight: 600; }
+@container (max-width: 420px) {
+  .render-charts { grid-template-columns: 1fr; }
+}
+.render-build { display: block; }
+.frame-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:16px}
+.frame-summary > div {display:grid;align-content:start;gap:4px}
+.frame-summary strong {font-size:clamp(1.2rem,5cqw,1.8rem);font-variant-numeric:tabular-nums}
+.frame-summary span,.frame-summary small,.render-settings .report-source {font-size:.8rem;color:var(--write-muted,#45586b)}

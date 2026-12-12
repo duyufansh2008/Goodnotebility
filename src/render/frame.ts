@@ -9,11 +9,6 @@ export type GlassFrame = {
   around: boolean;
   frost: number;
   clip: Rect | null;
+  part?:Rect|null;
+  reflection?:{settled:boolean;begun:boolean;blend?:{dx:number;dy:number;share:number}};
 };
-export type WorkerRequest =
-  | { type: 'init' }
-  | { type: 'remove'; id: number }
-  | { type: 'draw'; frame: GlassFrame; images: GlassImages<ImageBitmap> };
-export type WorkerReply =
-  | { type: 'ready' | 'failed' }
-  | { type: 'frame'; id: number; image: ImageBitmap };

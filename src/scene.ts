@@ -1,13 +1,13 @@
 import { raster, rasterContext, type Raster, type RasterContext } from './render/raster';
 import { textBounds, paintText } from './text';
 import { shapePath } from './shapes';
-import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
+import { comparePaint, paintOrder, drawStroke, inkPath, overlap, strokeBounds } from './ink';
 import type { DocumentItem } from './documents';
 import type { Box, Camera, InkItem, Item } from './ink';
 
 const tileSize = 512, cellSize = 512;
 type Entry = { stroke: InkItem; box: Box; path?: Path2D };
-export type Tile = { canvas: Raster; box: Box; revision: number; damage?:Box };
+export type Tile = { canvas: Raster; box: Box; revision: number; damage?:Box; pending?:Entry[] };
 function cells(box: Box): string[] | null {
   const x1 = Math.floor(box.x/cellSize), x2 = Math.floor(box.right/cellSize);
   const y1 = Math.floor(box.y/cellSize), y2 = Math.floor(box.bottom/cellSize);
@@ -18,7 +18,6 @@ function cells(box: Box): string[] | null {
 }
 export function surface() { return document.createElement('canvas'); }
 export class Scene {
-  tileQuality = 1;
   onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
   entries = new Map<string,Entry>();
@@ -53,17 +52,13 @@ export class Scene {
         if (!bucket?.size) this.grid.delete(key);
       }
     }
-    const append = visible && stroke.id.localeCompare(this.latestId)>0;
-    if (append) this.latestId=stroke.id;
+    const append = visible && paintOrder(stroke).localeCompare(this.latestId)>0;
+    if (append) this.latestId=paintOrder(stroke);
     for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
-      if (append) {
-        this.drawEntry(rasterContext(tile.canvas),entry);tile.revision++;
-        const scale=tileSize/(tile.box.right-tile.box.x);
-        tile.damage={x:Math.max(0,Math.floor((entry.box.x-tile.box.x)*scale)-1),
-          y:Math.max(0,Math.floor((entry.box.y-tile.box.y)*scale)-1),
-          right:Math.min(tileSize,Math.ceil((entry.box.right-tile.box.x)*scale)+1),
-          bottom:Math.min(tileSize,Math.ceil((entry.box.bottom-tile.box.y)*scale)+1)};
-      }
+      // A pinch leaves cached tiles at several resolutions. Defer appends
+      // until each tile is actually needed instead of painting every scale
+      // on the input thread at pen-up. Non-append edits invalidate the tile.
+      if (append) (tile.pending ??= []).push(entry);
       else this.dropTile(key);
     }
     this.onEdit?.(stroke.id,visible?stroke:null);
@@ -84,7 +79,21 @@ export class Scene {
   tile(x: number, y: number, scale: number) {
     const key = [scale,x,y].join('/');
     let tile = this.tiles.get(key);
-    if (tile) { this.tiles.delete(key); this.tiles.set(key,tile); return tile; }
+    if (tile) {
+      if(tile.pending){
+        const ctx=rasterContext(tile.canvas);
+        for(const entry of tile.pending){
+          this.drawEntry(ctx,entry);
+          tile.revision++;
+          tile.damage={x:Math.max(0,Math.floor((entry.box.x-tile.box.x)*scale)-1),
+            y:Math.max(0,Math.floor((entry.box.y-tile.box.y)*scale)-1),
+            right:Math.min(tileSize,Math.ceil((entry.box.right-tile.box.x)*scale)+1),
+            bottom:Math.min(tileSize,Math.ceil((entry.box.bottom-tile.box.y)*scale)+1)};
+        }
+        tile.pending=undefined;
+      }
+      this.tiles.delete(key); this.tiles.set(key,tile); return tile;
+    }
     const span = tileSize/scale;
     const box = { x:x*span, y:y*span, right:(x+1)*span, bottom:(y+1)*span };
     const keys = cells(box);
@@ -95,7 +104,7 @@ export class Scene {
     const canvas = raster(); canvas.width = canvas.height = tileSize;
     const ctx = rasterContext(canvas);
     ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
-    for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
+    for (const e of visible.sort((a,b)=>comparePaint(a.stroke,b.stroke))) {
       this.drawEntry(ctx,e);
     }
     tile={canvas,box,revision:0};
@@ -109,7 +118,7 @@ export class Scene {
     }
     return tile;
   }
-  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=this.tileQuality) {
+  eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=1) {
     const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*quality)*4)/4), span = tileSize/scale;
     const left = Math.floor((area.x/dpr/camera.zoom+camera.x)/span);
     const top = Math.floor((area.y/dpr/camera.zoom+camera.y)/span);

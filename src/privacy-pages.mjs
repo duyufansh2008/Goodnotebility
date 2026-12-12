@@ -34,6 +34,7 @@ export function privacyHtml(language){
 <link rel="canonical" href="https://miles.bar${privacyPages[language]}">
 ${alternates}<link rel="alternate" hreflang="x-default" href="https://miles.bar${privacyPath}">
 <link rel="icon" href="/write/nib.svg" type="image/svg+xml">
+<meta name="theme-color" content="#f6f7f9"><script src="/write/appearance.js"></script>
 <link rel="stylesheet" href="/write/privacy-reader.css">
 </head><body>
 <header class="privacy-header">

@@ -159,9 +159,9 @@
   {/each}
 {/snippet}
 <AssistantFrame bind:this={shell} {object} {origin} {positionChat} {panPaper} {camera} {auto} {restore} label={historyOnly?tr("历史对话"):tr("画布问答")} {close}>
-  {#snippet children(drag)}
-    <header>
-      <button type="button" class="move-chat" aria-label={tr("移动聊天框")} title={tr("拖动移动聊天框，方向键可微调")} {...drag}>
+  {#snippet children({onkeydown,...drag})}
+    <header {...drag}>
+      <button type="button" class="move-chat" aria-label={tr("移动聊天框")} title={tr("拖动移动聊天框，方向键可微调")} {onkeydown}>
         {#if image && !showHistory}<img src={image} alt={tr("本次提问使用的可见画布截图")}/>{/if}
         <span class="context">{showHistory || historyOnly?tr("历史对话"):image?tr("本次画面"):tr("当前画面")}</span>
       </button>
@@ -225,22 +225,23 @@
 </AssistantFrame>
 <style>
   .move-chat{min-width:0;width:auto;justify-content:start;display:flex;gap:9px;align-items:center;touch-action:none;cursor:grab;padding:0 4px;border-radius:8px;user-select:none}.move-chat:active{cursor:grabbing}.move-chat img{pointer-events:none}
-  header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719}
+  header{display:flex;align-items:center;gap:9px;min-height:56px;padding:6px 10px 6px 16px;border-bottom:1px solid #474d5719;touch-action:none;cursor:grab;user-select:none}
+  header:active{cursor:grabbing}
   header img{width:44px;height:34px;object-fit:contain;border:1px solid #51453428;border-radius:6px;background:#f6f7f9}
-  .context,.status{font-size:13px;color:#515863}.context{font-weight:550}.status{font-size:12px}
+  .context,.status{font-size:13px;color:var(--write-muted,#515863)}.context{font-weight:550}.status{font-size:12px}
   header .status:not(:empty)::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 6px 1px 2px;background:#406b83}
   .header-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
-  .history-toggle{width:auto;white-space:nowrap;padding:0 10px;font-size:13px;color:#51453d}
+  .history-toggle{width:auto;white-space:nowrap;padding:0 10px;font-size:13px;color:var(--write-text,#51453d)}
   .body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 20px 12px;scrollbar-width:thin}
-  .answer,.question{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px;user-select:text;margin:10px 0 18px}.question{margin-left:auto;width:fit-content;max-width:88%;background:#eee5da;color:#4c4039;border-radius:14px 14px 4px 14px;padding:7px 12px}
-  .read{display:inline-flex;gap:8px;min-height:40px;height:auto;padding:8px 14px;border:1px solid #68574434;color:#744238;font-size:14px}
+  .answer,.question{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px;user-select:text;margin:10px 0 18px}.question{margin-left:auto;width:fit-content;max-width:88%;background:var(--tutor-message,#eee5da);color:var(--write-text,#4c4039);border-radius:14px 14px 4px 14px;padding:7px 12px}
+  .read{display:inline-flex;gap:8px;min-height:40px;height:auto;padding:8px 14px;border:1px solid #68574434;color:var(--tutor-action,#744238);font-size:14px}
   .back{margin:6px 0}
   .history-list{list-style:none;margin:0;padding:0}
   .history-list li{display:flex;align-items:center;border-bottom:1px solid #474d5719;gap:6px}
   .history-entry{flex:1;display:grid;align-content:center;justify-items:start;gap:4px;min-width:0;height:auto;min-height:62px;padding:8px;text-align:left}
   .history-entry span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .history-entry time{font-size:12px;color:#515863}
-  .history-delete{flex:none;color:#744238}
+  .history-entry time{font-size:12px;color:var(--write-muted,#515863)}
+  .history-delete{flex:none;color:var(--tutor-action,#744238)}
   .output{display:block;max-width:100%;height:auto;border:1px solid #47545c26;border-radius:6px;margin:6px 0}
   .actions,.attachment{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .actions{margin:-6px 0 16px}.actions .read{font-size:13px}
@@ -248,6 +249,6 @@
   .attachment span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .attachment button{flex:none;width:32px;height:32px}
   footer{padding:8px 12px 12px}
-  form{display:flex;align-items:center;gap:6px;background:#fffdfae6;border:1px solid #5c49382e;border-radius:19px;padding:4px 5px 4px 12px}form:focus-within{outline:2px solid #96685966}
+  form{display:flex;align-items:center;gap:6px;background:var(--tutor-compose,#fffdfae6);border:1px solid #5c49382e;border-radius:19px;padding:4px 5px 4px 12px}form:focus-within{outline:2px solid #96685966}
   textarea{min-width:0;flex:1;border:0;background:transparent;font:inherit;font-size:16px;line-height:1.5;color:inherit;resize:none;outline:none}.send{background:#343d46;color:white;width:38px;min-width:38px;height:38px;border-radius:15px;font:24px/1 sans-serif}
 </style>

@@ -33,4 +33,16 @@ a:focus-visible {outline:2px solid #235db2;outline-offset:4px;border-radius:3px}
 @media(max-width:770px){
   .privacy-layout {grid-template-columns:1fr;gap:24px}
   .privacy-contents {position:static;grid-row:1;padding:12px 14px;background:#ecf2fa;border:1px solid #cfd9e6;border-radius:10px}
+  :root.dark .privacy-contents {background:#222b36}
 }
+
+:root.dark {
+  color-scheme:dark;
+  color:#e7edf5;
+  background:#202328;
+}
+:root.dark :is(.privacy-intro h1,.privacy-document h2) {color:#f3f6fc}
+:root.dark .privacy-meta {color:#b8c4d3}
+:root.dark :is(.privacy-header,.privacy-document,.privacy-document section,.privacy-contents) {border-color:#3c4653}
+:root.dark a {color:#9cc6ff}
+:root.dark .privacy-edit {color:white;background:#205294}

@@ -12,8 +12,9 @@ self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
   try{
     if('output' in data){
       initializeWorkerLanguage(data.language);
-      renderer=await renderPaper(data.output,()=>reply('failed'));reply('ready');return;
+      renderer=await renderPaper(data.output,()=>reply('failed'),data.detailed,timing=>reply({type:'capacity',timing}));reply('ready');return;
     }
+    const start=performance.now();
     const f=data.frame;
     if(!canvasMath)for(const [,item] of f.edits){
       if(item?.tool!=='text')continue;
@@ -31,8 +32,7 @@ self.onmessage=async({data}:MessageEvent<PaperRequest>)=>{
       for(const point of f.stroke.points)active.points.push(point);
       active.shape=f.stroke.shape;
     }
-    scene.tileQuality=f.quality;
     renderer.draw(scene,f.camera,f.dpr,f.w,f.h,f.dirty,f.damage,active,f.predicted,f.reset);
-    reply('drawn');
+    reply({type:'drawn',pending:renderer.pending,cpuMs:performance.now()-start});
   }catch{reply('failed');}
 };

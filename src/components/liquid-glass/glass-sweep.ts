@@ -94,8 +94,9 @@
 
 import { drawDom } from './dom-snapshot'
 import { clamp, getGlassEngine, surfaceColorOf } from './engine'
-import { GATHER, leanPage, warmLean, type PageLean } from './glass-gather'
+import { GATHER, leanPage, prepareGather, warmLean, type PageLean } from './glass-gather'
 import { COVER_ZONE, defaultStyle, duration, makeParticles, newFront, particleAt, rimLumps, waveFront, type Palette, type Rect, type RGB, type WaveStyle, type WaveType } from './glass-wave-model'
+import type { openWave } from '../../render/webgpu-wave'
 import { WaveRenderer, type DotBuffer } from './glass-wave-renderer'
 
 /**
@@ -430,7 +431,8 @@ function bandOf(): Band | null {
   if (band !== undefined) return band
   band = null
   const canvas = document.createElement('canvas')
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: true })
+  canvas.dataset.renderer='webgl';
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false })
   if (!gl) return null
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type)
@@ -543,8 +545,10 @@ function rename(marked: Set<Element>) {
 //     or the right it is the same wave in a mirror: the pictures are taken mirrored and the canvas
 //     is turned over.
 
-type Wave = { canvas: HTMLCanvasElement; renderer: WaveRenderer; pictures: [HTMLCanvasElement, HTMLCanvasElement]; cut: [CSSStyleRule, CSSStyleRule] | null }
+type Wave = { canvas: HTMLCanvasElement; renderer: WaveRenderer | Awaited<ReturnType<typeof openWave>>; pictures: [HTMLCanvasElement, HTMLCanvasElement]; cut: [CSSStyleRule, CSSStyleRule] | null }
 let wave: Wave | null | undefined
+let loadingWave:Promise<void>|undefined
+let waitingForWave=false
 
 /** The screen the wave was tuned on: a point is as many CSS px as this screen is larger. */
 const PHONE = 393 * 852
@@ -553,13 +557,51 @@ const MOST = 9_000_000
 /** The wave leaves at once: the page has leaned in and been struck already. */
 const AT_ONCE: SweepWave = { anticipation: 0, pull: 0, inhale: 0, gatherGlow: 0, gatherDots: 0 }
 
-/** The wave's canvas, its renderer and its two pictures of the page, made on the first sweep. `null`: no WebGL2. */
-function waveOf(): Wave | null {
-  if (wave !== undefined) return wave
-  wave = null
-  const canvas = document.createElement('canvas')
-  const renderer = new WaveRenderer(canvas, { alpha: true })
-  if (!renderer.ok) return null
+function waveOf():Wave|null{
+  if(wave!==undefined)return wave;
+  if(navigator.gpu){
+    void prepareTransitions();
+    return null;
+  }
+  return wave=legacyWave();
+}
+function legacyWave(){
+  const canvas=document.createElement('canvas');
+  const renderer=new WaveRenderer(canvas,{alpha:true});
+  if(!renderer.ok)return null;
+  canvas.dataset.renderer='webgl2';
+  return mountWave(canvas,renderer);
+}
+export function prepareTransitions(){
+  if(!canSweep() || !navigator.gpu || wave!==undefined)return loadingWave;
+  if(!loadingWave){
+    const canvas=document.createElement('canvas');
+    let unavailable=false;
+    const retire=()=>{
+      unavailable=true;
+      if(wave?.canvas!==canvas)return;
+      canvas.remove();
+      for(const picture of wave.pictures)picture.remove();
+      wave=legacyWave();
+      if(wave)wave.canvas.dataset.rendererReason='webgpu-device-lost';
+    };
+    let fallbackReason='webgpu-unavailable';
+    const renderer=import('../../render/device').then(({acquireDevice})=>acquireDevice(()=>{})).then(async lease=>{
+      try{
+        if(lease.swiftShader){fallbackReason='swiftshader-profile';return null;}
+        const {openWave}=await import('../../render/webgpu-wave');
+        return await openWave(canvas,retire);
+      }finally{lease.release();}
+    });
+    loadingWave=Promise.all([prepareGather(),renderer]).then(([,gpu])=>{
+      if(unavailable){gpu?.dispose();fallbackReason='webgpu-device-lost';}
+      wave=gpu && !unavailable?mountWave(canvas,gpu):legacyWave();
+      if(wave && (!gpu || unavailable))wave.canvas.dataset.rendererReason=fallbackReason;
+    },()=>{wave=legacyWave();});
+  }
+  return loadingWave;
+}
+function mountWave(canvas:HTMLCanvasElement,renderer:Wave['renderer']){
   canvas.setAttribute('aria-hidden', 'true')
   canvas.setAttribute('data-glass-skip', '')
   canvas.setAttribute('data-sweep-band', '')
@@ -1113,7 +1155,20 @@ export type SweepOptions = {
  * Turns the page behind a band. `false` when nothing plays (reduced motion, no WebGL, no view
  * transitions, a hidden page, or a sweep already on the screen): `change` is not called then.
  */
-export function sweepPage({ at: point, keep, under = keep, span, above, tune, work, change, ...own }: SweepOptions): boolean {
+export function sweepPage(options:SweepOptions): boolean {
+  const {at:point,keep,under=keep,span,above,tune,work,change,...own}=options
+  if(canSweep() && !playing && navigator.gpu && wave===undefined && (tune?.look??SWEEP.look)==='wave'){
+    const prepared=prepareTransitions()
+    if(prepared){
+      if(waitingForWave)return false
+      waitingForWave=true
+      void prepared.then(()=>{
+        waitingForWave=false
+        if(!sweepPage(options))void work.then(change,()=>{})
+      })
+      return true
+    }
+  }
   /** The numbers of this turn: `SWEEP`'s, with what this call brings of its own. */
   const S = { ...SWEEP, ...tune }
   const from = own.from ?? S.from
@@ -1122,7 +1177,7 @@ export function sweepPage({ at: point, keep, under = keep, span, above, tune, wo
   const taken = pulled
   pulled = null
   const engine = canSweep() && !playing ? getGlassEngine() : null
-  // The wave, where it can be drawn (WebGL2); the band where it cannot.
+  // Prefer the optical wave and keep the simpler band for compatibility.
   const w = engine && S.look === 'wave' ? waveOf() : null
   if (engine && w) return turnBehindWave({ point, keep, under, span, above, work, change, S, from, colors: given?.length ? given : null, taken, engine, w })
   const b = engine && bandOf()
@@ -1530,6 +1585,7 @@ export function warmSweep(control?: Element, from: SweepFrom = SWEEP.from): () =
   let timer = 0
   let idle = 0
   let stopped = false
+  if(navigator.gpu)void prepareTransitions()
   const steps: (() => void)[] = [
     () => {
       if (!control?.isConnected) return

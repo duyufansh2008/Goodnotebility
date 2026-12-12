@@ -216,29 +216,52 @@ function shownWithin(a: number, b: number, l: number, reach: number): number {
   return hi
 }
 
-type Field = {
-  canvas: HTMLCanvasElement
-  gl: WebGL2RenderingContext
-  at: Record<string, WebGLUniformLocation | null>
-  tex: WebGLTexture | null
-  /** The size the texture's storage was made for. */
-  tw: number
-  th: number
-  picture: HTMLCanvasElement
-  ctx: CanvasRenderingContext2D
+type Field={
+  canvas:HTMLCanvasElement;
+  picture:HTMLCanvasElement;
+  ctx:CanvasRenderingContext2D;
+  set(name:string,...components:number[]):void;
+  upload(picture:HTMLCanvasElement):void;
+  draw(clip:{x:number;y:number;w:number;h:number}):void;
+  clear():void;
+};
+let field:Field|null|undefined;
+let preparing:Promise<void>|undefined;
+
+function gatherCanvas(){
+  const canvas=document.createElement('canvas');
+  canvas.setAttribute('aria-hidden','true');
+  canvas.setAttribute('data-glass-skip','');
+  canvas.setAttribute('data-glass-gather','');
+  canvas.style.cssText='position:fixed;z-index:2147482999;pointer-events:none;margin:0';
+  return canvas;
 }
-
-let field: Field | null | undefined
-
-/** The one field of the page: its canvas, its context and its program, made on the first gather. `null`: no WebGL2. */
-function fieldOf(): Field | null {
-  if (field !== undefined) return field
-  field = null
-  const canvas = document.createElement('canvas')
-  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
-  const picture = document.createElement('canvas')
-  const ctx = picture.getContext('2d')
-  if (!gl || !ctx) return null
+export function prepareGather(){
+  if(!navigator.gpu || field!==undefined)return preparing;
+  if(!preparing){
+    const canvas=gatherCanvas(),picture=document.createElement('canvas'),ctx=picture.getContext('2d');
+    if(!ctx)return;
+    preparing=import('../../render/webgpu-gather').then(({openGather})=>openGather(canvas,()=>{
+      running?.end();field=legacyField('webgpu-device-lost');
+    })).then(renderer=>{
+      if(field!==undefined){renderer.close();return;}
+      field={canvas,picture,ctx,...renderer};
+    },()=>{field??=legacyField();});
+  }
+  return preparing;
+}
+function fieldOf(){
+  if(field!==undefined)return field;
+  if(navigator.gpu){void prepareGather();return null;}
+  return field=legacyField();
+}
+function legacyField(reason='webgpu-unavailable'):Field|null{
+  const canvas=gatherCanvas();
+  const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false});
+  const picture=document.createElement('canvas'),ctx=picture.getContext('2d');
+  if(!gl || !ctx)return null;
+  canvas.dataset.renderer='webgl2';
+  canvas.dataset.rendererReason=reason;
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type)
     if (!shader) return null
@@ -264,20 +287,39 @@ function fieldOf(): Field | null {
   gl.enableVertexAttribArray(attr)
   gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 0, 0)
   gl.uniform1i(gl.getUniformLocation(program, 'uPage'), 0)
-  const at: Field['at'] = {}
+  const at:Record<string,WebGLUniformLocation|null>={}
   for (const name of ['uRes', 'uDpr', 'uO', 'uSpan', 'uReach', 'uScale', 'uGather', 'uHaze', 'uFront', 'uWidth', 'uRing', 'uLean', 'uWave', 'uSplit', 'uKeep', 'uKeepR', 'uKeepSoft']) at[name] = gl.getUniformLocation(program, name)
-  // Over the page and under everything that opens over it; it takes no press, and no glass pictures it.
-  canvas.setAttribute('aria-hidden', 'true')
-  canvas.setAttribute('data-glass-skip', '')
-  canvas.setAttribute('data-glass-gather', '')
-  canvas.style.cssText = 'position:fixed;z-index:2147482999;pointer-events:none;margin:0'
-  // A context the GPU took back draws nothing, and gets no second try.
-  canvas.addEventListener('webglcontextlost', () => {
-    running?.end()
-    field = null
-  })
-  field = { canvas, gl, at, tex: null, tw: 0, th: 0, picture, ctx }
-  return field
+  canvas.addEventListener('webglcontextlost',()=>{running?.end();field=null;});
+  let tex:WebGLTexture|null=null,tw=0,th=0;
+  const clear=()=>{gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);};
+  return {canvas,picture,ctx,clear,
+    set(name,...values){
+      if(values.length===4)gl.uniform4f(at[name],values[0],values[1],values[2],values[3]);
+      else if(values.length===2)gl.uniform2f(at[name],values[0],values[1]);
+      else gl.uniform1f(at[name],values[0]);
+    },
+    upload(source){
+      gl.activeTexture(gl.TEXTURE0);
+      if(!tex || tw!==source.width || th!==source.height){
+        if(tex)gl.deleteTexture(tex);
+        tex=gl.createTexture();tw=source.width;th=source.height;
+        gl.bindTexture(gl.TEXTURE_2D,tex);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        gl.texStorage2D(gl.TEXTURE_2D,Math.floor(Math.log2(Math.max(tw,th)))+1,gl.RGBA8,tw,th);
+      }else gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,source);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    },
+    draw(clip){
+      gl.viewport(0,0,canvas.width,canvas.height);clear();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(clip.x,canvas.height-clip.y-clip.h,clip.w,clip.h);
+      gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);
+    }
+  };
 }
 
 type Run = { end: () => void; gather: number }
@@ -325,7 +367,7 @@ function play(
   const engine = getGlassEngine()
   const f = fieldOf()
   if (!engine || !f) return null
-  const { canvas, gl, at, picture, ctx } = f
+  const {canvas,picture,ctx,set,draw,clear}=f
 
   const span = Math.max(120, options.span ?? GATHER.span)
   const reach = span * GATHER.reach
@@ -353,8 +395,7 @@ function play(
     ctx.fillStyle = surfaceColorOf(document.body)
     ctx.fillRect(0, 0, w, h)
     drawDom(ctx, document.body, { origin: { left, top }, region: { left, top, right, bottom }, skip, onStale: () => void (stale = true) })
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    f.upload(picture)
   }
   // Whether something in the field moves by itself right now: an animation or a transition that
   // is running, on an element that is in the picture and reaches the field.
@@ -375,40 +416,25 @@ function play(
   canvas.style.top = `${top}px`
   canvas.style.width = `${w}px`
   canvas.style.height = `${h}px`
-  gl.viewport(0, 0, canvas.width, canvas.height)
-  gl.activeTexture(gl.TEXTURE0)
-  // Storage is made once for a size, with every mip level (the haze reads them), and written in place.
-  if (!f.tex || f.tw !== picture.width || f.th !== picture.height) {
-    if (f.tex) gl.deleteTexture(f.tex)
-    f.tex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, f.tex)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-    gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(picture.width, picture.height))) + 1, gl.RGBA8, picture.width, picture.height)
-    f.tw = picture.width
-    f.th = picture.height
-  } else gl.bindTexture(gl.TEXTURE_2D, f.tex)
   take()
   let takenAt = performance.now()
 
   const scale = clamp(span / 600, 0.25, 1)
   const width = (0.5 * reach) / Math.sqrt(GATHER.tight)
-  gl.uniform2f(at.uRes, w, h)
-  gl.uniform1f(at.uDpr, dpr)
-  gl.uniform2f(at.uO, point.x - left, point.y - top)
-  gl.uniform1f(at.uSpan, span)
-  gl.uniform1f(at.uReach, reach)
-  gl.uniform1f(at.uScale, scale)
-  gl.uniform1f(at.uWidth, width)
+  set('uRes', w, h)
+  set('uDpr', dpr)
+  set('uO', point.x - left, point.y - top)
+  set('uSpan', span)
+  set('uReach', reach)
+  set('uScale', scale)
+  set('uWidth', width)
   // (Kept as they were sent: what the field can show is worked out from them, see `shownWithin`.)
   const pull = GATHER.pull
   const fades = GATHER.falloff * span
   const hazePx = (options.haze ?? GATHER.haze) * scale
-  gl.uniform2f(at.uLean, pull, GATHER.falloff)
-  gl.uniform4f(at.uWave, options.haze ?? GATHER.haze, GATHER.crest, GATHER.trough, GATHER.wake)
-  gl.uniform1f(at.uSplit, GATHER.split)
+  set('uLean', pull, GATHER.falloff)
+  set('uWave', options.haze ?? GATHER.haze, GATHER.crest, GATHER.trough, GATHER.wake)
+  set('uSplit', GATHER.split)
   // What is left as it is, is followed for as long as the picture is taken: a button that was
   // pressed changes its size as its label does (GlassActionButton), and the page must not cover it.
   const keepRadius = options.keep ? parseFloat(getComputedStyle(options.keep).borderTopLeftRadius) || 0 : 0
@@ -419,15 +445,15 @@ function play(
     const where = kept ? `${kept.left},${kept.top},${kept.width},${kept.height}` : ''
     if (!kept || where === keptAt) return
     keptAt = where
-    gl.uniform4f(at.uKeep, kept.left + kept.width / 2 - left, kept.top + kept.height / 2 - top, kept.width / 2, kept.height / 2)
-    gl.uniform1f(at.uKeepR, Math.min(kept.width / 2, kept.height / 2, keepRadius))
+    set('uKeep', kept.left + kept.width / 2 - left, kept.top + kept.height / 2 - top, kept.width / 2, kept.height / 2)
+    set('uKeepR', Math.min(kept.width / 2, kept.height / 2, keepRadius))
     // Its room is as much smaller as it is drawn smaller (a slide that goes in with the page).
     const drawn = options.keep instanceof HTMLElement && options.keep.offsetWidth ? kept.width / options.keep.offsetWidth : 1
-    gl.uniform1f(at.uKeepSoft, keepSoft * drawn)
+    set('uKeepSoft', keepSoft * drawn)
   }
-  gl.uniform4f(at.uKeep, 0, 0, 0, 0)
-  gl.uniform1f(at.uKeepR, 0)
-  gl.uniform1f(at.uKeepSoft, 0)
+  set('uKeep', 0, 0, 0, 0)
+  set('uKeepR', 0)
+  set('uKeepSoft', 0)
   keepWhere()
 
   // On the clock, not on the engine's count of frames (which never takes a frame for longer than
@@ -478,37 +504,27 @@ function play(
       // Nothing of it shows: the canvas is cleared once, and left alone until something does.
       if (!blank) {
         blank = true
-        gl.clearColor(0, 0, 0, 0)
-        gl.clear(gl.COLOR_BUFFER_BIT)
+        clear()
       }
       return true
     }
     blank = false
-    gl.uniform1f(at.uGather, page.gather)
-    gl.uniform1f(at.uHaze, page.haze)
-    gl.uniform1f(at.uFront, page.front)
-    gl.uniform1f(at.uRing, page.ring)
-    gl.clearColor(0, 0, 0, 0)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    set('uGather', page.gather)
+    set('uHaze', page.haze)
+    set('uFront', page.front)
+    set('uRing', page.ring)
     // Only as far as it shows (a px to spare): past that every pixel would come out empty.
     const x0 = Math.max(0, Math.floor((point.x - left - far - 1) * dpr))
     const x1 = Math.min(canvas.width, Math.ceil((point.x - left + far + 1) * dpr))
     const y0 = Math.max(0, Math.floor((point.y - top - far - 1) * dpr))
     const y1 = Math.min(canvas.height, Math.ceil((point.y - top + far + 1) * dpr))
-    const part = x1 - x0 < canvas.width || y1 - y0 < canvas.height
-    if (part) {
-      gl.enable(gl.SCISSOR_TEST)
-      gl.scissor(x0, canvas.height - y1, Math.max(0, x1 - x0), Math.max(0, y1 - y0))
-    }
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
-    if (part) gl.disable(gl.SCISSOR_TEST)
+    draw({x:x0,y:y0,w:Math.max(0,x1-x0),h:Math.max(0,y1-y0)})
     return true
   }
   // The picture is of the page where it was: a scroll or a new size ends it.
   addEventListener('scroll', scrolled, { capture: true, passive: true })
   addEventListener('resize', end)
-  gl.clearColor(0, 0, 0, 0)
-  gl.clear(gl.COLOR_BUFFER_BIT)
+  clear()
   document.body.appendChild(canvas)
   release = engine.drive(step)
   return { end, canvas }

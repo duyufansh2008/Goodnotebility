@@ -1,17 +1,28 @@
-import { recordLensGL } from './live-lens';
 import FRAGMENT from './glass.frag?raw';
 // WebGL2 backend adapted from the MIT-licensed Liquid Glass engine.
-import type { GlassImages, Rect } from './frame';
+import type { GlassFrame, GlassImages, Rect } from './frame';
 
 const VERTEX = `#version 300 es
 in vec2 a;
 void main() { gl_Position = vec4(a, 0.0, 1.0); }
 `
 
+const MIX = `#version 300 es
+precision highp float;
+uniform sampler2D uWas, uNext;
+uniform vec4 uMix;
+out vec4 o;
+void main() {
+  vec2 st = gl_FragCoord.xy / vec2(textureSize(uNext, 0)) + uMix.xy;
+  o = mix(textureLod(uWas, st, 0.0), texelFetch(uNext, ivec2(gl_FragCoord.xy), 0), uMix.z);
+}
+`
+
 export function openWebGL2(onLost: () => void) {
   const glCanvas = document.createElement('canvas')
-  const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
-  if (!gl) return null
+  const context = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
+  if (!context) return null
+  const gl=context
   const compile = (type: number, src: string) => {
     const s = gl.createShader(type)
     if (!s) return null
@@ -170,16 +181,66 @@ export function openWebGL2(onLost: () => void) {
     }
   }
 
-  const pictures = new Map<number, Record<keyof GlassImages<unknown>, Picture>>();
+  let mixer: { program: WebGLProgram; at: WebGLUniformLocation | null; fbo: WebGLFramebuffer; sure: boolean } | null | undefined
+  const mixerOf = () => {
+    if (mixer !== undefined) return mixer
+    mixer = null
+    const shader = compile(gl.FRAGMENT_SHADER, MIX)
+    const mixing = gl.createProgram()
+    const fbo = gl.createFramebuffer()
+    if (!shader || !mixing || !fbo) return null
+    gl.attachShader(mixing, vs)
+    gl.attachShader(mixing, shader)
+    // The one triangle both programs draw is read from the same place.
+    gl.bindAttribLocation(mixing, attr, 'a')
+    gl.linkProgram(mixing)
+    if (!gl.getProgramParameter(mixing, gl.LINK_STATUS)) return null
+    gl.useProgram(mixing)
+    gl.uniform1i(gl.getUniformLocation(mixing, 'uWas'), 4)
+    gl.uniform1i(gl.getUniformLocation(mixing, 'uNext'), 5)
+    gl.useProgram(program)
+    return (mixer = { program: mixing, at: gl.getUniformLocation(mixing, 'uMix'), fbo, sure: false })
+  }
+  function bind(unit:number,value:Picture, fallback=blank.back){
+    gl.activeTexture(unit);
+    gl.bindTexture(gl.TEXTURE_2D,value.tex ?? fallback);
+  }
+  function mirror(target:Picture,previous:Picture,next:Picture,dx:number,dy:number,share:number,w:number,h:number){
+    const m=mixerOf();
+    if(!m)return false;
+    bind(gl.TEXTURE4,previous);bind(gl.TEXTURE5,next);
+    gl.activeTexture(gl.TEXTURE2);
+    if(!target.tex || target.w!==w || target.h!==h){
+      if(target.tex)gl.deleteTexture(target.tex);
+      target.tex=gl.createTexture();target.w=w;target.h=h;
+      gl.bindTexture(gl.TEXTURE_2D,target.tex);filters(true);
+      gl.texStorage2D(gl.TEXTURE_2D,Math.floor(Math.log2(Math.max(w,h)))+1,gl.RGBA8,w,h);
+    }else gl.bindTexture(gl.TEXTURE_2D,target.tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,m.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,target.tex,0);
+    if(!m.sure){
+      m.sure=true;
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+        gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+        return false;
+      }
+    }
+    gl.viewport(0,0,w,h);
+    gl.useProgram(m.program);gl.uniform4f(m.at,dx,dy,share,0);gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(program);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return true;
+  }
+
+  const pictures = new Map<number, Record<keyof GlassImages<unknown> | 'was' | 'next', Picture>>();
   glCanvas.addEventListener('webglcontextlost', onLost);
   function picture(): Picture { return { tex: null, w: 0, h: 0 }; }
-  const draw = (id: number, ctx: CanvasRenderingContext2D, images: GlassImages<HTMLCanvasElement>,
-    names: string[], sizes: number[], sent: number[], fronted: boolean, mirrors: boolean,
-    texel: number, only: Rect | null, part: Rect | null) => {
-    recordLensGL(ctx.canvas,names,sent);
+  const draw = (frame: GlassFrame, ctx: CanvasRenderingContext2D, images: GlassImages<HTMLCanvasElement>,
+    names: string[], sizes: number[], sent: number[]) => {
+    const {id,front:fronted,around:mirrors,frost:texel,clip:only,part,reflection}=frame;
     const devW = ctx.canvas.width, devH = ctx.canvas.height;
     let textures = pictures.get(id);
-    if (!textures) pictures.set(id, textures = { back: picture(), front: picture(), around: picture() });
+    if (!textures) pictures.set(id, textures = { back: picture(), front: picture(), around: picture(), was:picture(), next:picture() });
     let heldPart = part;
     // The shared GL canvas only grows; each view is drawn into its bottom-left corner.
     if (glCanvas.width < devW || glCanvas.height < devH) {
@@ -195,9 +256,20 @@ export function openWebGL2(onLost: () => void) {
     gl.activeTexture(gl.TEXTURE1)
     if (images.front) upload(textures.front, images.front, false)
     else gl.bindTexture(gl.TEXTURE_2D, (fronted && textures.front.tex) || blank.front)
-    gl.activeTexture(gl.TEXTURE2)
-    if (images.around) upload(textures.around, images.around, true)
-    else gl.bindTexture(gl.TEXTURE_2D, (mirrors && textures.around.tex) || blank.back)
+    gl.activeTexture(gl.TEXTURE2);
+    if(reflection?.settled) [textures.around,textures.next]=[textures.next,textures.around];
+    if(images.around){
+      if(reflection?.begun)[textures.around,textures.was]=[textures.was,textures.around];
+      upload(reflection?.blend ? textures.next : textures.around,images.around,true);
+    }
+    if(reflection?.blend){
+      const {dx,dy,share}=reflection.blend;
+      if(share>=1 || !mirror(textures.around,textures.was,textures.next,dx,dy,share,textures.next.w,textures.next.h))
+        [textures.around,textures.next]=[textures.next,textures.around];
+    }
+    gl.viewport(0,0,devW,devH);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D,(mirrors && textures.around.tex)||blank.back);
     send(names, sizes, sent)
     // The frost's own pass (FROST_PASS): on large, softly frosted glass the frost is drawn first,
     // into a smaller picture that the glass then reads.
@@ -242,5 +314,10 @@ export function openWebGL2(onLost: () => void) {
     if (textures) for (const picture of Object.values(textures)) gl.deleteTexture(picture.tex);
     pictures.delete(id);
   };
-  return { draw, remove };
+  const close=()=>{
+    glCanvas.removeEventListener('webglcontextlost',onLost);
+    for(const id of pictures.keys())remove(id);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  };
+  return { draw, remove, close };
 }

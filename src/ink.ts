@@ -7,7 +7,8 @@ import { shapeBox, shapePath, validShape } from './shapes.ts';
 import type { Shape } from './shapes.ts';
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
-export type Stroke = { id: string; tool: Tool; size: number; angle: number; points: Point[]; stabilizeZoom?: number; shape?: Shape; color?: string };
+type Erasure = {size:number;points:Point[]};
+export type Stroke = { afterEraser?:string; erasures?:Erasure[]; id: string; tool: Tool; size: number; angle: number; points: Point[]; group?: string; stabilizeZoom?: number; shape?: Shape; color?: string };
 export type InkItem = Stroke | TextItem;
 export type Item = InkItem | DocumentItem;
 export type Box = { x: number; y: number; right: number; bottom: number };
@@ -134,7 +135,35 @@ export function inkPath(stroke: Stroke, points: Iterable<Point> = inkPoints(stro
   }
   return path;
 }
+// Stable object IDs are also sync keys. Lift transformed ink past existing
+// erasers without changing its identity or bypassing future erasures.
+export function paintOrder(s:Item){
+  return 'afterEraser' in s && s.afterEraser || s.id;
+}
+export function comparePaint(a:Item,b:Item){
+  return paintOrder(a).localeCompare(paintOrder(b)) ||
+    Number('afterEraser' in a && !!a.afterEraser)-Number('afterEraser' in b && !!b.afterEraser) ||
+    a.id.localeCompare(b.id);
+}
+
 export function drawStroke(ctx:RasterContext,s:Stroke,path=s.shape ? shapePath(s.shape) : inkPath(s)) {
+  if(s.erasures?.length){
+    // Isolate destination-out to this stroke, including on PDF export.
+    const m=ctx.getTransform(),box=strokeBounds(s);
+    const x=Math.max(0,Math.floor(m.a*box.x+m.e)-1),y=Math.max(0,Math.floor(m.d*box.y+m.f)-1);
+    const right=Math.min(ctx.canvas.width,Math.ceil(m.a*box.right+m.e)+1);
+    const bottom=Math.min(ctx.canvas.height,Math.ceil(m.d*box.bottom+m.f)+1);
+    if(right<=x || bottom<=y)return;
+    const layer=raster();layer.width=right-x;layer.height=bottom-y;
+    const local=rasterContext(layer);
+    local.setTransform(m.a,m.b,m.c,m.d,m.e-x,m.f-y);
+    drawStroke(local,{...s,erasures:undefined},path);
+    for(const mask of s.erasures)drawStroke(local,{size:mask.size,points:mask.points,id:'',tool:'eraser',angle:0});
+    ctx.save();ctx.resetTransform();composite(ctx,s.tool);ctx.globalAlpha=1;
+    ctx.drawImage(layer,x,y);ctx.restore();
+    layer.width=layer.height=1;
+    return;
+  }
   composite(ctx,s.tool);
   const color=pigment(ctx,s.tool,s.color);
   if(s.shape){
@@ -194,13 +223,18 @@ export function validateBackup(value: unknown): Item[] {
       continue;
     }
     if (typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) ||
-        !within(s.size, limits[s.tool][0], limits[s.tool][1]) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
+        !within(s.size, .05, 1024) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
         (s.shape!==undefined && (s.tool==='eraser' || !validShape(s.shape))) ||
+        (s.group!==undefined && (s.tool==='eraser' || typeof s.group!=='string' || !/^[\w-]{1,96}$/.test(s.group))) ||
         (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||
-        !Array.isArray(s.points) || !s.points.length || (count += s.points.length) > 1500000) throw Error(tr("笔划数据无效"));
-    for (const p of s.points) if (!p || !within(p.x,-1e10,1e10) || !within(p.y,-1e10,1e10) ||
-      !Number.isFinite(p.t) || !within(p.p,0,1) || !within(p.alt,0,Math.PI/2+0.00001) ||
-      !within(p.az,-Math.PI*2,Math.PI*2) || !within(p.roll,0,Math.PI*2)) throw Error(tr("采样数据无效"));
+        (s.afterEraser!==undefined && (s.tool==='eraser' || typeof s.afterEraser!=='string' || !/^[\w-]{1,96}$/.test(s.afterEraser))) ||
+        (s.erasures!==undefined && (!s.afterEraser || !Array.isArray(s.erasures) || s.erasures.length>100000))) throw Error(tr("笔划数据无效"));
+    for(const part of [s,...s.erasures??[]]){
+      if(!part || !within(part.size,.05,1024) || !Array.isArray(part.points) || !part.points.length || (count += part.points.length) > 1500000) throw Error(tr("笔划数据无效"));
+      for (const p of part.points) if (!p || !within(p.x,-1e10,1e10) || !within(p.y,-1e10,1e10) ||
+        !Number.isFinite(p.t) || !within(p.p,0,1) || !within(p.alt,0,Math.PI/2+0.00001) ||
+        !within(p.az,-Math.PI*2,Math.PI*2) || !within(p.roll,0,Math.PI*2)) throw Error(tr("采样数据无效"));
+    }
   }
   if (new Set(v.strokes.map(s=>s.id)).size !== v.strokes.length) throw Error(tr("文件内含重复笔划"));
   return v.strokes;

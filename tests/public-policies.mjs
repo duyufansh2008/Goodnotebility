@@ -33,6 +33,7 @@ try{
       if(!live){
         await enter(page,base);
         await page.getByRole('button',{name:'设置',exact:true}).click();
+        await page.getByRole('button',{name:'账户',exact:true}).click();
         for(const [path,title] of routes){
           assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
         }
@@ -105,8 +106,10 @@ try{
       const reader=await browser.newPage({javaScriptEnabled:false});
       const privacy=await reader.goto(new URL('Privacy',base).href);
       assert.equal(privacy.status(),200);
-      assert.equal(await reader.locator('script[src^="/write/"]').count(),0);
-      assert.equal(await reader.locator('.privacy-document section').count(),8);
+      const scripts=await reader.locator('script[src^="/write/"]').evaluateAll(all=>all.map(script=>script.getAttribute('src')));
+      assert(scripts.every(src=>/^\/write\/(?:assets\/appearance-[a-f0-9]+|appearance)\.js$/.test(src)));
+      assert.equal(await reader.locator('.privacy-document section').count(),9);
+      await reader.getByRole('heading',{name:'Rendering performance testing',exact:true}).waitFor();
       assert.equal(await reader.locator('link[rel=canonical]').getAttribute('href'),'https://miles.bar/write/Privacy');
       const text=await reader.locator('.privacy-document').innerText();
       for(const detail of ['openid','drive.appdata','appDataFolder','AES-256-GCM','Limited Use','To-Tokens','delete its hidden app data']){

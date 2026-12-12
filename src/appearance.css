@@ -1,0 +1,145 @@
+.settings-row > .appearance-select { width: min(13rem, 64%); min-width: 0; gap: 0 }
+.appearance-select > label { position: absolute }
+
+:root.dark {
+  color-scheme: dark;
+  --write-background: #202328;
+  --write-panel: #282e36;
+  --write-line: #3c4653;
+  --write-text: #edf0f3;
+  --write-muted: #b8c4d3;
+  --write-accent: #9cc6ff;
+  --tutor-surface: linear-gradient(145deg,#343138f2,#282931ed);
+  --tutor-compose: #292d36;
+  --tutor-message: #3b3441;
+  --tutor-action: #ffd1c7;
+
+  color: var(--write-text);
+  background: var(--write-background);
+}
+
+:root.dark :is(main:not(.write-home, .settings-board, .tutorial-screen, .login-screen), .home-demo) {
+  color: var(--write-text);
+  background: var(--paper-visible,#272729);
+}
+/* Change the displayed ink and document together while preserving stored colors. */
+:root { --write-night-filter: invert(.87) hue-rotate(180deg) }
+:root.dark { --write-night-colors: var(--write-night-filter) }
+:root.dark .paper-grid {
+  background-image: radial-gradient(circle,#46494e .65px,transparent .95px);
+}
+:is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page,.placement-page,.editor textarea,.nib-sample) {
+  filter: var(--write-night-colors);
+}
+:is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }
+:root[data-paper-color="black"] main.personal-paper .material:not([data-glass-ready]),
+:root.dark .material:not([data-glass-ready]),
+:root.dark .menu-skin[data-card] {
+  background: #2f3946df;
+  box-shadow: inset 0 0 0 1px #c7dcff30, 0 8px 22px #080e1880;
+}
+:root.dark .selection:not([data-glass-ready]) { background: #385676 }
+:root.dark :is(.tool.chosen,.demo-board .tool.chosen) { color: var(--write-accent) }
+:root.dark :is(.demo-board .tool,.demo-board .edits button) { color: var(--write-text) }
+:root.dark :is(.journal-role,.placement-actions span,.filename,.policy-header p,.login-copy) { color: var(--write-muted) }
+:root.dark .account-save-status { color: var(--write-muted); background: #242c36ed }
+:root.dark .editor-formats { background: #282e36f5; --write-accent: #9cc6ff }
+:root[data-paper-color="black"] main.personal-paper .tool.chosen { color: #9cc6ff }
+:root.dark :is(.policy-header,.login-panel,.block-actions) {
+  color: var(--write-text);
+  background: var(--write-panel);
+  border-color: var(--write-line);
+}
+:root.dark .policy-header a.policy-home { color: var(--write-text) }
+:root.dark :is(.policy-header a,.policy-links a,.editor-formats button) { color: var(--write-accent) }
+:root.dark .login-screen { background: radial-gradient(ellipse at 18% 15%,#23364c,transparent 70%),var(--write-background) }
+:root.dark :is(.login-form,.login-brand) { color: var(--write-text) }
+:root.dark .login-error { color: #ffb8b6 }
+
+:root.dark .settings-board {
+  background: radial-gradient(circle,#70829968 .65px,transparent 1px) 0 0/24px 24px,var(--write-background);
+}
+:root.dark .settings-section { background: var(--write-panel); border-color: var(--write-line) }
+:root.dark :is(.settings-board-entry,.settings-drive) { border-color: var(--write-line) }
+:root.dark .settings-section p { color: var(--write-muted) }
+:root.dark .settings-section [role="alert"] { color: #ffb8b6 }
+:root.dark .settings-form [data-glass-host]:has([data-slot="input"]:focus-visible) { outline-color: var(--write-accent) }
+
+:root.dark .tutorial-screen { color: var(--write-text); background: var(--write-background) }
+:root.dark :is(.tutorial-step,.tutorial-copy p) { color: var(--write-muted) }
+:root.dark .tutorial-paper { filter: var(--write-night-colors) }
+
+:is(main.personal-paper, .settings-paper) {
+  --paper-base: #f6f7f9;
+  --paper-mark: #c9cdd3;
+  --paper-visible: var(--paper-base);
+  --paper-visible-mark: var(--paper-mark);
+  background: var(--paper-visible);
+}
+:root[data-paper-color="white"] :is(main.personal-paper, .settings-paper) {
+  --paper-base: #fff;
+  --paper-mark: #c6cbd3;
+  --write-night-colors: none;
+}
+:root[data-paper-color="cream"] :is(main.personal-paper, .settings-paper) {
+  --paper-base: #fbf0d1;
+  --paper-mark: #cabe9f;
+  --write-night-colors: none;
+}
+:root[data-paper-color="black"] :is(main.personal-paper, .settings-paper),
+:root.dark:is(:not([data-paper-color]),[data-paper-color="auto"]) :is(main.personal-paper, .settings-paper) {
+  --paper-visible: #252528;
+  --paper-visible-mark: #47484d;
+  --write-night-colors: var(--write-night-filter);
+}
+:is(main.personal-paper, .settings-paper) .paper-grid {
+  background-image: radial-gradient(circle,var(--paper-visible-mark) .65px,transparent .95px);
+}
+:root[data-paper-pattern="lines"] :is(main.personal-paper, .settings-paper) .paper-grid {
+  background-image: linear-gradient(to bottom,transparent calc(50% - .55px),var(--paper-visible-mark) calc(50% - .55px),var(--paper-visible-mark) calc(50% + .55px),transparent calc(50% + .55px));
+}
+:root[data-paper-pattern="blank"] :is(main.personal-paper, .settings-paper) .paper-grid { background-image: none }
+:root[data-paper-color="black"] main.personal-paper { color: #edf0f3 }
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper {
+  --write-accent: #164b8a;
+  --write-text: #252831;
+  color: var(--write-text);
+}
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .assistant-frame {
+  --write-accent: #9cc6ff;
+  --write-text: #edf0f3;
+}
+
+/* The outgoing canvas stays readable as settings slides in. */
+:root[data-settings-transition]::view-transition-group(root) { animation-duration: 260ms }
+:root[data-settings-transition]::view-transition-old(root) { animation: 190ms ease-out both settings-old }
+:root[data-settings-transition]::view-transition-new(root) {
+  animation: 260ms cubic-bezier(.2,.75,.24,1) both settings-in;
+}
+:root[data-settings-transition="enter"], .settings-enter { --settings-offset: 24px }
+:root[data-settings-transition="leave"], .settings-leave { --settings-offset: -16px }
+.workspace.settings-enter .settings-board,
+.workspace.settings-leave > main { animation: 220ms cubic-bezier(.2,.75,.24,1) both settings-in }
+
+@keyframes settings-old { to { opacity: .68 } }
+@keyframes settings-in { from { opacity: 0; transform: translateX(var(--settings-offset,24px)) } }
+
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .material:not([data-glass-ready]),
+:root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .menu-skin[data-card] {
+  background: #f6f7f9df;
+  box-shadow: inset 0 0 0 1px #7c9abc30, 0 8px 22px #4673ad1f;
+}
+
+/* Ink and PDF pages share the same camera, including the compatibility build. */
+.document-layer > .navigation-paper {width:0;height:0;overflow:visible;will-change:auto}
+
+.frame-readout {
+  position:absolute;pointer-events:none;z-index:1;
+  top:max(24px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+  padding:5px 10px;border-radius:9px;background:var(--write-panel,#f8fbfe);
+  color:var(--write-text,#243751);font-size:12px;font-weight:600;
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+@media (max-width:840px) {
+  .frame-readout {top:auto;bottom:calc(max(8px,env(safe-area-inset-bottom)) + 42px)}
+}
