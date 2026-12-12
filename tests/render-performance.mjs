@@ -29,15 +29,20 @@ try {
       const selector=page.getByRole('combobox',{name:'选择渲染模式'});
       await selector.waitFor();
       assert(await page.getByText('还没有性能样本',{exact:true}).isVisible());
+      // React can show the new button before the renderer's reload commits.
+      // Wait for the replacement document before opening the board.
+      const apply=async name=>Promise.all([
+        page.waitForEvent('load'),page.getByRole('button',{name,exact:true}).click()
+      ]);
       async function choose(label,variant) {
         await selector.click();
         await page.getByRole('option',{name:label,exact:true}).click();
-        await page.getByRole('button',{name:'应用并重新加载'}).click();
+        await apply('应用并重新加载');
         await page.waitForFunction(variant=>document.documentElement.dataset.renderVariant===variant,variant);
         await selector.waitFor();
       }
       await choose('原版渲染','previous');
-      await page.getByRole('button',{name:'开始采样'}).click();
+      await apply('开始采样');
       await page.getByRole('button',{name:'结束采样'}).waitFor();
       const CDP=safari?null:await ctx.newCDPSession(page);
       async function marks(waitGPU=false) {

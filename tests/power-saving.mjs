@@ -31,6 +31,12 @@ try{
       async function inspect(expected){
         await page.locator('canvas.paper.ready').waitFor();
         await page.waitForFunction(()=>document.querySelector('.tools[data-glass-ready] > canvas:not([hidden])')?.width>1);
+        // The compatibility renderer temporarily starts at native DPR while
+        // restoring the camera. Compare against its settled 1.5x surface.
+        if(process.env.WRITE_NAV_MODE==='previous')await page.waitForFunction(()=>{
+          const paper=document.querySelector('canvas.paper.ready');
+          return paper && paper.width===Math.round(paper.clientWidth*devicePixelRatio*1.5);
+        });
         const result=await page.evaluate(async()=>{
           const c=document.querySelector('.paper'),toolbar=document.querySelector('.tools');
           const frame=()=>new Promise(requestAnimationFrame);
