@@ -79,6 +79,7 @@ try{
       assert(value>5);
       await phone.mouse.up();
       await slider.waitFor({state:'hidden'});
+      assert.equal(await button(phone,'铅笔').getAttribute('aria-expanded'),'false');
       await phone.mouse.move(80,272);await phone.mouse.down();await phone.mouse.move(219,380,{steps:14});await phone.mouse.up();
       await button(phone,'撤销').tap();await button(phone,'重做').tap();
       const scale=await paper.evaluate(async c=>{
