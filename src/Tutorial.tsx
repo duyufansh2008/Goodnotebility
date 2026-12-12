@@ -1,6 +1,6 @@
+import {Button} from './controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { GlassButton } from './components/liquid-glass/glass-button';
 import { tr } from './i18n';
 import './board-glass.css';
 import './tutorial.css';
@@ -125,7 +125,7 @@ function Tutorial({close}: {close:() => void}) {
   return <div className="tutorial-layout">
     <header className="tutorial-header">
       <h1 ref={title} tabIndex={-1}>{tr('入门教程')}</h1>
-      <GlassButton onClick={close}>{tr('跳过教程')}</GlassButton>
+      <Button onClick={close}>{tr('跳过教程')}</Button>
     </header>
     <div className="tutorial-body">
       <div className="tutorial-copy" aria-live="polite">
@@ -139,12 +139,12 @@ function Tutorial({close}: {close:() => void}) {
     </div>
     <footer className="tutorial-footer">
       <div className="tutorial-nav">
-        <GlassButton disabled={index === 0} onClick={() => setIndex(index - 1)}>{tr('上一步')}</GlassButton>
-        <GlassButton onClick={() => setReplay(replay + 1)}>{tr('重播动画')}</GlassButton>
+        <Button disabled={index === 0} onClick={() => setIndex(index - 1)}>{tr('上一步')}</Button>
+        <Button onClick={() => setReplay(replay + 1)}>{tr('重播动画')}</Button>
       </div>
-      <GlassButton material="tinted" className="bg-[#2455ac] text-white" onClick={() => last ? close() : setIndex(index + 1)}>
+      <Button material="tinted" className="bg-[#2455ac] text-white" onClick={() => last ? close() : setIndex(index + 1)}>
         {last ? tr('完成教程') : tr('下一步')}
-      </GlassButton>
+      </Button>
     </footer>
   </div>;
 }

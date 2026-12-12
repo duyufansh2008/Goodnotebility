@@ -9,6 +9,8 @@ import {privacyBoardPath} from './privacy-copy';
 import {homeCopy} from './home';
 import {appName,isHome} from './routes';
 import './appearance.css';
+import {powerSaving} from './power';
+document.documentElement.toggleAttribute('data-power-saving',powerSaving);
 startDiagnostics();
 const target=document.getElementById('app')!;
 const policy=policyAt(location.pathname);

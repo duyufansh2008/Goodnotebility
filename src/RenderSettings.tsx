@@ -1,7 +1,5 @@
+import {Button,Choice,Switch} from './controls';
 import {useEffect, useState} from 'react';
-import {GlassButton} from './components/liquid-glass/glass-button';
-import {Switch} from './components/liquid-glass/controls/Switch';
-import {GlassSelect} from './components/liquid-glass/glass-select';
 import {tr} from './i18n';
 import {readRenderSettings,renderVariant,settingsKey, type RenderMode, type RenderSettings as Preferences} from './render/preferences.mjs';
 import {readReports,saveReports,flush,uploadReports,type Histograms,type Metric,type RenderReport} from './render/diagnostics';
@@ -9,6 +7,9 @@ import {bins,edgesFor,histogramSize,mergeMetrics,percentile} from './render/repo
 import './render-settings.css';
 
 const names:Record<RenderMode,string>={auto:'自动选择',previous:'原版渲染',webgpu:'最新版 WebGPU'};
+function glassSummary(group:RenderReport){
+  return group.glass==='off' ? tr('液态玻璃已关闭') : tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',group.glass,group.atlas,group.controls);
+}
 const metrics:Record<Metric,[string,string]> = {
   inkMs:['触笔事件到墨迹交付','ms'],
   frameFps:['浏览器交互帧率','FPS'],
@@ -118,25 +119,25 @@ export function RenderSettings() {
       <h2 id="render-settings-title">{tr('渲染模式')}</h2>
       <div className="settings-row">
         <span>{tr('选择渲染模式')}</span>
-        <GlassSelect className="appearance-select" label={<span className="sr">{tr("选择渲染模式")}</span>} value={mode} onValueChange={value=>{if(value)setMode(value as RenderMode);}}
+        <Choice className="appearance-select" label={<span className="sr">{tr("选择渲染模式")}</span>} value={mode} onValueChange={value=>{if(value)setMode(value as RenderMode);}}
           options={Object.entries(names).map(([value,label])=>({value,label:tr(label)}))}/>
       </div>
       <p>{tr('自动模式优先使用 WebGPU，浏览器不支持时会自动切换。遇到显示问题可选原版。')}</p>
       <p className="render-active">{tr('当前生效')} <strong>{tr(names[settings.mode])} · {tr(actual==='previous'?'原版渲染':'新版渲染')}{backend && ' · '+tr('最近画板')+' '+backend}</strong></p>
-      {mode!==settings.mode && <GlassButton size="lg" onClick={()=>{flush();save({...settings,mode},true);}}>{tr('应用并重新加载')}</GlassButton>}
+      {mode!==settings.mode && <Button size="lg" onClick={()=>{flush();save({...settings,mode},true);}}>{tr('应用并重新加载')}</Button>}
       <div className="render-switch">
         <Switch key={switchKey} label={tr('省电模式')} checked={settings.powerSaving} size="lg" labelSide="left"
-          onChange={powerSaving=>save({...settings,powerSaving})}/>
+          onChange={powerSaving=>{flush();save({...settings,powerSaving},true);}}/>
       </div>
-      <p>{tr('平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。')}</p>
+      <p>{tr('关闭全部液态玻璃效果，使用普通按钮和滑块。笔迹和文档的清晰度不变。手机默认开启，切换时会重新载入设置。')}</p>
       {error && <p role="alert">{tr('无法保存渲染设置，请检查浏览器的本机存储权限。')}</p>}
     </section>
     <section className="settings-section render-settings" aria-labelledby="render-report-title">
       <div className="settings-row render-report-heading">
         <h2 id="render-report-title">{tr('渲染性能报告')}</h2>
-        <GlassButton size="lg" onClick={()=>{flush();save({...settings,recording:!settings.recording},true);}}>
+        <Button size="lg" onClick={()=>{flush();save({...settings,recording:!settings.recording},true);}}>
           {tr(settings.recording?'结束采样':'开始采样')}
-        </GlassButton>
+        </Button>
       </div>
       <p>{tr(settings.recording?'采样已开启。返回画板写几笔、平移或缩放，再打开这里查看。':'开始后返回画板，用 Apple Pencil 落笔、连续书写，再平移和缩放。切换模式后可重复同一组动作。')}</p>
       {summary && <div className="frame-summary">
@@ -163,7 +164,7 @@ export function RenderSettings() {
             <tbody>{groups.map(([key,group])=><tr key={key}>
               <th scope="row"><button type="button" aria-pressed={key===current[0]} onClick={()=>setSelected(key)}>{title(group)}
                 {groups.some(([otherKey,other])=>otherKey!==key && other.mode===group.mode && other.paper===group.paper)
-                  && <small className="render-build">{group.build} · {tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',group.glass,group.atlas,group.controls)}</small>}
+                  && <small className="render-build">{group.build} · {glassSummary(group)}</small>}
               </button></th>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.5)} <small>ms</small></td>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.95)} <small>ms</small></td>
@@ -173,13 +174,13 @@ export function RenderSettings() {
           </table>
         </div>
         <h3>{title(current[1])}</h3>
-        <p>{tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',current[1].glass,current[1].atlas,current[1].controls)} · <code>{current[1].build}</code></p>
+        <p>{glassSummary(current[1])} · <code>{current[1].build}</code></p>
         <p>{tr('新版帧率精确到整数，≤ 表示旧帧率或其他指标的区间上界。GPU 数据按设备能力显示。')}</p>
         <p>{tr('每半秒或手势结束时统计浏览器回调、书写和视野更新。同一帧只计一次。P5 表示较慢时段。')}</p>
         <div className="render-charts">{keys.map(key=><Distribution key={key} metric={key} report={current[1]}/>)}</div>
-        {confirmClear ? <div className="settings-row"><p>{tr('删除本机统计和待传批次？')}</p><GlassButton size="lg" onClick={()=>setConfirmClear(false)}>{tr('取消')}</GlassButton>
-          <GlassButton size="lg" onClick={()=>{saveReports({local:{},queue:[],uploaded:0});setConfirmClear(false);}}>{tr('确认清除')}</GlassButton></div>
-          : <GlassButton size="lg" onClick={()=>setConfirmClear(true)}>{tr('清除本机报告')}</GlassButton>}
+        {confirmClear ? <div className="settings-row"><p>{tr('删除本机统计和待传批次？')}</p><Button size="lg" onClick={()=>setConfirmClear(false)}>{tr('取消')}</Button>
+          <Button size="lg" onClick={()=>{saveReports({local:{},queue:[],uploaded:0});setConfirmClear(false);}}>{tr('确认清除')}</Button></div>
+          : <Button size="lg" onClick={()=>setConfirmClear(true)}>{tr('清除本机报告')}</Button>}
       </> : <p>{tr('还没有性能样本')}</p>}
     </section>
   </>;

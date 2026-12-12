@@ -132,12 +132,14 @@ try {
       const fps=Array(bins.frameFps.length+1).fill(0);
       fps[111]=3;
       for(const powerSaving of [false,true]){
-        assert.equal((await post({...batch,id:crypto.randomUUID(),powerSaving,metrics:{frameFps:fps,writingFps:fps}})).status(),204);
+        assert.equal((await post({...batch,id:crypto.randomUUID(),powerSaving,
+          ...(powerSaving?{glass:'off',controls:'off',atlas:'off'}:{}),metrics:{frameFps:fps,writingFps:fps}})).status(),204);
       }
       assert.equal((await post({...batch,id:crypto.randomUUID(),powerSaving:"false"})).status(),422);
       const saved=await (await admin.request.get(origin+reportPath+'?device=other')).json();
       const rates=saved.groups.filter(g=>g.build===batch.build && g.powerSaving!==undefined);
       assert.equal(rates.length,2);
+      assert(rates.some(g=>g.powerSaving && g.glass==='off' && g.atlas==='off' && g.controls==='off'));
       assert(rates.every(g=>g.metrics.frameFps.p50.value===111 && g.metrics.writingFps.p50.value===111));
       const oldBuild='index-ByY6bSrq';
       const histogram=key=>[1,...bins[key].map(()=>0)];

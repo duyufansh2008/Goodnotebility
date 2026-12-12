@@ -5,6 +5,7 @@ import { paperQueueLimit } from './render/paper-frame';
 import { FramePacing, detailedRendering } from './render/pacing';
 import { PencilPreview } from './render/pencil-preview';
 import { NavigationPaper } from './render/navigation-paper';
+import { powerSaving } from './power';
 import { paperPainted, navigationPainted, cameraFrame, prepareGlass, warmGlass, releaseGlass } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -391,7 +392,7 @@ export class Drawing {
     const surface=this.gpu?.canvas??this.canvas;
     this.retained={camera:{...this.camera},revision:this.scene.revision,surface};
     this.cancelWarm();
-    if(!this.scene.entries.size || this.navigationPaper.navigationGlassScale<1)return;
+    if(!this.scene.entries.size || powerSaving)return;
     const version=this.viewVersion;
     this.warmTimer=setTimeout(()=>{
       if(this.active || this.navigating || version!==this.viewVersion || document.hidden || this.events.signal.aborted)return;
