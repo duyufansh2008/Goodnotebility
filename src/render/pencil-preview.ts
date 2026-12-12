@@ -78,12 +78,11 @@ export class PencilPreview {
     if(b)this.canvas.getContext('2d')!.clearRect(b.x,b.y,b.right-b.x,b.bottom-b.y);
     this.area=this.tip=undefined;this.tipCanvas.hidden=true;this.stable=0;
   }
-  presented(sequence:number,c:Camera,ratio:number,future:()=>Point[]){
+  presented(sequence:number,c:Camera,ratio:number,future:()=>Point[],ready=false){
     if(!this.finished.length || this.finished[0].sequence>sequence)return;
     this.acknowledged=Math.max(this.acknowledged,sequence);
     if(this.frame)return;
-    this.frame=requestAnimationFrame(()=>{
-      this.frame=requestAnimationFrame(()=>{
+    const clear=()=>{
         this.frame=0;this.clearPixels();
         this.finished=this.finished.filter(s=>s.sequence>this.acknowledged);
         const ctx=this.canvas.getContext('2d')!,k=c.zoom*ratio;
@@ -93,8 +92,9 @@ export class PencilPreview {
         }
         if(this.active)this.draw(this.active,future(),c,ratio);
         else if(!this.finished.length)delete this.canvas.dataset.pencilPreview;
-      });
-    });
+    };
+    if(ready)clear();
+    else this.frame=requestAnimationFrame(()=>{this.frame=requestAnimationFrame(clear);});
   }
   reset(){
     cancelAnimationFrame(this.frame);this.frame=0;this.clearPixels();this.finished=[];this.active=undefined;

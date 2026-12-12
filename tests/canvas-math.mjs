@@ -89,7 +89,7 @@ async function exercise(engine,worker=false){
     const pdf=await PDFDocument.create();pdf.addPage([440,360]);
     await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'算式底稿.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
     await button('添加到当前画板').press('Enter');await button('确认放置').click();
-    const paper=await page.locator('img[alt="算式底稿.pdf · 1"]').boundingBox();
+    const paper=await page.getByRole('img',{name:'算式底稿.pdf · 1',exact:true}).boundingBox();
     const point={x:paper.x+40,y:paper.y+40};
     await button('文字').click();await page.mouse.click(point.x,point.y);
     await editor.fill(fraction);await page.keyboard.press('Control+Enter');

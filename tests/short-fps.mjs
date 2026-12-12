@@ -6,7 +6,7 @@ const server=process.env.WRITE_URL?null:await preview({preview:{host:'127.0.0.1'
 const url=process.env.WRITE_URL||'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 const storage='miles-write-render-report-v1';
 try{
-  for(const engine of ['webkit','chromium']){
+  for(const engine of (process.env.WRITE_ENGINES||'webkit,chromium').split(',')){
     const browser=await (engine==='webkit'?webkit.launch({executablePath:process.env.WRITE_WEBKIT}):chromium.launch());
     try{
       const page=await browser.newPage({locale:'zh-CN',viewport:{width:1024,height:768},hasTouch:true,serviceWorkers:'block'});
@@ -28,6 +28,15 @@ try{
         await page.evaluate(()=>new Promise(requestAnimationFrame));
       }
       await page.waitForFunction(()=>/浏览器 \d+ · 平移缩放 \d+ FPS/.test(document.querySelector('.frame-readout')?.textContent));
+      // The pen and the gesture may use different toolbar backends.
+      await page.mouse.move(320,275);
+      await page.mouse.down();
+      for(let i=1;i<=10;i++){
+        await page.mouse.move(320+i*23,275+Math.sin(i*.7)*78);
+        await page.evaluate(()=>new Promise(requestAnimationFrame));
+      }
+      await page.mouse.up();
+      await page.waitForFunction(()=>/书写 \d+ FPS/.test(document.querySelector('.frame-readout')?.textContent));
       console.log(engine,await display.innerText());
       if(process.env.WRITE_FPS_CAPTURE)await page.screenshot({path:process.env.WRITE_FPS_CAPTURE+'-'+engine+'-live.png'});
       await page.getByRole('button',{name:'设置',exact:true}).click();
@@ -35,10 +44,11 @@ try{
       await page.locator('.frame-summary').waitFor();
       const id=await page.evaluate(()=>document.documentElement.dataset.renderBuild);
       assert((await page.locator('.report-source').innerText()).includes(id));
-      const metrics=await page.evaluate(key=>Object.values(JSON.parse(localStorage.getItem(key)).local).find(g=>g.build===document.documentElement.dataset.renderBuild)?.metrics,storage);
-      for(const key of ['frameFps','navigationFps'])assert(metrics?.[key]?.some(n=>n>0),key);
+      const metrics=await page.evaluate(key=>Object.values(JSON.parse(localStorage.getItem(key)).local)
+        .filter(g=>g.build===document.documentElement.dataset.renderBuild).map(g=>g.metrics),storage);
+      for(const key of ['frameFps','navigationFps','writingFps'])assert(metrics.some(g=>g[key]?.some(n=>n>0)),key);
       const values=await page.locator('.frame-summary strong').allTextContents();
-      assert.equal(values.length,2);
+      assert.equal(values.length,3);
       assert(values.every(text=>/\d+ FPS/.test(text)));
       if(process.env.WRITE_FPS_CAPTURE){
         await page.waitForTimeout(400);

@@ -2,15 +2,18 @@ export const settingsKey='miles-write-render-settings-v1';
 export const baselineRevision='18f22988ad5b';
 
 export function readRenderSettings() {
+  // Phone defaults follow device identity, not the width of a split-screen iPad.
+  const ua=globalThis.navigator?.userAgent ?? '';
+  const phone=/iPhone|iPod|Windows Phone|Android.*Mobile|Mobile.*Android/i.test(ua);
   try {
     const settings=JSON.parse(localStorage.getItem(settingsKey) ?? '{}');
     return {
       mode:settings.mode==='previous' || settings.mode==='webgpu' ? settings.mode : 'auto',
-      powerSaving:settings.powerSaving===true,
+      powerSaving:typeof settings.powerSaving==='boolean' ? settings.powerSaving : phone,
       recording:settings.recording===true,
       share:settings.share!==false
     };
-  } catch { return {mode:'auto',powerSaving:false,recording:false,share:true}; }
+  } catch { return {mode:'auto',powerSaving:phone,recording:false,share:true}; }
 }
 
 export function deviceClass() {

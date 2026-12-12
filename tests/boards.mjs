@@ -111,7 +111,7 @@ try{
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       const btn=name=>page.getByRole('button',{name,exact:true});
       const pick=filename=>page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
-      const doc=name=>page.locator('img[alt="'+name+' · 1"]');
+      const doc=name=>page.getByRole('img',{name:name+' · 1',exact:true});
       const select=page.getByRole('combobox');
       await enter(page,url);await page.locator('.paper.ready').waitFor();
       await checkMenuGlass(page);
@@ -142,7 +142,7 @@ try{
         document.querySelector('.place-confirm').addEventListener('click',()=>{
           requestAnimationFrame(()=>{
             window.emptyAtReveal=!!document.querySelector('.placement-page')?.getAnimations().length &&
-              !document.querySelector('img[alt="讲义.pdf · 1"]');
+              !document.querySelector('.document-page[aria-label="讲义.pdf · 1"]');
           });
         },{once:true});
       });
@@ -172,7 +172,7 @@ try{
         const filename='并行'+i+'.pdf';
         await tab.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
         await tab.getByRole('button',{name:'新建画板'}).click();
-        await tab.locator('img[alt="'+filename+' · 1"]').waitFor();
+        await tab.getByRole('img',{name:filename+' · 1',exact:true}).waitFor();
       }));
       const assigned=await Promise.all([page,other].map(tab=>tab.getByRole('combobox').innerText()));
       assert.deepEqual(assigned.sort(),['画板 3','画板 4']);

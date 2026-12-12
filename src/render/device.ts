@@ -17,7 +17,7 @@ export async function acquireDevice(onLost:()=>void) {
       device=await adapter.requestDevice();
     }
     const info=adapter.info;
-    const shared:Shared={device,listeners:new Set(),valid:true,swiftShader:typeof window!=='undefined' && readRenderSettings().mode!=='webgpu' && info?.isFallbackAdapter===true && info.architecture==='swiftshader'};
+    const shared:Shared={device,listeners:new Set(),valid:true,swiftShader:(typeof window==='undefined' || readRenderSettings().mode!=='webgpu') && info?.isFallbackAdapter===true && info.architecture==='swiftshader'};
     const notify=()=>{
       if(!shared.valid)return;
       shared.valid=false;

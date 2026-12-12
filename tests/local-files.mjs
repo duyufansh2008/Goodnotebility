@@ -37,7 +37,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
       await item('导入本机文件').click();
       await (await picker).setFiles({name:filename,mimeType,buffer});
       if(mimeType.startsWith('image/') || mimeType==='application/pdf')await confirmPlacement();
-      try{await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),filename);}
+      try{await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth || img.getAttribute('aria-label')===n+' · 1' && img.hasAttribute('data-ready')),filename);}
       catch(e){throw Error('导入 '+filename+' failed: '+await page.locator('.notice').allTextContents(),{cause:e});}
     }
     async function readDownload(label){
@@ -80,7 +80,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
         consumed=await page.evaluate(()=>window.filePasteConsumed);
       }
       assert(consumed);await confirmPlacement();
-      await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth),name);
+      await page.waitForFunction(n=>[...document.querySelectorAll('.document-page')].some(img=>img.alt===n+' · 1' && img.naturalWidth || img.getAttribute('aria-label')===n+' · 1' && img.hasAttribute('data-ready')),name);
     }
     await pasteFile('local.pdf','application/pdf',source);
     const paper=page.locator('.document-page').first(),rect=await paper.boundingBox();
@@ -111,8 +111,7 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await page.getByRole('status').filter({hasText:'没有可读取的文件'}).waitFor();
     await pasteFile('roundtrip.pdf','',annotated,{keyboard:true});
     async function pixels(filename){
-      return page.locator('img[alt="'+filename+' · 1"]').evaluate(async img=>{
-        await img.decode();
+      return page.locator('[aria-label="'+filename+' · 1"] > canvas').evaluate(img=>{
         const c=document.createElement('canvas');c.width=460;c.height=360;const ctx=c.getContext('2d');ctx.drawImage(img,0,0,460,360);
         const d=ctx.getImageData(0,0,460,360).data;
         const dark=(x,y)=>Math.min(...d.slice((y*460+x)*4,(y*460+x)*4+3))<205;
@@ -140,12 +139,12 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     assert.equal(await library.getByRole('menuitem').count(),5);
     async function centered(alt){
       await page.waitForFunction(name=>{
-        const el=Array.from(document.querySelectorAll('.document-page')).find(img=>img.alt===name);
+        const el=Array.from(document.querySelectorAll('.document-page')).find(img=>(img.alt??img.getAttribute('aria-label'))===name);
         if(!el)return false;
         const r=el.getBoundingClientRect();
         return Math.abs(r.x+r.width/2-innerWidth/2)<1 && Math.abs(r.y+r.height/2-innerHeight/2)<1;
       },alt,{timeout:4500}).catch(async error=>{
-        const visible=await page.locator('.document-page').evaluateAll(imgs=>imgs.map(img=>[img.alt,img.getBoundingClientRect().toJSON()]));
+        const visible=await page.locator('.document-page').evaluateAll(imgs=>imgs.map(img=>[img.alt??img.getAttribute('aria-label'),img.getBoundingClientRect().toJSON()]));
         throw Error('Page should be centered: '+alt+' '+JSON.stringify(visible),{cause:error});
       });
     }
@@ -253,14 +252,16 @@ for(const name of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     await button('添加到当前画板').waitFor();
     assert.deepEqual(await page.evaluate(()=>window.pdfPaints),[],'import only reads page geometry');
     await confirmPlacement();
-    const loaded=n=>page.waitForFunction(n=>Array.from(document.querySelectorAll('img.document-page')).some(img=>img.alt==='Geometry.pdf · '+n && img.naturalWidth),n);
+    const loaded=n=>page.waitForFunction(n=>document.querySelector('[aria-label="Geometry.pdf · '+n+'"] > canvas'),n);
+    const widths=()=>page.locator('.document-page > canvas').evaluateAll(pages=>pages.map(c=>c.width));
     await loaded(1);
-    await page.waitForFunction(()=>window.pdfPaints.includes(804));
-    const early=await page.evaluate(()=>[...window.pdfPaints]);
+    await loaded(2);
+    const early=await widths();
     assert(early.length<=3 && early.includes(802),'only the first visible pages and neighbor are rasterized');
     await page.locator('.page-badge').press('End');
     await loaded(120);
-    const painted=await page.evaluate(()=>window.pdfPaints);
+    const painted=await widths();
+    assert.deepEqual(await page.evaluate(()=>window.pdfPaints),[],'displaying PDF pages never JPEG encodes');
     assert(painted.includes(1040) && !painted.includes(920),'jump skips intervening pages offline');
     console.log(name,'120-page PDF painted widths before jump',early,'after jump',painted);
     assert.deepEqual(errors,[]);

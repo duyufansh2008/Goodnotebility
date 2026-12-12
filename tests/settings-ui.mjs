@@ -8,10 +8,11 @@ try{
   for(const engine of (process.env.WRITE_ENGINES || 'chromium,webkit').split(',')){
     const browser=await ({chromium,webkit})[engine].launch(engine==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
-      for(const webgl of [true,false]){
+      for(const mode of ['plain','WebGL','CSS fallback']){
         const page=await browser.newPage({...devices['iPhone 13'],defaultBrowserType:undefined,locale:'zh-HK',serviceWorkers:'block'});
         try{
-          if(!webgl)await page.addInitScript(()=>{
+          if(mode!=='plain')await page.addInitScript(()=>localStorage.setItem('miles-write-render-settings-v1',JSON.stringify({powerSaving:false})));
+          if(mode==='CSS fallback')await page.addInitScript(()=>{
             const original=HTMLCanvasElement.prototype.getContext;
             HTMLCanvasElement.prototype.getContext=function(type,...options){
               return type.startsWith('webgl')?null:original.call(this,type,...options);
@@ -51,7 +52,7 @@ try{
           await input.fill('我的筆記');
           const inputStyle=await input.evaluate(el=>{
             const input=getComputedStyle(el);
-            const shell=getComputedStyle(el.closest('[data-glass-host]'));
+            const shell=getComputedStyle(el.closest('[data-glass-host],.plain-input'));
             return {appearance:input.appearance,border:input.borderTopWidth,outline:input.outlineStyle,
               focused:document.activeElement===el,shellOutline:shell.outlineStyle,shellRadius:parseFloat(shell.borderTopLeftRadius)>0};
           });
@@ -81,14 +82,14 @@ try{
           await remove.tap();
           const dialog=page.getByRole('alertdialog',{name:'要刪除「我的筆記」嗎？',exact:true});
           await dialog.waitFor();
-          assert.deepEqual(await page.evaluate(()=>window.firstAlertFrame),{top:true,opacity:'1',focused:true,tint:'94%'});
+          assert.deepEqual(await page.evaluate(()=>window.firstAlertFrame),{top:true,opacity:'1',focused:true,tint:mode==='plain'?'':'94%'});
           await dialog.getByRole('button',{name:'取消',exact:true}).tap();
           await dialog.waitFor({state:'hidden'});
           await remove.waitFor();
           await remove.tap();
           await dialog.getByRole('button',{name:'刪除畫板',exact:true}).tap();
           await page.getByText('尚未建立畫板',{exact:true}).waitFor();
-          console.log(engine,webgl?'WebGL':'CSS fallback','first-frame foreground, focus, rename and delete passed');
+          console.log(engine,mode,'first-frame foreground, focus, rename and delete passed');
         }finally{await page.close();}
       }
     }finally{await browser.close();}

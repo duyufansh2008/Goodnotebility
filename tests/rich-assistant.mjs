@@ -39,16 +39,19 @@ async function mobileGestures(browser,engine){
     const fixed=await camera();
     await touch('touchStart',[x-36,x+36]);await touch('touchMove',[x-54,x+54]);await touch('touchEnd',[]);
     const scaled=await card.boundingBox();assert(scaled.width>pan.width*1.25);assert.equal(await camera(),fixed);
-    // Upgrade a board left open by the previous release, keeping its conversation and world pose.
-    const old=await page.evaluate(()=>{
-      const key='miles-write-board-chat-1',state=JSON.parse(localStorage.getItem(key));
-      localStorage.setItem('miles-write-open-chat-1',state.id);
-      localStorage.setItem('miles-write-assistant-frame-1',JSON.stringify({x:state.x,y:state.y,scale:state.scale}));
-      localStorage.removeItem(key);return state;
+    // The signed-in board owns the pose. Older unscoped data must not
+    // replace the current account's conversation when the page reloads.
+    const readPose=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('miles-write-board-chat-1:fixture-person')));
+    const saved=await readPose();
+    assert(saved?.id && saved.scale>1.25);
+    await page.evaluate(()=>{
+      localStorage.setItem('miles-write-open-chat-1',crypto.randomUUID());
+      localStorage.setItem('miles-write-assistant-frame-1',JSON.stringify({x:0,y:0,scale:1}));
     });
     await page.reload();await card.waitFor();
-    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('miles-write-board-chat-1'))),old);
-    console.log(engine,'mobile paper pan, chat pinch and existing-chat migration passed');
+    assert.deepEqual(await readPose(),saved);
+    assert(Math.abs((await card.boundingBox()).width-scaled.width)<2);
+    console.log(engine,'mobile paper pan, chat pinch and account-scoped pose restoration passed');
   }finally{await page.close();}
 }
 async function exercise(engine){
@@ -65,7 +68,7 @@ async function exercise(engine){
     const pdf=await PDFDocument.create();pdf.addPage([280,380]).drawText('Canvas reference');
     await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'reference.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
     await page.getByRole('button',{name:'添加到当前画板'}).click();await page.getByRole('button',{name:'确认放置'}).click();
-    await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth>0);
+    await page.locator('.document-page[aria-label="reference.pdf · 1"] > canvas').waitFor();
     await page.evaluate(()=>{
       window.stages=[];
       const read=()=>{const s=document.querySelector('.assistant-frame')?.dataset.stage;if(s && !window.stages.includes(s))window.stages.push(s);};

@@ -79,7 +79,7 @@ async function exercise(engine){
       await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name,mimeType:'application/pdf',buffer:await makePdf(5)});
       await btn('添加到当前画板').click();await btn('确认放置').click();
     };
-    await importDoc('pdf202611.pdf');await page.locator('img[alt="采购资料.pdf · 1"]').waitFor();
+    await importDoc('pdf202611.pdf');await page.locator('[aria-label="采购资料.pdf · 1"] > canvas').waitFor();
     assert.equal(names.at(-1).pages.length,2);
     await importDoc('新生通知.pdf');
     await open();await btn('历史对话').click();

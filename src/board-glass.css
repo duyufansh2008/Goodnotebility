@@ -69,3 +69,86 @@ body:has(.board-controls.named) { --write-board-select-width: clamp(150px, 42vw,
 
 @source "./AccountControls.tsx";
 @source "./AdminLogin.tsx";
+
+/* The plain variants keep the same target sizes and UI SDK behavior. */
+.plain-button,.plain-select button,.plain-input {
+  box-sizing:border-box;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  border-radius:12px;
+  min-height:48px;
+  height:auto;
+  font-size:15px;
+  font-weight:550;
+  line-height:1.3;
+}
+.plain-button {
+  justify-content:center;
+  padding:8px 20px;
+}
+.plain-button:not([class*="bg-"]),.plain-select button,.plain-input {
+  background:var(--control-bg);
+  color:var(--control-text);
+  border:1px solid var(--control-edge);
+}
+.plain-button svg {width:18px;height:18px;flex:none}
+.plain-button:active:not(:disabled),.plain-select button:active {opacity:.75}
+.plain-select button {width:100%;padding:8px 14px;justify-content:space-between;min-width:0;text-align:start}
+.plain-select svg {flex:none}
+.plain-options,.plain-alert {
+  color:var(--control-text);
+  background:var(--control-bg);
+  border:1px solid var(--control-edge);
+  box-shadow:0 10px 28px #0d234124;
+  border-radius:16px;
+  font-size:15px;
+  padding:5px;
+  max-width:calc(100vw - 24px);
+}
+.plain-options{min-width:var(--anchor-width,9rem)}
+.plain-options [role="listbox"]{max-height:min(20rem,calc(var(--available-height,80dvh) - 16px));overflow:auto;overscroll-behavior:contain}
+.plain-options [role="option"]{display:flex;align-items:center;cursor:pointer;min-height:44px;padding:8px 14px;border-radius:10px;overflow-wrap:anywhere}
+.plain-options [data-highlighted]{background:var(--control-muted)}
+.plain-options [data-selected]{background:var(--control-on);color:var(--control-accent);font-weight:600}
+.plain-options [data-disabled]{opacity:.5;cursor:default}
+.plain-switch {display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;font-size:15px;cursor:pointer}
+.plain-switch:has(input:disabled){opacity:.5}
+.plain-switch input {
+  -webkit-appearance:none;
+  appearance:none;
+  flex:none;
+  width:50px;
+  height:30px;
+  margin:0;
+  border-radius:20px;
+  padding:3px;
+  background:#8996a6;
+  border:none;
+  cursor:pointer;
+}
+.plain-switch input::before {content:"";display:block;width:24px;height:24px;border-radius:50%;background:white}
+.plain-switch input:checked {background:#2366c7}
+.plain-switch input:checked::before {transform:translateX(20px)}
+.plain-switch input:focus-visible,.plain-input:focus-within {outline:2px solid var(--control-accent);outline-offset:3px}
+.plain-input {padding:0 2px 0 14px}
+.plain-input input {appearance:none;min-width:0;flex:1;background:transparent;border:0;color:inherit;outline:none;font-size:16px}
+.plain-input button {font-size:22px}
+.plain-input + [data-slot="field-error"] {font-size:14px;color:var(--write-danger,#b42c3f)}
+.plain-dim {position:fixed;inset:0;background:#0d1b3366;border:0;margin:0;padding:0;width:100%;height:100%}
+.plain-alert {
+  position:fixed;
+  inset:0;
+  margin:auto;
+  height:fit-content;
+  width:min(23rem,calc(100vw - 32px));
+  max-height:calc(100dvh - 32px);
+  overflow:auto;
+  padding:24px;
+  line-height:1.5;
+}
+.plain-alert h2 {font-size:19px;font-weight:650;color:inherit;overflow-wrap:anywhere}
+.plain-alert p {margin:6px 0 18px;color:inherit}
+.plain-alert button {height:auto;min-height:46px;border-radius:11px;background:var(--control-muted);color:var(--control-text)}
+.plain-alert button:last-child {background:#225fb7;color:#fff}
+.plain-alert.settings-delete-dialog button:last-child {background:#b42c3f}

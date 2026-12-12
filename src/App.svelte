@@ -111,7 +111,15 @@
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
   let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
-  const boardViewport=()=>({width:canvas.clientWidth,height:canvas.clientHeight});
+  // A new or recalled chat must leave its close and resize controls clear of the toolbar.
+  function boardViewport(){
+    const toolbar=assistButton?.closest('aside');
+    const board=canvas.parentElement!;
+    const edits=board.querySelector<HTMLElement>('.edits');
+    const fps=board.querySelector<HTMLElement>('.frame-readout');
+    const bottom=fps && fps.offsetTop>canvas.clientHeight/2 ? fps : edits;
+    return {width:toolbar?.offsetLeft ?? canvas.clientWidth,height:bottom?.offsetTop || canvas.clientHeight};
+  }
   function positionChat(object:BoardChat,commit:boolean){
     if(!assistant || object.id!==assistant.object.id)return;
     assistant={...assistant,object};
@@ -352,7 +360,7 @@
     finally{naming=undefined;if(doc)scheduleNames();}
   }
   let stopReveal=()=>{};
-  let camera=$state<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
+  let camera=$state.raw<Camera>({x:0,y:0,zoom:1}), status=$state(tr("正在打开")), note=$state('');
   let historyCount=$state(0), redoCount=$state(0), loaded=$state(false);
   let canvas=$state<HTMLCanvasElement>(null!), cursor:HTMLElement, assistButton=$state<HTMLButtonElement>(null!), docsButton=$state<HTMLButtonElement>(null!);
   let engine:Drawing, db:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
@@ -438,15 +446,16 @@
     return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
   let gridZoom=$state(1);
-  let browserFps=$state<number>(),navigationFps=$state<number>();
+  let browserFps=$state<number>(),navigationFps=$state<number>(),writingFps=$state<number>();
   onMount(()=>{
     if(recording && !temporary && !log)return watchRates((key,value)=>{
       if(key==='frameFps')browserFps=value;
+      else if(key==='writingFps')writingFps=value;
       else navigationFps=value;
     });
   });
   function moved(c:Camera,moving=false) {
-    camera=c;
+    if(c.x!==camera.x || c.y!==camera.y || c.zoom!==camera.zoom)camera=c;
     if(!moving || c.zoom<gridZoom*.8 || c.zoom>gridZoom*1.25)gridZoom=c.zoom;
     if(loaded)remember();
   }
@@ -669,7 +678,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup],.plain-options')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}
@@ -886,7 +895,7 @@
   {:else if !demo}
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
     {#if recording && !log && !temporary}
-      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS</div>
+      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS{#if writingFps!==undefined} · {tr('书写')} {writingFps} FPS{/if}</div>
     {/if}
     {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {/if}

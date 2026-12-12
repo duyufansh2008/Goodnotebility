@@ -1,3 +1,4 @@
+import {powerSaving} from '../power';
 import {workspacePath} from '../routes';
 import type {GPUStats} from './gpu-work';
 import {deviceClass, readRenderSettings, renderVariant} from './preferences.mjs';
@@ -7,7 +8,7 @@ export type Metric=keyof typeof bins;
 export type Histograms=Partial<Record<Metric,number[]>>;
 type Settings=ReturnType<typeof readRenderSettings>;
 export type RenderReport={
-  mode:Settings['mode']; variant:'previous'|'current'; device:'ipad'|'iphone'|'other';
+  powerSaving?:boolean;mode:Settings['mode']; variant:'previous'|'current'; device:'ipad'|'iphone'|'other';
   paper:string; glass:string; atlas:string; controls:string; build:string; metrics:Histograms;
 };
 type Batch=RenderReport & {id:string};
@@ -51,6 +52,8 @@ export function discardPencil(canvas:HTMLCanvasElement) {
 }
 
 let recentInteraction=-Infinity;
+let lastInput=-Infinity;
+const quietFrames:number[]=[];
 let raf=0, previousFrame=0, flushTimer=0, retryTimer=0, uploading=false;
 let lastGroup:ReturnType<typeof group>,groupAt=-Infinity;
 const batches=new Map<string,RenderReport>();
@@ -61,15 +64,16 @@ function group() {
   const root=document.documentElement.dataset;
   const paper=document.querySelector<HTMLCanvasElement>('canvas.paper.ready')?.dataset.renderer;
   if (!paper || !paperBackends.includes(paper)) return;
-  const atlas=surface(document.querySelector<HTMLElement>('.live-lenses:not([hidden])')?.dataset.renderer);
-  return {mode:readRenderSettings().mode,variant:root.renderVariant==='previous'?'previous' as const:'current' as const,
-    device:deviceClass(),paper,glass:surface(root.glassRenderer),atlas,controls:surface(root.sliderRenderer),
+  const atlas=powerSaving?"off":surface(document.querySelector<HTMLElement>('.live-lenses:not([hidden])')?.dataset.renderer);
+  const {mode}=readRenderSettings();
+  return {mode,powerSaving,variant:root.renderVariant==='previous'?'previous' as const:'current' as const,
+    device:deviceClass(),paper,glass:powerSaving?"off":surface(root.glassRenderer),atlas,controls:powerSaving?"off":surface(root.sliderRenderer),
     build:root.renderBuild ?? 'development'};
 }
-const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.device,report.paper,report.glass,report.atlas,report.controls,report.build].join('/');
+const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.device,report.paper,report.glass,report.atlas,report.controls,report.build,report.powerSaving].join('/');
 export function metric(key:Metric,value:number) {
   if (!recording || location.pathname!==workspacePath || document.hidden || !Number.isFinite(value) || value<0) return;
-  if (key!=='inkMs' && performance.now()-recentInteraction>750) return;
+  if (!key.endsWith('Fps') && key!=='inkMs' && performance.now()-recentInteraction>750) return;
   const now=performance.now();
   // One set of DOM and storage reads per sample window, even if several GPU
   // measurements and a frame callback arrive together.
@@ -80,7 +84,7 @@ export function metric(key:Metric,value:number) {
   let report=batches.get(id);
   if (!report) {report={...g,metrics:{}};batches.set(id,report);}
   const edges=bins[key];
-  const index=edges.findIndex(edge=>value<=edge);
+  const index=key.endsWith('Fps')?Math.min(edges.length,Math.round(value)):edges.findIndex(edge=>value<=edge);
   const counts=report.metrics[key] ??= Array(edges.length+1).fill(0);
   counts[index<0?edges.length:index]++;
   if (!flushTimer) flushTimer=window.setTimeout(flush,15000);
@@ -136,8 +140,7 @@ export async function uploadReports() {
 
 // Count a camera that changed more than once between browser paints only
 // once. A short pinch contributes its own interval, without the idle tail.
-type RateKey='frameFps'|'navigationFps';
-let cameraChanged=false,ending=false;
+type RateKey='frameFps'|'navigationFps'|'writingFps';
 let showRate:((key:RateKey,fps:number)=>void)|undefined;
 export function watchRates(update:typeof showRate){
   showRate=update;
@@ -156,7 +159,8 @@ function rateWindow(key:RateKey){
   }
   return {
     tick(now:number){
-      if(last && now>last)frames++;
+      if(now<=last)return;
+      if(last)frames++;
       else start=now;
       last=now;
       if(now-start>=500)publish();
@@ -167,21 +171,25 @@ function rateWindow(key:RateKey){
     }
   };
 }
-const browserRate=rateWindow('frameFps'),navigationRate=rateWindow('navigationFps');
-export function navigationDelivered(){
-  if(recording && raf && !document.hidden && location.pathname===workspacePath)cameraChanged=true;
+const browserRate=rateWindow('frameFps'),navigationRate=rateWindow('navigationFps'),writingRate=rateWindow('writingFps');
+// All callbacks in one rendering opportunity share the document timeline.
+// Count the delivered update itself, even when the input ends before tick().
+function delivery(rate:ReturnType<typeof rateWindow>){
+  if(!recording || !raf || document.hidden || location.pathname!==workspacePath)return;
+  const stamp=document.timeline.currentTime;
+  if(typeof stamp==='number')rate.tick(stamp);
 }
-export function resetNavigationFps(){
-  if(!recording)return;
-  if(cameraChanged)ending=true;
-  else navigationRate.finish();
-}
+export function navigationDelivered(){delivery(navigationRate);}
+export function writingDelivered(){delivery(writingRate);}
+export function resetNavigationFps(){navigationRate.finish();}
+export function finishWriting(){writingRate.finish();}
 function endInteraction(){
   cancelAnimationFrame(raf);
   raf=previousFrame=0;
-  cameraChanged=ending=false;
+  lastInput=-Infinity;quietFrames.length=0;
   browserRate.finish();
   navigationRate.finish();
+  writingRate.finish();
 }
 export function finishDiagnostics(){
   if(!recording)return;
@@ -190,18 +198,23 @@ export function finishDiagnostics(){
   groupAt=-Infinity;
   flush();
 }
+
 function tick(now:number){
-  // Stop sampling when the input stream stops. Counting quiet frames after
-  // every flick used to make short gestures look like the idle refresh rate.
-  if(document.hidden || location.pathname!==workspacePath || now-recentInteraction>120 && !cameraChanged){
+  if(document.hidden || location.pathname!==workspacePath || now-recentInteraction>160 && previousFrame!==0){
     endInteraction();return;
   }
-  if(previousFrame && now>previousFrame)metric('frameMs',now-previousFrame);
-  browserRate.tick(now);
-  if(cameraChanged)navigationRate.tick(now);
-  if(ending)navigationRate.finish();
-  cameraChanged=ending=false;
-  previousFrame=now;
+  // Count callbacks between successive inputs. Exclude callbacks after
+  // the final event so that an idle tail cannot inflate a short sample.
+  quietFrames.push(now);
+  if(lastInput!==recentInteraction){
+    for(const stamp of quietFrames){
+      if(previousFrame && stamp>previousFrame)metric('frameMs',stamp-previousFrame);
+      browserRate.tick(stamp);
+      previousFrame=stamp;
+    }
+    quietFrames.length=0;
+    lastInput=recentInteraction;
+  }
   raf=requestAnimationFrame(tick);
 }
 function observeInput(event:Event) {
@@ -209,7 +222,9 @@ function observeInput(event:Event) {
   const target=event.target;
   if (!(target instanceof Element) || target.closest('button,input,textarea,select') || !target.closest('main')?.querySelector('canvas.paper.ready')) return;
   if (event.type==='pointermove' && !(event as PointerEvent).buttons) return;
-  recentInteraction=performance.now();
+  const now=performance.now();
+  if(raf && now-recentInteraction>250 && quietFrames.length)endInteraction();
+  recentInteraction=now;
   if(!raf)raf=requestAnimationFrame(tick);
 }
 export function reportPaperGPU(v:GPUStats) {

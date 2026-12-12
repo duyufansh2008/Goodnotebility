@@ -1,3 +1,4 @@
+import { cacheBudget } from './cache-budget';
 import { raster, rasterContext, type Raster } from './raster';
 import { gpuWork, type GPUStats } from './gpu-work';
 import { acquireDevice } from './device';
@@ -8,7 +9,7 @@ import type { Scene, Tile } from '../scene';
 
 declare const GPUTextureUsage: {TEXTURE_BINDING:number; COPY_DST:number; RENDER_ATTACHMENT:number};
 declare const GPUBufferUsage: {VERTEX:number; COPY_DST:number; UNIFORM:number};
-const tileTextureLimit=24; // 512² RGBA8 tiles: up to 24 MiB retained between submissions.
+const tileTextureLimit=cacheBudget.gpu;
 export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean,completed:(timing:GPUStats)=>void) {
   // Preserve the displayed pixels between frames. WebGPU swap-chain textures expire after presentation.
   const display=rasterContext(output);
@@ -16,7 +17,7 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
   const surface=work.getContext('webgpu');
   if(!surface || !('configure' in surface))throw Error('WebGPU presentation unavailable');
   const context:GPUCanvasContext=surface;
-  const {device,release}=await acquireDevice(onLost);
+  const {device,release,swiftShader:software}=await acquireDevice(onLost);
   const format=navigator.gpu.getPreferredCanvasFormat();
   type TileTexture={texture:GPUTexture;group:GPUBindGroup;revision:number};
   const tiles=new Map<Tile,TileTexture>();
@@ -94,35 +95,19 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
         output.width=w;output.height=h;damage={x:0,y:0,right:w,bottom:h};reset=true;
       }
       for(const tile of tiles.keys())if(tile.canvas.width===1)dropTile(tile,true);
-      // Committed tiles already have their final colors. Place them on the retained display without
-      // uploading them to the GPU and copying the whole viewport back during a pan or zoom.
-      if(!stroke){
-        prepared=undefined;
-        scene.paint(display,camera,dpr,damage,'low'); // Match the tile shader’s bilinear interpolation.
-        return;
-      }
       const x=Math.max(0,damage.x),y=Math.max(0,damage.y);
       const width=Math.min(w,damage.right)-x,height=Math.min(h,damage.bottom)-y;
       if(width<=0 || height<=0)return;
-      if(dirty || reset)prepared=undefined;
-      if(!mask || mask.width!==w || mask.height!==h){
-        releaseTexture(mask);releaseTexture(tip);
-        mask=texture(w,h,'r8unorm',attachment);tip=texture(w,h,'r8unorm',attachment);
-        group=undefined;reset=true;
+      if(!stroke){
+        prepared=undefined;
+        // Avoid full texture uploads for small edits or software adapters.
+        if(width*height<512*512 || !scene.entries.size || software){
+          scene.paint(display,camera,dpr,damage,'low');return;
+        }
       }
       uploads=hits=misses=0;
       const frame=queue.frame();
-      // Keep the backdrop local to the damaged region. Mask history retains native pixels
-      // across the full stroke, while the backdrop can discard its previous contents.
-      if(!prepared || x<prepared.x || y<prepared.y || x+width>prepared.right || y+height>prepared.bottom){
-        const block=128;
-        const region=prepared={x:Math.floor(x/block)*block,y:Math.floor(y/block)*block,
-          right:Math.min(w,Math.ceil((x+width)/block)*block),bottom:Math.min(h,Math.ceil((y+height)/block)*block)};
-        const rw=region.right-region.x,rh=region.bottom-region.y;
-        if(!base || base.width<rw || base.height<rh || base.width*base.height>rw*rh*4){
-          releaseTexture(base);
-          base=texture(rw,rh,format,attachment);baseView=base.createView();group=undefined;
-        }
+      function compositeTiles(target:GPUTextureView,bw:number,bh:number,region:Box){
         const groups:GPUBindGroup[]=[],rects:number[]=[],used=new Set<Tile>();
         scene.eachTile(camera,dpr,region,(tile,x,y,width,height)=>{
           if(!tile)return;
@@ -151,19 +136,52 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
             upload(cached.texture,tile.canvas,a);
             cached.revision=tile.revision;
           }else if(detailed)hits++;
-          const bw=base!.width,bh=base!.height;
+
           rects.push((x-region.x)*2/bw-1,1-(y-region.y)*2/bh,width*2/bw,-height*2/bh);groups.push(cached.group);
         },1);
-        const pass=frame.pass({colorAttachments:[{view:baseView!,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
+        const pass=frame.pass({colorAttachments:[{view:target,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]},!stroke);
         if(groups.length){
           const bytes=rects.length*4;
           if(!vertices || vertices.size<bytes){vertices?.destroy();vertices=device.createBuffer({size:2**Math.ceil(Math.log2(Math.max(256,bytes))),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});}
           device.queue.writeBuffer(vertices,0,new Float32Array(rects));
-          pass.setScissorRect(0,0,rw,rh);
+          pass.setScissorRect(0,0,region.right-region.x,region.bottom-region.y);
           pass.setPipeline(tilePipeline);pass.setVertexBuffer(0,vertices);
           groups.forEach((g,i)=>{pass.setBindGroup(0,g);pass.draw(4,1,0,i);});
         }
         pass.end();
+      }
+      function submit(){
+        const stats=detailed?{pending:queue.pending+1,uploads,allocated,resident,hits,misses}:undefined;
+        frame.submit(stats);
+        while(tiles.size+available.length>tileTextureLimit)dropTile(tiles.keys().next().value!);
+        if(stats)stats.resident=resident;
+        display.clearRect(x,y,width,height);
+        display.drawImage(work,0,0,width,height,x,y,width,height);
+      }
+      if(!stroke){
+        if(work.width!==width)work.width=width;
+        if(work.height!==height)work.height=height;
+        compositeTiles(context.getCurrentTexture().createView(),width,height,{x,y,right:x+width,bottom:y+height});
+        submit();return;
+      }
+      if(dirty || reset)prepared=undefined;
+      if(!mask || mask.width!==w || mask.height!==h){
+        releaseTexture(mask);releaseTexture(tip);
+        mask=texture(w,h,'r8unorm',attachment);tip=texture(w,h,'r8unorm',attachment);
+        group=undefined;reset=true;
+      }
+      // Keep the backdrop local to the damaged region. Mask history retains native pixels
+      // across the full stroke, while the backdrop can discard its previous contents.
+      if(!prepared || x<prepared.x || y<prepared.y || x+width>prepared.right || y+height>prepared.bottom){
+        const block=128;
+        const region=prepared={x:Math.floor(x/block)*block,y:Math.floor(y/block)*block,
+          right:Math.min(w,Math.ceil((x+width)/block)*block),bottom:Math.min(h,Math.ceil((y+height)/block)*block)};
+        const rw=region.right-region.x,rh=region.bottom-region.y;
+        if(!base || base.width<rw || base.height<rh || base.width*base.height>rw*rh*4){
+          releaseTexture(base);
+          base=texture(rw,rh,format,attachment);baseView=base.createView();group=undefined;
+        }
+        compositeTiles(baseView!,base!.width,base!.height,region);
       }
       group??=device.createBindGroup({layout:inkPipeline.getBindGroupLayout(0),entries:[
         {binding:2,resource:baseView!},{binding:3,resource:mask!.createView()},{binding:4,resource:{buffer:params!}},
@@ -191,13 +209,7 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
       const pass=frame.pass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]},true);
       pass.setScissorRect(0,0,width,height);
       pass.setPipeline(inkPipeline);pass.setBindGroup(0,group!);pass.draw(3);pass.end();
-      const stats=detailed?{pending:queue.pending+1,uploads,allocated,resident,hits,misses}:undefined;
-      frame.submit(stats);
-      // A large damage region can temporarily keep more tiles alive within one encoder.
-      while(tiles.size+available.length>tileTextureLimit)dropTile(tiles.keys().next().value!);
-      if(stats)stats.resident=resident;
-      display.clearRect(x,y,width,height);
-      display.drawImage(work,0,0,width,height,x,y,width,height);
+      submit();
     }
     return {draw,close,get pending(){return queue.pending;}};
   }catch(error){close();throw error;}

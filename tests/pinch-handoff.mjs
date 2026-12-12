@@ -34,7 +34,7 @@ try{
       await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'Pinch.pdf',mimeType:'application/pdf',buffer:pdf});
       await button('添加到当前画板').click();
       await button('确认放置').click();
-      await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth);
+      await page.waitForFunction(()=>document.querySelector('.document-page > canvas')?.width);
       await page.evaluate(()=>window.paperSettled());
       const result=await page.evaluate(async()=>{
         const paper=document.querySelector('.paper'),guide=document.querySelector('.document-page');
@@ -67,6 +67,7 @@ try{
         }
         check('before');
         let x=cx,y=cy;
+        let interrupted=0;
         for(const end of [.42,2.45,.62]){
           const finger=(type,d)=>{fire(type,1,x-d,y);fire(type,2,x+d,y);};
           finger('down',110);
@@ -76,16 +77,22 @@ try{
             await next();check('moving');
           }
           finger('up',110*end);
+          // Begin the next gesture while the previous result is still in flight.
+          if(end===.42){
+            await next();check('first release');
+            if(document.querySelector('main[data-navigating]'))interrupted++;
+            continue;
+          }
           for(let n=0;n<90 && document.querySelector('main[data-navigating]');n++){
             await next();check('waiting');
           }
           await window.paperSettled();check('settled');
         }
-        return {frames,handoffs,misses};
+        return {frames,handoffs,interrupted,misses};
       });
       console.log(name,JSON.stringify(result));
       assert.deepEqual(errors,[]);
-      if(name==='chromium')assert(result.handoffs>0);
+      if(name==='chromium')assert(result.handoffs>0 && result.interrupted>0);
       assert.deepEqual(result.misses,[]);
     }finally{await browser.close();}
   }

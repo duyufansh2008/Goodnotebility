@@ -1,3 +1,4 @@
+import {cacheBudget} from './render/cache-budget';
 import {tr} from './i18n.ts';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -33,12 +34,20 @@ async function paintPage(page:PDFPageProxy,signal?:AbortSignal){
   signal?.addEventListener('abort',cancel,{once:true});
   try{
     await task.promise;
-    const image=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error(tr("无法生成 PDF 页图"))),'image/jpeg',.94));
-    return await readData(image);
+    return canvas;
+  }catch(error){
+    canvas.width=canvas.height=1;
+    throw error;
   }finally{
     signal?.removeEventListener('abort',cancel);
-    canvas.width=canvas.height=1;page.cleanup();
+    page.cleanup();
   }
+}
+
+// Serialization is for saved previews, assistant input and export only.
+async function encoded(canvas:HTMLCanvasElement){
+    const image=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error(tr("无法生成 PDF 页图"))),'image/jpeg',.94));
+    return readData(image);
 }
 
 export async function pdfPages(file:File, progress:(value:string)=>void,preview=false) {
@@ -54,7 +63,11 @@ export async function pdfPages(file:File, progress:(value:string)=>void,preview=
       const [x,y]=view.convertToPdfPoint(0,height);
       const [r,s]=view.convertToPdfPoint(width,height),[t,u]=view.convertToPdfPoint(0,0);
       const metadata:DocumentPage={width,height,pdfMatrix:[r-x,s-y,t-x,u-y,x,y]};
-      if(preview)metadata.image=await paintPage(page);
+      if(preview){
+        const canvas=await paintPage(page);
+        try{metadata.image=await encoded(canvas);}
+        finally{canvas.width=canvas.height=1;}
+      }
       else page.cleanup();
       pages.push(metadata);
     }
@@ -65,37 +78,48 @@ export async function pdfPages(file:File, progress:(value:string)=>void,preview=
   } finally {await task.destroy();}
 }
 
-// Rasterize one page at a time, including across documents. Rapid scrolling cancels obsolete work
-// before it allocates a canvas. Saved boards need only the source PDF and its page geometry.
-const recent:{source:string;index:number;image:string}[]=[];
-let queue=Promise.resolve();
+// PDF.js parses the source in its worker. Keep the visible canvas and the
+// recently detached pages, without JPEG, Base64 or a second decoded copy.
+const recent:{index:number;canvas:HTMLCanvasElement}[]=[];
 let opened:{source:string;task:ReturnType<typeof openPdf>}|undefined;
 let idle:ReturnType<typeof setTimeout>;
-export function renderPdfPage(source:string,index:number,signal?:AbortSignal):Promise<string>{
+let queue=Promise.resolve();
+export function pageSurface(source:string,index:number,signal?:AbortSignal){
   const render=async()=>{
     signal?.throwIfAborted();
-    const hit=recent.findIndex(p=>p.source===source && p.index===index);
-    if(hit>=0){const [page]=recent.splice(hit,1);recent.push(page);return page.image;}
     clearTimeout(idle);
     try{
       if(opened?.source!==source){
+        recent.length=0;
         await opened?.task.destroy();opened=undefined;
         signal?.throwIfAborted();
         opened={source,task:openPdf(pdfBytes(source))};
       }
+      const hit=recent.findIndex(p=>p.index===index);
+      if(hit>=0){
+        const [page]=recent.splice(hit,1);recent.push(page);
+        return page.canvas;
+      }
       const pdf=await opened.task.promise;
       signal?.throwIfAborted();
       const page=await pdf.getPage(index+1);
-      const image=await paintPage(page,signal);
+      const canvas=await paintPage(page,signal);
       signal?.throwIfAborted();
-      recent.push({source,index,image});
-      while(recent.length>6 || recent.reduce((n,p)=>n+p.image.length,0)>16*1024*1024)recent.shift();
-      return image;
+      recent.push({index,canvas});
+      while(recent.length>8 || recent.reduce((n,p)=>n+p.canvas.width*p.canvas.height,0)>cacheBudget.pages*512*512)recent.shift();
+      return canvas;
     }finally{
-      idle=setTimeout(()=>{const old=opened;opened=undefined;void old?.task.destroy().catch(()=>{});recent.length=0;},30000);
+      idle=setTimeout(()=>{
+        const old=opened;opened=undefined;
+        void old?.task.destroy().catch(()=>{});
+        recent.length=0;
+      },30000);
     }
   };
   const result=queue.then(render);
   queue=result.then(()=>{},()=>{});
   return result;
+}
+export async function renderPdfPage(source:string,index:number,signal?:AbortSignal){
+  return encoded(await pageSurface(source,index,signal));
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { powerSaving } from './power';
   import { glass } from './glass';
 
   let {id,trigger,children,close,open}:{open:boolean;id:string;trigger:HTMLButtonElement;children:Snippet;close:()=>void}=$props();
@@ -16,6 +17,7 @@
   $effect(()=>{
     const node=surface,button=trigger,content=list,back=skin;
     if(!node || !button || !content || !back)return;
+    if(powerSaving){node.dataset.fallback='';return;}
     let gone=false;
     void import('./menu-motion').then(({menuMotion})=>{
       if(gone)return;

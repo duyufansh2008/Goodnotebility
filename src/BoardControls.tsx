@@ -1,7 +1,8 @@
+import {Choice,AlertContent} from './controls';
 import {tr} from './i18n';
 import { createRoot } from 'react-dom/client';
-import { GlassSelect, type GlassSelectOption } from './components/liquid-glass/glass-select';
-import { createAlertDialogController, GlassDialog, GlassDialogClose, GlassDialogContent,
+import { type GlassSelectOption } from './components/liquid-glass/glass-select';
+import { createAlertDialogController, GlassDialog, GlassDialogClose,
   GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
 import './board-glass.css';
 
@@ -24,10 +25,10 @@ export function boardControls(host:HTMLElement) {
     const options:GlassSelectOption[]=boards.map(id=>({value:String(id),label:id===0?tr("设置"):titles[id] || tr("画板 ")+id}));
     options.push({value:'new',label:<span data-new-board>{tr("+新画板")}</span>});
     root.render(<>
-      <GlassSelect label={<span className="sr">{tr("切换画板")}</span>} options={options}
+      <Choice label={<span className="sr">{tr("切换画板")}</span>} options={options}
         className="board-select" value={String(board)} disabled={disabled} onValueChange={v=>{if(v)choose(v==='new'?'new':v==='0'?'settings':Number(v))}} />
       <GlassDialog alert controller={destination} onOpenChangeComplete={open=>{if(!open)closed();}}>
-        <GlassDialogContent>
+        <AlertContent>
           <GlassDialogTitle>{tr("将资料添加到哪里？")}</GlassDialogTitle>
           <GlassDialogDescription>{tr("在当前画板可以先拖动调整位置。")}</GlassDialogDescription>
           <GlassDialogFooter>
@@ -35,7 +36,7 @@ export function boardControls(host:HTMLElement) {
             <GlassDialogClose value="new">{tr("新建画板")}</GlassDialogClose>
             <GlassDialogClose value="current" variant="solid">{tr("添加到当前画板")}</GlassDialogClose>
           </GlassDialogFooter>
-        </GlassDialogContent>
+        </AlertContent>
       </GlassDialog>
     </>);
   }

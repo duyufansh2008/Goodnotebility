@@ -1,13 +1,10 @@
+import {Button,Choice,Switch,TextInput,AlertContent} from './controls';
 import {RenderSettings} from './RenderSettings';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
-import { GlassButton } from './components/liquid-glass/glass-button';
-import { createConfirm, GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription,
+import { createConfirm, GlassDialog, GlassDialogClose, GlassDialogDescription,
   GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog';
-import { GlassSelect } from './components/liquid-glass/glass-select';
-import { GlassInput } from './components/liquid-glass/glass-input';
-import { Switch } from './components/liquid-glass/controls/Switch';
 import { language, tr } from './i18n';
 import { policies } from './policies';
 import './board-glass.css';
@@ -83,7 +80,7 @@ function PreferenceSelect({name,label,options,value}: {
 }) {
   return <div className="settings-row appearance-row">
     <span>{label}</span>
-    <GlassSelect className="appearance-select" label={<span className="sr">{label}</span>}
+    <Choice className="appearance-select" label={<span className="sr">{label}</span>}
       options={options} value={value || options[0].value}
       onValueChange={next => { if (next) document.documentElement.dataset[name] = next; }}/>
   </div>;
@@ -131,20 +128,20 @@ function SettingsBoard(p: Props) {
   return <div className="settings-content">
     <header className="settings-header">
       <h1 ref={heading} tabIndex={-1}>{tr('设置')}</h1>
-      {p.back && <GlassButton size="lg" disabled={busy} onClick={p.back} iconPosition="start"
+      {p.back && <Button size="lg" disabled={busy} onClick={p.back} iconPosition="start"
         icon={<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none"/></svg>}>
         {tr('返回画板')}
-      </GlassButton>}
+      </Button>}
     </header>
     <nav className="settings-navigation" aria-label={tr('设置')}>
       {sections.map(({id,label,icon})=>
-        <GlassButton key={id} size="lg" material="tinted" disabled={busy} pull={false}
+        <Button key={id} size="lg" material="tinted" disabled={busy} pull={false}
           aria-current={id===section?'page':undefined} onClick={()=>navigate(id)}
           className={id===section?'bg-[#2264b9] text-white':'bg-[#e8eff8] text-[#234363] dark:bg-[#323d4d] dark:text-white'}
           iconPosition="start" icon={<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={icon}/></svg>}>
           {label}
-        </GlassButton>)}
+        </Button>)}
     </nav>
     <div key={section} className="settings-detail" data-section={section}>
     {section==='paper' && <>
@@ -156,8 +153,8 @@ function SettingsBoard(p: Props) {
         <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
       </section>
       <section className="settings-section settings-resources" aria-label={tr('入门教程')}>
-        <GlassButton size="lg" disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</GlassButton>
-        <GlassButton size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</GlassButton>
+        <Button size="lg" disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</Button>
+        <Button size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</Button>
       </section>
     </>}
     {section==='performance' && <RenderSettings/>}
@@ -165,7 +162,7 @@ function SettingsBoard(p: Props) {
     <section className="settings-section" aria-labelledby="settings-boards-title">
       <div className="settings-row">
         <h2 id="settings-boards-title">{tr('我的画板')}</h2>
-        <GlassButton size="lg" disabled={busy} onClick={() => run(p.create,setBoardError)}>{tr('新建画板')}</GlassButton>
+        <Button size="lg" disabled={busy} onClick={() => run(p.create,setBoardError)}>{tr('新建画板')}</Button>
       </div>
       {p.boards.length ? <ul className="settings-board-list">
         {p.boards.map(({id, name: saved, current}) => {
@@ -177,20 +174,20 @@ function SettingsBoard(p: Props) {
                 {current && <p>{tr('当前画板')}</p>}
               </div>
               <div className="settings-actions settings-board-actions">
-                <GlassButton size="lg" disabled={busy || renaming === id} aria-label={tr('重命名「{0}」',title)}
-                  onClick={() => { setBoardError(''); setRenaming(id); setName(saved); }}>{tr('重命名')}</GlassButton>
-                <GlassButton size="lg" disabled={busy} aria-label={tr('删除「{0}」',title)}
-                  material="tinted" className="bg-[#fae7ea] text-[#9d2033] dark:bg-[#562c39] dark:text-[#ffccd3]" onClick={() => void remove(id,title)}>{tr('删除')}</GlassButton>
+                <Button size="lg" disabled={busy || renaming === id} aria-label={tr('重命名「{0}」',title)}
+                  onClick={() => { setBoardError(''); setRenaming(id); setName(saved); }}>{tr('重命名')}</Button>
+                <Button size="lg" disabled={busy} aria-label={tr('删除「{0}」',title)}
+                  material="tinted" className="bg-[#fae7ea] text-[#9d2033] dark:bg-[#562c39] dark:text-[#ffccd3]" onClick={() => void remove(id,title)}>{tr('删除')}</Button>
               </div>
             </div>
             {renaming === id && <form className="settings-form" onSubmit={e => { e.preventDefault(); if (name.trim()) void run(() => p.rename(id,name.trim()),setBoardError); }}>
               <Field name="title">
                 <FieldLabel>{tr('画板名称')}</FieldLabel>
-                <GlassInput value={name} onValueChange={setName} maxLength={100} autoFocus disabled={busy} clearLabel={tr('清除画板名称')} className="w-full"/>
+                <TextInput value={name} onValueChange={setName} maxLength={100} autoFocus disabled={busy} clearLabel={tr('清除画板名称')} className="w-full"/>
               </Field>
               <div className="settings-actions">
-                <GlassButton size="lg" disabled={busy} onClick={() => setRenaming(undefined)}>{tr('取消')}</GlassButton>
-                <GlassButton size="lg" type="submit" disabled={busy || !name.trim()}>{tr('保存名称')}</GlassButton>
+                <Button size="lg" disabled={busy} onClick={() => setRenaming(undefined)}>{tr('取消')}</Button>
+                <Button size="lg" type="submit" disabled={busy || !name.trim()}>{tr('保存名称')}</Button>
               </div>
             </form>}
           </li>;
@@ -213,29 +210,29 @@ function SettingsBoard(p: Props) {
           }}/>
         <p role="status">{p.status}</p>
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&
-          <GlassButton size="lg" disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</GlassButton>}
+          <Button size="lg" disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</Button>}
         {action === 'drive' && <div className="settings-confirm">
           <p>{tr('开启后，浏览器会把此账户的画板和附件同步到你的 Google Drive 应用专用目录。Miles Write 无法读取你的普通 Drive 文件。')}</p>
           <div className="settings-actions">
-            <GlassButton size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
-            <GlassButton size="lg" disabled={busy || !p.online} onClick={() => run(() => p.toggle(true))}>{tr('同意并授权 Google Drive')}</GlassButton>
+            <Button size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</Button>
+            <Button size="lg" disabled={busy || !p.online} onClick={() => run(() => p.toggle(true))}>{tr('同意并授权 Google Drive')}</Button>
           </div>
         </div>}
       </div>}
       {p.legacy && (action === 'legacy' ? <div className="settings-confirm">
         <p>{tr('旧版画板未关联账户。确认这些画板属于你后，会把它们复制到当前 Google 账户。')}{p.enabled ? tr('已开启同步，副本也会上传到 Drive。') : tr('副本将先保存在本机。')}</p>
         <div className="settings-actions">
-          <GlassButton size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
-          <GlassButton size="lg" disabled={busy} onClick={() => run(p.migrate)}>{tr('确认归入当前账户')}</GlassButton>
+          <Button size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</Button>
+          <Button size="lg" disabled={busy} onClick={() => run(p.migrate)}>{tr('确认归入当前账户')}</Button>
         </div>
-      </div> : <GlassButton size="lg" disabled={busy} onClick={() => setAction('legacy')}>{tr('取回本机旧画板')}</GlassButton>)}
+      </div> : <Button size="lg" disabled={busy} onClick={() => setAction('legacy')}>{tr('取回本机旧画板')}</Button>)}
       {error && <p role="alert">{error}</p>}
-      <GlassButton size="lg" disabled={busy} onClick={() => run(p.logout)}>{tr('退出登录')}</GlassButton>
+      <Button size="lg" disabled={busy} onClick={() => run(p.logout)}>{tr('退出登录')}</Button>
       <nav className="policy-links">{policies.map(policy => <a key={policy.path} href={policy.path}>{policy.copy[language].title}</a>)}</nav>
     </section>}
     </div>
     <GlassDialog alert controller={confirmDelete.controller}>
-      <GlassDialogContent className="settings-delete-dialog" tint={0.94} blur={20} optics={{frostMix:1}}>
+      <AlertContent className="settings-delete-dialog" tint={0.94} blur={20} optics={{frostMix:1}}>
         <GlassDialogTitle>{tr('删除「{0}」？',deleteTitle)}</GlassDialogTitle>
         <GlassDialogDescription>{p.enabled
           ? tr('画板的笔迹和附件将被删除，并同步到使用此账户的其他设备。此操作无法撤销。')
@@ -244,7 +241,7 @@ function SettingsBoard(p: Props) {
           <GlassDialogClose>{tr('取消')}</GlassDialogClose>
           <GlassDialogClose variant="solid" value="confirm">{tr('删除画板')}</GlassDialogClose>
         </GlassDialogFooter>
-      </GlassDialogContent>
+      </AlertContent>
     </GlassDialog>
   </div>;
 }

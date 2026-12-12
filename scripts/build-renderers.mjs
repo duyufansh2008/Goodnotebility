@@ -12,12 +12,15 @@ try {
   const files=['index.html','word.html','package.json','tsconfig.json','vite.config.mjs','public','src','scripts'];
   for (const path of files) cpSync(path,resolve(staging,path),{recursive:true});
   symlinkSync(resolve('node_modules'),resolve(staging,'node_modules'),'dir');
-  const rendering=['src/canvas.ts','src/glass.ts','src/scene.ts','src/write.css','src/Login.tsx',
+  // The pinned sweep predates preloading on hover.
+  const login=resolve(staging,'src/Login.tsx');
+  writeFileSync(login,readFileSync(login,'utf8').replace('prepareTransitions,','').replaceAll('if(!powerSaving)void prepareTransitions();',''));
+  const rendering=['src/canvas.ts','src/glass.ts','src/scene.ts','src/write.css',
     'src/render','src/components/liquid-glass','src/vendor/liquid-glass/controls/glass/runtime.ts'];
   const paths=git('ls-tree','-r','--name-only',baselineRevision,'--',...rendering).toString().trim().split('\n');
   for (const path of paths) {
     if(path==='src/render/navigation-paper.ts')continue;
-    const file=resolve(staging,path);
+    const file=resolve(staging,path==='src/glass.ts'?'src/glass-renderer.ts':path);
     let value=git('show',baselineRevision+':'+path);
     if(path==='src/scene.ts')value=value.toString()
       .replace('import { drawStroke','import { comparePaint, paintOrder, drawStroke')
@@ -25,27 +28,15 @@ try {
       .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')
       .replace('a.stroke.id.localeCompare(b.stroke.id)','comparePaint(a.stroke,b.stroke)');
     if(path==='src/glass.ts'){
-      const prepare=/export function prepareGlass[\s\S]+?(?=export function warmGlass)/;
-      const glass=readFileSync('src/glass.ts','utf8');
+      const prepare=/type PageFrame=[\s\S]+?(?=export function warmGlass)/;
+      const glass=readFileSync('src/glass-renderer.ts','utf8');
       const shared=glass.match(prepare)?.[0];
       if(!shared || !prepare.test(value.toString()))throw Error('Missing glass atlas preparation');
-      // Older engines paint each visible control on its own canvas. Both
-      // builds use the same view geometry for that fallback.
-      const lens=/      lens\(\)\{[\s\S]+?(?=      drawn\(\))/;
-      const view=glass.match(lens)?.[0];
-      if(!view || !lens.test(value.toString()))throw Error('Missing toolbar lens');
-      value=value.toString().replace(prepare,()=>shared)
-        .replace(lens,()=>view.replace('paintPatch(back,box,w,h);','direct?.observe(back.canvas);paintPatch(back,box,w,h);'))
-        .replaceAll('drawPaperLenses(atlas,camera)', 'drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1)');
+      value=value.toString().replace(prepare,()=>shared);
     }
     if(path==='src/render/lens-texture.ts')value=value.toString()
       .replace('damage?:Box}', 'damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void}')
       .replace('        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);','        atlas.paint(dx,dy,dw,dh);\n        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);');
-    if(path==='src/render/live-lens.ts')value=value.toString()
-      .replace('draw(atlas:LensAtlas,camera:Camera){','draw(atlas:LensAtlas,camera:Camera,quality:number){')
-      .replace('Math.sqrt(4*1024*1024/(width*height)));','Math.sqrt(4*1024*1024/(width*height)))*quality;')
-      .replace('drawPaperLenses(atlas:LensAtlas,camera:Camera){','drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){')
-      .replace('screen.draw(atlas,camera);','screen.draw(atlas,camera,quality);');
     if(path==='src/write.css')value=value.toString().replace('.paper-grid{position:absolute;pointer-events:none;', '.paper-grid{position:absolute;pointer-events:none;transform-origin:0 0;');
     if (path==='src/canvas.ts') value=tracePreviousRenderer(value.toString());
     if (path.startsWith('src/render/') && path.endsWith('.ts')) value=tracePreviousGPU(path,value.toString());

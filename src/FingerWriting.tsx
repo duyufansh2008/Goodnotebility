@@ -1,6 +1,6 @@
+import {Switch} from './controls';
 import {tr} from './i18n';
 import {createRoot} from 'react-dom/client';
-import {Switch} from './components/liquid-glass/controls/Switch';
 import './board-glass.css';
 
 export function fingerWritingSwitch(host:HTMLElement,onChange:(checked:boolean)=>void){

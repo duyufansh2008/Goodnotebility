@@ -1,3 +1,4 @@
+import { cacheBudget } from './render/cache-budget';
 import { raster, rasterContext, type Raster, type RasterContext } from './render/raster';
 import { textBounds, paintText } from './text';
 import { shapePath } from './shapes';
@@ -17,7 +18,10 @@ function cells(box: Box): string[] | null {
   return keys;
 }
 export function surface() { return document.createElement('canvas'); }
+export type TileAddress={x:number;y:number;scale:number};
 export class Scene {
+  revision=0;
+  private get limit(){return typeof document==='undefined'?cacheBudget.worker:cacheBudget.main;}
   onEdit?:(id:string,item:InkItem|null)=>void;
   private latestId = '';
   entries = new Map<string,Entry>();
@@ -35,6 +39,7 @@ export class Scene {
     }
     const old = this.entries.get(stroke.id);
     if (visible === !!old) return;
+    this.revision++;
     const entry = old ?? {stroke,box:stroke.tool==='text'?textBounds(stroke):strokeBounds(stroke)};
     const keys = cells(entry.box);
     if (visible) {
@@ -76,6 +81,33 @@ export class Scene {
     if(!('parentElement' in tile.canvas && tile.canvas.parentElement))tile.canvas.width=tile.canvas.height=1;
     this.tiles.delete(key);
   }
+  // Only cache a worker result if neither the scene nor this tile changed.
+  cacheBitmap({x,y,scale}:TileAddress,bitmap:ImageBitmap){
+    const key=[scale,x,y].join('/');
+    if(this.tiles.has(key))return;
+    const span=tileSize/scale,canvas=raster();
+    canvas.width=canvas.height=tileSize;
+    const ctx=rasterContext(canvas);
+    ctx.drawImage(bitmap,0,0);
+    ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
+    this.retain(key,{canvas,revision:0,box:{x:x*span,y:y*span,right:(x+1)*span,bottom:(y+1)*span}});
+  }
+  // The next zoom-out level covers the current view and its immediate
+  // neighbors. Match the world lattice used by eachTile.
+  warmTiles(camera:Camera,dpr:number,w:number,h:number){
+    const scale=2**Math.round(Math.log2(camera.zoom))*dpr/2;
+    const span=tileSize/scale;
+    const x=(camera.x+w/(2*camera.zoom))/span,y=(camera.y+h/(2*camera.zoom))/span;
+    // Do not seed tiles already occupied by the current visible level.
+    const candidates:TileAddress[]=[];
+    for(let j=Math.floor(y-h/camera.zoom/span);j<=Math.floor(y+h/camera.zoom/span);j++){
+      for(let i=Math.floor(x-w/camera.zoom/span);i<=Math.floor(x+w/camera.zoom/span);i++){
+        if(!this.tiles.has([scale,i,j].join('/')))candidates.push({x:i,y:j,scale});
+      }
+    }
+    const distance=(a:TileAddress)=>Math.abs(a.x+.5-x)+Math.abs(a.y+.5-y);
+    return candidates.sort((a,b)=>distance(a)-distance(b)).slice(0,Math.min(12,Math.max(0,this.limit-this.tiles.size)));
+  }
   tile(x: number, y: number, scale: number) {
     const key = [scale,x,y].join('/');
     let tile = this.tiles.get(key);
@@ -108,15 +140,21 @@ export class Scene {
       this.drawEntry(ctx,e);
     }
     tile={canvas,box,revision:0};
+    this.retain(key,tile);
+    return tile;
+  }
+  private retain(key:string,tile:Tile){
     this.tiles.set(key,tile);
-    if(this.tiles.size>64){
+    this.trim(tile);
+  }
+  trim(keep?:Tile){
+    if(this.tiles.size>this.limit){
       for(const [oldKey,old] of this.tiles){
-        if(old===tile || ('parentElement' in old.canvas && old.canvas.parentElement))continue;
+        if(old===keep || ('parentElement' in old.canvas && old.canvas.parentElement))continue;
         this.dropTile(oldKey);
-        if(this.tiles.size<=64)break;
+        if(this.tiles.size<=this.limit)break;
       }
     }
-    return tile;
   }
   eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=1) {
     const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*quality)*4)/4), span = tileSize/scale;

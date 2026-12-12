@@ -1,10 +1,11 @@
-import {discardPencil, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
+import {discardPencil, writingDelivered, finishWriting, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
 import { paperQueueLimit } from './render/paper-frame';
 import { FramePacing, detailedRendering } from './render/pacing';
 import { PencilPreview } from './render/pencil-preview';
 import { NavigationPaper } from './render/navigation-paper';
+import { powerSaving } from './power';
 import { paperPainted, navigationPainted, cameraFrame, prepareGlass, warmGlass, releaseGlass } from './glass';
 import { adjustShape, fitShape } from './shapes';
 import type { Shape } from './shapes';
@@ -69,7 +70,17 @@ export class Drawing {
   private pencilPreview:PencilPreview;
   private immediatePencil=false;
   private pencilFrame=0;
-  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number;pencil?:ReturnType<typeof takePencil>;presented?:()=>void};
+  private retained?:{camera:Camera;revision:number;surface:HTMLCanvasElement};
+  private warmTimer?:ReturnType<typeof setTimeout>;
+  private cancelWarm(){
+    clearTimeout(this.warmTimer);
+    if(this.warmIdle!==undefined)cancelIdleCallback(this.warmIdle);
+    this.warmIdle=undefined;
+  }
+  private warmIdle?:number;
+  private navigated=false;
+  private viewVersion=0;
+  private submitted?:{ink?:Stroke;camera:Camera;ratio:number;area:Box;sequence:number;pencil?:ReturnType<typeof takePencil>;presented?:()=>void};
   private nextPresentation?:()=>void;
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
@@ -168,21 +179,22 @@ export class Drawing {
   }
   private connectPaper() {
     let lost=false,installed=false;
-    void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>{
+    void import('./render/paper-display').then(({openPaper})=>openPaper(this.scene,()=>this.viewVersion,()=>{
       lost=true;
       if(installed)this.fallback();
-    },(elapsed,cpuMs)=>{
+    },(elapsed,cpuMs,current)=>{
       const now=performance.now();
       this.pacing.feedback(now,cpuMs,{pending:this.gpu?.pending??0},!!this.active || this.navigating,elapsed);
       this.pacing.update('paper-worker',cpuMs);
       if(detailedRendering)window.dispatchEvent(new CustomEvent('write-paper-worker',{detail:{roundTripMs:elapsed,cpuMs}}));
       const frame=this.submitted;
-      if(frame && this.gpu && !this.interactiveNavigation && (!this.canvas.parentElement?.hasAttribute('data-navigating') ||
-        !this.full && frame.camera.x===this.camera.x && frame.camera.y===this.camera.y && frame.camera.zoom===this.camera.zoom)){
+      if(current && frame && this.gpu && !this.interactiveNavigation){
         this.showPaper(this.gpu.name);
+        if(!this.pendingInk && !this.full)this.retainPaper();
         this.clearNavigationPaper();
-        this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
+        this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted,true);
         paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
+        if(frame.ink && frame.ink===this.active)writingDelivered();
         pencilDelivered(frame.pencil);
         this.presented(frame.presented);
       }
@@ -234,7 +246,7 @@ export class Drawing {
       },1200);
     }
   }
-  dispose() { cancelAnimationFrame(this.pencilFrame);clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { this.cancelWarm(); cancelAnimationFrame(this.pencilFrame);clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
@@ -246,6 +258,8 @@ export class Drawing {
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.pencilPreview.reset();
+    this.retained=undefined;
+    this.viewVersion++;
     this.ratio=ratio;
     this.canvas.width=w;this.canvas.height=h;
     if(!this.gpu){this.mask.width=w;this.mask.height=h;}
@@ -253,13 +267,14 @@ export class Drawing {
     this.full=true;
   }
   private clearNavigationPaper(){
-    this.navigationPaper.hide(this.gpu?.name==='webgpu-worker');
+    this.navigationPaper.hide();this.navigated=false;
   }
   private paintNavigation(){
     const paper=this.navigationPaper;
     const start=performance.now();
     this.pacing.wake();
     this.moved({...this.camera},true);
+    this.navigated=true;
     const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height),this.pacing.quality);
     const host=this.canvas.parentElement;
     if(host && !host.hasAttribute('data-navigating'))host.setAttribute('data-navigating','');
@@ -276,7 +291,10 @@ export class Drawing {
     this.interactiveNavigation=this.navigating=false;
     resetNavigationFps();
     this.moved({...this.camera});
-    this.pacing.settle();this.full=true;this.schedule();
+    this.pacing.settle();
+    // changed() already invalidated the view. A non-interactive jump may
+    // have rendered the final camera before this inactivity timer elapsed.
+    if(this.full || this.pendingInk)this.schedule();
   }
   afterNextPaint(callback:()=>void){
     this.nextPresentation=callback;
@@ -287,8 +305,10 @@ export class Drawing {
     callback();
   }
   changed(interactive=false) {
-    this.navigationPaper.cancelHandoff();
+    this.cancelWarm();
+    this.viewVersion++;
     const starting=interactive && !this.interactiveNavigation;
+    if(!interactive)this.navigated=false;
     if(!interactive || starting)this.pencilPreview.reset();
     this.navigating=true;
     this.interactiveNavigation=interactive;
@@ -346,6 +366,7 @@ export class Drawing {
       const start=detailedRendering?performance.now():0;
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
       if(area){
+        writingDelivered();
         pencilDelivered(takePencil(this.canvas,this.active!.id));
         paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
         this.pacing.update('ink',start?performance.now()-start:0);
@@ -366,12 +387,73 @@ export class Drawing {
       this.frame=0;this.renderQueued(stamp);
     });
   }
+  private retainPaper(){
+    if(this.active || this.aiCue || this.full || this.pendingInk)return;
+    const surface=this.gpu?.canvas??this.canvas;
+    this.retained={camera:{...this.camera},revision:this.scene.revision,surface};
+    this.cancelWarm();
+    if(!this.scene.entries.size || powerSaving)return;
+    const version=this.viewVersion;
+    this.warmTimer=setTimeout(()=>{
+      if(this.active || this.navigating || version!==this.viewVersion || document.hidden || this.events.signal.aborted)return;
+      const dpr=this.navigationPaper.densityForZoomOut();
+      const tiles=this.scene.warmTiles(this.camera,dpr,this.rect.width,this.rect.height);
+      const warm=()=>{
+        if(this.active || this.navigating || version!==this.viewVersion || document.hidden || this.events.signal.aborted)return;
+        const tile=tiles.shift();
+        if(!tile)return;
+        if(this.gpu?.warm){
+          if(!this.gpu.warm(tile))return;
+        }else{
+          // Leave the input thread alone when the platform cannot signal
+          // spare time. Unprepared tiles are still generated on demand.
+          if(typeof requestIdleCallback!=='function')return;
+          this.warmIdle=requestIdleCallback(deadline=>{
+            this.warmIdle=undefined;
+            if(deadline.timeRemaining()>6 && !this.active && version===this.viewVersion)
+              this.scene.tile(tile.x,tile.y,tile.scale);
+            if(tiles.length)this.warmTimer=setTimeout(warm,32);
+          });
+          return;
+        }
+        if(tiles.length)this.warmTimer=setTimeout(warm,32);
+      };
+      warm();
+    },300);
+  }
+  // At equal zoom the overlap is already in the retained surface. Reuse
+  // exact integer pixels, then paint only the newly exposed strips.
+  private panRetained():Box|undefined{
+    const old=this.retained;
+    if(!old || this.active || !this.full || this.pendingInk || this.aiCue ||
+      this.scene.revision!==old.revision || old.camera.zoom!==this.camera.zoom ||
+      old.surface!==(this.gpu?.canvas??this.canvas))return;
+    const k=this.camera.zoom*this.ratio;
+    const sx=(old.camera.x-this.camera.x)*k,sy=(old.camera.y-this.camera.y)*k;
+    const dx=Math.round(sx),dy=Math.round(sy);
+    const {width:w,height:h}=old.surface;
+    if(Math.abs(dx-sx)>.00001 || Math.abs(dy-sy)>.00001 ||
+      Math.abs(dx)>=w*.6 || Math.abs(dy)>=h*.6)return;
+    if(!dx && !dy){this.full=false;return {x:0,y:0,right:w,bottom:h};}
+    const ctx=old.surface.getContext('2d')!;
+    const x=Math.max(0,dx),y=Math.max(0,dy),right=Math.min(w,w+dx),bottom=Math.min(h,h+dy);
+    ctx.save();ctx.globalCompositeOperation='copy';
+    ctx.drawImage(old.surface,dx,dy);ctx.restore();
+    const paint=(area:Box)=>this.scene.paint(ctx,this.camera,this.ratio,area,this.gpu?'low':'high');
+    if(dx)paint({x:dx>0?0:right,y:0,right:dx>0?x:w,bottom:h});
+    if(dy)paint({x,y:dy>0?0:bottom,right,bottom:dy>0?y:h});
+    this.full=false;
+    return {x:0,y:0,right:w,bottom:h};
+  }
   private renderQueued(now:number){
     if(this.interactiveNavigation){this.paintNavigation();return;}
     if(this.paperBlocked){this.waiting=true;return;}
     const start=performance.now();
-    if(this.sizeDirty){this.resize();this.sizeDirty=false;}
-    if(!this.active){
+    const resizing=this.sizeDirty;
+    if(resizing){this.resize();this.sizeDirty=false;}
+    // The visible navigation layer already covers the final viewport.
+    // Do not rasterize a second high-resolution grid before submitting it.
+    if(!this.active && (!this.navigationPaper.active || this.pendingInk || resizing || !this.navigated || this.navigationPaper.needsRefinement(this.camera))){
       this.navigationPaper.prepare(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
       warmGlass(this.navigationPaper);
     }
@@ -379,20 +461,22 @@ export class Drawing {
     const presented=this.nextPresentation;
     const pencil=takePencil(this.canvas);
     let area:Box|undefined;
-    try { area=this.paint(); }
+    try { area=this.panRetained()??this.paint(); }
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
       metric('cpuMs',performance.now()-start);
       this.pacing.submitted(now);
-      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented,pencil};
+      if(this.gpu?.busy)this.submitted={ink:this.localPencil()?undefined:this.active,camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented,pencil};
       else{
+        this.retainPaper();
         this.clearNavigationPaper();
         this.pacing.update(this.active?'ink':'paper-main',performance.now()-start);
         if(this.gpu){
           this.showPaper(this.gpu.name);
-          this.pencilPreview.presented(this.pencilPreview.sequence,this.camera,this.ratio,()=>this.predicted);
+          this.pencilPreview.presented(this.pencilPreview.sequence,this.camera,this.ratio,()=>this.predicted,true);
         }
         paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,this.gpu?this.pencilPreview:undefined,!!this.active);
+        if(this.active && !this.localPencil())writingDelivered();
         pencilDelivered(pencil);
         this.presented(presented);
       }
@@ -516,6 +600,7 @@ export class Drawing {
     clearTimeout(this.navigationTimer);
     this.navigating=false;
     this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer?.startsWith('webgpu')===true;
+    this.cancelWarm();this.retained=undefined;
     this.active={...settings,id:newId(),points:[p]};
     pencilStarted(this.canvas,this.active.id,trustedPenTime);
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
@@ -833,6 +918,7 @@ export class Drawing {
     if(!consumed)this.pencilPreview.finish(s,this.camera,this.ratio);
     else this.pencilPreview.reset();
     if(!keep){this.full=true;this.rendered=0;}
+    if(this.active)finishWriting();
     this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.finger=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
 
     if(!consumed){

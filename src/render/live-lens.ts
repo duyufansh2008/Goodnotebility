@@ -101,6 +101,34 @@ function compositor(group:HTMLElement){
   let canvas:HTMLCanvasElement|undefined,renderer:AtlasRenderer|undefined;
   let update:ReturnType<typeof lensTexture>|undefined;
   let uploaded:LensAtlas|undefined,lastView:Camera|undefined,lastShape=-1,lastX=0,lastY=0;
+  // Layout is independent of the camera. Reuse the measured screen boxes
+  // across a gesture and invalidate them on geometry changes or animation.
+  let bounds:DOMRect|undefined;
+  const boxes=new Map<HTMLElement,{x:number;y:number}>();
+  function invalidate(){bounds=undefined;boxes.clear();lastShape=-1;}
+  const resize=new ResizeObserver(invalidate);
+  resize.observe(group);
+  const mutation=new MutationObserver(records=>{
+    if(records.some(r=>!(r.target instanceof HTMLCanvasElement)))invalidate();
+  });
+  mutation.observe(group,{attributes:true,subtree:true,childList:true,attributeFilter:['style','class']});
+  const layoutEvents=new AbortController();
+  let animated=false;
+  function animation(event:Event){
+    if(event.target!==group)return;
+    animated=group.getAnimations().some(a=>a.playState==='running');
+    invalidate();
+  }
+  for(const event of ['animationstart','animationend','animationcancel','transitionrun','transitionend','transitioncancel'])
+    group.addEventListener(event,animation,{signal:layoutEvents.signal});
+  for(const event of ['resize','orientationchange','scroll'])window.addEventListener(event,invalidate,{passive:true,signal:layoutEvents.signal});
+  function measure(){
+    if(!bounds)bounds=group.getBoundingClientRect();
+    return bounds;
+  }
+  function dispose(){
+    resize.disconnect();mutation.disconnect();layoutEvents.abort();reset();
+  }
   function hide(){
     lastView=undefined;
     if(canvas)canvas.hidden=true;
@@ -140,14 +168,15 @@ function compositor(group:HTMLElement){
     }
     return !!canvas;
   }
-  return {lenses,hide,reset,
-    draw(atlas:LensAtlas,camera:Camera,quality:number){
+  return {lenses,hide,reset,dispose,measure,
+    draw(atlas:LensAtlas,camera:Camera){
       if(!open())return;
       const output=canvas!;
       const webgpu=output.dataset.renderer==='webgpu';
-      const rect=group.getBoundingClientRect();
+      if(animated)invalidate();
+      const rect=measure();
       const originX=rect.left-8,originY=rect.top-8,width=rect.width+16,height=rect.height+16;
-      const dpr=Math.min(devicePixelRatio||1,2,renderer!.max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)))*quality;
+      const dpr=Math.min(devicePixelRatio||1,2,renderer!.max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)));
       const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(height*dpr));
       const shape=lenses.reduce((n,lens)=>n+lens.revision,0);
       if(!output.hidden && uploaded===atlas && lastView?.x===camera.x && lastView.y===camera.y && lastView.zoom===camera.zoom &&
@@ -163,9 +192,14 @@ function compositor(group:HTMLElement){
       for(const {display,values,w:lw,h:lh} of lenses){
         const host=display.parentElement;
         if(!host || !values || !host.hasAttribute('data-glass-ready')){display.hidden=false;continue;}
-        const box=host.getBoundingClientRect(),cssW=parseFloat(display.style.width),cssH=parseFloat(display.style.height);
+        const cssW=parseFloat(display.style.width),cssH=parseFloat(display.style.height);
         if(!(cssW>0 && cssH>0) || lw!==display.width || lh!==display.height){display.hidden=false;continue;}
-        const x=box.left+host.clientLeft+parseFloat(display.style.left),y=box.top+host.clientTop+parseFloat(display.style.top);
+        let box=boxes.get(host);
+        if(!box){
+          const pos=host===group?rect:host.getBoundingClientRect();
+          box={x:pos.left+host.clientLeft,y:pos.top+host.clientTop};boxes.set(host,box);
+        }
+        const x=box.x+parseFloat(display.style.left),y=box.y+parseFloat(display.style.top);
         const u=patch.x+(x-originX)*patch.sx,v=patch.y+(y-originY)*patch.sy;
         const sw=cssW*patch.sx,sh=cssH*patch.sy;
         const left=Math.round((x-originX)*w/width),top=Math.round((y-originY)*h/height);
@@ -198,13 +232,13 @@ export function setLensBackend(next:typeof backend,nextReason?:string){
   for(const screen of groups.values())screen.reset();
   backend=next;reason=nextReason;
 }
-export function drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){
-  for(const screen of groups.values())screen.draw(atlas,camera,quality);
+export function drawPaperLenses(atlas:LensAtlas,camera:Camera){
+  for(const screen of groups.values())screen.draw(atlas,camera);
 }
 export function previewInk(area:Box){
   for(const [group,screen] of groups){
     if(!screen.visible)continue;
-    const box=group.getBoundingClientRect();
+    const box=screen.measure();
     if(area.right>box.left-8 && area.x<box.right+8 && area.bottom>box.top-8 && area.y<box.bottom+8)screen.hide();
   }
 }
@@ -218,6 +252,6 @@ export function liveLens(display:HTMLCanvasElement){
   displays.set(display,lens);
   return {close(){
     displays.delete(display);screen.lenses.splice(screen.lenses.indexOf(lens),1);
-    if(!screen.lenses.length){screen.reset();groups.delete(group);}
+    if(!screen.lenses.length){screen.dispose();groups.delete(group);}
   }};
 }

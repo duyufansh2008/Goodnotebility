@@ -68,6 +68,7 @@ try{
       {args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']});
     try{
       const page=await browser.newPage({...devices['iPhone 13'],locale:'zh-CN',viewport:{width:393,height:708},serviceWorkers:'block'});
+      await page.addInitScript(()=>localStorage.setItem("miles-write-render-settings-v1",JSON.stringify({powerSaving:false})));
       if(!safari)await page.addInitScript(delaySnapshots,scenario==='late-from-startup');
       await enter(page,url);
       await page.evaluate(async()=>{
