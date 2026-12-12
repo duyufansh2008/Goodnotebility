@@ -48,6 +48,23 @@ main.settings-board {
 .settings-detail .render-compare button {min-height:44px}
 .settings-drive,.settings-confirm,.settings-form {gap:12px}
 .settings-drive > :first-child,.render-switch > :first-child {width:100%;justify-content:space-between;min-height:48px}
+/* Glass allocates its canvas on the first paint. Keep the control visible
+   during the lazy import, without a GPU, and after device loss. */
+.settings-detail button[role=switch]:has(> canvas:is(:not([width]),[data-renderer=css])) {
+  background:#939ba8;
+  &::before {
+    content:"";
+    position:absolute;
+    inset:8% auto 8% 3.3%;
+    width:59%;
+    background:white;
+    border-radius:inherit;
+    box-shadow:0 1px 3px #14233d29;
+  }
+  &[aria-checked=true] {background:#2169c9}
+  &[aria-checked=true]::before {left:auto;right:3.3%}
+  & > canvas {visibility:hidden}
+}
 .settings-board .policy-links a {display:inline-flex;align-items:center;min-height:44px}
 .settings-paper {
   position:relative;

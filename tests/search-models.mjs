@@ -6,6 +6,14 @@ const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 const b=await chromium.launch();
 try{
   const p=await b.newPage({locale:'zh-CN',reducedMotion:'reduce'});
+  // Neither the opt-in switch nor CPU recognition should require GPU support.
+  await p.addInitScript(()=>{
+    Object.defineProperty(navigator,'gpu',{value:undefined});
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(type,...options){
+      return type.startsWith('webgl')?null:get.call(this,type,...options);
+    };
+  });
   const loads=[];
   let fail=true;
   p.context().on('request',r=>{
@@ -25,7 +33,15 @@ try{
   assert.deepEqual(loads,[]);
   const section=p.locator('[data-section=search]');
   const toggle=section.getByRole('switch');
+  const switchStyle=()=>toggle.evaluate(el=>{
+    const knob=getComputedStyle(el,'::before');
+    return {track:getComputedStyle(el).backgroundColor,knob:parseFloat(knob.width),left:parseFloat(knob.left)};
+  });
+  const off=await switchStyle();
+  assert(off.knob>20 && off.left>=0 && off.left<6 && off.track!=='rgba(0, 0, 0, 0)');
   await toggle.click();
+  const on=await switchStyle();
+  assert(on.knob===off.knob && on.left>off.left+20 && on.track!==off.track);
   await section.getByText(/无法准备识别文件/).waitFor();
   fail=false;
   await section.getByRole('button',{name:'重试',exact:true}).click();
