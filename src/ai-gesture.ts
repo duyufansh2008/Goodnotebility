@@ -1,4 +1,4 @@
-import type { Point, Stroke } from './ink';
+import { pigment,type Point,type Stroke } from './ink';
 
 export type Anchor={x:number;y:number};
 export type InkCue=Anchor & {trace:string;size:number;color:string};
@@ -27,7 +27,7 @@ export function inkKnot(stroke:Stroke,zoom:number) {
 export function cueAt(stroke:Stroke,knot:{x:number;y:number;radius:number},camera:{x:number;y:number;zoom:number}):InkCue {
   const {x,y,zoom}=camera;
   const size=knot.radius*zoom*2+8;
-  return {x:(knot.x-x)*zoom,y:(knot.y-y)*zoom,size,color:stroke.color || '#282828',
+  return {x:(knot.x-x)*zoom,y:(knot.y-y)*zoom,size,color:pigment(stroke),
     trace:stroke.points.filter((_,i)=>i%Math.max(1,Math.ceil(stroke.points.length/140))===0)
       .map(p=>[(p.x-knot.x)*zoom+size/2,(p.y-knot.y)*zoom+size/2].map(n=>n.toFixed(1)).join(',')).join(' ')};
 }
