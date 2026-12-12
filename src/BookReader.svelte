@@ -14,7 +14,7 @@
   let book=$state.raw<Awaited<ReturnType<typeof import('./epub').openBook>>>();
   let page=$state(1),query=$state(''),panel=$state<'notes'|'search'|''>(''),draft=$state(''),error=$state('');
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
-  let controls:HTMLDivElement,overlay=$state<HTMLCanvasElement>();
+  let controls:HTMLDivElement,spread=$state<HTMLDivElement>(),overlay=$state<HTMLCanvasElement>();
   let baseNote=$state(''),coverNote=$state(false);
   const notePage=$derived(coverNote?0:page);
   const count=$derived(book?.pages.length??0);
@@ -40,6 +40,23 @@
     }).catch(e=>error=e.message || tr('无法读取 EPUB，请选择未加密的完整书籍'));
   });
 
+  export function currentPage(){return left;}
+  export function capture(){
+    if(!spread || !book)return;
+    const view=spread,source=doc,first=left;
+    return {doc:source,scale:frame.scale,render:async()=>{
+      const {default:render}=await import('html2canvas');
+      if(!view.isConnected || source!==doc || first!==left)throw Error(tr('书页已改变，请重新提问'));
+      // Capture the two leaves and their ink in page coordinates. The snapshot
+      // applies the board camera, rotation and scale exactly once.
+      return render(view,{scale:1.5,logging:false,backgroundColor:'#fffefa',removeContainer:true,
+        onclone:(_root,element)=>{
+          element.style.transform='none';element.style.left='0';element.style.top='0';
+        },
+        ignoreElements:node=>!node.contains(view) && !view.contains(node) && !['HEAD','LINK','STYLE','META'].includes(node.tagName)
+      });
+    }};
+  }
   function readNote(index:number){return doc.notes?.find(n=>n.page===index)?.text??'';}
   export function save(){
     if(panel!=='notes' || draft===baseNote)return true;
@@ -91,7 +108,7 @@
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} onbeforeunload={protectDraft} onkeydown={keyboard}/>
 {#if visible}
-  <div class="book-spread" aria-label={doc.name} role="group"
+  <div class="book-spread" bind:this={spread} aria-label={doc.name} role="group"
     style:left={(doc.x-camera.x)*camera.zoom+'px'} style:top={(doc.y-camera.y)*camera.zoom+'px'}
     style:transform={'rotate('+frame.rotation+'rad) scale('+frame.scale*camera.zoom+')'}>
     {#if book}

@@ -160,7 +160,7 @@
     assistant={...assistant,object};
     if(commit)saveChat(board,object);
   }
-  function captureVersion(){return [revision,canvas.clientWidth,canvas.clientHeight,camera.x,camera.y,camera.zoom].join('/');}
+  function captureVersion(){return [revision,reading,reader?.currentPage(),canvas.clientWidth,canvas.clientHeight,camera.x,camera.y,camera.zoom].join('/');}
   function closeAssistant(){
     assistant=null;
     saveChat(board,null);
@@ -168,7 +168,7 @@
   }
   async function captureBoard(){
     const version=captureVersion();
-    const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);
+    const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight,reader?.capture());
     return {image,version};
   }
   function chooseSelection(){

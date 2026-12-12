@@ -7,6 +7,7 @@ import {chromium} from 'playwright';
 import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
 import {validateBackup} from '../src/ink.ts';
+import {frame as reply} from './chatkit-events.mjs';
 import {preview,enter} from './accounts.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
@@ -92,6 +93,28 @@ try{
   await page.mouse.move(x-40,y+49);await page.mouse.down();await page.mouse.move(x+50,y+57,{steps:12});await page.mouse.up();
   await saved();assert.ok(await markAt(x,y+53));await page.keyboard.press('p');
   if(process.env.AUDIT)await page.screenshot({path:process.env.AUDIT+'/spread.png'});
+  let snapshot;
+  await page.route('**/write/api/ask',async r=>{
+    snapshot=r.request().postDataJSON().image;
+    await r.fulfill({contentType:'text/event-stream',body:reply('delta','已看到书页')+reply('done',null)});
+  });
+  await button('搜索 · 询问画布助教').click();await button('讲解当前画面').click();
+  await page.getByText('已看到书页').waitFor();
+  const captured=await page.evaluate(async ({snapshot,x,y})=>{
+    const img=new Image();img.src=snapshot;await img.decode();
+    const c=document.createElement('canvas');c.width=innerWidth;c.height=innerHeight;
+    const g=c.getContext('2d');g.drawImage(img,0,0,c.width,c.height);
+    const data=g.getImageData(x-8,y-4,16,70).data;
+    let dark=0,white=0,yellow=0;
+    for(let i=0;i<data.length;i+=4){
+      if(data[i]<115)dark++;
+      if(data[i]>235 && data[i+2]>225)white++;
+      if(data[i]-data[i+2]>38)yellow++;
+    }
+    return {dark,white,yellow};
+  },{snapshot,x,y});
+  assert.ok(captured.dark>5 && captured.white>250 && captured.yellow>20,JSON.stringify(captured));
+  await button('关闭画布助教').click();
   await touch('touchStart',[[x,y]]);await touch('touchMove',[[x-140,y+1]]);await touch('touchEnd',[]);
   await page.getByText('第三章',{exact:true}).waitFor();
   assert.ok(!(await hasInk()));
