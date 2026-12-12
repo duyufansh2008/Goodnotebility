@@ -67,16 +67,22 @@
     return best;
   });
   // Prioritize visible pages over speculative work, including on a jump.
+  let failed=$state.raw(new Map<string,()=>void>());
+  const retry=$derived(visible.find(f=>failed.has(f.id)));
   function pageSource(host:HTMLDivElement,initial:typeof frames[number]){
     let frame=$state.raw(initial),controller:AbortController|undefined,glass:ReturnType<typeof glassPage>|undefined;
     let timer:ReturnType<typeof setTimeout>|undefined;
+    function forgetFailure(){
+      if(failed.delete(frame.id))failed=new Map(failed);
+    }
     function clear(){
+      forgetFailure();
       clearTimeout(timer);controller?.abort();controller=undefined;
       glass?.destroy();glass=undefined;
       host.replaceChildren();delete host.dataset.ready;
     }
     async function load(){
-      timer=undefined;
+      forgetFailure();timer=undefined;host.setAttribute('aria-label',frame.label);
       controller=new AbortController();
       const {signal}=controller;
       try{
@@ -93,13 +99,18 @@
         }
         host.replaceChildren(canvas);host.dataset.ready='';
         glass=glassPage(canvas,frame);
-      }catch{if(!signal.aborted)host.setAttribute('aria-label',frame.label+tr("（页图读取失败）"));}
+      }catch{
+        if(signal.aborted)return;
+        controller=undefined;
+        host.setAttribute('aria-label',frame.label+tr('（页图读取失败）'));
+        failed=new Map(failed).set(frame.id,()=>void load());
+      }
     }
     function update(next:typeof initial){
       if(frame.doc.original!==next.doc.original || frame.index!==next.index)clear();
       frame=next;
       glass?.update(frame);
-      if(controller)return;
+      if(controller || failed.has(frame.id))return;
       if(visible.includes(frame)){clearTimeout(timer);void load();}
       else timer??=setTimeout(load,100);
     }
@@ -126,6 +137,17 @@
   {/each}
   {@render children()}
 </div>
+{#if retry}
+  <div class="notice material retry" role="alert">
+    {retry.label}{tr('（页图读取失败）')}
+    <button type="button" onclick={()=>retry && failed.get(retry.id)?.()}>{tr('重新加载此页')}</button>
+  </div>
+{/if}
 {#if current}
   {#key current.doc.id}<PageScrubber doc={current.doc} index={current.index} {jump}/>{/key}
 {/if}
+
+<style>
+  .notice.retry{top:auto;bottom:max(80px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:75%;pointer-events:auto}
+  .retry button{display:block;margin:auto;color:inherit;font-weight:600;text-decoration:underline;min-height:44px}
+</style>

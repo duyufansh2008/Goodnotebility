@@ -5,7 +5,7 @@
   import { Drawing } from './canvas';
   import {recording,watchRates} from './render/diagnostics';
   import { newId, nib, union, validateBackup } from './ink';
-  import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
+  import { boardFile, readBoardFile, attachmentSize, checkAttachments, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
   import { openNotebook, readNotebook, saveChange, titleDocument } from './storage';
   import { editorHeight, fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
@@ -34,18 +34,19 @@
   import type { Stroke } from './ink';
   import BlockSelection from './BlockSelection.svelte';
   import Lasso from './Lasso.svelte';
-  import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,transformInk,type InkTransform,type Position} from './lasso';
+  import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,previewInk,transformInk,type InkTransform,type Position} from './lasso';
   import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
   import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
   import './write.css';
 
+  import {importDocument} from './local-media';
   import {genericName,previewPages} from './assistant-media';
-  type WorkspaceProps={cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
+  type WorkspaceProps={autoNaming:boolean;cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
     selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
   type Demo={title:string;items:(width:number,height:number)=>Item[]};
   type PublicProps=({policy:Policy;demo?:never} | {demo:Demo;policy?:never}) & Partial<Record<keyof WorkspaceProps,never>>;
-  let {policy,demo,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
+  let {policy,demo,autoNaming=false,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
     (WorkspaceProps & {policy?:never;demo?:never}) | PublicProps=$props();
   const policyCopy=$derived(policy?.copy[language]);
   const temporary=$derived(!!(policy || demo));
@@ -104,13 +105,14 @@
   let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
-  let inkPreview:{before:Stroke[];source:Stroke[];after:Stroke[]}|undefined;
+  let inkPreview:{source:Stroke[];overlay:ReturnType<typeof previewInk>}|undefined;
+  let previewBox=$state.raw<import('./ink').Box>();
   const inkBox=$derived(lassoBounds(lassoStrokes));
   const groupedInk=$derived(!!lassoStrokes[0]?.group && lassoStrokes.every(s=>s.group===lassoStrokes[0].group));
   const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
-  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
+  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<{image:string;version:string}>|undefined;auto:boolean;restore:boolean}|null>(null);
   // A new or recalled chat must leave its close and resize controls clear of the toolbar.
   function boardViewport(){
     const toolbar=assistButton?.closest('aside');
@@ -125,13 +127,17 @@
     assistant={...assistant,object};
     if(commit)saveChat(board,object);
   }
-  function captureVersion(){return [revision,camera.x,camera.y,camera.zoom].join('/');}
+  function captureVersion(){return [revision,canvas.clientWidth,canvas.clientHeight,camera.x,camera.y,camera.zoom].join('/');}
   function closeAssistant(){
     assistant=null;
     saveChat(board,null);
     assistButton?.focus({preventScroll:true});
   }
-  function captureBoard(){return snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);}
+  async function captureBoard(){
+    const version=captureVersion();
+    const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight);
+    return {image,version};
+  }
   function chooseSelection(){
     finishText();closePanels();leaveLasso();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
     canvas.focus({preventScroll:true});
@@ -145,15 +151,15 @@
   function selectedInk(ids:string[]){
     lassoStrokes=ids.map(id=>engine.scene.get(id)).filter((item):item is Stroke=>isStroke(item) && item.tool!=='eraser');
   }
-  function inkSelect(points:Position[]){selectedInk(selectInk(engine.scene.entries.values(),points));}
+  function inkSelect(points:Position[]){selectedInk(selectInk(engine.scene,points));}
   function replaceInk(before:Stroke[],after:Stroke[]){
     for(const stroke of before)engine.setStroke(stroke,false);
     for(const stroke of after)engine.setStroke(stroke,true);
   }
   function stopInkPreview(){
     if(!inkPreview)return;
-    replaceInk(inkPreview.after,inkPreview.before);
-    selectedInk(lassoStrokes.map(stroke=>stroke.id));
+    inkPreview.overlay.layer.remove();
+    replaceInk([],lassoStrokes);previewBox=undefined;
     inkPreview=undefined;
     if(remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
   }
@@ -168,14 +174,13 @@
   function transformSelection(change:InkTransform|null,commit=false){
     if(!change){stopInkPreview();return;}
     if(!lassoStrokes.length)return;
-    const ids=new Set(lassoStrokes.map(stroke=>stroke.id));
-    const before=inkPreview?.before ?? lassoStrokes;
-    const source=inkPreview?.source ?? prepareMove(engine.scene.entries.values(),before);
-    const after=transformInk(source,change);
-    if(commit){stopInkPreview();commitInk(before,after);return;}
-    replaceInk(inkPreview?.after ?? before,after);
-    inkPreview={before,source,after};
-    selectedInk([...ids]);
+    const source=inkPreview?.source ?? prepareMove(engine.scene,lassoStrokes);
+    if(commit){stopInkPreview();commitInk(lassoStrokes,transformInk(source,change));return;}
+    if(!inkPreview){
+      const overlay=previewInk(source,inkBox!,canvas);
+      inkPreview={source,overlay};replaceInk(lassoStrokes,[]);
+    }
+    previewBox=inkPreview.overlay.move(change,camera);
   }
   function groupInk(){
     if(lassoStrokes.length<2 && !groupedInk)return;
@@ -278,8 +283,9 @@
     try{localStorage.setItem(namingKey(),'yes');}catch{}
   }
   const attempted=new Set<string>();
+  $effect(()=>{if(!autoNaming)naming?.abort();});
   function scheduleNames(){
-    if(temporary || ((!namingEligible || titles[board]) && !newFiles.size) || !loaded || log || disposed || role==='offline' || !navigator.onLine)return;
+    if(temporary || ((!namingEligible || titles[board]) && !newFiles.size) || !loaded || log || disposed || (autoNaming && (role==='offline' || !navigator.onLine)))return;
     clearTimeout(nameTimer);
     nameTimer=setTimeout(()=>{void autoName();},2600);
   }
@@ -312,6 +318,7 @@
       const zoom=Math.max(.125,Math.min(2,960/Math.max(1,bounds.right-bounds.x),680/Math.max(1,bounds.bottom-bounds.y)));
       pages=[await snapshot(engine.scene,{x:bounds.x-24/zoom,y:bounds.y-24/zoom,zoom},1008,728)];
     }
+    if(!autoNaming || localStorage.getItem(scoped('miles-write-ai-naming'))!=='yes')throw Error();
     const response=await fetch('./api/name',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({language,context,pages})});
     const data=await response.json();
     if(!response.ok)throw Error(tr(data.error || "命名暂时不可用"));
@@ -332,7 +339,7 @@
           const renamed={...current,name};
           engine.setStroke(renamed,true);
           renameInHistory(renamed);
-          revision++;refreshDocuments();channel?.postMessage('changed');
+          revision++;refreshDocuments();channel?.postMessage([doc.id]);
         }
       }
     }
@@ -341,8 +348,20 @@
     if(revisionAtStart===revision || title){namingEligible=false;try{localStorage.removeItem(namingKey());}catch{}}
   }
   async function autoName(){
-    if(((!namingEligible || titles[board]) && !newFiles.size) || naming || disposed || log || !db || !navigator.onLine)return;
+    if(((!namingEligible || titles[board]) && !newFiles.size) || naming || disposed || log || !db || (autoNaming && !navigator.onLine))return;
     if(engine.active || editing || placement || switching || busy || previewing){scheduleNames();return;}
+    if(!autoNaming){
+      newFiles.clear();
+      if(!titles[board] && namingEligible){
+        const first=Array.from(engine.scene.entries.values()).find(({stroke})=>stroke.tool==='text')?.stroke;
+        const title=(first?.tool==='text'?first.text.trim().split('\n')[0]:documents.find(d=>!unnamedFile(d))?.name)?.trim().slice(0,60);
+        if(title)try{
+          await renameBoard?.(board,title);
+          namingEligible=false;localStorage.removeItem(namingKey());
+        }catch{/* Keep the pending title for a later edit. */}
+      }
+      return;
+    }
     const doc=documents.find(d=>newFiles.has(d.id) && unnamedFile(d) && !attempted.has(d.id));
     const needsBoard=!titles[board] && !attempted.has('board') && (documents.length || engine.scene.entries.size);
     if(!doc && !needsBoard)return;
@@ -414,7 +433,9 @@
     const item=hit ?? {id:newId(),tool:'text',...pos,width:Math.min(544,Math.max(96,canvas.clientWidth/camera.zoom-(pos.x-camera.x)-18/camera.zoom)),size:sizes.text,color:colors.text,text:''};
     startText(item,hit);
   }
+  let draftSaved=false;
   function startText(item:TextItem,prior:TextItem|null){
+    draftSaved=false;
     previous=prior;
     if(previous)engine.setStroke(previous,false);
     flushSync(()=>{editing=item;draft=displayedText(item);});
@@ -425,6 +446,7 @@
     draft=editor.value;
     void prepareMath([draft])?.then(()=>{if(!disposed)mathReady=true;}).catch(()=>{});
     if(!temporary){
+      draftSaved=true;
       dirty.set(editing.id,previous && draft===displayedText(previous)?previous:draft.trim() ? {...editing,text:draft} : null);
       void flush();
     }
@@ -438,7 +460,7 @@
     if(!cancel && before?.text!==after?.text){
       history.push({before:before?[before]:[],after:after?[after]:[]});future=[];counts();revision++;needsName();scheduleNames();
     }
-    if(!temporary && (before?.text!==after?.text || dirty.has(id))){dirty.set(id,after);void flush();}
+    if(!temporary && ((cancel && draftSaved) || before?.text!==after?.text || dirty.has(id))){dirty.set(id,after);void flush();}
     else if(remotePending)void sync().catch(()=>{});
   }
   function blockLabel(block:Block){
@@ -488,7 +510,7 @@
         const batch=[...dirty];
         if(journal)await journal.write(batch);else await saveChange(db!,batch,board);
         for(const [id,item] of batch)if(dirty.get(id)===item)dirty.delete(id);
-        channel?.postMessage('changed');
+        channel?.postMessage(batch.map(([id])=>id));
       }
       status=journal?tr("已同步"):tr("已存本机");
     }catch(err){status=journal?((err as Error).message+tr(" · 请导出")):tr("保存失败 · 请导出");}
@@ -504,16 +526,33 @@
       }
     }
   }
-  async function sync() {
+  let readingChanges=false,queuedIds=new Set<string>(),fullRead=false;
+  function incoming(ids?:unknown){
+    if(Array.isArray(ids))for(const id of ids)queuedIds.add(id);
+    else fullRead=true;
+    if(!readingChanges)void sync(queuedIds).catch(()=>{remotePending=true;fullRead=true;});
+  }
+  async function sync(subset?:Set<string>){
+    if(readingChanges){remotePending=true;if(!subset)fullRead=true;return;}
+    readingChanges=true;
+    const ids=fullRead || remotePending?undefined:subset;
+    fullRead=false;queuedIds=new Set();
+    try{await reconcile(ids);}
+    finally{
+      readingChanges=false;
+      if(!disposed && (queuedIds.size || fullRead))incoming([]);
+    }
+  }
+  async function reconcile(subset?:Set<string>) {
     if((!db && !journal) || !loaded || editing || previewing || inkPreview || dirty.size || engine.active) {remotePending=true; return;}
     remotePending=false;
-    const rev=revision, rows=journal?await journal.read():await readNotebook(db!,board);
+    const rev=revision, rows=journal?await journal.read():await readNotebook(db!,board,subset);
     await prepareMath(rows)?.catch(()=>{});
     if(disposed)return;
     if(rev!==revision || editing || previewing || inkPreview || dirty.size) {remotePending=true; if(!editing && !previewing && !inkPreview && !dirty.size) void sync().catch(()=>{}); return;}
     const ids=new Set(rows.map(s=>s.id));
     const changed=new Set<string>();
-    for(const old of engine.scene.all())if(!ids.has(old.id)){engine.setStroke(old,false);changed.add(old.id);}
+    for(const old of subset?Array.from(subset,id=>engine.scene.get(id)):engine.scene.all())if(old && !ids.has(old.id)){engine.setStroke(old,false);changed.add(old.id);}
     for(const s of rows){
       const old=engine.scene.get(s.id);
       if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
@@ -535,7 +574,11 @@
       const latest=engine.scene.get(selected.id);selected=editableBlock(latest)?latest:null;
     }
     if(lassoStrokes.some(stroke=>changed.has(stroke.id)))clearLasso();
-    counts();if(!journal || changed.size){refreshDocuments();engine.changed();}
+    if(changed.size)revision++;
+    counts();if(changed.size || !subset){
+      if(!subset || rows.some(item=>item.tool==='document') || documents.some(doc=>changed.has(doc.id)))refreshDocuments();
+      if(changed.size)engine.changed();
+    }
     if(journal)status=tr("已同步");
   }
   function exportFile() {
@@ -551,14 +594,13 @@
     if(readonly || !loaded || busy || switching || placement)return;
     clearLasso();busy=tr("正在导入画板文件");
     try {
-      checkFileSize(f.size);
-      const data=JSON.parse(await f.text());
-      const all=validateBackup(data),view=data.view===undefined?undefined:readView(data.view);
+      const {items:all,view}=await readBoardFile(f);
       await prepareMath(all)?.catch(()=>{});
       if(disposed)return;
       finishText();engine.finish();
       const empty=!engine.scene.entries.size && !engine.scene.documents.size;
       const items=all.filter(s=>!engine.scene.get(s.id));
+      checkAttachments(attachmentSize(documents)+attachmentSize(items));
       if(empty && view){
         reopenHistory(items);apply([],items);restoreView(view);engine.changed();saveView();
       } else {
@@ -639,7 +681,6 @@
     if(log && f.size>40*1024*1024){message(tr("共享日志中的文件最多 40 MB，请在个人画板导入大文件"));return;}
     finishText();busy=tr("正在打开文件");
     try{
-      const {importDocument}=await import('./local-media');
       const d=await importDocument(f,msg=>busy=msg);
       const chooseDestination=!log && (d.kind==='pdf' || d.kind==='image');
       if(chooseDestination){
@@ -651,6 +692,9 @@
         if(returnValue==='new'){await switchTo(d);return;}
         if(returnValue!=='current'){docsButton.focus({preventScroll:true});return;}
       }
+      const large=checkAttachments(attachmentSize(documents)+attachmentSize([d]));
+      const warning=tr('整板备份较大，将分段保存为一个文件，建议新建画板');
+      if(large)message(warning);
       const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width));
       d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
       const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
@@ -664,7 +708,7 @@
       }
       if(d.kind==='pdf')selectedPdf=d.id;
       add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
-      closePanels();message(tr("已打开 ")+d.name);
+      closePanels();message(large?warning:tr("已打开 ")+d.name);
     }catch(err){message((err as Error).message || tr("无法导入文件"));}
     finally{busy='';}
   }
@@ -795,8 +839,9 @@
       catch{if(journal && !dirty.size)status=tr("共享日志连接中断，正在重试");}
       finally{polling=false;}
     }
-    function beforeLeave(e:BeforeUnloadEvent){if(journal && dirty.size){e.preventDefault();e.returnValue='';}}
-    window.addEventListener('beforeunload',beforeLeave);window.addEventListener('write-cloud-applied',refresh);
+    function beforeLeave(e:BeforeUnloadEvent){if(dirty.size){e.preventDefault();e.returnValue='';}}
+    const cloudApplied=(event:Event)=>incoming((event as CustomEvent).detail);
+    window.addEventListener('beforeunload',beforeLeave);window.addEventListener('write-cloud-applied',cloudApplied);
     window.addEventListener('keydown',key);document.addEventListener('visibilitychange',refresh);
     async function initialize(){
       if(initializing || gone)return;initializing=true;
@@ -807,7 +852,7 @@
           rows=await journal.read();status=tr("已同步");
         }else{
           db=await openNotebook(log?'shared':false,board);if(gone){db.close();return;}
-          if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(scoped('miles-write-updates-'+board));channel.onmessage=()=>void sync().catch(()=>{});}
+          if(!log && 'BroadcastChannel' in window){channel=new BroadcastChannel(scoped('miles-write-updates-'+board));channel.onmessage=e=>incoming(e.data);}
           rows=await readNotebook(db,board);status=log?tr("离线副本 · 只读"):tr("已存本机");
         }
         await prepareMath(rows)?.catch(()=>{});
@@ -836,7 +881,7 @@
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
-    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',refresh);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',cloudApplied);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
@@ -857,7 +902,7 @@
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if lasso && !filesOpen && !placement && !assistant}
-    <Lasso {camera} box={inkBox} count={lassoStrokes.length} grouped={groupedInk}
+    <Lasso {camera} box={previewBox ?? inkBox} count={lassoStrokes.length} grouped={groupedInk}
       select={inkSelect} clear={clearLasso} transform={transformSelection} group={groupInk}
       navigate={navigateLasso} wheel={e=>engine.wheel(e)}/>
   {/if}

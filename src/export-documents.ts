@@ -1,4 +1,5 @@
 import {tr} from './i18n.ts';
+import {Scene} from './scene';
 import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
@@ -29,10 +30,12 @@ export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progr
   await prepareMath(items)?.catch(()=>{});
   const bytes=pdfBytes(item.original!);
   const pdf=await PDFDocument.load(bytes);
-  const pages=pdf.getPages(),ink=inkEntries(items);
+  const pages=pdf.getPages(),scene=new Scene();
+  for(const item of items)if(item.tool!=='document')scene.set(item,true);
   if(pages.length!==item.pages.length)throw Error(tr("保存的页数与原 PDF 不符"));
   for(const [i,{box,page}] of pageFrames(item).entries()){
     progress(tr("正在导出 PDF · ")+(i+1)+' / '+pages.length);
+    const ink=inkEntries(scene.inBox(box).map(e=>e.stroke));
     if(!ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))continue;
     const layer=inkLayer(box,ink);
     try{

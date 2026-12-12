@@ -1,5 +1,5 @@
 import {tr} from './i18n.ts';
-import {openPersonal,isPersonal,namePersonal,nameDocument,addPersonal,editPersonal} from './personal-store';
+import {request,openPersonal,isPersonal,namePersonal,nameDocument,addPersonal,editPersonal} from './personal-store';
 import type { DocumentItem } from './documents';
 import type { Item } from './ink';
 
@@ -14,19 +14,19 @@ export function openBoards(legacy=false):Promise<IDBDatabase>{
     req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
   });
 }
-export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<number,string>}>{
+export function listBoards(db:IDBDatabase):Promise<{ids:number[];titles:Record<number,string>;recovery:number[]}>{
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('boards'),store=tx.objectStore('boards');
     const keys=store.getAllKeys(),values=store.getAll();
     tx.oncomplete=()=>{
-      const ids:number[]=[],titles:Record<number,string>={};
+      const ids:number[]=[],recovery:number[]=[],titles:Record<number,string>={};
       for(const [i,value] of values.result.entries()){
         if(value?.deleted)continue;
-        const id=Number(keys.result[i]);ids.push(id);
+        const id=Number(keys.result[i]);ids.push(id);if(value?.recovery)recovery.push(id);
         if(typeof value==='string')titles[id]=value;
         else if(value?.title)titles[id]=value.title;
       }
-      resolve({ids,titles});
+      resolve({ids,titles,recovery});
     };
     tx.onabort=()=>reject(tx.error);
   });
@@ -77,7 +77,12 @@ export function openNotebook(changes:boolean|'shared'=false,board=1,legacy=false
     req.onblocked=()=>reject(Error(tr("请关闭其他画布标签页后重试")));
   });
 }
-export function readNotebook(db: IDBDatabase,board=1): Promise<Item[]> {
+export function readNotebook(db: IDBDatabase,board=1,ids?:Set<string>): Promise<Item[]> {
+  if(ids && isPersonal(db)){
+    const store=db.transaction('strokes').objectStore('strokes');
+    return Promise.all(Array.from(ids,id=>request<Item|undefined>(store.get([board,id]))))
+      .then(items=>items.filter((item):item is Item=>!!item));
+  }
   return new Promise((resolve,reject)=>{
     const req=db.transaction('strokes').objectStore('strokes').getAll(isPersonal(db) || board>1?IDBKeyRange.bound([board],[board+1],false,true):undefined);
     req.onsuccess=()=>{for(const item of req.result)if(item.tool==='text' || item.tool==='document')delete item.points;resolve(req.result);}; req.onerror=()=>reject(req.error);
