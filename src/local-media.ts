@@ -9,7 +9,7 @@ export function readData(blob:Blob):Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
-export function pdfBytes(original:string):Uint8Array<ArrayBuffer>{
+export function fileBytes(original:string):Uint8Array<ArrayBuffer>{
   const encoded=original.slice(original.indexOf(',')+1);
   const native=Uint8Array as Uint8ArrayConstructor & {fromBase64?:(value:string)=>Uint8Array<ArrayBuffer>};
   if(native.fromBase64)return native.fromBase64(encoded);
@@ -68,6 +68,14 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
     const {pdfPages}=await import('./pdf-import');
     item.pages=await pdfPages(file,progress,preview);
     if(!preview)item.original=await readData(new Blob([file],{type:'application/pdf'}));
+  } else if(!preview && (ext==='epub' || file.type==='application/epub+zip')){
+    item.kind='epub';
+    const {bookCover}=await import('./epub');
+    item.pages=[await bookCover(file)];
+  } else if(!preview && (/^(mp4|m4v|mov|webm|ogv)$/.test(ext||'') || file.type.startsWith('video/'))){
+    const {videoPage}=await import('./video');
+    const {page,type}=await videoPage(file);
+    item.kind='video';item.videoType=type;item.pages=[page];
   } else if(ext==='docx' || file.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'){
     item.kind='word';
     const {wordPages}=await import('./word-import');
@@ -90,7 +98,7 @@ export async function importDocument(file:File, progress:(value:string)=>void,pr
       c.getContext('2d')!.drawImage(image,0,0,c.width,c.height);
       item.pages=[{width,height,image:c.toDataURL(/jpe?g|heic|heif/i.test(file.type || name)?'image/jpeg':'image/png',.95)}];
     } finally {c.width=c.height=1;}
-  } else throw Error(tr("支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）"));
+  } else throw Error(preview?tr("支持照片、PDF、Word（.docx）、PowerPoint（.ppt、.pptx）和纯文本（.txt）"):tr("支持照片、视频、EPUB、PDF、Word、PowerPoint 和纯文本"));
   if(item.pages.reduce((n,p)=>n+(p.image?.length ?? 0),0)>previewLimit)throw Error(tr("文档图像过大，请拆分后导入"));
   if(!preview && item.kind!=='pdf')item.original=await readData(new Blob([file],{type:'application/octet-stream'}));
   return item;

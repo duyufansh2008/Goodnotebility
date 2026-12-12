@@ -3,7 +3,7 @@ import {Scene} from './scene';
 import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
-import { bitmap,pdfBytes } from './local-media';
+import { bitmap,fileBytes } from './local-media';
 import { prepareMath } from './canvas-math';
 
 function inkEntries(items:Item[]) {
@@ -28,7 +28,7 @@ type Progress=(message:string)=>void;
 export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progress) {
   const {PDFDocument,pushGraphicsState,popGraphicsState,concatTransformationMatrix}=await import('pdf-lib');
   await prepareMath(items)?.catch(()=>{});
-  const bytes=pdfBytes(item.original!);
+  const bytes=fileBytes(item.original!);
   const pdf=await PDFDocument.load(bytes);
   const pages=pdf.getPages(),scene=new Scene();
   for(const item of items)if(item.tool!=='document')scene.set(item,true);

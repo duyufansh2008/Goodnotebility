@@ -11,13 +11,14 @@
   import { editorHeight, fontFamily, layoutText, revealNotes, validColor, type TextItem } from './text';
   import { prepareMath } from './canvas-math';
   import { mathSpans } from './math-syntax';
-  import { releasePrefix } from './releases';
+  import { newestRelease, releasePrefix } from './releases';
   import {policies,policyNotice,type Policy} from './policies';
   import {privacy,privacyPath} from './privacy-copy';
   import { deferGlassDuringIntro, glass } from './glass';
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
   import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
+  import MediaLayer from './MediaLayer.svelte';
   import DocumentLayer from './DocumentLayer.svelte';
   import { SharedJournal } from './journal';
   import {scoped,type Role} from './access';
@@ -35,7 +36,7 @@
   import BlockSelection from './BlockSelection.svelte';
   import Lasso from './Lasso.svelte';
   import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,previewInk,transformInk,type InkTransform,type Position} from './lasso';
-  import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
+  import {imageTransform,blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
   import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
   import './write.css';
@@ -386,7 +387,7 @@
   let history:Change[]=[], future:Change[]=[];
   const dirty=new Map<string,Item|null>();
   let writing:Promise<void>|undefined, disposed=false, remotePending=false, revision=0, viewTimer:ReturnType<typeof setTimeout>, noteTimer:ReturnType<typeof setTimeout>;
-  function viewKey(){return log?'miles-write-release-view-v1':scoped('miles-write-view-v1-'+board);}
+  function viewKey(){return log?'miles-write-release-view-'+newestRelease:scoped('miles-write-view-v1-'+board);}
   function message(text:string) {note=text;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note='',4500);}
   function remember() {
     if(temporary)return;
@@ -517,6 +518,14 @@
     finally{writing=undefined;if(remotePending && !editing && !dirty.size)void sync().catch(()=>{});}
   }
   function add(items:Item[]){if(items.length){needsName();for(const item of items)if(item.tool==='document' && unnamedFile(item))newFiles.add(item.id);history.push({before:[],after:items});future=[];counts();apply([],items);}}
+  function updateBook(book:DocumentItem,notes:NonNullable<DocumentItem['notes']>){
+    if(log || !loaded || disposed || engine.scene.get(book.id)!==book)return false;
+    const updated={...book,notes};
+    try{checkAttachments(attachmentSize(documents.map(doc=>doc===book?updated:doc)));}
+    catch{return false;}
+    history.push({before:[book],after:[updated]});future=[];counts();apply([book],[updated]);
+    return true;
+  }
   function undo(){if(engine?.active || previewing || inkPreview)return;finishText();const c=history.pop();if(c){future.push(c);counts();apply(c.after,c.before);}}
   function redo(){if(engine?.active || previewing || inkPreview)return;finishText();const c=future.pop();if(c){history.push(c);counts();apply(c.before,c.after);}}
   function renameInHistory(doc:DocumentItem){
@@ -558,6 +567,10 @@
       if(!log && old?.tool==='document' && s.tool==='document' && old.name!==s.name)renameInHistory(s);
       if(!log && editableBlock(old) && editableBlock(s)){
         if(sameBlock(old,s))continue;
+        engine.setStroke(old,false);changed.add(s.id);
+      }
+      else if(old?.tool==='document' && old.kind==='epub' && s.tool==='document'){
+        if(old.name===s.name && JSON.stringify(old.notes)===JSON.stringify(s.notes))continue;
         engine.setStroke(old,false);changed.add(s.id);
       }
       else if(isStroke(old) && isStroke(s)){
@@ -682,6 +695,7 @@
     finishText();busy=tr("正在打开文件");
     try{
       const d=await importDocument(f,msg=>busy=msg);
+      if(log && (d.kind==='epub' || d.kind==='video'))throw Error(tr('视频和电子书请导入个人画板'));
       const chooseDestination=!log && (d.kind==='pdf' || d.kind==='image');
       if(chooseDestination){
         closePanels();engine.hide();note='';
@@ -695,7 +709,9 @@
       const large=checkAttachments(attachmentSize(documents)+attachmentSize([d]));
       const warning=tr('整板备份较大，将分段保存为一个文件，建议新建画板');
       if(large)message(warning);
-      const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width));
+      const media=d.kind==='epub' || d.kind==='video';
+      const zoom=Math.max(.125,Math.min(1,(canvas.clientWidth-104)/d.pages[0].width,
+        media?(canvas.clientHeight-130)/d.pages[0].height:1));
       d.x=camera.x+24/zoom;d.y=camera.y+24/zoom;
       const width=Math.max(...d.pages.map(p=>p.width)),height=pageFrames(d).at(-1)!.box.bottom-d.y;
       for(const other of [...documents].sort((a,b)=>a.x-b.x)){
@@ -707,7 +723,7 @@
         goToPage(d,0,true);return;
       }
       if(d.kind==='pdf')selectedPdf=d.id;
-      add([d]);engine.camera={x:d.x-24/zoom,y:d.y-24/zoom,zoom};engine.changed();
+      add([d]);engine.camera={x:d.x-24/zoom,y:d.y-(media?68:24)/zoom,zoom};engine.changed();
       closePanels();message(large?warning:tr("已打开 ")+d.name);
     }catch(err){message((err as Error).message || tr("无法导入文件"));}
     finally{busy='';}
@@ -722,6 +738,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
+    if(e.target instanceof Element && e.target.closest('.book-reader,.board-media'))return;
     if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup],.plain-options')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
@@ -800,6 +817,22 @@
     engine.readonly=readonly;
     if(demo)engine.fingerWriting=fingerWriting=true;
     if(!temporary)try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
+    if(!log && !temporary)engine.onImagePinch=(a,b)=>{
+      if(!loaded || selecting || lasso || tool!=='pencil' || placement || editing || previewing)return;
+      const photo=[...documents].reverse().find(d=>isImage(d) && containsBlock(d,a.x,a.y) && containsBlock(d,b.x,b.y));
+      if(!isImage(photo))return;
+      const resize=imageTransform(photo,a,b);
+      selected=photo;
+      return {
+        move:(first,second)=>previewBlock(photo,resize(first,second)),
+        end:commit=>{
+          const next=previewing;
+          previewBlock(photo,null);
+          if(commit && next && !sameBlock(photo,next))changeBlock(photo,next);
+          selected=null;
+        }
+      };
+    };
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const paper=canvas.parentElement!;
     const dismiss=(e:Event)=>{
@@ -900,6 +933,9 @@
     {/if}
   </DocumentLayer>
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
+  {#if loaded && !log && !temporary}
+    <MediaLayer {documents} {camera} update={updateBook}/>
+  {/if}
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if lasso && !filesOpen && !placement && !assistant}
     <Lasso {camera} box={previewBox ?? inkBox} count={lassoStrokes.length} grouped={groupedInk}

@@ -1,7 +1,8 @@
 <script lang="ts">
   import {tr} from './i18n';
   import {flushSync,onDestroy} from 'svelte';
-  import {blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
+  import {isImage} from './documents';
+  import {imageTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
   import {cellValue,isSheet,sheetCells,updatedSheet} from './sheet';
   import type {Rows} from './assistant-artifacts';
   import type {Camera} from './ink';
@@ -91,8 +92,26 @@
     const next=resizeBlock(block,k);
     if(next!==block)change(block,next);
   }
+  type Point={x:number;y:number};
+  let first:Point;
+  let pinch:{id:number;second:Point;apply:ReturnType<typeof imageTransform>}|undefined;
+  function world(e:PointerEvent,view:Camera){
+    const {left,top}=canvas.getBoundingClientRect();
+    return {x:view.x+(e.clientX-left)/view.zoom,y:view.y+(e.clientY-top)/view.zoom};
+  }
   function down(e:PointerEvent,mode:Gesture){
-    if(e.button!==0 || drag)return;
+    if(e.button!==0)return;
+    if(drag){
+      if(!pinch && mode==='move' && drag.mode==='move' && e.pointerType==='touch' &&
+        drag.value.tool==='document' && isImage(drag.value)){
+        const second=world(e,drag.view);
+        pinch={id:e.pointerId,second,apply:imageTransform(drag.value,first,second)};
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        e.preventDefault();
+      }
+      return;
+    }
+    first=world(e,camera);
     e.preventDefault();
     if(!finishCell())return;
     const target=e.currentTarget as HTMLElement;
@@ -102,8 +121,14 @@
     target.setPointerCapture(e.pointerId);
   }
   function move(e:PointerEvent){
-    if(!drag || drag.id!==e.pointerId)return;
+    if(!drag || (drag.id!==e.pointerId && pinch?.id!==e.pointerId))return;
     const {base,mode,view,x,y}=drag;
+    if(drag.id===e.pointerId)first=world(e,view);
+    if(pinch){
+      if(e.pointerId===pinch.id)pinch.second=world(e,view);
+      const value=pinch.apply(first,pinch.second);
+      preview(base,value);drag={...drag,value,moved:true};return;
+    }
     const {left,top}=canvas.getBoundingClientRect();
     const px=e.clientX-left,py=e.clientY-top;
     const dx=px-x,dy=py-y;
@@ -124,8 +149,9 @@
     drag={...drag,value,moved:true};
   }
   function end(e:PointerEvent){
-    if(!drag || drag.id!==e.pointerId)return;
+    if(!drag || (drag.id!==e.pointerId && pinch?.id!==e.pointerId))return;
     if(e.type==='pointerup')move(e);
+    pinch=undefined;
     const {base,value,mode,moved}=drag;drag=null;preview(base,null);
     if(e.type!=='pointerup')return;
     if(base!==value)change(base,value);
@@ -135,6 +161,7 @@
     const x=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft');
     const y=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp');
     if(e.key==='Escape' && drag){
+      pinch=undefined;
       e.preventDefault();e.stopPropagation();
       const {base}=drag;drag=null;preview(base,null);
       return;

@@ -14,8 +14,8 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "Canvas release notes"
   ],
   "date": [
-    "2026 年 12 月 10 日",
-    "December 10, 2026"
+    "2026 年 12 月 12 日",
+    "December 12, 2026"
   ],
   "colors-and-type-title": [
     "彩墨、打字與可編輯的更新記錄",
@@ -548,4 +548,6 @@ export const journalMessages:Record<string,readonly [string,string]>={
   '2026-12-12-power-controls-body':['以前省電模式只在移動畫板時降低工具列的折射精度。現在開啟後，整個應用程式都會關閉液態玻璃，按鈕、選單和滑桿改用一般樣式。筆跡與文件維持原有清晰度。手機預設開啟，平板與電腦預設關閉，手動選擇會儲存在本機。','Low Power Mode used to reduce toolbar refraction while moving the board. It now turns off Liquid Glass throughout Write and uses standard buttons, menus and sliders. Ink and documents retain their original clarity. The mode starts on for phones and off for tablets and computers. Write remembers your choice on this device.'],
   '2026-12-12-save-offline-title':['取消文字編輯更可靠，離線檔案按需下載','Reliable text cancellation and smaller offline downloads'],
   '2026-12-12-save-offline-body':['按 Esc 取消的草稿曾在重開時出現。現在會寫回原文。跨裝置刪除遇到未上傳的變更時，會留下本機復原副本。大畫板可分段備份到同一個檔案。首頁先準備書寫，開啟畫板後再補齊 PDF 和公式。設定中可下載完整離線包，也可單獨開啟 AI 自動命名。','Esc now restores the saved text so canceled drafts stay gone. Unsynced edits survive deletion from another device in a local copy. Large boards save in sections inside a single file. Write prepares offline writing first, then PDF and math support when you open a board. Settings now offers a full offline download and a separate AI naming switch.'],
+  '2026-12-12-books-video-title':['在畫板上讀書、看影片，雙指調整照片','Read books, watch videos and adjust photos'],
+  '2026-12-12-books-video-body':['**EPUB** 匯入後顯示封面，點開即可翻頁、搜尋和寫筆記。\n**影片** 可以暫停、拖曳進度或前後跳 10 秒。原檔隨畫板儲存。\n**照片** 放置時可雙指縮放和旋轉。關閉單指書寫後，用筆時也能直接調整照片。\n**PDF** 從最多 120 頁提高到 1,000 頁。更新記錄改為最新的排在上面。','**EPUB** Tap a cover to read, swipe, search or take notes.\n**Video** Play, pause, scrub or skip 10 seconds. Boards include the original file.\n**Photos** Pinch and rotate while placing, or with the pen active when finger drawing is off.\n**PDF** Import up to 1,000 pages, up from 120. New updates appear first.'],
 };

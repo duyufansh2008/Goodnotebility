@@ -595,7 +595,7 @@ export class Drawing {
       if(this.nativeHands)for(const id of this.touches.keys())this.ignoredHands.add(id);
       this.touches.clear();
     }
-    this.finger=finger;this.gesture=undefined;
+    this.finishPinch(false);this.finger=finger;this.gesture=undefined;
     this.pointer=pointer; this.positionTime=this.poseTime=-Infinity;this.realPose=undefined;this.lastPosition=this.lastVector=undefined;
     clearTimeout(this.navigationTimer);
     this.navigating=false;
@@ -731,6 +731,7 @@ export class Drawing {
     if(event.type==='touchend' || event.type==='touchcancel')for(const [id,hand] of this.handPointers){
       if(hand.nativeId!==undefined && !down.has(hand.nativeId))this.handPointers.delete(id);
     }
+    if(event.type==='touchcancel')this.finishPinch(false);
     this.touches=contacts;
     // Two fingers take over navigation before the provisional first stroke reaches history.
     if(this.finger && contacts.size>1)this.finish(false);
@@ -898,10 +899,11 @@ export class Drawing {
     this.handPointers.delete(e.pointerId);
     this.textTap=undefined;if(this.panMouse===e.pointerId)this.panMouse=undefined;
     if(this.finger && e.pointerId===this.pointer)this.finish(false);
+    if(!this.nativeHands && this.touches.has(e.pointerId))this.finishPinch(false);
     if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
+  private interrupt() { this.finishPinch(false);this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
   finish(keep=true) {
     if(!keep)discardPencil(this.canvas);
     if (!this.active) return;
@@ -932,12 +934,27 @@ export class Drawing {
     // A normal iPad finger can cover 44 CSS px. Pen contact already suppresses every hand.
     return Math.max(width,height)>105 || Math.min(width,height)>70;
   }
+  onImagePinch?:(a:XY,b:XY)=>{move:(a:XY,b:XY)=>void;end:(commit:boolean)=>void}|undefined;
+  private imagePinch?:ReturnType<NonNullable<Drawing['onImagePinch']>>;
+  private handPoints(){
+    const {x,y,zoom}=this.camera;
+    return [...this.touches.values()].map(p=>({x:x+p.x/zoom,y:y+p.y/zoom}));
+  }
+  private finishPinch(commit:boolean){
+    this.imagePinch?.end(commit);this.imagePinch=undefined;
+  }
   private pair() {
     const [a,b]=this.touches.values();
     return a && b ? {pos:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))} : a ? {pos:a,distance:0} : undefined;
   }
   private startGesture() {
+    this.finishPinch(true);
     const pair=this.pair();
+    if(pair?.distance && !this.active && !this.fingerWriting && this.onImagePinch){
+      const [a,b]=this.handPoints();
+      this.imagePinch=this.onImagePinch(a,b);
+      if(this.imagePinch && this.interactiveNavigation)this.settleNavigation();
+    }
     if(!pair && this.interactiveNavigation)this.settleNavigation();
     if(!this.active){
       this.cancelCue();this.consumed=false;this.pressedMark=undefined;
@@ -951,6 +968,11 @@ export class Drawing {
   private updateGesture() {
     const pair=this.pair(), g=this.gesture;
     if (!g || !pair || this.consumed) return;
+    if(this.imagePinch){
+      const [a,b]=this.handPoints();
+      if(b)this.imagePinch.move(a,b);
+      return;
+    }
     const z=g.distance ? clamp(g.camera.zoom*pair.distance/g.distance,0.125,8) : g.camera.zoom;
     // Keep the initial world-space anchor under the current contact midpoint.
     const scale=z/g.camera.zoom;

@@ -3,8 +3,8 @@ import {tr} from './i18n.ts';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
-import { bitmap, pdfBytes, readData } from './local-media';
-import { pageLimit, type DocumentPage } from './documents';
+import { bitmap, fileBytes, readData } from './local-media';
+import { pdfPageLimit, type DocumentPage } from './documents';
 
 GlobalWorkerOptions.workerSrc=worker;
 const assets=new URL(import.meta.env.DEV?'/node_modules/pdfjs-dist/':'./assets/pdfjs-5.4.624/',document.baseURI).href;
@@ -55,7 +55,7 @@ export async function pdfPages(file:File, progress:(value:string)=>void,preview=
   const pages:DocumentPage[]=[];
   try {
     const pdf=await task.promise;
-    if(!preview && pdf.numPages>pageLimit)throw Error(tr("PDF 超过 ")+pageLimit+tr(" 页，请拆分后导入"));
+    if(!preview && pdf.numPages>pdfPageLimit)throw Error(tr("PDF 超过 ")+pdfPageLimit+tr(" 页，请拆分后导入"));
     for(let i=1;i<=(preview?Math.min(2,pdf.numPages):pdf.numPages);i++){
       progress(tr("正在打开 PDF · ")+i+' / '+pdf.numPages);
       const page=await pdf.getPage(i),view=page.getViewport({scale:1}),{width,height}=view;
@@ -93,7 +93,7 @@ export function pageSurface(source:string,index:number,signal?:AbortSignal){
         recent.length=0;
         await opened?.task.destroy();opened=undefined;
         signal?.throwIfAborted();
-        opened={source,task:openPdf(pdfBytes(source))};
+        opened={source,task:openPdf(fileBytes(source))};
       }
       const hit=recent.findIndex(p=>p.index===index);
       if(hit>=0){
