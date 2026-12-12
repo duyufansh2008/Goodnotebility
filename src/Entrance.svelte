@@ -29,7 +29,9 @@
   <Home error={errors[result || ''] || ''} signedIn={!!session.role}/>
 {:else if session.role && (!admin || session.subject==='admin')}
   {#await import('./Workspace.svelte') then module}
-    <module.default role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
+    {#key session.subject}
+      <module.default role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
+    {/key}
   {:catch}
     <main class="login-screen"><button type="button" onclick={()=>location.reload()}>{tr('无法打开画板，点此重试')}</button></main>
   {/await}

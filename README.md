@@ -32,6 +32,15 @@
 
 兼容渲染器需要完整的 Git 历史，包含基准提交 `18f22988ad5b`。浅克隆请先运行 `git fetch --unshallow`。使用 Bun 1.4.5 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对笔迹和玻璃像素（设置 `WRITE_BASE_DIST` 可直接使用上一版发行包作参照），并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 在同一份 300 笔画板上各测 64 次平移和连续书写，逐次等候目标墨迹像素出现，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
 
+## 个人主页和本机搜索
+
+登录后从个人主页选择画板。设置中的「搜索」默认关闭，首次启用才加载独立的识别 Worker、OpenCC 转换表、ONNX Runtime Web 和用户选中的 PP-OCRv6 识别模型。模型由同源静态文件提供，常规离线安装不会下载它们。按账户隔离的 IndexedDB 索引不参与 Drive 同步或 AI 上下文。退出画板前保存笔迹，返回主页后可搜索和定位。套索识别的文字只有主动插入后才成为画板内容。
+
+首次构建需要 curl 和网络以获取 PaddlePaddle 的官方 ONNX 权重和字典，后续复用按 SHA-256 校验的缓存（可用 WRITE_MODEL_CACHE 指定目录）。部署时需带上 dist/search-v1 和 deploy/write.conf 中独立 Worker 的 WASM 策略。更换模型或运行时应升级静态目录和缓存版本。运行 node tests/local-search.mjs 验证识别、搜索和离线重开，WK=1 指定 WebKit。
+
+- [PP-OCRv6 Small](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx)、[Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) 和 [PP-OCRv5 mobile 检测](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) 使用 Apache-2.0。由配置提取字典，权重保持原样。
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 和 [OpenCC.js](https://github.com/nk2028/opencc-js) 的许可证随本机搜索静态资源提供。
+
 ## 数据和发布
 
 IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光笔及橡皮作为按时间排序的矢量笔划保存，可逐笔撤销。导入保留当前内容并按笔划 ID 去重。只在浏览器收到实际 `twist` 值时应用笔杆旋转。

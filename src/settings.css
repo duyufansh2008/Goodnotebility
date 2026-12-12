@@ -73,7 +73,7 @@ main.settings-board {
     padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));
   }
   .settings-navigation {
-    grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;
+    grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
     margin-block-end:-12px;padding-bottom:12px;
   }
   .settings-navigation button {justify-content:center;min-width:0;padding-inline:0;gap:0}
@@ -87,7 +87,7 @@ main.settings-board {
 }
 @media (max-width:440px) {
   .settings-detail .render-settings .appearance-select,.settings-detail:lang(en) .settings-row > .appearance-select {width:100%}
-  .settings-navigation:lang(en) button {font-size:13px}
+  .settings-navigation:lang(en) button {font-size:12px;overflow-wrap:anywhere;white-space:normal;line-height:1.1}
 }
 @media (max-width:350px) {
   .settings-detail .settings-actions button,.settings-resources button {padding-inline:14px}
@@ -100,3 +100,5 @@ main.settings-board {
   .settings-header:lang(en) h1 {font-size:1.25rem}
   .settings-navigation:lang(en) button {font-size:12px}
 }
+
+.model-progress{width:100%;accent-color:#2169c9;height:12px}

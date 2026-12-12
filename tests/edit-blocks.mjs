@@ -69,7 +69,7 @@ async function run(name){
     const backup=p.waitForEvent('download');await menu.getByRole('menuitem',{name:'导出整个画布'}).click();const blob=await readFile(await (await backup).path());
     const board=JSON.parse(blob);assert.deepEqual(board.strokes.find(i=>i.kind==='sheet').rows[2],['0012',19.5]);
     // The exporting tab and a pre-existing second tab must paint a remote resize even when the text itself is identical.
-    const other=await ctx.newPage();await other.goto(url+'open.html');await other.locator('.paper.ready').waitFor();
+    const other=await ctx.newPage();await other.goto(url+'open.html');await other.locator('.library [data-board]').first().click();await other.locator('.paper.ready').waitFor();
     await other.getByRole('button',{name:'选择对象',exact:true}).click();await other.keyboard.press('ArrowRight');
     const bounds=other.locator('.block-outline');await bounds.waitFor();
     const initialWidth=(await bounds.boundingBox()).width;

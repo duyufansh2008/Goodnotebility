@@ -47,6 +47,7 @@ async function device(subject,loginGrant='drive'){
     await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
     const tutorial=p.getByRole('button',{name:'跳过教程',exact:true});
     await p.waitForURL('**/write/open.html*');
+    await p.locator('.library [data-board]').first().click();
     const paper=p.locator('main[aria-label="无限手写画布"] canvas.paper.ready');
     await tutorial.or(paper).first().waitFor();
     if(await tutorial.isVisible())await tutorial.click();
@@ -64,7 +65,7 @@ async function device(subject,loginGrant='drive'){
     await settings();await p.getByRole('switch',{name:'Google Drive 自动同步'}).click();
     await button('同意并授权 Google Drive').click();
     await p.waitForURL('**/write/settings.html#account');
-    await button('返回画板').click();await synced();
+    await button('返回主页').click();await p.locator('.library [data-board]').first().click();await synced();
   }
   async function synced(){
     try{await p.waitForFunction(()=>document.querySelector('.account-save-status')?.textContent.includes('已同步到 Google Drive'));}
@@ -125,7 +126,8 @@ try{
   assert.equal(a.names(),1);assert.equal(b.names(),0);
   const reject=await b.p.request.post(url+'api/drive-token',{headers:{Origin:origin,'X-Write-Subject':'owner-b'}});
   assert.equal(reject.status(),403);
-  await fixtureSession(b.p,url,'owner-b');await b.p.reload();await b.p.locator('canvas.paper.ready').waitFor();
+  await fixtureSession(b.p,url,'owner-b');await b.p.reload();
+  await b.p.locator('.library [data-board]').first().click();await b.p.locator('canvas.paper.ready').waitFor();
   assert.deepEqual((await b.exportBoard()).strokes,[]);assert.equal(await b.p.getByRole('combobox').innerText(),'画板 1');
   // Unbound pre-login boards need a separate, account-specific confirmation.
   await b.p.evaluate(async item=>{
@@ -140,7 +142,8 @@ try{
   await b.button('确认归入当前账户').click();await b.p.getByRole('combobox').getByText('画板 2',{exact:true}).waitFor();
   assert((await b.exportBoard()).strokes.some(i=>i.text==='legacy material'));
   assert(!files.some(f=>JSON.stringify(f.body).includes('legacy material')));
-  await fixtureSession(b.p,url,'owner-c');await b.p.reload();await b.p.locator('canvas.paper.ready').waitFor();await b.settings();
+  await fixtureSession(b.p,url,'owner-c');await b.p.reload();
+  await b.p.locator('.library [data-board]').first().click();await b.p.locator('canvas.paper.ready').waitFor();await b.settings();
   assert.equal(await b.button('取回本机旧画板').count(),0);
   assert.equal((await b.p.request.patch(url+'api/journal',{headers:{Origin:origin},data:{changes:[]}})).status(),403);
   // The browser stays local if Google only grants identity, including a repeat login for a
@@ -179,7 +182,7 @@ try{
   await d.p.keyboard.press('Escape');
   await d.p.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
   const extraTab=await d.ctx.newPage();
-  await extraTab.goto(url+'open.html');
+  await extraTab.goto(url+'open.html');await extraTab.locator('.library [data-board]').first().click();
   await extraTab.getByRole('combobox').getByText('我的数学课',{exact:true}).waitFor();
 
   await a.settings('画板');
