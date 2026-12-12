@@ -1,12 +1,13 @@
 <script lang="ts">
   import {tr} from './i18n';
+  import {offlineFiles} from './offline';
   import { onMount, tick } from 'svelte';
   import App from './App.svelte';
   import {finishDiagnostics} from './render/diagnostics';
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
-  import {deletePersonal,request} from './personal-store';
+  import {deletePersonal,keepRecovery,request} from './personal-store';
 
   import {activeSubject,scoped,googleLogin,api,type Role} from './access';
   import {DriveSync} from './drive-sync';
@@ -15,26 +16,58 @@
   let {role,logout,driveGranted,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;authResult:string}=$props();
   const google=activeSubject()!=='admin', enabledKey=scoped('miles-write-drive-enabled');
   let enabled=$state(false),legacy=$state(false),cloudStatus=$state(tr('同步已关闭'));
+  const removalKey=scoped('miles-write-drive-removal');
+  const namingKey=scoped('miles-write-ai-naming');
+  let autoNaming=$state(false);
+  function setNaming(value:boolean){
+    localStorage.setItem(namingKey,value?'yes':'no');autoNaming=value;
+  }
   let drive:DriveSync|undefined;
+  let awaitingRevoke=$state(false);
+  let revoking:Promise<void>|undefined;
+  function revoke(){
+    if(!google || localStorage.getItem(enabledKey)!=='no' || localStorage.getItem(removalKey)!=='pending' || !navigator.onLine)return;
+    return revoking??=api('drive-token','DELETE').then(()=>{
+      if(localStorage.getItem(enabledKey)!=='no')return;
+      localStorage.setItem(removalKey,'done');configure();
+    }).catch(()=>{
+      if(localStorage.getItem(removalKey)==='pending')cloudStatus=tr('本机已暂停同步，服务器尚未确认移除授权，将在联网或重新打开时重试');
+    }).finally(()=>{revoking=undefined;});
+  }
   const errorMessages:Record<string,string>={permission:tr('尚未获得 Drive 权限'),cancelled:tr('已取消授权'),account:tr('授权账户与画板账户不同'),failed:tr('Google 授权未完成')};
-  function remoteChanged(){
-    void refresh().catch(()=>{});channel?.postMessage('downloaded');window.dispatchEvent(new Event('write-cloud-applied'));
+  function downloaded(updates:Map<number,Set<string>>){
+    void refresh().catch(()=>{});
+    if(typeof view==='number' && view>0 && updates.has(view)){
+      window.dispatchEvent(new CustomEvent('write-cloud-applied',{detail:[...updates.get(view)!]}));
+    }
+  }
+  function remoteChanged(updates:Map<number,Set<string>>){
+    channel?.postMessage(updates);downloaded(updates);
   }
   function configure(){
     drive?.stop();drive=undefined;
     const preference=localStorage.getItem(enabledKey);
-    enabled=google && driveGranted && preference!=='no' && preference!=='local';
+    const removal=localStorage.getItem(removalKey);
+    awaitingRevoke=google && preference==='no' && removal==='pending';
+    if(awaitingRevoke){
+      enabled=false;cloudStatus=tr('本机已暂停同步，服务器尚未确认移除授权，将在联网或重新打开时重试');
+      void revoke();return;
+    }
+    enabled=google && driveGranted && !['local','no'].includes(preference || '');
     if(!enabled){
       cloudStatus=google && preference==='yes'?tr('请重新授权 Google Drive'):
-        preference==='local'?tr('尚未获得 Drive 权限'):tr('同步已关闭');
+        preference==='local'?tr('尚未获得 Drive 权限'):preference==='no' && removal==='done'?tr('同步已关闭，服务器已移除同步凭据'):tr('同步已关闭');
       return;
     }
     if(catalog){drive=new DriveSync(catalog,activeSubject(),v=>cloudStatus=v,remoteChanged);drive.start();}
   }
   async function toggleDrive(value:boolean){
-    if(value){sessionStorage.setItem(enabledKey,'consented');await googleLogin('drive');return;}
-    localStorage.setItem(enabledKey,'no');configure();
-    if(navigator.onLine)await api('drive-token','DELETE');
+    if(value){
+      await revoking;
+      if(localStorage.getItem(removalKey)==='pending')throw Error(tr('请先联网完成上次关闭同步的操作'));
+      sessionStorage.setItem(enabledKey,'consented');await googleLogin('drive');return;}
+    localStorage.setItem(enabledKey,'no');localStorage.setItem(removalKey,'pending');configure();
+    await revoking;
   }
   async function migrate(){
     if(!catalog)throw Error('本机存储未能打开');
@@ -67,6 +100,7 @@
     return {destroy:()=>{mounted=false;destroy?.();}};
   }
   let view=$state<number|'settings'>(1), lastPersonal=$state(1), boards=$state<number[]>([1]), ready=$state(false), initialDoc=$state('');
+  let recovery=$state<number[]>([]);
   let titles=$state<Record<number,string>>({});
   let catalog:IDBDatabase|undefined, channel:BroadcastChannel|undefined;
   async function refresh(){
@@ -79,7 +113,7 @@
           localStorage.removeItem(scoped(key+id));
       }catch{}
     }
-    boards=list.ids;titles=list.titles;
+    boards=list.ids;titles=list.titles;recovery=list.recovery;
     if(!boards.includes(lastPersonal)){
       lastPersonal=boards[0] ?? 0;
       try{
@@ -162,8 +196,9 @@
     return {destroy:()=>{mounted=false;finishSettingsMount();control?.destroy();settings=undefined;}};
   }
   $effect(()=>{
-    settings?.render({google,online:role!=='offline',enabled,legacy,status:cloudStatus,
-      boards:boards.map(id=>({id,name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
+    settings?.render({google,autoNaming,setNaming,revoking:awaitingRevoke,retryRevoke:revoke,online:role!=='offline',enabled,legacy,status:cloudStatus,
+      keep:async id=>{if(catalog){await keepRecovery(catalog,id);await refresh();channel?.postMessage('created');}},
+      boards:boards.map(id=>({id,recovery:recovery.includes(id),name:titles[id] || '',current:id===lastPersonal})),rename:(id,title)=>renameBoard(id,title,true),
       remove:deleteBoard,create:()=>create(),toggle:toggleDrive,migrate,logout,openJournal:()=>select(0),
       tutorial:openTutorial,ready:()=>finishSettingsMount(),back:lastPersonal?()=>void navigate(lastPersonal):undefined});
   });
@@ -182,7 +217,17 @@
   }
   onMount(()=>{
     let gone=false;
-    const settings=(e:StorageEvent)=>{if(e.key===enabledKey)configure();};
+    function prepareOffline(){
+      if(!navigator.onLine || !navigator.serviceWorker?.controller)return;
+      void offlineFiles('workspace').then(()=>window.dispatchEvent(new Event('write-offline-ready')));
+    }
+    prepareOffline();
+    navigator.serviceWorker?.addEventListener('controllerchange',prepareOffline);
+    window.addEventListener('online',prepareOffline);
+    const readNaming=()=>{try{autoNaming=localStorage.getItem(namingKey)==='yes';}catch{autoNaming=false;}};
+    readNaming();
+    const settings=(e:StorageEvent)=>{if(e.key===enabledKey || e.key===removalKey)configure();if(e.key===namingKey)readNaming();};
+    window.addEventListener('online',revoke);
     window.addEventListener('storage',settings);
     const update=()=>{void refresh().catch(()=>{});};
     (async()=>{
@@ -190,7 +235,10 @@
         catalog=await openBoards();
         if(gone){catalog.close();return;}
         if('BroadcastChannel' in window){
-          channel=new BroadcastChannel(scoped('miles-write-boards'));channel.onmessage=e=>{update();if(e.data==='downloaded')window.dispatchEvent(new Event('write-cloud-applied'));};
+          channel=new BroadcastChannel(scoped('miles-write-boards'));channel.onmessage=e=>{
+            if(e.data instanceof Map)downloaded(e.data);
+            else{update();if(e.data==='downloaded')window.dispatchEvent(new Event('write-cloud-applied'));}
+          };
         }
         window.addEventListener('focus',update);
         const last=Number(localStorage.getItem(activeKey));
@@ -199,6 +247,7 @@
         if(google){
           if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
           sessionStorage.removeItem(enabledKey);
+          if(authResult==='login-drive' && driveGranted && localStorage.getItem(removalKey)==='done')localStorage.removeItem(removalKey);
           if(localStorage.getItem(enabledKey)!=='no'){
             if(authResult==='login-drive' && driveGranted)localStorage.setItem(enabledKey,'yes');
             if(authResult==='login-local')localStorage.setItem(enabledKey,'local');
@@ -214,7 +263,8 @@
       try{const first=await isFirstBoard();if(!gone)tutorial=first;}catch{}
       if(!gone)ready=true;
     })();
-    return ()=>{gone=true;drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
+    return ()=>{gone=true;navigator.serviceWorker?.removeEventListener('controllerchange',prepareOffline);
+      window.removeEventListener('online',prepareOffline);window.removeEventListener('online',revoke);drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
   });
 </script>
 {#if ready}
@@ -222,7 +272,7 @@
   {#if view==='settings'}
     <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
   {:else if !tutorial}
-    {#key view}<App {cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}
+    {#key view}<App autoNaming={autoNaming && !recovery.includes(view)} cloudStatus={recovery.includes(view)?tr('恢复副本仅存本机，请到设置的画板页处理'):cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}
   {/if}
   </div>
   {#if tutorial}

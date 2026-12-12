@@ -72,7 +72,8 @@ async function handle(req,res){
     throw fail(400,'画面或提问格式错误');
   const now=Date.now(),ip=req.headers['x-real-ip'] || req.socket.remoteAddress;
   while(calls.length && calls[0].at<=now-3600000)calls.shift();
-  if(active>=4 || calls.length>=180 || calls.filter(c=>c.ip===ip && c.naming===naming && c.at>now-60000).length>=6)
+  // Reserve two concurrent slots and at least half the hourly budget for direct questions.
+  if((naming && (active>=2 || calls.filter(c=>c.naming).length>=90)) || active>=4 || calls.length>=180 || calls.filter(c=>c.ip===ip && c.naming===naming && c.at>now-60000).length>=6)
     throw fail(429,'提问较多，请稍后再试');
   calls.push({ip,naming,at:now});active++;
   const cancel=new AbortController();

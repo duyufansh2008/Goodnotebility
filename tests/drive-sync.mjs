@@ -61,7 +61,7 @@ async function device(subject,loginGrant='drive'){
     await button(section).click();
   }
   async function enable(){
-    await settings();await p.getByRole('switch').click();
+    await settings();await p.getByRole('switch',{name:'Google Drive 自动同步'}).click();
     await button('同意并授权 Google Drive').click();
     await p.waitForURL('**/write/settings.html#account');
     await button('返回画板').click();await synced();
@@ -82,7 +82,10 @@ try{
   const a=await device('fixture-owner');
   await a.synced();
   await a.settings();
-  assert.equal(await a.p.getByRole('switch').getAttribute('aria-checked'),'true');
+  assert.equal(await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'true');
+  const naming=a.p.getByRole('switch',{name:'AI 自动命名'});
+  assert.equal(await naming.getAttribute('aria-checked'),'false');
+  await naming.click();
   await a.button('返回画板').click();
   const local={id:'math-text',tool:'text',text:'三角形面积练习',size:18,x:110,y:100,width:240,color:'#222222'};
   const input=a.p.getByLabel('导入本机文件',{exact:true});
@@ -144,23 +147,25 @@ try{
   // subject with a previously saved grant. An explicit enable can reconnect from Settings.
   const c=await device('fixture-owner','login');
   await c.settings();
-  assert.equal(await c.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  assert.equal(await c.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'false');
   await c.p.getByText('尚未获得 Drive 权限',{exact:true}).waitFor();
   await c.p.reload();
-  assert.equal(await c.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  assert.equal(await c.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'false');
   await c.enable();
   await c.ctx.close();
 
   // An explicit local choice to turn off sync survives signing in again.
   await a.settings();
   const revoked=a.p.waitForResponse(res=>res.url().endsWith('/drive-token') && res.request().method()==='DELETE');
-  await a.p.getByRole('switch').click();
+  await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).click();
   assert.equal((await revoked).status(),200);
+  await a.p.getByText('同步已关闭，服务器已移除同步凭据',{exact:true}).waitFor();
   await a.button('退出登录').click();
   await a.p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
   await a.login();
   await a.settings();
-  assert.equal(await a.p.getByRole('switch').getAttribute('aria-checked'),'false');
+  assert.equal(await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'false');
+  // A fresh Google login granted Drive again. Do not display the previous confirmation.
   await a.p.getByText('同步已关闭',{exact:true}).waitFor();
   await a.enable();
   await a.settings('画板');
@@ -198,13 +203,14 @@ try{
   assert(files.some(f=>f.body.changes.some(c=>c.key[0]==='home' && c.key[1]==='' && c.value?.deleted===true)));
 
   await d.ctx.setOffline(false);
-  await d.synced();
+  await d.p.getByText(/恢复副本仅存本机/).first().waitFor();
   for(const page of [d.p,extraTab]){
-    await page.getByRole('combobox').getByText('画板 2',{exact:true}).waitFor();
+    await page.getByRole('combobox').getByText(/本机恢复副本/).waitFor();
     await page.getByRole('combobox').click();
     assert.equal(await page.getByRole('option',{name:'旧笔记',exact:true}).count(),0);
     await page.keyboard.press('Escape');
   }
+  assert.equal((await d.exportBoard()).strokes.length,combined.length+1);
   await d.ctx.close();
 
   // Deleting the last board leaves an account in Settings. Reloading does not recreate home.

@@ -3,7 +3,7 @@ import {validateBackup} from './ink';
 import {activeSubject,scoped} from './access';
 import {tr} from './i18n';
 
-type Board={uuid:string;title:string;manual:boolean;deleted?:true};
+type Board={uuid:string;title:string;manual:boolean;deleted?:true;recovery?:true};
 type Stamp={n:number;writer:string};
 type Key=[string,string];
 export type Change={key:Key;stamp:Stamp;value:Item|Board|null};
@@ -33,6 +33,7 @@ export function openPersonal(){
 const writer=()=>crypto.randomUUID();
 function notify(db:IDBDatabase){window.dispatchEvent(new CustomEvent('write-local-change',{detail:db.name}));}
 async function stamp(tx:IDBTransaction,board:Board,ids:string[]){
+  if(board.recovery)return;
   const meta=tx.objectStore('meta');
   const n=(await request(meta.get('clock')) || 0)+1;
   const version={n,writer:writer()};
@@ -55,7 +56,19 @@ export async function deletePersonal(db:IDBDatabase,id:number){
     const board:Board|undefined=await request(tx.objectStore('boards').get(id));
     if(!board || board.deleted)return;
     eraseBoard(tx,id,board.uuid);
-    await stamp(tx,board,['']);
+    if(board.recovery)tx.objectStore('boards').delete(id);
+    else await stamp(tx,board,['']);
+  });
+  notify(db);
+}
+export async function keepRecovery(db:IDBDatabase,id:number){
+  await transaction(db,stores,'readwrite',async tx=>{
+    const boards=tx.objectStore('boards'),board:Board=await request(boards.get(id));
+    if(!board?.recovery)return;
+    delete board.recovery;
+    boards.put(board,id);
+    const keys=await request(tx.objectStore('strokes').getAllKeys(boardKeys(id)));
+    await stamp(tx,board,['',...keys.map(key=>String((key as IDBValidKey[])[1]))]);
   });
   notify(db);
 }
@@ -124,7 +137,7 @@ export function validatePack(pack:Pack){
       !/^[\w-]{0,96}$/.test(key[1]) || !Number.isSafeInteger(stamp?.n) || stamp.n<1 || stamp.n>=Number.MAX_SAFE_INTEGER || !uuid(stamp.writer))throw Error('Drive 更改记录无效');
     if(!key[1]){
       const b=value as Board;
-      if(b?.uuid!==key[0] || typeof b.title!=='string' || b.title.length>100 || typeof b.manual!=='boolean' || (b.deleted!==undefined && b.deleted!==true))throw Error('Drive 画板记录无效');
+      if(b?.uuid!==key[0] || b.recovery!==undefined || typeof b.title!=='string' || b.title.length>100 || typeof b.manual!=='boolean' || (b.deleted!==undefined && b.deleted!==true))throw Error('Drive 画板记录无效');
     }else if(value!==null){
       if((value as Item).id!==key[1])throw Error('Drive 对象标识无效');
       validateBackup({format:'miles-write',version:4,strokes:[value]});
@@ -132,8 +145,9 @@ export function validatePack(pack:Pack){
   }
 }
 const compare=(a:Stamp,b:Stamp)=>a.n-b.n || (a.writer<b.writer?-1:a.writer===b.writer?0:1);
-export async function applyPack(db:IDBDatabase,file:string,pack:Pack){
-  validatePack(pack);
+export class InvalidPack extends Error{}
+export async function applyPack(db:IDBDatabase,file:string,pack:Pack,updates?:Map<number,Set<string>>){
+  try{validatePack(pack);}catch{throw new InvalidPack('Drive 画板格式无效');}
   return transaction(db,stores,'readwrite',async tx=>{
     const seen=tx.objectStore('seen');
     if(await request(seen.get(file)))return false;
@@ -147,7 +161,16 @@ export async function applyPack(db:IDBDatabase,file:string,pack:Pack){
       // A board UUID is never reused. Deletion beats both older batches and offline edits.
       if(!item && (value as Board).deleted){
         if(id===undefined){boards.add(tombstone(uuid));changed=true;}
-        else if(!current?.deleted){eraseBoard(tx,id,uuid);changed=true;}
+        else if(!current?.deleted){
+          if(current && await request(pending.count(boardKeys(uuid)))){
+            // Keep the open local board and its strokes under a fresh identity.
+            // Only an explicit choice in Settings may publish this copy.
+            boards.put({uuid:writer(),title:(tr('本机恢复副本')+' · '+(current.title || id)).slice(0,100),manual:true,recovery:true},id);
+            boards.add(tombstone(uuid));
+            versions.delete(boardKeys(uuid));pending.delete(boardKeys(uuid));
+          }else eraseBoard(tx,id,uuid);
+          changed=true;
+        }
         else pending.delete(key);
         continue;
       }
@@ -165,6 +188,10 @@ export async function applyPack(db:IDBDatabase,file:string,pack:Pack){
         if(order<0)continue;
         const strokes=tx.objectStore('strokes');
         if(value===null)strokes.delete([id,item]);else strokes.put(value,[id,item]);
+      }
+      if(item && updates){
+        const ids=updates.get(Number(id)) ?? new Set<string>();
+        ids.add(item);updates.set(Number(id),ids);
       }
       changed=true;versions.put(stamp,key);pending.delete(key);
     }

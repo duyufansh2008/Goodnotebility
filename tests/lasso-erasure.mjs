@@ -28,7 +28,7 @@ try{
         };
         const frames=[sample([60,60],[80,60])];
         const move=(s,x,scale=1)=>{
-          const [next]=transformInk(prepareMove(scene.entries.values(),[s]),{x,y:0,scale,anchor:{x:0,y:60}});
+          const [next]=transformInk(prepareMove(scene,[s]),{x,y:0,scale,anchor:{x:0,y:60}});
           scene.set(s,false);scene.set(next,true);
           return next;
         };

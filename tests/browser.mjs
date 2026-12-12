@@ -78,7 +78,8 @@ async function test(name) {
     await page.waitForTimeout(250);
     await touch('pointerdown',201,310,420);await touch('pointermove',201,340,440);
     await touch('pointerdown',202,450,420);await touch('pointermove',202,570,420);
-    assert.notEqual(await page.locator('main').evaluate(el=>el.style.getPropertyValue('--grid')),'24px');
+    // Navigation is presented on the next compositor frame.
+    await page.waitForFunction(()=>parseFloat(document.querySelector('main').style.getPropertyValue('--grid'))>36,null,{timeout:1500});
     await touch('pointerup',201,340,440);await touch('pointerup',202,570,420);
     assert.equal((await rows()).length,before);
     await btn('文档').click();const downloaded=page.waitForEvent('download');await page.getByRole('menuitem',{name:'导出整个画布'}).click();

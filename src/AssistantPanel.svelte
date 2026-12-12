@@ -1,6 +1,6 @@
 <script lang="ts">
   import {language,tr} from './i18n';
-  import {onMount,tick,untrack} from 'svelte';
+  import {onMount,tick} from 'svelte';
   import type {BoardChat} from './board-chat';
   import AssistantFrame from './AssistantFrame.svelte';
   import TextFormats from './TextFormats.svelte';
@@ -13,7 +13,7 @@
   import {readReply} from './assistant-stream';
   import {readAttachment} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Turn} from './assistant-history';
+  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Summary,type Turn} from './assistant-history';
   import {documentAccept,type DocumentItem} from './documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -31,7 +31,8 @@
     try{
       await insertOutput(turn.output);
       added=new Set([...added,turn.id]);
-      try{capturedVersion=captureVersion();image=await captureBoard();}catch{fileError=tr("内容已加入。重新打开助教可刷新画面。");}
+      capturedVersion='';
+      try{useCapture(await captureBoard());}catch{fileError=tr("内容已加入。重新打开助教可刷新画面。");}
     }catch(e){fileError=(e as Error).message;}
     finally{applying=false;}
   }
@@ -39,24 +40,39 @@
     try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
     catch{fileError=tr("Excel 下载失败，请重试");}
   }
-  let {object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<string>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<string>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  let {object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<Capture>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<Capture>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
   const chatId=$derived(object.id);
-  let restoring=$state(false),capturedVersion=untrack(()=>captureVersion());
+  type Capture={image:string;version:string};
+  let restoring=$state(false),capturedVersion='';
+  function useCapture(result:Capture){
+    image=result.image;capturedVersion=result.version;
+  }
   let added=$state.raw(new Set<string>());
-  let showHistory=$state(false),conversations=$state.raw<Conversation[]>([]),activeChat=$state.raw<Conversation>();
+  let showHistory=$state(false),moreHistory=$state(false),conversations=$state.raw<Summary[]>([]),activeChat=$state.raw<Conversation>();
   let historyBusy=$state(false),historyError=$state('');
   const dateFormat=new Intl.DateTimeFormat(language,{dateStyle:'short',timeStyle:'short'});
-  const chatTitle=(chat:Conversation)=>chat.turns[0].question || tr("讲解画面");
-  async function openHistory(){
+  const chatTitle=(chat:Summary)=>chat.title || tr("讲解画面");
+  async function openHistory(more=false){
     if(pending || applying || closing || historyBusy)return;
     showHistory=true;activeChat=undefined;historyBusy=true;historyError='';
-    if(scroll)scroll.scrollTop=0;
+    if(scroll && !more)scroll.scrollTop=0;
     try{
-      conversations=await loadConversations();
+      const page=await loadConversations(more?conversations.at(-1):undefined);
+      conversations=more?[...conversations,...page.rows]:page.rows;
+      moreHistory=page.more;
     }catch{historyError=tr("对话记录暂时无法读取");}
     finally{historyBusy=false;}
   }
-  async function removeChat(chat:Conversation){
+  async function seeChat(id:string){
+    historyBusy=true;historyError='';
+    try{
+      activeChat=await loadConversation(id);
+      if(!activeChat)throw Error();
+      scroll.scrollTop=0;
+    }catch{historyError=tr('对话记录暂时无法读取');}
+    finally{historyBusy=false;}
+  }
+  async function removeChat(chat:Summary){
     if(historyBusy || applying || closing)return;
     historyBusy=true;historyError='';
     try{
@@ -94,7 +110,8 @@
       const latest=captureVersion();
       if(latest!==capturedVersion){
         const next=await captureBoard();if(controller.signal.aborted)return;
-        image=next;capturedVersion=latest;
+        if(next.version!==captureVersion())throw Error(tr('画面已变化，请重新提问'));
+        useCapture(next);
       }
       const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
       const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
@@ -137,7 +154,7 @@
         .catch(()=>{if(alive)fileError=tr("历史对话读取失败");}).finally(()=>{if(alive){restoring=false;void bottom();}});
     }
     if(historyOnly)void openHistory();
-    else capture?.then(result=>{if(alive && !closing){image=result;if(auto)void ask('');}}).catch(()=>{if(alive)error=tr("当前画面读取失败，请关闭后再试");});
+    else capture?.then(result=>{if(alive && !closing){useCapture(result);if(auto)void ask('');}}).catch(()=>{if(alive)error=tr("当前画面读取失败，请关闭后再试");});
     return ()=>{alive=false;request?.abort();};
   });
 </script>
@@ -180,12 +197,12 @@
       {#if activeChat}
         <button type="button" class="read back" onclick={()=>{activeChat=undefined;scroll.scrollTop=0;}}>{tr("← 返回对话列表")}</button>
         {@render messages(activeChat.turns,!historyOnly)}
-      {:else if conversations.length}
+      {:else if conversations.length || moreHistory}
         <ul class="history-list" aria-label={tr("历史对话列表")}>
           {#each conversations as chat (chat.id)}
             <li>
               <button type="button" class="history-entry" disabled={historyBusy}
-                onclick={()=>{activeChat=chat;scroll.scrollTop=0;}}>
+                onclick={()=>seeChat(chat.id)}>
                 <span>{chatTitle(chat)}</span>
                 <time datetime={new Date(chat.updated).toISOString()}>{dateFormat.format(chat.updated)}</time>
               </button>
@@ -194,6 +211,7 @@
             </li>
           {/each}
         </ul>
+        {#if moreHistory}<button type="button" class="read" disabled={historyBusy} onclick={()=>openHistory(true)}>{tr('加载更早的对话')}</button>{/if}
       {:else if !historyError}<p class="status" role="status">{historyBusy?tr("正在读取…"):tr("暂无历史对话")}</p>{/if}
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
     {:else}

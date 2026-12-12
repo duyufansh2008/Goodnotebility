@@ -1,4 +1,5 @@
-import {paintOrder,inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink';
+import type {Scene} from './scene';
+import {comparePaint,drawStroke,paintOrder,inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink';
 
 export type Position = {x:number;y:number};
 export type InkTransform = {x:number;y:number;scale:number;anchor:Position};
@@ -42,12 +43,12 @@ function outline(stroke:Stroke):Position[]{
   return [at(-rx,-ry),at(rx,-ry),at(rx,ry),at(-rx,ry),at(-rx,-ry)];
 }
 
-export function selectInk(entries:Iterable<{stroke:Item;box:Box}>,polygon:Position[]){
+export function selectInk(scene:Scene,polygon:Position[]){
   if(polygon.length<3)return [];
   let region:Box|undefined;
   for(const {x,y} of polygon)region=union(region,{x,y,right:x,bottom:y});
   if(!region || region.right===region.x || region.bottom===region.y)return [];
-  const ink=[...entries].filter((e):e is {stroke:Stroke;box:Box}=>isStroke(e.stroke) && e.stroke.tool!=='eraser');
+  const ink=scene.inBox(region).filter((e):e is {stroke:Stroke;box:Box}=>isStroke(e.stroke) && e.stroke.tool!=='eraser');
   const groups=new Set<string>(),ids=new Set<string>();
   for(const {stroke,box} of ink){
     if(!overlap(box,region))continue;
@@ -58,32 +59,56 @@ export function selectInk(entries:Iterable<{stroke:Item;box:Box}>,polygon:Positi
     ids.add(stroke.id);
     if(stroke.group)groups.add(stroke.group);
   }
-  for(const {stroke} of ink)if(stroke.group && groups.has(stroke.group))ids.add(stroke.id);
+  if(groups.size)for(const {stroke} of scene.entries.values())if(isStroke(stroke) && stroke.tool!=='eraser' && stroke.group && groups.has(stroke.group))ids.add(stroke.id);
   return [...ids];
 }
 
-export function prepareMove(entries:Iterable<{stroke:Item;box:Box}>,selected:Stroke[]){
-  const marks=[...entries].filter((e):e is {stroke:Stroke;box:Box}=>e.stroke.tool==='eraser');
+export function prepareMove(scene:Scene,selected:Stroke[]){
+  const marks=[...scene.entries.values()].filter(e=>e.stroke.tool==='eraser');
   const last=marks.reduce((id,e)=>e.stroke.id.localeCompare(id)>0?e.stroke.id:id,'');
   return selected.map(s=>{
     const order=paintOrder(s);
     if(last.localeCompare(order)<=0)return s;
     const box=strokeBounds(s),erasures=[...s.erasures??[]];
-    for(const {stroke,box:area} of marks){
-      if(stroke.id.localeCompare(order)>0 && overlap(area,box))
+    for(const {stroke} of scene.inBox(box)){
+      if(stroke.tool==='eraser' && stroke.id.localeCompare(order)>0)
         erasures.push({size:stroke.size,points:stroke.points});
     }
     return {...s,afterEraser:last,erasures};
   });
 }
 
-export function transformInk(strokes:Stroke[],change:InkTransform):Stroke[]{
+function scaleLimits(strokes:Stroke[]){
   let min=0,max=Infinity;
   for(const s of strokes)for(const stroke of [s,...s.erasures??[]]){
     min=Math.max(min,.05/stroke.size);
     max=Math.min(max,1024/stroke.size);
   }
-  const scale=Math.max(min,Math.min(max,change.scale));
+  return (scale:number)=>Math.max(min,Math.min(max,scale));
+}
+
+// The overlay is temporary. Transform the original vector samples only on commit.
+export function previewInk(strokes:Stroke[],box:Box,canvas:HTMLCanvasElement){
+  const layer=document.createElement('canvas');
+  layer.setAttribute('aria-hidden','true');
+  layer.style.cssText='position:absolute;inset:0;pointer-events:none;transform-origin:0 0';
+  const width=box.right-box.x,height=box.bottom-box.y;
+  const density=Math.min(devicePixelRatio*2,3072/Math.max(width,height));
+  layer.width=Math.max(1,Math.ceil(width*density));
+  layer.height=Math.max(1,Math.ceil(height*density));
+  const ctx=layer.getContext('2d')!;
+  ctx.setTransform(density,0,0,density,-box.x*density,-box.y*density);
+  for(const stroke of [...strokes].sort(comparePaint))drawStroke(ctx,stroke);
+  canvas.after(layer);
+  const limit=scaleLimits(strokes);
+  return {layer,move(change:InkTransform,camera:import('./ink').Camera){
+    const k=limit(change.scale),x=box.x+change.x,y=box.y+change.y;
+    layer.style.transform='translate('+((x-camera.x)*camera.zoom)+'px,'+((y-camera.y)*camera.zoom)+'px) scale('+(camera.zoom*k/density)+')';
+    return {x,y,right:x+width*k,bottom:y+height*k};
+  }};
+}
+export function transformInk(strokes:Stroke[],change:InkTransform):Stroke[]{
+  const scale=scaleLimits(strokes)(change.scale);
   const {anchor}=change;
   const move=(p:Position)=>({x:anchor.x+(p.x-anchor.x)*scale+change.x,y:anchor.y+(p.y-anchor.y)*scale+change.y});
   return strokes.map(stroke=>({

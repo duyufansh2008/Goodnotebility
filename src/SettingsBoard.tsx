@@ -1,3 +1,4 @@
+import {OfflineFiles} from './OfflineFiles';
 import {Button,Choice,Switch,TextInput,AlertContent} from './controls';
 import {RenderSettings} from './RenderSettings';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -12,12 +13,17 @@ import './settings.css';
 
 type Props = {
   online: boolean;
+  autoNaming:boolean;
+  setNaming:(value:boolean)=>void;
+  revoking:boolean;
+  retryRevoke:()=>Promise<void>|undefined;
   enabled: boolean;
   status: string;
   legacy: boolean;
   google: boolean;
-  boards: {id: number; name: string; current: boolean}[];
+  boards: {id: number; name: string; current: boolean; recovery:boolean}[];
   rename: (id: number, value: string) => Promise<void>;
+  keep: (id:number)=>Promise<void>;
   remove: (id: number) => Promise<void>;
   create: () => Promise<void>;
   toggle: (enabled: boolean) => Promise<void>;
@@ -102,6 +108,7 @@ function SettingsBoard(p: Props) {
   const [renaming, setRenaming] = useState<number>();
   const [name, setName] = useState('');
   const [confirmDelete] = useState(() => createConfirm());
+  const [deletingCopy,setDeletingCopy]=useState(false);
   const [deleteTitle, setDeleteTitle] = useState('');
   const [error, setError] = useState('');
   const [boardError, setBoardError] = useState('');
@@ -118,7 +125,7 @@ function SettingsBoard(p: Props) {
   }
 
   async function remove(id: number, title: string) {
-    setDeleteTitle(title);
+    setDeleteTitle(title);setDeletingCopy(!!p.boards.find(b=>b.id===id)?.recovery);
     if (await confirmDelete()) {
       await run(() => p.remove(id),setBoardError);
       heading.current?.focus({preventScroll:true});
@@ -152,6 +159,7 @@ function SettingsBoard(p: Props) {
         <PreferenceSelect name="paperPattern" label={tr('背景图案')} options={patternOptions} value={pattern}/>
         <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
       </section>
+      <section className="settings-section"><h2>{tr("离线使用")}</h2><OfflineFiles/></section>
       <section className="settings-section settings-resources" aria-label={tr('入门教程')}>
         <Button size="lg" disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</Button>
         <Button size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</Button>
@@ -165,15 +173,17 @@ function SettingsBoard(p: Props) {
         <Button size="lg" disabled={busy} onClick={() => run(p.create,setBoardError)}>{tr('新建画板')}</Button>
       </div>
       {p.boards.length ? <ul className="settings-board-list">
-        {p.boards.map(({id, name: saved, current}) => {
+        {p.boards.map(({id, name: saved, current,recovery}) => {
           const title=saved || tr('画板 ')+id;
           return <li key={id} className="settings-board-entry">
             <div className="settings-row">
               <div className="settings-board-name">
                 <strong>{title}</strong>
+                {recovery && <p>{tr('另一台设备已删除原画板。未同步的内容只保留在本机，直到你选择另存或删除。')}</p>}
                 {current && <p>{tr('当前画板')}</p>}
               </div>
               <div className="settings-actions settings-board-actions">
+                {recovery && <Button size="lg" disabled={busy} onClick={()=>run(()=>p.keep(id),setBoardError)}>{tr('另存为正常画板')}</Button>}
                 <Button size="lg" disabled={busy || renaming === id} aria-label={tr('重命名「{0}」',title)}
                   onClick={() => { setBoardError(''); setRenaming(id); setName(saved); }}>{tr('重命名')}</Button>
                 <Button size="lg" disabled={busy} aria-label={tr('删除「{0}」',title)}
@@ -209,6 +219,8 @@ function SettingsBoard(p: Props) {
             } else void run(() => p.toggle(false));
           }}/>
         <p role="status">{p.status}</p>
+        {p.revoking &&
+          <Button size="lg" disabled={busy} onClick={()=>run(async()=>{await p.retryRevoke();})}>{tr('重试移除授权')}</Button>}
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&
           <Button size="lg" disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</Button>}
         {action === 'drive' && <div className="settings-confirm">
@@ -219,6 +231,11 @@ function SettingsBoard(p: Props) {
           </div>
         </div>}
       </div>}
+      <div className="settings-drive">
+        <Switch key={String(p.autoNaming)} label={tr('AI 自动命名')} checked={p.autoNaming} disabled={busy} size="lg" labelSide="left"
+          onChange={value=>{try{p.setNaming(value);}catch{setError(tr('无法保存设置'));}}}/>
+        <p>{tr('默认使用本机文字或文件名。开启后会将少量文字、文件名和必要的预览发给 AI 服务商，最多取附件前两页。此项与 Drive 同步、主动提问分别控制。')}</p>
+      </div>
       {p.legacy && (action === 'legacy' ? <div className="settings-confirm">
         <p>{tr('旧版画板未关联账户。确认这些画板属于你后，会把它们复制到当前 Google 账户。')}{p.enabled ? tr('已开启同步，副本也会上传到 Drive。') : tr('副本将先保存在本机。')}</p>
         <div className="settings-actions">
@@ -234,7 +251,7 @@ function SettingsBoard(p: Props) {
     <GlassDialog alert controller={confirmDelete.controller}>
       <AlertContent className="settings-delete-dialog" tint={0.94} blur={20} optics={{frostMix:1}}>
         <GlassDialogTitle>{tr('删除「{0}」？',deleteTitle)}</GlassDialogTitle>
-        <GlassDialogDescription>{p.enabled
+        <GlassDialogDescription>{deletingCopy?tr('删除后将无法恢复这份本机副本。'):p.enabled
           ? tr('画板的笔迹和附件将被删除，并同步到使用此账户的其他设备。此操作无法撤销。')
           : tr('画板的笔迹和附件将从本机删除。以后开启同步时，删除也会同步到其他设备。')}</GlassDialogDescription>
         <GlassDialogFooter>

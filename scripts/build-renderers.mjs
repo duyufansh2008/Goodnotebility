@@ -5,6 +5,8 @@ import {dirname, resolve} from 'node:path';
 import {baselineRevision} from '../src/render/preferences.mjs';
 import {tracePreviousGPU,tracePreviousRenderer} from './trace-previous-renderer.mjs';
 
+try{execFileSync('git',['cat-file','-e',baselineRevision+'^{commit}'],{stdio:'pipe'});}
+catch{throw Error('Missing renderer baseline '+baselineRevision+'. Fetch full Git history before building.');}
 const staging=mkdtempSync(resolve(tmpdir(),'write-renderers-'));
 const git=(...args)=>execFileSync('git',args,{maxBuffer:8*1024*1024});
 const vite=resolve('node_modules/vite/bin/vite.js');
@@ -22,11 +24,16 @@ try {
     if(path==='src/render/navigation-paper.ts')continue;
     const file=resolve(staging,path==='src/glass.ts'?'src/glass-renderer.ts':path);
     let value=git('show',baselineRevision+':'+path);
-    if(path==='src/scene.ts')value=value.toString()
+    if(path==='src/scene.ts'){
+      const query=readFileSync('src/scene.ts','utf8').match(/  inBox\(box:Box\)[\s\S]+?(?=  get\(id:string\))/)?.[0];
+      if(!query || !value.includes('  get(id:string)'))throw Error('Missing scene bounds query');
+      value=value.toString().replace('  get(id:string)',query+'  get(id:string)')
       .replace('import { drawStroke','import { comparePaint, paintOrder, drawStroke')
       .replace('stroke.id.localeCompare(this.latestId)','paintOrder(stroke).localeCompare(this.latestId)')
       .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')
       .replace('a.stroke.id.localeCompare(b.stroke.id)','comparePaint(a.stroke,b.stroke)');
+      if(!value.includes('comparePaint(') || !value.includes('paintOrder('))throw Error('Missing baseline paint order');
+    }
     if(path==='src/glass.ts'){
       const prepare=/type PageFrame=[\s\S]+?(?=export function warmGlass)/;
       const glass=readFileSync('src/glass-renderer.ts','utf8');
