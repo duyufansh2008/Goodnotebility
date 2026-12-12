@@ -1,3 +1,4 @@
+import {RenderSettings} from './RenderSettings';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
@@ -107,6 +108,7 @@ function SettingsBoard(p: Props) {
       <PreferenceSelect name="paperPattern" label={tr('背景图案')} options={patternOptions} value={pattern}/>
       <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
     </section>
+    <RenderSettings/>
     <section className="settings-section" aria-label={tr('更新日志')}>
       <div className="settings-row">
         <h2>{tr('更新日志')}</h2>

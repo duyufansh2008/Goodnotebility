@@ -1,4 +1,5 @@
-export const detailedRendering = typeof location!=='undefined' && new URLSearchParams(location.search).has('render-metrics');
+import {readRenderSettings} from './preferences.mjs';
+export const detailedRendering = typeof location!=='undefined' && (new URLSearchParams(location.search).has('render-metrics') || typeof window!=='undefined' && readRenderSettings().recording);
 
 export type WorkTiming={pending:number;gpuMs?:number;queueMs?:number;submitMs?:number};
 type Layer='ink'|'paper-main'|'paper-worker'|'navigation'|'glass'|'glass-atlas';

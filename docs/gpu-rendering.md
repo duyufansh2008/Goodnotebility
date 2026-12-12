@@ -107,3 +107,13 @@ node tests/glass-transition-pixels.mjs
 WRITE_GLASS_BACKEND=webgpu node tests/glass-transitions.mjs
 WRITE_GLASS_FALLBACK=1 node tests/glass-transitions.mjs
 ```
+
+## iPad 实机对照
+
+打开 `/write/settings.html` 后，在「渲染模式」选择模式，再按「应用并重新加载」。自动模式目前在 iPad（含桌面 Safari 用户代理）使用上一版生产渲染器。原版固定在 `18f22988ad5b`，沿用同一份设置、登录、同步和画板功能，只在原渲染路径加入测量钩子。最新版优先 WebGPU，并保留按浏览器能力降级的路径。两套资源都进入同一个离线缓存，只有所选渲染器会执行。
+
+在同一台 iPad、同一画板、相同缩放与电源模式下，交替测试原版和新版。每次先正常书写让页面热身，再测多组短笔、连续笔迹、荧光笔、橡皮和快速平移。保持同一 Safari 版本与相似系统负载。先看各模式采样数是否接近，再比较触笔启动 P50/P95、帧间隔 P95/P99、纹理占用和实际使用的后端。样本不足或差异随轮次反转时继续采集。
+
+触笔指标只接收浏览器受信任的触笔输入，测量到 Canvas 提交或 Worker 交付。物理出光、整机显存和功耗需要独立测量。GPU 执行取自可用的 WebGPU timestamp-query，完成时间来自异步队列，在图上分别标注。纹理占用是应用管理的 GPU 纹理估算。触笔、帧间隔、CPU、GPU、队列深度、上传、显存和缓存命中统计保存在浏览器。开启上报时，登录用户的聚合样本会发至本站；离线保留有界上传队列。上报不带账号标识、板书、文件、原始事件、压力、坐标或设备唯一标识。
+
+管理员登录后可用同源 `GET /write/api/render-performance?device=ipad` 查看近 30 天聚合，按渲染版本、设置模式和实际后端分组。返回每项的样本数、P50/P95/P99 和直方图。普通账号可上报与查看本机报告。

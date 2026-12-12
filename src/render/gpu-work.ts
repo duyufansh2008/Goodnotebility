@@ -3,7 +3,7 @@ import type { WorkTiming } from './pacing';
 declare const GPUBufferUsage:{QUERY_RESOLVE:number; COPY_SRC:number; COPY_DST:number; MAP_READ:number};
 declare const GPUMapMode:{READ:number};
 
-export type GPUStats=WorkTiming & { uploads?:number; allocated?:number; resident?:number; hits?:number; misses?:number };
+export type GPUStats=WorkTiming & { submittedDepth?:number; uploads?:number; allocated?:number; resident?:number; hits?:number; misses?:number };
 
 // Queue completion is an asynchronous capacity signal. Timestamp ranges measure execution
 // from the first to the last render pass, independently of the queue and JS submission timings.
@@ -22,6 +22,7 @@ export function gpuWork(device:GPUDevice,detailed:boolean,completed:(timing:GPUS
       const encoder=device.createCommandEncoder();
       let first=true;
       return {
+        encoder,
         pass(descriptor:GPURenderPassDescriptor,last=false){
           if(sampled && (first || last))descriptor.timestampWrites={querySet:sampled.set,
             ...(first && {beginningOfPassWriteIndex:0}),...(last && {endOfPassWriteIndex:1})};
@@ -38,6 +39,7 @@ export function gpuWork(device:GPUDevice,detailed:boolean,completed:(timing:GPUS
           if(!track)return;
           const submitMs=performance.now()-start;
           pending++;
+          const depth=pending;
           const gpu=sampled && (()=>{
             sampled.mapping=true;
             return sampled.read.mapAsync(GPUMapMode.READ).then(()=>{
@@ -50,7 +52,7 @@ export function gpuWork(device:GPUDevice,detailed:boolean,completed:(timing:GPUS
             const queueMs=performance.now()-start-submitMs;
             const gpuMs=await gpu;
             pending--;
-            if(!closed)complete({...stats,pending,queueMs,submitMs,...(gpuMs!==undefined && {gpuMs})});
+            if(!closed)complete({...stats,pending,queueMs,submitMs,submittedDepth:depth,...(gpuMs!==undefined && {gpuMs})});
           },()=>{
             pending--;
             if(!closed)complete({...stats,pending,submitMs});

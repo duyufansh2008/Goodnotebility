@@ -1,3 +1,4 @@
+import {discardPencil, metric, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
 import { paperQueueLimit } from './render/paper-frame';
@@ -67,7 +68,7 @@ export class Drawing {
   private waiting=false;
   private pencilPreview:PencilPreview;
   private immediatePencil=false;
-  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number;presented?:()=>void};
+  private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number;pencil?:ReturnType<typeof takePencil>;presented?:()=>void};
   private nextPresentation?:()=>void;
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
   private touches = new Map<number,XY>();
@@ -180,6 +181,7 @@ export class Drawing {
         this.clearNavigationPaper();
         this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
         paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
+        pencilDelivered(frame.pencil);
         this.presented(frame.presented);
       }
       this.submitted=undefined;
@@ -329,6 +331,7 @@ export class Drawing {
       const start=detailedRendering?performance.now():0;
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
       if(area){
+        pencilDelivered(takePencil(this.canvas,this.active!.id));
         paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
         this.pacing.update('ink',start?performance.now()-start:0);
       }
@@ -357,12 +360,14 @@ export class Drawing {
     }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
     const presented=this.nextPresentation;
+    const pencil=takePencil(this.canvas);
     let area:Box|undefined;
     try { area=this.paint(); }
     catch(error){if(!this.gpu)throw error;this.fallback();area=this.paint();}
     if(area){
+      metric('cpuMs',performance.now()-start);
       this.pacing.submitted(now);
-      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented};
+      if(this.gpu?.busy)this.submitted={camera:{...this.camera},ratio:this.ratio,area,sequence:this.pencilPreview.sequence,presented,pencil};
       else{
         this.clearNavigationPaper();
         this.pacing.update(this.active?'ink':'paper-main',performance.now()-start);
@@ -371,6 +376,7 @@ export class Drawing {
           this.pencilPreview.presented(this.pencilPreview.sequence,this.camera,this.ratio,()=>this.predicted);
         }
         paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,this.gpu?this.pencilPreview:undefined,!!this.active);
+        pencilDelivered(pencil);
         this.presented(presented);
       }
     }
@@ -480,7 +486,7 @@ export class Drawing {
     const k=inkKnot(r.stroke,this.camera.zoom);
     if(k && Math.hypot(k.x-p.x,k.y-p.y)<=k.radius+6/this.camera.zoom)return r.stroke;
   }
-  private begin(p:Point, pos:XY, pointer?:number, finger?:{nativeId?:number}) {
+  private begin(p:Point, pos:XY, pointer?:number, finger?:{nativeId?:number},trustedPenTime?:number) {
     const settings=this.settings();if(!settings)return;
     if(this.interactiveNavigation)this.settleNavigation();
     this.finish(!this.finger);this.cancelCue();this.consumed=false;
@@ -494,6 +500,7 @@ export class Drawing {
     this.navigating=false;
     this.immediatePencil=settings.tool==='pencil' && this.canvas.dataset.renderer?.startsWith('webgpu')===true;
     this.active={...settings,id:newId(),points:[p]};
+    pencilStarted(this.canvas,this.active.id,trustedPenTime);
     if(this.active.tool==='pencil') this.active.stabilizeZoom=this.camera.zoom;
     this.rendered=0; this.lastPreview=undefined; this.predicted=[];
     this.pressedMark=undefined;
@@ -544,7 +551,7 @@ export class Drawing {
     this.cursor.dataset.device=e.pointerType;
     const pos=this.local(e), p=this.sample(e,pos);
     if(this.penTouch!==undefined && this.pointer===undefined && this.sameStart(p)) this.pointer=e.pointerId;
-    else this.begin(p,pos,e.pointerId);
+    else this.begin(p,pos,e.pointerId,undefined,e.isTrusted && e.pointerType==='pen'?e.timeStamp:undefined);
     this.pointerSampleTime=e.timeStamp;
     this.capture(e.pointerId);
   };
@@ -561,7 +568,7 @@ export class Drawing {
         az:touch.azimuthAngle ?? 0,roll:last?.roll ?? 0};
       if(event.type==='touchstart') {
         const paired=!this.finger && this.pointer!==undefined && this.penTouch===undefined && this.sameStart(p);
-        if(!paired) this.begin({...p,roll:0},pos);
+        if(!paired) this.begin({...p,roll:0},pos,undefined,undefined,event.isTrusted?event.timeStamp:undefined);
         this.penTouch=touch.identifier;
       } else if(this.active && this.penTouch===touch.identifier && p.t>=this.active.points[0].t) {
         if(event.type==='touchmove') {
@@ -752,7 +759,7 @@ export class Drawing {
     }
     const contact=!!(e.buttons&1) || e.pressure>0;
     const pos=this.local(e), p=this.sample(e,pos);
-    if(e.pointerType==='pen' && contact && (!this.active || this.finger) && p.t>=this.lastEnd) this.begin(p,pos,e.pointerId);
+    if(e.pointerType==='pen' && contact && (!this.active || this.finger) && p.t>=this.lastEnd) this.begin(p,pos,e.pointerId,undefined,e.isTrusted?e.timeStamp:undefined);
     if(e.pointerType==='pen' && contact && this.active && this.pointer===undefined && this.penTouch!==undefined) this.pointer=e.pointerId;
     if (e.pointerId===this.pointer && this.active && p.t>=this.active.points[0].t) {
       if(!contact){this.lastEnd=p.t;this.finish();this.pointerPreview(e,false);return;}
@@ -794,6 +801,7 @@ export class Drawing {
   };
   private interrupt() { this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
   finish(keep=true) {
+    if(!keep)discardPencil(this.canvas);
     if (!this.active) return;
     const consumed=!keep || this.consumed || !!(this.aiCue && this.pressedMark);
     this.consumed=false;this.cancelCue();this.pressedMark=undefined;

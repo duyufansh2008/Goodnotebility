@@ -1,3 +1,4 @@
+import {renderLoader} from './scripts/render-loader.mjs';
 import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -98,6 +99,7 @@ export default defineConfig({
   }, {
     name: 'write-offline', apply: 'build',
     closeBundle() {
+      if(process.env.WRITE_PREVIOUS_BUILD==='1')return;
       const pdfDir='assets/pdfjs-'+JSON.parse(readFileSync('node_modules/pdfjs-dist/package.json','utf8')).version;
       cpSync('node_modules/@web-ppt/core/LICENSE','dist/assets/LICENSE-web-ppt.txt');
       cpSync('node_modules/fflate/LICENSE','dist/assets/LICENSE-fflate.txt');
@@ -110,7 +112,8 @@ export default defineConfig({
       const appearanceAsset='assets/appearance-'+createHash('sha256').update(appearance).digest('hex').slice(0,16)+'.js';
       const appearancePath='/write/'+appearanceAsset;
       writeFileSync('dist/'+appearanceAsset,appearance);
-      const baseHtml=readFileSync('dist/index.html','utf8').replace('/write/appearance.js',appearancePath);
+      let baseHtml=readFileSync('dist/index.html','utf8').replace('/write/appearance.js',appearancePath);
+      if(process.env.WRITE_PREVIOUS_DIST)baseHtml=renderLoader(baseHtml,process.env.WRITE_PREVIOUS_DIST);
       const landing=homeHtml(baseHtml);
       writeFileSync('dist/index.html',landing);
       writeFileSync('dist/open.html',baseHtml);

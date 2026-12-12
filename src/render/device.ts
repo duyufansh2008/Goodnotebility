@@ -1,3 +1,4 @@
+import {readRenderSettings} from './preferences.mjs';
 // Devices and their resources are shared only inside the current window or worker.
 type Shared = {device:GPUDevice; listeners:Set<()=>void>; valid:boolean; swiftShader:boolean};
 let current:Promise<Shared>|undefined;
@@ -16,7 +17,7 @@ export async function acquireDevice(onLost:()=>void) {
       device=await adapter.requestDevice();
     }
     const info=adapter.info;
-    const shared:Shared={device,listeners:new Set(),valid:true,swiftShader:info?.isFallbackAdapter===true && info.architecture==='swiftshader'};
+    const shared:Shared={device,listeners:new Set(),valid:true,swiftShader:typeof window!=='undefined' && readRenderSettings().mode!=='webgpu' && info?.isFallbackAdapter===true && info.architecture==='swiftshader'};
     const notify=()=>{
       if(!shared.valid)return;
       shared.valid=false;

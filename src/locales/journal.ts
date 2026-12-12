@@ -497,4 +497,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "支援 WebGPU 的硬體會用同一裝置繪製工具列折射、選單、開關、滑桿和頁面進場動畫。快速平移時，工具列跟隨目前的畫板，即時筆跡保留原有清晰度。瀏覽器無法使用相應的 WebGPU 路徑時會自動切換。",
     "Supported hardware draws toolbar refraction, menus, switches, sliders, and page transitions on one WebGPU device. During fast pans, the toolbar follows the current board and live ink stays sharp. The browser switches renderers when a WebGPU path is unavailable."
   ],
+  "2026-12-12-render-performance-title": [
+    "切換渲染模式並查看本機效能",
+    "Switch renderers and see local performance"
+  ],
+  "2026-12-12-render-performance-body": [
+    "在設定中可選擇自動、原版或最新版 WebGPU。開始取樣後，回到畫板書寫和移動，再查看觸筆、影格間隔、GPU 和紋理的比較報告。可選擇只在本機記錄。",
+    "Settings offers Automatic, Previous and Latest WebGPU. Start recording, use the board, then compare stylus timing, frame gaps, GPU and texture statistics. Recording can stay on the device."
+  ],
 };

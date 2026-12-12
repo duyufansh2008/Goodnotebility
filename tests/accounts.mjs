@@ -49,7 +49,7 @@ export function preview(config,googleAdminEmail){
     server.httpServer.on('close',()=>access?.close());
     server.middlewares.use((req,res,next)=>{
       if(req.url==='/write/offline-key.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(publicKey));return;}
-      if(!/^\/write\/api\/(?:session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
+      if(!/^\/write\/api\/(?:render-performance|session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
       const origin='http://127.0.0.1:'+server.httpServer.address().port;
       access??=openAccess({filename:':memory:',credentials,origin,...testGoogle(origin)});
       res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
