@@ -25,9 +25,10 @@ try {
     const file=resolve(staging,path==='src/glass.ts'?'src/glass-renderer.ts':path);
     let value=git('show',baselineRevision+':'+path);
     if(path==='src/scene.ts'){
-      const query=readFileSync('src/scene.ts','utf8').match(/  inBox\(box:Box\)[\s\S]+?(?=  get\(id:string\))/)?.[0];
-      if(!query || !value.includes('  get(id:string)'))throw Error('Missing scene bounds query');
-      value=value.toString().replace('  get(id:string)',query+'  get(id:string)')
+      const query=readFileSync('src/scene.ts','utf8').match(/  inBox\(box:Box\)[\s\S]+?(?=    const old = this.entries.get\(stroke.id\);)/)?.[0];
+      if(!query || !value.includes('    const old = this.entries.get(stroke.id);'))throw Error('Missing scene bounds query');
+      value=value.toString().replace(/  get\(id:string\)[\s\S]+?(?=    const old = this.entries.get\(stroke.id\);)/,()=>query)
+      .replace('import type { Box, Camera, InkItem, Item }','import type { Box, Camera, InkItem, Item, Stroke }')
       .replace('import { drawStroke','import { comparePaint, paintOrder, drawStroke')
       .replace('stroke.id.localeCompare(this.latestId)','paintOrder(stroke).localeCompare(this.latestId)')
       .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')

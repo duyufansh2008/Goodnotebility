@@ -1,130 +1,172 @@
 <script lang="ts">
   import {onMount,tick} from 'svelte';
   import type {DocumentItem,BookNote} from './documents';
+  import type {Camera,Stroke} from './ink';
   import {fileBytes} from './local-media';
   import {tr} from './i18n';
+  import {glass} from './glass';
+  import Icon from './Icon.svelte';
+  import BookLeaf from './BookLeaf.svelte';
+  import {spreadFrame,pageAt,paintAnnotations} from './book-spread';
 
-  let {doc,update,close}:{doc:DocumentItem;update:(doc:DocumentItem,notes:BookNote[])=>boolean;close:()=>void}=$props();
-  let dialog:HTMLDialogElement,sheet:HTMLElement;
+  let {doc,camera,ink,update,close,start,remember}:{doc:DocumentItem;camera:Camera;ink:Stroke[];
+    update:(doc:DocumentItem,notes:BookNote[])=>boolean;close:()=>void;start:number;remember:(page:number)=>void}=$props();
   let book=$state.raw<Awaited<ReturnType<typeof import('./epub').openBook>>>();
-  let page=$state(0),query=$state(''),showNote=$state(false),draft=$state(''),error=$state('');
-  const pages=$derived([{text:'',image:''},...(book?.pages??[])]);
-  const current=$derived(pages[page]);
-  const note=$derived(doc.notes?.find(n=>n.page===page)?.text??'');
+  let page=$state(1),query=$state(''),panel=$state<'notes'|'search'|''>(''),draft=$state(''),error=$state('');
+  let width=$state(window.innerWidth),height=$state(window.innerHeight);
+  let controls:HTMLDivElement,overlay=$state<HTMLCanvasElement>();
+  let baseNote=$state(''),coverNote=$state(false);
+  const notePage=$derived(coverNote?0:page);
+  const count=$derived(book?.pages.length??0);
+  const left=$derived(page%2?page:page-1);
+  const frame=$derived(spreadFrame(doc));
+  const box=$derived(frame.box);
+  const x=$derived((box.x-camera.x)*camera.zoom),y=$derived((box.y-camera.y)*camera.zoom);
+  const right=$derived((box.right-camera.x)*camera.zoom),bottom=$derived((box.bottom-camera.y)*camera.zoom);
+  const visible=$derived(right>0 && bottom>0 && x<width && y<height);
   const term=$derived(query.trim().toLowerCase());
-  const searchText=$derived(pages.map(p=>p.text.toLowerCase()));
-  const results=$derived(term?searchText.flatMap((text,i)=>text.includes(term)?[i]:[]):[]);
-  const parts=$derived(term?current.text.split(new RegExp('('+term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig')):[current.text]);
-  const illustration=$derived(page===0?Promise.resolve(doc.pages[0].image):current.image?book?.picture(current.image):undefined);
-  let contact:{id:number;x:number;y:number}|undefined;
+  const searchText=$derived(book?.pages.map(p=>p.text.toLowerCase())??[]);
+  const results=$derived(term?searchText.flatMap((text,i)=>text.includes(term)?[i+1]:[]):[]);
+  const annotations=$derived(ink.filter(s=>s.book?.id===doc.id && (s.book.page===left || s.book.page===left+1)));
+  const ratio=$derived(frame.scale*camera.zoom*devicePixelRatio>1.25?2:1);
+  const top=$derived(Math.max(12,Math.min(height-(width<600?128:76),bottom+14)));
+  const barWidth=$derived(Math.min(338,width-16));
+  const barX=$derived(Math.max(8,Math.min(width-barWidth-(width>450?84:8),(x+right-barWidth)/2)));
+  $effect(()=>{if(overlay)paintAnnotations(overlay,annotations,ratio);});
   onMount(()=>{
-    dialog.showModal();
-    dialog.focus();
-    void import('./epub').then(({openBook})=>openBook(fileBytes(doc.original!))).then(b=>book=b)
-      .catch(e=>error=e.message || tr('无法读取 EPUB，请选择未加密的完整书籍'));
+    void import('./epub').then(({openBook})=>openBook(fileBytes(doc.original!))).then(b=>{
+      book=b;page=Math.max(1,Math.min(start,b.pages.length));
+      if(!b.pages.length)error=tr('书中没有可显示的正文');
+    }).catch(e=>error=e.message || tr('无法读取 EPUB，请选择未加密的完整书籍'));
   });
-  function save(){
-    if(!showNote || draft===note)return true;
-    const notes=(doc.notes??[]).filter(n=>n.page!==page);
-    if(draft.trim())notes.push({page,text:draft});
-    if(notes.length>10000 || !update(doc,notes)){
+
+  function readNote(index:number){return doc.notes?.find(n=>n.page===index)?.text??'';}
+  export function save(){
+    if(panel!=='notes' || draft===baseNote)return true;
+    const notes=(doc.notes??[]).filter(n=>n.page!==notePage);
+    if(draft.trim())notes.push({page:notePage,text:draft});
+    if(readNote(notePage)!==baseNote || notes.length>10000 || !update(doc,notes)){
       error=tr('笔记未能保存，请复制内容后重新打开书籍');return false;
     }
-    error='';return true;
-  }
-  function protectDraft(e:BeforeUnloadEvent){
-    if(showNote && draft!==note){e.preventDefault();e.returnValue='';}
+    baseNote=draft;error='';return true;
   }
   function dismiss(){
-    if(save() || (error && confirm(tr('放弃未保存的笔记并关闭？'))))close();
+    if(save() || confirm(tr('放弃未保存的笔记并关闭？')))close();
+  }
+  function protectDraft(e:BeforeUnloadEvent){
+    if(panel==='notes' && draft!==baseNote){e.preventDefault();e.returnValue='';}
   }
   function go(index:number){
-    if(index<0 || index>=pages.length || !save())return false;
-    page=index;showNote=false;sheet.scrollTop=0;
-    void tick().then(()=>sheet?.querySelector('mark')?.scrollIntoView({block:'center'}));return true;
+    if(index<1 || index>count || !Number.isInteger(index) || !save())return;
+    coverNote=false;page=index;remember(page);
+    if(panel==='notes')baseNote=draft=readNote(page);
   }
+  function visitNote(index:number){
+    if(index>0){go(index);return;}
+    if(!save())return;
+    coverNote=true;baseNote=draft=readNote(0);
+  }
+  export function turn(step:number){go(left+step*2);}
+  export function anchor(point:{x:number;y:number}){return pageAt(doc,point,left,count);}
   function find(forward:boolean){
     if(!results.length)return;
     const hit=forward?results.find(i=>i>page):[...results].reverse().find(i=>i<page);
     go(hit??(forward?results[0]:results[results.length-1]));
   }
-  function keyboard(e:KeyboardEvent){
-    if(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)return;
-    if(e.key==='ArrowRight')go(page+1);
-    if(e.key==='ArrowLeft')go(page-1);
+  function toggle(next:'notes'|'search'){
+    if(!save())return;
+    coverNote=false;panel=next===panel?'':next;
+    if(panel==='notes')baseNote=draft=readNote(page);
+    if(panel!=='search')query='';
+    void tick().then(()=>controls?.querySelector<HTMLElement>('textarea,input[type=search]')?.focus({preventScroll:true}));
   }
-  function swipe(e:PointerEvent){
-    if(contact?.id!==e.pointerId)return;
-    const dx=e.clientX-contact.x,dy=e.clientY-contact.y;
-    contact=undefined;
-    if(Math.abs(dx)>50 && Math.abs(dx)>Math.abs(dy)*1.5)go(page+(dx<0?1:-1));
+  function keyboard(e:KeyboardEvent){
+    if(!(e.target instanceof Node) || !controls.contains(e.target))return;
+    if(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)return;
+    if(e.key==='ArrowRight')turn(1);
+    if(e.key==='ArrowLeft')turn(-1);
+    if(e.key==='Escape')dismiss();
   }
 </script>
 
-<svelte:window onbeforeunload={protectDraft}/>
-<dialog class="book-reader" bind:this={dialog} aria-label={doc.name} oncancel={e=>{e.preventDefault();dismiss();}} onkeydown={keyboard}>
-  <header>
-    <strong title={doc.name}>{book?.title || doc.name}</strong>
-    <button aria-label={tr('关闭书籍')} onclick={dismiss}>×</button>
-  </header>
-  <form onsubmit={e=>{e.preventDefault();find(true);}}>
-    <input type="search" bind:value={query} placeholder={tr('在书中搜索')} aria-label={tr('在书中搜索')} maxlength="128" disabled={!book}/>
-    {#if term}
-      <small aria-live="polite">{tr('{0} 页匹配',results.length)}</small>
-      <button type="button" disabled={!results.length} aria-label={tr('上一个结果')} onclick={()=>find(false)}>↑</button>
-      <button disabled={!results.length} aria-label={tr('下一个结果')}>↓</button>
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onbeforeunload={protectDraft} onkeydown={keyboard}/>
+{#if visible}
+  <div class="book-spread" aria-label={doc.name} role="group"
+    style:left={(doc.x-camera.x)*camera.zoom+'px'} style:top={(doc.y-camera.y)*camera.zoom+'px'}
+    style:transform={'rotate('+frame.rotation+'rad) scale('+frame.scale*camera.zoom+')'}>
+    {#if book}
+      {#each [left,left+1] as index (index)}
+        <BookLeaf page={book.pages[index-1]} {index} {term} picture={book.picture}
+          title={book.title || doc.name} noted={!!readNote(index)}/>
+      {/each}
+      <canvas class="book-ink" bind:this={overlay} aria-hidden="true"></canvas>
+    {:else}
+      <div class="opening">{error || tr('正在打开书籍')}</div>
     {/if}
-  </form>
-  {#if error}<p role="alert">{error}</p>{/if}
-  <article bind:this={sheet} onpointerdown={e=>{
-    if(e.pointerType!=='mouse' && e.isPrimary){contact={id:e.pointerId,x:e.clientX,y:e.clientY};sheet.setPointerCapture(e.pointerId);}
-  }} onpointerup={swipe} onpointercancel={()=>contact=undefined}>
-    {#if illustration}
-      {#await illustration then src}
-        {#if src}<img {src} alt={page?current.text:doc.name} draggable="false"/>{/if}
-      {:catch}<p>{tr('插图无法读取')}</p>{/await}
-    {/if}
-    {#each parts as text,i}{#if i%2}<mark>{text}</mark>{:else}{text}{/if}{/each}
-  </article>
-  {#if showNote}
-    <textarea bind:value={draft} maxlength="4000" aria-label={tr('本页笔记')} placeholder={tr('本页笔记')}></textarea>
-  {/if}
-  <footer>
-    <button onclick={()=>go(page-1)} disabled={!page} aria-label={tr('上一页')}>‹</button>
-    <span aria-live="polite">{book?(page?page+' / '+(pages.length-1):tr('封面')):tr('正在打开书籍')}</span>
-    <button onclick={()=>go(page+1)} disabled={page===pages.length-1} aria-label={tr('下一页')}>›</button>
-    {#if doc.notes?.length}
-      <select disabled={!book} aria-label={tr('笔记列表')} onchange={e=>{if(go(+e.currentTarget.value)){draft=note;showNote=true;}e.currentTarget.value='';}}>
-        <option disabled selected value="">{tr('笔记列表')}</option>
-        {#each [...doc.notes].sort((a,b)=>a.page-b.page) as n}
-          <option value={n.page}>{n.page || tr('封面')} · {n.text.slice(0,20)}</option>
+  </div>
+{/if}
+<div class="book-reader" role="group" aria-label={doc.name} bind:this={controls}
+  style:display={visible || panel || error?null:'none'} style:top={top+'px'} style:left={barX+'px'} style:width={barWidth+'px'}>
+  <div class="book-tools material" use:glass>
+    <button disabled={left===1} aria-label={tr('上一页')} onclick={()=>turn(-1)}><Icon name="back"/></button>
+    <label class="page-count">
+      <input type="number" aria-label={tr('跳到书页')} min="1" max={count} value={page} disabled={!count}
+        onkeydown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}
+        onchange={e=>{go(+e.currentTarget.value);e.currentTarget.value=String(page);}}/>
+      <span aria-live="polite">/ {count}</span>
+    </label>
+    <button class="next" disabled={left+1>=count} aria-label={tr('下一页')} onclick={()=>turn(1)}><Icon name="back"/></button>
+    <button disabled={!count} aria-label={tr('在书中搜索')} aria-pressed={panel==='search'} onclick={()=>toggle('search')}><Icon name="search"/></button>
+    <button disabled={!count} aria-label={readNote(page)?tr('查看笔记'):tr('写笔记')} aria-pressed={panel==='notes'} onclick={()=>toggle('notes')}><Icon name="pencil"/></button>
+    <button aria-label={tr('关闭书籍')} onclick={dismiss}><Icon name="close"/></button>
+  </div>
+  <div class="book-extra material" class:above={top>height/2} hidden={!panel && !error}>
+    {#if error}<p role="alert">{error}</p>{/if}
+    {#if panel==='search'}
+      <form onsubmit={e=>{e.preventDefault();find(true);}}>
+        <input type="search" bind:value={query} placeholder={tr('在书中搜索')} aria-label={tr('在书中搜索')} maxlength="128"/>
+        {#if term}<small aria-live="polite">{tr('{0} 页匹配',results.length)}</small>{/if}
+        <button type="button" disabled={!results.length} aria-label={tr('上一个结果')} onclick={()=>find(false)}>↑</button>
+        <button disabled={!results.length} aria-label={tr('下一个结果')}>↓</button>
+      </form>
+    {:else if panel==='notes'}
+      <div class="note-tools">
+        {#each [left,left+1] as i}
+          {#if i<=count}<button aria-pressed={i===notePage} onclick={()=>go(i)}>{i}</button>{/if}
         {/each}
-      </select>
+        <select aria-label={tr('笔记列表')} onchange={e=>{visitNote(+e.currentTarget.value);e.currentTarget.value='';}}>
+          <option disabled selected value="">{coverNote?tr('封面'):tr('笔记列表')}</option>
+          {#each [...doc.notes??[]].sort((a,b)=>a.page-b.page) as n}
+            <option value={n.page}>{n.page || tr('封面')} · {n.text.slice(0,20)}</option>
+          {/each}
+        </select>
+        <button class="save" onclick={()=>toggle('notes')}>{tr('保存笔记')}</button>
+      </div>
+      <textarea bind:value={draft} maxlength="4000" aria-label={tr('本页笔记')} placeholder={tr('本页笔记')}></textarea>
     {/if}
-    <button class="take" disabled={!book} onclick={()=>{
-      if(showNote){if(save())showNote=false;}
-      else{draft=note;showNote=true;void tick().then(()=>dialog.querySelector('textarea')?.focus());}
-    }}>{showNote?tr('保存笔记'):note?tr('查看笔记'):tr('写笔记')}</button>
-  </footer>
-</dialog>
+  </div>
+</div>
 
 <style>
-  dialog{position:fixed;margin:auto;padding:12px 18px;border:1px solid #ffffff98;border-radius:26px;background:#faf9f5;color:#252d36;width:min(700px,96vw);height:min(900px,94dvh);max-width:100vw;max-height:100dvh;box-shadow:0 16px 70px #14213633;overscroll-behavior:contain}
-  dialog[open]{display:flex;flex-direction:column;gap:6px}
-  dialog::backdrop{background:#17243557}
-  form,header,footer{display:flex;align-items:center;gap:4px;flex:none}
-  header{justify-content:space-between}
-  strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
-  input,textarea,select{font:inherit;color:inherit;background:#eaece9;border:0;border-radius:14px;min-width:0;padding:8px 12px;height:42px}
-  input{flex:1}
-  textarea{height:clamp(64px,16dvh,150px);resize:none;background:#fff2cb}
-  select{font-size:13px;max-width:120px;margin-left:auto}
-  article{flex:1;overflow:auto;white-space:pre-line;font:19px/1.85 Georgia,'Songti SC',serif;letter-spacing:.01em;overflow-wrap:anywhere;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;user-select:text;padding:8px 12px}
-  img{display:block;width:100%;height:100%;object-fit:contain}
-  mark{background:#ffda76}
-  span,small{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
-  button{font-size:24px}
-  .take{padding:0 14px;margin-left:auto;background:#274e55;color:white;white-space:nowrap;font-size:14px}
-  p{margin:0;font-size:14px;color:#963413}
-  @media(max-width:540px){dialog{padding:8px}article{font-size:17px}select{padding:4px}.take{padding:0 8px}footer{gap:0}}
+  .book-spread{display:flex;position:absolute;transform-origin:0 0;pointer-events:none;user-select:none;-webkit-user-select:none;border-radius:8px;background:#fffef9;box-shadow:0 2px #c6c1b5,0 5px #fdfbf4,0 7px #beb9ad,0 9px #f4f1e9,0 11px #b6b1a5,0 18px 32px #29271f29,0 2px 18px #25292f20}
+  .book-ink{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:multiply}
+  .opening{display:grid;place-items:center;width:1280px;height:896px;font-size:24px;color:#726b60}
+  .book-reader{position:absolute;z-index:2;user-select:none;color:#2e3745}
+  .book-tools,.note-tools,form{display:flex;align-items:center;justify-content:space-between}
+  .book-tools{padding:3px 5px;background:#fffffff2}
+  button{width:40px;min-width:36px;height:40px;flex-shrink:0}
+  button[aria-pressed=true]{background:#dceafa;color:#195db3}
+  .next :global(svg){rotate:180deg}
+  .page-count{display:flex;align-items:center;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums;min-width:0}
+  .page-count input{appearance:textfield;text-align:center;border:none;width:48px;min-width:30px;font-weight:600;background:#67738a12;padding:6px 2px;border-radius:9px;color:inherit}
+  input::-webkit-inner-spin-button{appearance:none}
+  .page-count span{color:#535e6c;padding-left:4px;font-size:13px}
+  .book-extra[hidden]{display:none}
+  .book-extra{padding:8px;position:absolute;top:calc(100% + 8px);left:0;right:0;background:#fffffff5;border-radius:19px}
+  .above{top:auto;bottom:calc(100% + 8px)}
+  input[type=search],textarea,select{font:inherit;font-size:14px;color:inherit;background:#e9edf2;border:0;border-radius:12px;min-width:0;flex:1;padding:8px 10px;height:38px}
+  textarea{display:block;resize:none;width:100%;height:clamp(66px,15dvh,145px);margin-top:6px;background:#fff6d8}
+  small{padding-left:6px;font-size:12px;white-space:nowrap}
+  .save{padding:0 12px;width:auto;color:#18589d;font-weight:600;font-size:13px}
+  p{margin:6px;font-size:14px;color:#963413}
 </style>

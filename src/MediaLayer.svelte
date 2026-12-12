@@ -1,19 +1,22 @@
 <script lang="ts">
   import {onDestroy} from 'svelte';
-  import type {Camera} from './ink';
-  import type {DocumentItem,BookNote} from './documents';
+  import type {Camera,Box} from './ink';
+  import type {DocumentItem} from './documents';
   import {fileBytes} from './local-media';
   import {tr} from './i18n';
   import {glass} from './glass';
-  import BookReader from './BookReader.svelte';
+  import {pageFrames} from './documents';
 
-  let {documents,camera,update}:{documents:DocumentItem[];camera:Camera;update:(doc:DocumentItem,notes:BookNote[])=>boolean}=$props();
+  let {documents,camera,openBook,reading,fitMedia}:{fitMedia:(box:Box)=>void;documents:DocumentItem[];camera:Camera;openBook:(doc:DocumentItem)=>void;reading:string}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
-  let reading=$state.raw<DocumentItem>(),playing=$state(''),url=$state(''),error=$state('');
+  let playing=$state(''),url=$state(''),error=$state('');
   let player=$state<HTMLVideoElement>();
   const media=$derived(documents.filter(d=>d.kind==='video' || d.kind==='epub'));
-  const visible=$derived(media.filter(d=>d.x+d.pages[0].width>camera.x && d.y+d.pages[0].height>camera.y &&
-    (d.x-camera.x)*camera.zoom<width && (d.y-camera.y)*camera.zoom<height));
+  const visible=$derived(media.filter(d=>{
+    if(d.id===reading)return false;
+    const b=pageFrames(d)[0].box;
+    return b.right>camera.x && b.bottom>camera.y && (b.x-camera.x)*camera.zoom<width && (b.y-camera.y)*camera.zoom<height;
+  }));
   function stop(){
     player?.pause();playing='';error='';
     if(url)URL.revokeObjectURL(url);
@@ -23,8 +26,8 @@
   $effect(()=>{if(playing && !visible.some(d=>d.id===playing))stop();});
   function open(doc:DocumentItem){
     stop();
-    if(doc.kind==='epub'){reading=doc;return;}
-    playing=doc.id;
+    if(doc.kind==='epub'){openBook(doc);return;}
+    fitMedia(pageFrames(doc)[0].box);playing=doc.id;
     try{url=URL.createObjectURL(new Blob([fileBytes(doc.original!)],{type:doc.videoType}));}
     catch{error=tr('视频文件无法读取');}
   }
@@ -35,7 +38,7 @@
 <svelte:window bind:innerWidth={width} bind:innerHeight={height}/>
 {#each visible as doc (doc.id)}
   {@const page=doc.pages[0]}
-  <div class="board-media" style:left={(doc.x-camera.x)*camera.zoom+'px'} style:top={(doc.y-camera.y)*camera.zoom+'px'}
+  <div class="board-media" style:transform-origin="0 0" style:transform={doc.rotation?`rotate(${doc.rotation}rad)`:null} style:left={(doc.x-camera.x)*camera.zoom+'px'} style:top={(doc.y-camera.y)*camera.zoom+'px'}
     style:width={page.width*camera.zoom+'px'} style:height={page.height*camera.zoom+'px'}>
     {#if playing===doc.id}
       {#if error}<span role="alert">{error}</span>
@@ -56,18 +59,11 @@
     {/if}
   </div>
 {/each}
-{#if reading}
-  <BookReader doc={reading} update={(doc,notes)=>{
-    if(!update(doc,notes))return false;
-    reading=documents.find(d=>d.id===doc.id);return true;
-  }} close={()=>reading=undefined}/>
-{/if}
-
 <style>
   .board-media{position:absolute;display:grid;place-items:center;pointer-events:none;color:#14253a}
   .board-media button,.board-media video{pointer-events:auto}
   video{position:absolute;inset:0;width:100%;height:100%;background:#111;touch-action:manipulation}
-  .video-actions{display:flex;position:absolute;top:8px;right:8px;font-variant-numeric:tabular-nums}
+  .video-actions{display:flex;position:absolute;top:8px;left:50%;transform:translateX(-50%);font-variant-numeric:tabular-nums}
   .video-actions button,.open{font-weight:600;background-color:#ffffff85}
   .open{font-size:15px;padding:0 16px;white-space:nowrap;align-self:end;margin-bottom:min(10%,24px)}
   .open:has(svg){align-self:center;margin:0;height:56px;width:56px;border-radius:50%}

@@ -1,8 +1,8 @@
 <script lang="ts">
   import {tr} from './i18n';
   import {flushSync,onDestroy} from 'svelte';
-  import {isImage} from './documents';
-  import {imageTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
+  import {isMedia} from './documents';
+  import {mediaTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
   import {cellValue,isSheet,sheetCells,updatedSheet} from './sheet';
   import type {Rows} from './assistant-artifacts';
   import type {Camera} from './ink';
@@ -94,7 +94,7 @@
   }
   type Point={x:number;y:number};
   let first:Point;
-  let pinch:{id:number;second:Point;apply:ReturnType<typeof imageTransform>}|undefined;
+  let pinch:{id:number;second:Point;apply:ReturnType<typeof mediaTransform>}|undefined;
   function world(e:PointerEvent,view:Camera){
     const {left,top}=canvas.getBoundingClientRect();
     return {x:view.x+(e.clientX-left)/view.zoom,y:view.y+(e.clientY-top)/view.zoom};
@@ -103,9 +103,9 @@
     if(e.button!==0)return;
     if(drag){
       if(!pinch && mode==='move' && drag.mode==='move' && e.pointerType==='touch' &&
-        drag.value.tool==='document' && isImage(drag.value)){
+        drag.value.tool==='document' && isMedia(drag.value)){
         const second=world(e,drag.view);
-        pinch={id:e.pointerId,second,apply:imageTransform(drag.value,first,second)};
+        pinch={id:e.pointerId,second,apply:mediaTransform(drag.value,first,second)};
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         e.preventDefault();
       }
@@ -203,7 +203,7 @@
     {#if original}<textarea bind:this={input} bind:value={draft} aria-label={tr("编辑第 {0} 行第 {1} 列",row+1,col+1)} maxlength="240" spellcheck="false" onkeydown={cellKey} onblur={cellBlur}></textarea>{/if}
   </div>
 {/if}
-<div class="block-actions material" role="group" aria-label={isSheet(block)?tr("表格块操作"):block.tool==='text'?tr("文字块操作"):tr("图片操作")}>
+<div class="block-actions material" role="group" aria-label={isSheet(block)?tr("表格块操作"):block.tool==='text'?tr("文字块操作"):block.kind==='image'?tr("图片操作"):block.name}>
   {#if block.tool==='text' || isSheet(block)}<button onclick={edit} aria-label={isSheet(block)?tr("编辑单元格"):tr("编辑文字块")} title={tr("编辑")}><Icon name="pencil"/></button>{/if}
   <button onclick={()=>resize(1/1.2)} aria-label={tr("缩小所选块")} title={tr("缩小")}><Icon name="minus"/></button>
   <button onclick={()=>resize(1.2)} aria-label={tr("放大所选块")} title={tr("放大")}><Icon name="plus"/></button>

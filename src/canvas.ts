@@ -936,12 +936,15 @@ export class Drawing {
   }
   onImagePinch?:(a:XY,b:XY)=>{move:(a:XY,b:XY)=>void;end:(commit:boolean)=>void}|undefined;
   private imagePinch?:ReturnType<NonNullable<Drawing['onImagePinch']>>;
+  onPageSwipe?:(point:XY)=>((step:number)=>void)|undefined;
+  private swipe?:{turn:(step:number)=>void;dx:number};
   private handPoints(){
     const {x,y,zoom}=this.camera;
     return [...this.touches.values()].map(p=>({x:x+p.x/zoom,y:y+p.y/zoom}));
   }
   private finishPinch(commit:boolean){
     this.imagePinch?.end(commit);this.imagePinch=undefined;
+    if(!commit)this.swipe=undefined;
   }
   private pair() {
     const [a,b]=this.touches.values();
@@ -950,6 +953,13 @@ export class Drawing {
   private startGesture() {
     this.finishPinch(true);
     const pair=this.pair();
+    const previous=this.swipe;
+    this.swipe=undefined;
+    if(!pair && previous && Math.abs(previous.dx)>=42)previous.turn(previous.dx<0?1:-1);
+    if(pair && !pair.distance && this.panMouse===undefined && !this.active && !this.fingerWriting && !this.gesture?.distance && this.onPageSwipe){
+      const turn=this.onPageSwipe(this.handPoints()[0]);
+      if(turn)this.swipe={turn,dx:0};
+    }
     if(pair?.distance && !this.active && !this.fingerWriting && this.onImagePinch){
       const [a,b]=this.handPoints();
       this.imagePinch=this.onImagePinch(a,b);
@@ -972,6 +982,13 @@ export class Drawing {
       const [a,b]=this.handPoints();
       if(b)this.imagePinch.move(a,b);
       return;
+    }
+    if(this.swipe){
+      const dx=pair.pos.x-g.pos.x,dy=pair.pos.y-g.pos.y;
+      if(Math.hypot(dx,dy)<6 || Math.abs(dx)>Math.abs(dy)*1.35){
+        this.swipe.dx=dx;return;
+      }
+      this.swipe=undefined;
     }
     const z=g.distance ? clamp(g.camera.zoom*pair.distance/g.distance,0.125,8) : g.camera.zoom;
     // Keep the initial world-space anchor under the current contact midpoint.

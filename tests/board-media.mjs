@@ -53,23 +53,56 @@ try{
   const zip=new JSZip();
   zip.file('mimetype','application/epub+zip');
   zip.file('META-INF/container.xml','<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>');
-  zip.file('OPS/book.opf','<package><metadata><title>Fixture</title></metadata><manifest><item id="cover" href="cover.png" properties="cover-image"/><item id="first" href="1.xhtml"/><item id="next" href="2.xhtml"/></manifest><spine><itemref idref="first"/><itemref idref="next"/></spine></package>');
-  zip.file('OPS/cover.png',photo);
+  zip.file('OPS/book.opf','<package><metadata><title>Fixture</title></metadata><manifest><item id="cover" href="cover.png" properties="cover-image"/><item id="first" href="1.xhtml"/><item id="next" href="2.xhtml"/><item id="end" href="3.xhtml"/></manifest><spine><itemref idref="first"/><itemref idref="next"/><itemref idref="end"/></spine></package>');
+  zip.file('OPS/cover.png',Buffer.from(await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=330;c.height=480;
+    c.getContext('2d').fillRect(0,0,330,480);return c.toDataURL().split(',')[1];
+  }),'base64'));
+  zip.file('OPS/3.xhtml','<html><body><p>第三章</p></body></html>');
   zip.file('OPS/1.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>第一章</p><script>throw Error("unsafe")</script></body></html>');
   zip.file('OPS/2.xhtml','<html><body><p>这里有一只水獭。</p></body></html>');
   await upload('book.epub','application/epub+zip',await zip.generateAsync({type:'nodebuffer'}));
+  await button('添加到当前画板').click();
+  await frame.waitFor();await pinch(frame);await button('缩小').click();
+  assert.ok(await frame.evaluate(e=>e.style.transform.includes('rotate')));
+  await button('确认放置').click();
   const openBook=()=>button('打开书籍 · book.epub').click();
   await openBook();
-  await page.locator('article img').waitFor();
-  await button('下一页').waitFor();
-  await page.waitForFunction(()=>document.querySelector('.book-reader footer button:nth-of-type(2)')?.disabled===false);
-  await touch('touchStart',[[650,344]]);await touch('touchMove',[[466,347]]);await touch('touchEnd',[]);
-  await page.getByText('第一章',{exact:true}).waitFor();
+  const left=page.locator('[data-page="1"]'),right=page.locator('[data-page="2"]');
+  await left.waitFor();await right.waitFor();
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  const hasInk=()=>page.locator('.book-ink').evaluate(el=>el.getContext('2d').getImageData(0,0,el.width,el.height).data.some((v,i)=>i%4===3 && v>25));
+  const b=await right.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+  await page.mouse.move(x-30,y);await page.mouse.down();await page.mouse.move(x+30,y+6,{steps:8});await page.mouse.up();
+  await saved();assert.ok(await hasInk());
+  const markAt=(px,py)=>page.locator('.book-ink').evaluate((el,{px,py})=>{
+    const b=el.getBoundingClientRect(),m=new DOMMatrix(getComputedStyle(el.parentElement).transform);
+    const p=new DOMPoint(px-(b.left+Math.max(0,-m.c*896)),py-b.top).matrixTransform(m.inverse());
+    const k=el.width/1280;
+    return el.getContext('2d').getImageData(p.x*k-8,p.y*k-8,16,16).data.some((v,i)=>i%4===3 && v>25);
+  },{px,py});
+  assert.ok(await markAt(x,y+3));
+  await button('撤销').click();assert.ok(!(await hasInk()));
+  await button('重做').click();assert.ok(await hasInk());
+  await page.keyboard.press('e');
+  await page.mouse.move(x,y-15);await page.mouse.down();await page.mouse.move(x,y+16,{steps:8});await page.mouse.up();
+  await saved();assert.ok(!(await markAt(x,y+3)));
+  await button('撤销').click();assert.ok(await markAt(x,y+3));
+  await page.keyboard.press('h');
+  await page.mouse.move(x-40,y+49);await page.mouse.down();await page.mouse.move(x+50,y+57,{steps:12});await page.mouse.up();
+  await saved();assert.ok(await markAt(x,y+53));await page.keyboard.press('p');
+  if(process.env.AUDIT)await page.screenshot({path:process.env.AUDIT+'/spread.png'});
+  await touch('touchStart',[[x,y]]);await touch('touchMove',[[x-140,y+1]]);await touch('touchEnd',[]);
+  await page.getByText('第三章',{exact:true}).waitFor();
+  assert.ok(!(await hasInk()));
+  await button('上一页').click();await left.waitFor();assert.ok(await hasInk());
+  await button('在书中搜索').click();
   await page.getByRole('searchbox').fill('水獭');await button('下一个结果').click();
   assert.equal(await page.locator('mark').innerText(),'水獭');
   await button('写笔记').click();await page.getByLabel('本页笔记').fill('回到第二章');
   await button('保存笔记').click();await button('关闭书籍').click();await saved();
-  await page.reload();await openBook();
+  await page.reload();await openBook();await right.waitFor();assert.ok(await hasInk());
+  await button('查看笔记').click();
   await page.getByLabel('笔记列表').selectOption('2');
   assert.equal(await page.getByLabel('本页笔记').inputValue(),'回到第二章');
   await button('关闭书籍').click();
@@ -78,7 +111,10 @@ try{
   execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=red:size=320x240:rate=4:duration=24','-c:v','libvpx','-f','webm',sample]);
   const video=readFileSync(sample);
   await upload('sample.webm','video/webm',video);
+  await button('添加到当前画板').click();await frame.waitFor();
+  await pinch(frame);await button('确认放置').click();
   await button('播放视频 · sample.webm').click();
+  assert.ok(await page.locator('.board-media:has(video)').evaluate(e=>e.style.transform.includes('rotate')));
   const player=page.locator('video');
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>0);
   await player.evaluate(el=>el.pause());await button('快进 10 秒').click();
@@ -99,9 +135,14 @@ try{
   const {readFile}=await import('node:fs/promises');
   const items=validateBackup(JSON.parse(await readFile(await file.path(),'utf8')));
   assert.equal(items.find(d=>d.kind==='pdf').pages.length,1000);
+  assert.equal(items.find(d=>d.book)?.book?.page,2);
+  assert.equal(items.filter(d=>d.book && d.tool==='marker').length,1);
+  assert.equal(items.find(d=>d.kind==='epub').id,items.find(d=>d.book)?.book.id);
   assert.equal(items.find(d=>d.kind==='epub').notes[0].text,'回到第二章');
   assert.equal(Buffer.from(items.find(d=>d.kind==='video').original.split(',')[1],'base64').compare(video),0);
   assert.deepEqual(errors,[]);
   console.log('1,000 PDF pages and embedded media in portable board verified');
-}catch(e){console.error(errors,await page.locator('body').innerText().catch(()=>''));throw e;}
+}catch(e){
+  if(process.env.AUDIT)await page.screenshot({path:process.env.AUDIT+'/failed.png'});
+  console.error(errors,await page.locator('body').innerText().catch(()=>''));throw e;}
 finally{rmSync(temp,{recursive:true});await browser.close();await server.close();}
