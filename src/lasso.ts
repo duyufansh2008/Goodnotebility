@@ -64,15 +64,36 @@ export function selectInk(scene:Scene,polygon:Position[]){
 }
 
 export function prepareMove(scene:Scene,selected:Stroke[]){
-  const marks=[...scene.entries.values()].filter(e=>e.stroke.tool==='eraser');
+  return preserveErasures(selected,[...scene.entries.values()].filter(e=>e.stroke.tool==='eraser'),box=>scene.inBox(box));
+}
+
+// Keep only consecutive eraser segments that can touch this stroke. A long
+// sweep across the board must not be copied in full into every crossed line.
+function maskSegments(stroke:Stroke,box:Box){
+  const {points,size}=stroke,margin=size/2+1;
+  const parts:NonNullable<Stroke['erasures']>=[];
+  let start=-1;
+  for(let i=0;i<points.length;i++){
+    const a=points[Math.max(0,i-1)],b=points[i];
+    const touches=Math.min(a.x,b.x)<=box.right+margin && Math.max(a.x,b.x)>=box.x-margin &&
+      Math.min(a.y,b.y)<=box.bottom+margin && Math.max(a.y,b.y)>=box.y-margin;
+    if(touches && start<0)start=Math.max(0,i-1);
+    if(!touches && start>=0){parts.push({size,points:points.slice(start,i)});start=-1;}
+  }
+  if(start>=0)parts.push({size,points:points.slice(start)});
+  return parts;
+}
+
+export function preserveErasures(selected:Stroke[],marks:{stroke:import('./ink').InkItem;box:Box}[],
+  query=(box:Box)=>marks.filter(m=>overlap(m.box,box))){
   const last=marks.reduce((id,e)=>e.stroke.id.localeCompare(id)>0?e.stroke.id:id,'');
   return selected.map(s=>{
     const order=paintOrder(s);
     if(last.localeCompare(order)<=0)return s;
     const box=strokeBounds(s),erasures=[...s.erasures??[]];
-    for(const {stroke} of scene.inBox(box)){
+    for(const {stroke} of query(box)){
       if(stroke.tool==='eraser' && stroke.id.localeCompare(order)>0)
-        erasures.push({size:stroke.size,points:stroke.points});
+        for(const part of maskSegments(stroke,box))erasures.push(part);
     }
     return {...s,afterEraser:last,erasures};
   });
