@@ -825,7 +825,7 @@
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))}>
+<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
   <div class="paper-grid" aria-hidden="true" style:inset={-24*gridZoom+'px'} style:background-size={24*gridZoom+'px '+24*gridZoom+'px'}
     style:width={'calc(125% + '+48*gridZoom+'px)'}
     style:height={'calc(125% + '+48*gridZoom+'px)'}

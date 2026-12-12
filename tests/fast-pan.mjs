@@ -19,7 +19,9 @@ try{
         localStorage.setItem('miles-write-render-settings-v1',JSON.stringify({mode:'previous'}));
       });
       await enter(page,url);await page.locator('.paper.ready').waitFor();
-      if(name==='chromium')await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
+      if(name==='chromium' && process.env.WRITE_NAV_MODE!=='previous')
+        await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
+      else await page.waitForFunction(()=>['canvas2d','webgpu','webgpu-worker'].includes(document.querySelector('.paper')?.dataset.renderer));
       if(!baseline && process.env.WRITE_GLASS_BACKEND==='webgpu'){
         await page.waitForFunction(()=>document.documentElement.dataset.glassRenderer==='webgpu');
       }
