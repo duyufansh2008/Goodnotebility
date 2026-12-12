@@ -1,5 +1,9 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
+  "浏览器交互帧率":["瀏覽器互動影格率","Browser FPS during interaction"],
+  "画板平移与缩放帧率":["畫板平移與縮放影格率","Board FPS during pan and zoom"],
+  "画板帧率 P50":["畫板影格率 P50","Board FPS P50"],
+  "每半秒分别统计浏览器动画回调次数和画板视野更新次数。P5 表示较慢时段。":["每半秒分別統計瀏覽器動畫回呼次數和畫板視野更新次數。P5 表示較慢時段。","Half-second windows count browser callbacks and board camera updates separately. P5 reflects slower periods."],
   "渲染模式":["渲染模式", "Rendering mode"],
   "选择渲染模式":["選擇渲染模式", "Choose rendering mode"],
   "自动选择":["自動選擇", "Automatic"],

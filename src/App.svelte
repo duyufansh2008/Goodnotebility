@@ -435,7 +435,12 @@
     if(block.tool==='text')return tr("已选择文字：")+displayedText(block).slice(0,36);
     return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
-  function moved(c:Camera) { camera=c; if(loaded) remember(); }
+  let gridZoom=$state(1);
+  function moved(c:Camera,moving=false) {
+    camera=c;
+    if(!moving || c.zoom<gridZoom*.8 || c.zoom>gridZoom*1.25)gridZoom=c.zoom;
+    if(loaded)remember();
+  }
   function counts() { historyCount=history.length; redoCount=future.length; }
   function reopenHistory(items:Item[]){
     history=items.filter(s=>!log || !s.id.startsWith(releasePrefix)).map(s=>({before:[],after:[s]}));
@@ -820,9 +825,11 @@
 </script>
 
 <svelte:window onpaste={pasteFile}/>
-<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))} style:--grid={(24*camera.zoom)+'px'} style:--gx={(-camera.x*camera.zoom)+'px'} style:--gy={(-camera.y*camera.zoom)+'px'}>
-  <div class="paper-grid" aria-hidden="true" style:inset={-24*camera.zoom+'px'} style:background-size={24*camera.zoom+'px '+24*camera.zoom+'px'}
-    style:transform={'translate3d('+(-camera.x%24)*camera.zoom+'px,'+(-camera.y%24)*camera.zoom+'px,0)'}></div>
+<svelte:element this={demo?'section':'main'} class:demo-board={!!demo} class:personal-paper={personalPaper} data-board-reveal={personalPaper ? boardReveal : undefined} onanimationend={e=>{if(e.animationName==='reveal-paper' && e.target===canvas)finishReveal();}} class:embedded-chat={!!assistant} inert={switching} aria-label={demo?.title ?? policyCopy?.title ?? (log?tr("更新日志"):tr("无限手写画布"))}>
+  <div class="paper-grid" aria-hidden="true" style:inset={-24*gridZoom+'px'} style:background-size={24*gridZoom+'px '+24*gridZoom+'px'}
+    style:width={'calc(125% + '+48*gridZoom+'px)'}
+    style:height={'calc(125% + '+48*gridZoom+'px)'}
+    style:transform={'translate3d('+((-camera.x%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,'+((-camera.y%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,0) scale('+camera.zoom/gridZoom+')'}></div>
   <DocumentLayer {documents} {camera} {arriving} jump={goToPage}>
     {#if assistant}
       {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>

@@ -513,4 +513,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "新版效能報告現在按每次紙面提交計算上傳量和圖塊命中率。先前版本的兩項累計資料已從比較表移除，落筆、影格間隔和紋理用量紀錄仍可查看。",
     "The WebGPU report now measures uploads and tile reuse per paper submission. Comparisons omit the two cumulative counters from the earlier build and keep its ink, frame gap and texture memory data."
   ],
+  "2026-12-12-navigation-frame-rate-title": [
+    "平移和縮放時複用紙面圖塊",
+    "Reuse paper tiles while panning and zooming"
+  ],
+  "2026-12-12-navigation-frame-rate-body": [
+    "連續平移和雙指縮放時，畫板配合瀏覽器動畫回呼合併視野更新並複用圖塊，停下後恢復清晰紙面。效能報告新增互動影格率與低影格率時段。",
+    "The board combines camera updates on browser animation callbacks and reuses paper tiles during pans and pinches. Full detail returns when you stop. The performance report now shows interaction FPS and slower periods."
+  ],
 };

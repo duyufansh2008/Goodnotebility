@@ -4,7 +4,7 @@ export function tracePreviousRenderer(source) {
     if (source.split(before).length!==2) throw Error('Previous renderer probe anchor changed: '+before);
     source=source.replace(before,after);
   };
-  replace("import { prepareMath }", "import {discardPencil, metric, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';\nimport { prepareMath }");
+  replace("import { prepareMath }", "import {discardPencil, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';\nimport { prepareMath }");
   replace('sequence:number;presented?', "sequence:number;pencil?:ReturnType<typeof takePencil>;presented?");
   replace('this.presented(frame.presented);','pencilDelivered(frame.pencil);\n          this.presented(frame.presented);');
   replace('if(area)paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);',`if(area){
@@ -21,6 +21,15 @@ export function tracePreviousRenderer(source) {
   replace('if(!paired) this.begin({...p,roll:0},pos);','if(!paired) this.begin({...p,roll:0},pos,undefined,undefined,event.isTrusted?event.timeStamp:undefined);');
   replace('p.t>=this.lastEnd) this.begin(p,pos,e.pointerId);','p.t>=this.lastEnd) this.begin(p,pos,e.pointerId,undefined,e.isTrusted?e.timeStamp:undefined);');
   replace('finish(keep=true) {','finish(keep=true) {\n    if(!keep)discardPencil(this.canvas);');
+  replace('    const mapping=paper.present','    this.moved({...this.camera},true);\n    const mapping=paper.present');
+  replace('    if(interactive && !starting)this.navigationPaper.position(this.camera);\n    this.moved({...this.camera});',
+    '    if(!interactive)this.moved({...this.camera});');
+  replace("    this.canvas.parentElement?.setAttribute('data-navigating','');",
+    "    const host=this.canvas.parentElement;\n    if(host && !host.hasAttribute('data-navigating'))host.setAttribute('data-navigating','');");
+  replace('private moved: (c:Camera)=>void','private moved: (c:Camera,moving?:boolean)=>void');
+  replace('    navigationPainted(this.camera,mapping);','    navigationPainted(this.camera,mapping);\n    navigationDelivered();');
+  replace('    this.interactiveNavigation=this.navigating=false;',
+    '    this.interactiveNavigation=this.navigating=false;\n    resetNavigationFps();\n    this.moved({...this.camera});');
   return source;
 }
 

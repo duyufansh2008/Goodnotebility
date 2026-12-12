@@ -1,7 +1,9 @@
 // The client sends bounded histograms. The same bins allow merging across sessions.
 const time=[1,2,4,6,8,10,12,16,20,24,33,42,50,67,83,100,133,167,250,500,1000,2000];
+const fps=[5,10,15,20,24,30,40,45,50,55,60,72,80,90,100,110,120,144,165,240];
 export const bins={
   inkMs:time,frameMs:time,cpuMs:time,gpuMs:time,queueMs:time,
+  frameFps:fps,navigationFps:fps,
   pending:[0,1,2,3,4,6,8,16,32],
   uploadKiB:[0,4,16,32,64,128,256,512,1024,2048,4096,8192,16384,65536],
   textureMiB:[0,.25,.5,1,2,4,8,16,24,32,48,64,96,128,256,512],

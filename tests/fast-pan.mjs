@@ -15,6 +15,9 @@ try{
       if(!baseline && name==='chromium' && process.env.WRITE_GLASS_BACKEND==='webgpu'){
         await page.addInitScript(()=>{if(window.GPUAdapterInfo)Object.defineProperty(GPUAdapterInfo.prototype,'isFallbackAdapter',{get:()=>false});});
       }
+      if(process.env.WRITE_NAV_MODE==='previous')await page.addInitScript(()=>{
+        localStorage.setItem('miles-write-render-settings-v1',JSON.stringify({mode:'previous'}));
+      });
       await enter(page,url);await page.locator('.paper.ready').waitFor();
       if(name==='chromium')await page.waitForFunction(()=>document.querySelector('.paper').dataset.renderer==='webgpu-worker');
       if(!baseline && process.env.WRITE_GLASS_BACKEND==='webgpu'){
@@ -65,6 +68,37 @@ try{
           p95:Math.round(intervals[Math.floor(intervals.length*.95)]),p99:Math.round(intervals[Math.floor(intervals.length*.99)]),over33:intervals.filter(ms=>ms>33.34).length};
       });
       console.log(name,'frame timing',JSON.stringify(timing));
+      const pinchTiming=await page.evaluate(async()=>{
+        const paper=document.querySelector('.paper'),next=()=>new Promise(requestAnimationFrame);
+        const fire=(type,id,x)=>paper.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',
+          pointerId:id,button:0,buttons:type==='pointerup'?0:1,clientX:x,clientY:250}));
+        const intervals=[];
+        let replaced=0,attached=0;
+        for(let run=0;run<2;run++){
+          let previous=new Set(document.querySelectorAll('.navigation-paper canvas'));
+          fire('pointerdown',91,110);fire('pointerdown',92,280);
+          let last=await next();
+          for(let step=1;step<=64;step++){
+            const half=85*(1+.63*Math.sin(Math.PI*step/32));
+            fire('pointermove',91,195-half);fire('pointermove',92,195+half);
+            const now=await next();intervals.push(now-last);last=now;
+            const visible=new Set(document.querySelectorAll('.navigation-paper canvas'));
+            for(const canvas of visible)if(!previous.has(canvas))attached++;
+            if(previous.size && ![...previous].some(canvas=>visible.has(canvas)))replaced++;
+            previous=visible;
+          }
+          fire('pointerup',92,280);fire('pointerup',91,110);
+          for(let limit=0;limit<180 && document.querySelector('main[data-navigating]');limit++)await next();
+          if(document.querySelector('main[data-navigating]'))throw Error('Pinch never settled');
+          await window.paperSettled();
+        }
+        intervals.sort((a,b)=>a-b);
+        const fps=1000*intervals.length/intervals.reduce((sum,value)=>sum+value,0);
+        return {frames:intervals.length,attached,replaced,fps:Math.round(fps*10)/10,
+          median:Math.round(intervals[Math.floor(intervals.length*.5)]),p95:Math.round(intervals[Math.floor(intervals.length*.95)])};
+      });
+      console.log(name,'pinch timing',JSON.stringify(pinchTiming));
+
       const result=await page.evaluate(async()=>{
         const paper=document.querySelector('.paper'),guide=document.querySelector('img[alt="guide.png · 1"]');
         const toolbar=document.querySelector('.tools'),next=()=>new Promise(requestAnimationFrame);
@@ -192,8 +226,9 @@ try{
       });
       console.log(name,JSON.stringify(result));
       if(!baseline){
+        assert(pinchTiming.replaced<=12,'pinch keeps tiles between coarse zoom steps');
         if(process.env.WRITE_GLASS_BACKEND==='webgpu')assert.equal(result.atlasRenderer,'webgpu');
-        else assert(['webgpu','webgl2'].includes(result.atlasRenderer));
+        else if(process.env.WRITE_NAV_MODE!=='previous')assert(['webgpu','webgl2'].includes(result.atlasRenderer));
         assert.deepEqual(result.missed,[]);assert.deepEqual(result.glassMisses,[]);if(result.atlasRenderer!=='webgpu')assert(result.inkChecks>0);
         assert.deepEqual(result.firstFills,[0,0,0]);assert.deepEqual(result.firstUploads,[0,0,0]);assert(result.restored);
         // Check the browser's composited output while the finger remains down, including stacking and opacity.

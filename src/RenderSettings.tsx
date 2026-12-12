@@ -10,6 +10,8 @@ import './render-settings.css';
 const names:Record<RenderMode,string>={auto:'自动选择',previous:'原版渲染',webgpu:'最新版 WebGPU'};
 const metrics:Record<Metric,[string,string]> = {
   inkMs:['触笔事件到墨迹交付','ms'],
+  frameFps:['浏览器交互帧率','FPS'],
+  navigationFps:['画板平移与缩放帧率','FPS'],
   frameMs:['交互帧间隔','ms'],
   cpuMs:['纸面主线程绘制与提交','ms'],
   gpuMs:['纸面 GPU 执行','ms'],
@@ -38,7 +40,7 @@ function Distribution({report,metric}: {report:RenderReport;metric:Metric}) {
       </div>
       <div className="render-axis" aria-hidden="true"><span>0</span><span>{bins[metric].at(-1)}{unit && ' '+unit}+</span></div>
       <dl className="render-percentiles">
-        {[.5,.95,.99].map(q=><div key={q}><dt>P{q*100}</dt><dd>{metricValue(values,metric,q)}</dd></div>)}
+        {(unit==='FPS'?[.05,.5,.95]:[.5,.95,.99]).map(q=><div key={q}><dt>P{q*100}</dt><dd>{metricValue(values,metric,q)}</dd></div>)}
       </dl>
       <p>{tr('{0} 个样本',total)}</p>
     </> : <p>{tr('此模式暂无可用样本')}</p>}
@@ -109,7 +111,7 @@ export function RenderSettings() {
         <div className="render-compare-wrap">
           <table className="render-compare">
             <caption>{tr('本机模式对照')}</caption>
-            <thead><tr><th scope="col">{tr('模式 / 纸面后端')}</th><th scope="col">{tr('触笔 P50')}</th><th scope="col">{tr('触笔 P95')}</th><th scope="col">{tr('帧间隔 P95')}</th></tr></thead>
+            <thead><tr><th scope="col">{tr('模式 / 纸面后端')}</th><th scope="col">{tr('触笔 P50')}</th><th scope="col">{tr('触笔 P95')}</th><th scope="col">{tr('帧间隔 P95')}</th><th scope="col">{tr('画板帧率 P50')}</th></tr></thead>
             <tbody>{groups.map(([key,group])=><tr key={key}>
               <th scope="row"><button type="button" aria-pressed={key===current[0]} onClick={()=>setSelected(key)}>{title(group)}
                 {groups.some(([otherKey,other])=>otherKey!==key && other.mode===group.mode && other.paper===group.paper)
@@ -118,12 +120,14 @@ export function RenderSettings() {
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.5)} <small>ms</small></td>
               <td>{metricValue(group.metrics.inkMs??[],'inkMs',.95)} <small>ms</small></td>
               <td>{metricValue(group.metrics.frameMs??[],'frameMs',.95)} <small>ms</small></td>
+              <td>{metricValue(group.metrics.navigationFps??[],'navigationFps',.5)} <small>FPS</small></td>
             </tr>)}</tbody>
           </table>
         </div>
         <h3>{title(current[1])}</h3>
         <p>{tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',current[1].glass,current[1].atlas,current[1].controls)} · <code>{current[1].build}</code></p>
         <p>{tr('分位数按直方图区间上界显示。GPU 时戳和纹理占用只在后端提供数据时显示。')}</p>
+        <p>{tr('每半秒分别统计浏览器动画回调次数和画板视野更新次数。P5 表示较慢时段。')}</p>
         <div className="render-charts">{keys.map(key=><Distribution key={key} metric={key} report={current[1]}/>)}</div>
         {confirmClear ? <div className="settings-row"><p>{tr('删除本机统计和待传批次？')}</p><GlassButton onClick={()=>setConfirmClear(false)}>{tr('取消')}</GlassButton>
           <GlassButton onClick={()=>{saveReports({local:{},queue:[],uploaded:0});setConfirmClear(false);}}>{tr('确认清除')}</GlassButton></div>

@@ -16,8 +16,28 @@ try {
     'src/render','src/components/liquid-glass','src/vendor/liquid-glass/controls/glass/runtime.ts'];
   const paths=git('ls-tree','-r','--name-only',baselineRevision,'--',...rendering).toString().trim().split('\n');
   for (const path of paths) {
+    if(path==='src/render/navigation-paper.ts')continue;
     const file=resolve(staging,path);
     let value=git('show',baselineRevision+':'+path);
+    if(path==='src/glass.ts'){
+      const prepare=/export function prepareGlass[\s\S]+?(?=export function warmGlass)/;
+      const shared=readFileSync('src/glass.ts','utf8').match(prepare)?.[0];
+      if(!shared || !prepare.test(value.toString()))throw Error('Missing glass atlas preparation');
+      value=value.toString().replace(prepare,()=>shared)
+        .replace('  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);\n  for(const refresh',
+          '  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,.8);\n  for(const refresh')
+        .replace('prepareGlass(source);if(atlas)renderer.drawPaperLenses(atlas,camera);',
+          'prepareGlass(source);if(atlas)renderer.drawPaperLenses(atlas,camera,movingPaper?.8:1);');
+    }
+    if(path==='src/render/lens-texture.ts')value=value.toString()
+      .replace('damage?:Box}', 'damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void}')
+      .replace('        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);','        atlas.paint(dx,dy,dw,dh);\n        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);');
+    if(path==='src/render/live-lens.ts')value=value.toString()
+      .replace('draw(atlas:LensAtlas,camera:Camera){','draw(atlas:LensAtlas,camera:Camera,quality:number){')
+      .replace('Math.sqrt(4*1024*1024/(width*height)));','Math.sqrt(4*1024*1024/(width*height)))*quality;')
+      .replace('drawPaperLenses(atlas:LensAtlas,camera:Camera){','drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){')
+      .replace('screen.draw(atlas,camera);','screen.draw(atlas,camera,quality);');
+    if(path==='src/write.css')value=value.toString().replace('.paper-grid{position:absolute;pointer-events:none;', '.paper-grid{position:absolute;pointer-events:none;transform-origin:0 0;');
     if (path==='src/canvas.ts') value=tracePreviousRenderer(value.toString());
     if (path.startsWith('src/render/') && path.endsWith('.ts')) value=tracePreviousGPU(path,value.toString());
     mkdirSync(dirname(file),{recursive:true});

@@ -1,4 +1,4 @@
-export type RenderMetric='inkMs'|'frameMs'|'cpuMs'|'gpuMs'|'queueMs'|'pending'|'uploadKiB'|'textureMiB'|'cachePercent';
+export type RenderMetric='inkMs'|'frameMs'|'frameFps'|'navigationFps'|'cpuMs'|'gpuMs'|'queueMs'|'pending'|'uploadKiB'|'textureMiB'|'cachePercent';
 export const bins:Record<RenderMetric,number[]>;
 export const modes:string[];
 export const variants:string[];

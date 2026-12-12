@@ -51,7 +51,8 @@ export function discardPencil(canvas:HTMLCanvasElement) {
 }
 
 let recentInteraction=-Infinity;
-let raf=0, previousFrame=0, flushTimer=0, retryTimer=0, uploading=false;
+let raf=0, previousFrame=0, windowStart=0, windowFrames=0, flushTimer=0, retryTimer=0, uploading=false;
+let lastGroup:ReturnType<typeof group>,groupAt=-Infinity;
 const batches=new Map<string,RenderReport>();
 function surface(value:string|undefined) {
   return value && glassBackends.includes(value) ? value : 'unknown';
@@ -69,7 +70,11 @@ const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.paper,
 export function metric(key:Metric,value:number) {
   if (!recording || location.pathname!==workspacePath || document.hidden || !Number.isFinite(value) || value<0) return;
   if (key!=='inkMs' && performance.now()-recentInteraction>750) return;
-  const g=group();
+  const now=performance.now();
+  // One set of DOM and storage reads per sample window, even if several GPU
+  // measurements and a frame callback arrive together.
+  if(now-groupAt>=250 || !lastGroup){lastGroup=group();groupAt=now;}
+  const g=lastGroup;
   if (!g) return;
   const id=reportKey(g as RenderReport);
   let report=batches.get(id);
@@ -127,6 +132,22 @@ export async function uploadReports() {
   }
 }
 
+let navigationStarted=0,navigationFrames=0;
+export function navigationDelivered() {
+  if(!recording || document.hidden || location.pathname!==workspacePath || performance.now()-recentInteraction>750)return;
+  const now=performance.now();
+  if(!navigationStarted){navigationStarted=now;return;}
+  navigationFrames++;
+  const elapsed=now-navigationStarted;
+  if(elapsed>=500){
+    metric('navigationFps',Math.round(1000*navigationFrames/elapsed));
+    navigationStarted=now;navigationFrames=0;
+  }
+}
+export function resetNavigationFps() {
+  if(recording)navigationStarted=navigationFrames=0;
+}
+
 function observeInput(event:Event) {
   if (!event.isTrusted || document.hidden) return;
   const target=event.target;
@@ -134,11 +155,20 @@ function observeInput(event:Event) {
   if (event.type==='pointermove' && !(event as PointerEvent).buttons) return;
   recentInteraction=performance.now();
   if (raf) return;
-  previousFrame=0;
+  previousFrame=windowStart=windowFrames=0;
   const tick=(now:number)=>{
     raf=0;
     if (document.hidden || now-recentInteraction>750) return;
-    if (previousFrame) metric('frameMs',now-previousFrame);
+    if (!previousFrame) windowStart=now;
+    else {
+      metric('frameMs',now-previousFrame);
+      windowFrames++;
+      const elapsed=now-windowStart;
+      if(elapsed>=500){
+        metric('frameFps',Math.round(1000*windowFrames/elapsed));
+        windowStart=now;windowFrames=0;
+      }
+    }
     previousFrame=now;
     raf=requestAnimationFrame(tick);
   };
@@ -166,7 +196,7 @@ export function startDiagnostics() {
     }
     window.addEventListener('write-gpu-metrics',gpuSample);
     window.addEventListener('pagehide',flush);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else void uploadReports();});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){resetNavigationFps();flush();}else void uploadReports();});
   }
   window.addEventListener('online',()=>void uploadReports());
   void uploadReports();

@@ -141,13 +141,13 @@ function compositor(group:HTMLElement){
     return !!canvas;
   }
   return {lenses,hide,reset,
-    draw(atlas:LensAtlas,camera:Camera){
+    draw(atlas:LensAtlas,camera:Camera,quality:number){
       if(!open())return;
       const output=canvas!;
       const webgpu=output.dataset.renderer==='webgpu';
       const rect=group.getBoundingClientRect();
       const originX=rect.left-8,originY=rect.top-8,width=rect.width+16,height=rect.height+16;
-      const dpr=Math.min(devicePixelRatio||1,2,renderer!.max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)));
+      const dpr=Math.min(devicePixelRatio||1,2,renderer!.max/Math.max(width,height),Math.sqrt(4*1024*1024/(width*height)))*quality;
       const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(height*dpr));
       const shape=lenses.reduce((n,lens)=>n+lens.revision,0);
       if(!output.hidden && uploaded===atlas && lastView?.x===camera.x && lastView.y===camera.y && lastView.zoom===camera.zoom &&
@@ -198,8 +198,8 @@ export function setLensBackend(next:typeof backend,nextReason?:string){
   for(const screen of groups.values())screen.reset();
   backend=next;reason=nextReason;
 }
-export function drawPaperLenses(atlas:LensAtlas,camera:Camera){
-  for(const screen of groups.values())screen.draw(atlas,camera);
+export function drawPaperLenses(atlas:LensAtlas,camera:Camera,quality=1){
+  for(const screen of groups.values())screen.draw(atlas,camera,quality);
 }
 export function previewInk(area:Box){
   for(const [group,screen] of groups){

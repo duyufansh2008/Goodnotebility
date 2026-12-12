@@ -16,7 +16,7 @@ export function deferGlassDuringIntro(){
 }
 const surfaces=new Map<HTMLElement,(area?:Box)=>void>();
 type PaperTransform={x:number;y:number;ratio:number};
-let movingPaper=false,liveStroke=false;
+let movingPaper=false,liveStroke=false,glassQuality=1;
 let transform:PaperTransform={x:0,y:0,ratio:1};
 let glassEngine:GlassEngine|null=null;
 
@@ -26,9 +26,10 @@ export function cameraFrame(paint:()=>void){
   const frame=requestAnimationFrame(paint);
   return ()=>cancelAnimationFrame(frame);
 }
-export function navigationPainted(view:Camera,mapping:PaperTransform){
+export function navigationPainted(view:Camera,mapping:PaperTransform,quality=1){
+  glassQuality=quality<.875?.8:1;
   movingPaper=true;liveStroke=false;paper=undefined;liveInk=undefined;camera=view;transform=mapping;
-  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
+  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,glassQuality);
   for(const refresh of surfaces.values())refresh();
 }
 export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio:number,overlay?:PencilPreview,stroke=false) {
@@ -159,7 +160,7 @@ function presentGlass(){
     glassDrawQueued=false;
     if(!source || liveStroke)return;
     prepareGlass(source);
-    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);
+    if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,movingPaper?glassQuality:1);
   });
 }
 export function releaseGlass(paper:NavigationPaper){

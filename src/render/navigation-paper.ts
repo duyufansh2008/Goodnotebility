@@ -9,9 +9,11 @@ export class NavigationPaper {
   extent={width:0,height:0};
   private damage?:Box;
   private anchor?:Camera;
+  private positionedAnchor?:Camera;
   private width=0;
   private height=0;
   private dpr=0;
+  private density=0;
   private tileQuality=1;
   get opticalQuality(){return Math.max(.875,this.tileQuality);}
   origin?:Camera;
@@ -28,22 +30,34 @@ export class NavigationPaper {
     const scale=origin?view.zoom/origin.zoom:1;
     const left=origin?(view.x-origin.x)*origin.zoom:0,top=origin?(view.y-origin.y)*origin.zoom:0;
     let area:Box|undefined;
-    // Bound the visible native tile set on large displays.
-    const density=Math.min(dpr,4096/Math.max(width,height),Math.sqrt(6*1024*1024/(width*height)));
-    if(!origin || (settled && this.tileQuality!==quality) || this.width!==width || this.height!==height || this.dpr!==dpr ||
-       scale<.84 || scale>1.12 || left<0 || top<0 ||
-       left+width/scale>this.extent.width || top+height/scale>this.extent.height){
-      // Keep the existing scale until rebasing, then fit newly visible tiles to the available budget.
-      this.tileQuality=quality;
+    const resized=this.width!==width || this.height!==height || this.dpr!==dpr;
+    const outside=!origin || left<0 || top<0 ||
+      left+width/scale>this.extent.width || top+height/scale>this.extent.height;
+    // During a pinch, keep the same world-space raster grid across small
+    // zoom changes and viewport crossings. Settle on the exact final scale.
+    const scaleChanged=settled ? scale!==1 : scale<.67 || scale>1.65;
+    const restore=settled && (this.tileQuality!==quality || this.density!==this.nativeDensity(dpr,width,height));
+    if(!origin || resized || outside || scaleChanged || restore){
+      const zoom=!origin || resized || scaleChanged || restore ? view.zoom : origin.zoom;
+      const boxWidth=width*zoom/view.zoom,boxHeight=height*zoom/view.zoom;
+      const density=settled ? this.nativeDensity(dpr,width,height) : Math.min(this.nativeDensity(dpr,boxWidth,boxHeight),
+        Math.sqrt(4*1024*1024/(boxWidth*boxHeight)),this.density||dpr);
+      if(resized || scaleChanged || restore || !this.anchor || density!==this.density){
+        this.density=density;
+        this.tileQuality=quality;
+        this.anchor=undefined;
+      }
       this.width=width;this.height=height;this.dpr=dpr;
-      const room=Math.max(0,Math.sqrt(9*1024*1024/(width*height))/density-1);
-      const padX=Math.min(width/3,320/density,width*room/2),padY=Math.min(height/2,900/density,height*room/2);
-      const cssWidth=width+2*padX,cssHeight=height+2*padY;
+      const room=Math.max(0,Math.sqrt(9*1024*1024/(boxWidth*boxHeight))/this.density-1);
+      const padX=Math.min(boxWidth/3,320/this.density,boxWidth*room/2);
+      const padY=Math.min(boxHeight/2,900/this.density,boxHeight*room/2);
+      const cssWidth=boxWidth+2*padX,cssHeight=boxHeight+2*padY;
       this.extent={width:cssWidth,height:cssHeight};
-      origin=this.origin={x:view.x-padX/view.zoom,y:view.y-padY/view.zoom,zoom:view.zoom};
-      if(!this.anchor || origin.zoom!==this.anchor.zoom || Math.abs(origin.x-this.anchor.x)*origin.zoom>8192 ||
-          Math.abs(origin.y-this.anchor.y)*origin.zoom>8192)this.anchor={...origin};
-      this.layer.style.width=cssWidth+'px';this.layer.style.height=cssHeight+'px';
+      origin=this.origin={x:view.x-padX/zoom,y:view.y-padY/zoom,zoom};
+      if(!this.anchor || Math.abs(origin.x-this.anchor.x)*zoom>8192 ||
+          Math.abs(origin.y-this.anchor.y)*zoom>8192)this.anchor={...origin};
+      if(this.layer.style.width!==cssWidth+'px')this.layer.style.width=cssWidth+'px';
+      if(this.layer.style.height!==cssHeight+'px')this.layer.style.height=cssHeight+'px';
       area={x:0,y:0,right:cssWidth,bottom:cssHeight};
     }else if(this.damage){
       const b=this.damage,k=origin.zoom;
@@ -52,6 +66,7 @@ export class NavigationPaper {
     }
     this.damage=undefined;
     if(!area || area.right<=area.x || area.bottom<=area.y)return;
+    const density=this.density;
     this.visible=[];
     const old=new Set(this.layer.children);
     const dx=(origin.x-this.anchor!.x)*origin.zoom,dy=(origin.y-this.anchor!.y)*origin.zoom;
@@ -59,14 +74,19 @@ export class NavigationPaper {
     scene.eachTile(this.anchor!,density,extent,(tile,x,y,w,h)=>{
       if(!tile)return;
       const canvas=tile.canvas as HTMLCanvasElement;
+      if(this.anchor!==this.positionedAnchor || !old.has(canvas)){
+        canvas.style.left=x/density+'px';canvas.style.top=y/density+'px';
+        canvas.style.width=w/density+'px';canvas.style.height=h/density+'px';
+      }
       if(!old.delete(canvas))this.layer.append(canvas);
-      // Anchor tile edges to a stable device-pixel grid across viewport changes.
-      canvas.style.left=x/density+'px';canvas.style.top=y/density+'px';
-      canvas.style.width=w/density+'px';canvas.style.height=h/density+'px';
       this.visible.push({canvas,x:x/density-dx,y:y/density-dy,w:w/density,h:h/density});
     },this.tileQuality);
     for(const canvas of old)canvas.remove();
+    this.positionedAnchor=this.anchor;
     this.lastPaint=area;this.revision++;
+  }
+  private nativeDensity(dpr:number,width:number,height:number){
+    return Math.min(dpr,4096/Math.max(width,height),Math.sqrt(6*1024*1024/(width*height)));
   }
   drawInk(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number){
     for(const tile of this.visible){

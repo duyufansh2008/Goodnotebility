@@ -1,4 +1,4 @@
-import {discardPencil, metric, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
+import {discardPencil, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
 import { paperQueueLimit } from './render/paper-frame';
@@ -95,7 +95,7 @@ export class Drawing {
   readonly=false;
   fingerWriting=false;
   constructor(private canvas: HTMLCanvasElement, private cursor: HTMLElement,
-    private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera)=>void, private editAt:(pos:XY)=>void,
+    private settings: ()=>Settings|null, private commit: (s:Stroke)=>void, private moved: (c:Camera,moving?:boolean)=>void, private editAt:(pos:XY)=>void,
     private assist?:{cue:(cue:InkCue|null)=>void;open:(cue:InkCue,mark?:Stroke)=>void},
     embedded=false) {
     this.pencilPreview=new PencilPreview(canvas);
@@ -256,11 +256,14 @@ export class Drawing {
     const paper=this.navigationPaper;
     const start=performance.now();
     this.pacing.wake();
+    this.moved({...this.camera},true);
     const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height),this.pacing.quality);
     if(!paper.layer.isConnected)this.canvas.before(paper.layer);
-    this.canvas.parentElement?.setAttribute('data-navigating','');
+    const host=this.canvas.parentElement;
+    if(host && !host.hasAttribute('data-navigating'))host.setAttribute('data-navigating','');
     prepareGlass(paper);
-    navigationPainted(this.camera,mapping);
+    navigationPainted(this.camera,mapping,this.pacing.quality);
+    navigationDelivered();
     const elapsed=performance.now()-start;
     this.pacing.feedback(start,elapsed,{pending:this.gpu?.pending??0},true);
     this.pacing.update('navigation',elapsed);
@@ -269,6 +272,8 @@ export class Drawing {
     clearTimeout(this.navigationTimer);
     if(this.cancelCameraFrame){this.cancelCameraFrame();this.cancelCameraFrame=undefined;this.paintNavigation();}
     this.interactiveNavigation=this.navigating=false;
+    resetNavigationFps();
+    this.moved({...this.camera});
     this.pacing.settle();this.full=true;this.schedule();
   }
   afterNextPaint(callback:()=>void){
@@ -288,8 +293,7 @@ export class Drawing {
     if(!interactive || !this.touches.size)this.navigationTimer=setTimeout(()=>this.settleNavigation(),250);
     this.full=true;
     this.rendered=0;
-    if(interactive && !starting)this.navigationPaper.position(this.camera);
-    this.moved({...this.camera});
+    if(!interactive)this.moved({...this.camera});
     if(starting){
       // On the first move, reveal the prepared tiles and the live glass together.
       // Later samples position the layers immediately and share one optical pass per frame.

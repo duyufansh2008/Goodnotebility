@@ -64,6 +64,11 @@ try {
           await page.mouse.up();
         }
         await page.waitForFunction(()=>document.querySelector('.paper')?.dataset.renderer!=='initializing');
+        await page.mouse.move(335,370);
+        for(let step=0;step<24;step++){
+          await page.mouse.wheel(0,step%2?24:-24);
+          await page.waitForTimeout(35);
+        }
         await page.waitForTimeout(250);
       }
       await marks(!safari);
@@ -80,6 +85,8 @@ try {
       for(const g of Object.values(result.local)){
         assert.equal(g.device,'ipad');
         assert(g.metrics.frameMs?.some(n=>n>0),JSON.stringify({engine:name,mode:g.mode,metrics:Object.keys(g.metrics)}));
+        assert(g.metrics.frameFps?.some(n=>n>0),'browser FPS is recorded');
+        assert(g.metrics.navigationFps?.some(n=>n>0),'board navigation FPS is recorded');
         if(CDP)assert(g.metrics.inkMs?.some(n=>n>0),'trusted automation pen events are sampled');
         else assert.equal(g.metrics.inkMs,undefined,'mouse input is not Apple Pencil');
       }
@@ -101,7 +108,7 @@ try {
       assert.equal(aggregate.status(),200);
       const data=await aggregate.json();
       assert.equal(data.device,'ipad');
-      assert(data.groups.some(group=>group.variant==='previous' && group.metrics.frameMs.count>0));
+      assert(data.groups.some(group=>group.variant==='previous' && group.metrics.frameMs.count>0 && group.metrics.frameFps?.count>0));
       const hist=Array(bins.inkMs.length+1).fill(0);
       hist[0]=4;
       const batch={id:crypto.randomUUID(),build:'index-integrity-'+name,device:'other',mode:'previous',variant:'previous',
