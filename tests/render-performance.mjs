@@ -23,9 +23,9 @@ try {
       page.on('pageerror',error=>errors.push(String(error)));
       page.on('response',async response=>{if(response.url()===origin+reportPath && response.status()!==204)console.error(response.status(),await response.text().catch(()=>''));});
       await enter(page,url);
-      await page.waitForFunction(()=>document.documentElement.dataset.renderVariant==='previous');
+      await page.waitForFunction(()=>document.documentElement.dataset.renderVariant==='current');
       await page.waitForFunction(()=>navigator.serviceWorker.controller);
-      await page.goto(url+'settings.html');
+      await page.goto(url+'settings.html#performance');
       const selector=page.getByRole('combobox',{name:'选择渲染模式'});
       await selector.waitFor();
       assert(await page.getByText('还没有性能样本',{exact:true}).isVisible());
@@ -73,30 +73,33 @@ try {
       }
       await marks(!safari);
       const posted=page.waitForResponse(r=>r.url()===origin+reportPath && r.request().method()==='POST' && r.status()===204);
-      await page.goto(url+'settings.html');
+      await page.goto(url+'settings.html#performance');
       await posted;
       await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).uploaded>0,report);
       await choose('最新版 WebGPU','current');
       await marks(!safari);
-      await page.goto(url+'settings.html');
+      await page.goto(url+'settings.html#performance');
       await page.getByText('本机模式对照',{exact:true}).waitFor();
       const result=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),report);
       assert.deepEqual([...new Set(Object.values(result.local).map(g=>g.variant))].sort(),['current','previous']);
-      for(const g of Object.values(result.local)){
+      for(const [key,g] of Object.entries(result.local)){
         assert.equal(g.device,'ipad');
-        assert(g.metrics.frameMs?.some(n=>n>0),JSON.stringify({engine:name,mode:g.mode,metrics:Object.keys(g.metrics)}));
-        assert(g.metrics.frameFps?.some(n=>n>0),'browser FPS is recorded');
-        assert(g.metrics.navigationFps?.some(n=>n>0),'board navigation FPS is recorded');
-        if(CDP)assert(g.metrics.inkMs?.some(n=>n>0),'trusted automation pen events are sampled');
-        else assert.equal(g.metrics.inkMs,undefined,'mouse input is not Apple Pencil');
+        assert.equal(key,[g.mode,g.variant,g.device,g.paper,g.glass,g.atlas,g.controls,g.build].join('/'));
       }
-      const toggle=page.getByRole('checkbox',{name:'把性能统计发送给 Miles Write'});
-      await toggle.uncheck();
+      // A fallback can split pen and navigation samples between backends.
+      for(const variant of ['current','previous']){
+        const groups=Object.values(result.local).filter(g=>g.variant===variant);
+        const sampled=metric=>groups.some(g=>g.metrics[metric]?.some(n=>n>0));
+        for(const metric of ['frameMs','frameFps','navigationFps'])assert(sampled(metric),variant+' '+metric);
+        assert.equal(sampled('inkMs'),!!CDP,'only trusted pen events are sampled');
+      }
+      const toggle=page.getByRole('switch',{name:'把性能统计发送给 Miles Write'});
+      await toggle.click();
       await page.getByText('采样只保存在此浏览器',{exact:true}).waitFor();
       await ctx.setOffline(true);
-      await choose('自动选择','previous');
+      await choose('自动选择','current');
       await marks();
-      await page.goto(url+'settings.html');
+      await page.goto(url+'settings.html#performance');
       await page.getByText('本机模式对照',{exact:true}).waitFor();
       assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).queue.length,report),0);
       assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).share,settings),false);

@@ -521,4 +521,25 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "連續平移和雙指縮放時，畫板配合瀏覽器動畫回呼合併視野更新並複用圖塊，停下後恢復清晰紙面。效能報告新增互動影格率與低影格率時段。",
     "The board combines camera updates on browser animation callbacks and reuses paper tiles during pans and pinches. Full detail returns when you stop. The performance report now shows interaction FPS and slower periods."
   ],
+  "2026-12-12-ipad-ink-settings-title": [
+    "iPad 書寫、雙指縮放與分欄設定",
+    "iPad handwriting, pinch zoom and a new settings layout"
+  ],
+  "2026-12-12-ipad-ink-settings-body": [
+    "iPad 的自動模式已從原版切換到新版。快速書寫時保留每個取樣點，合併同一影格的筆尖繪製。雙指縮放時重複使用更多紙面圖塊。設定依紙張、效能、畫板和帳戶分類，平板使用側欄，手機使用頂部導覽。變更紙色和底紋即可預覽。",
+    "Automatic now uses the latest renderer on iPad. Fast strokes keep each sample while combining tip updates within a frame. Pinching reuses more paper tiles. Settings puts Paper, Speed, Boards and Account in a sidebar on tablets and along the top on phones. Preview paper colors and patterns as you choose them."
+  ],
+  "2026-12-12-pinch-fps-title": [
+    "縮放時保持註記對齊，新增省電模式和影格率顯示",
+    "Aligned annotations, Low Power Mode and live frame rates"
+  ],
+  "2026-12-12-pinch-fps-body": [
+    "快速切換縮放方向或放手時，筆跡曾短暫錯位。現在註記和文件一起移動，底圖切換時保留對齊的筆跡。開啟設定裡的效能取樣，畫板會分別顯示瀏覽器和平移縮放影格率。短手勢跨兩個影格就能留下記錄。省電模式預設關閉，開啟後只在移動時降低工具列折射精度。",
+    "Ink could briefly shift when a pinch reversed or ended. Annotations now move with the document and stay aligned while the final view loads. Start sampling in Performance to see browser and pan/zoom FPS on the board. Short gestures count once they span two frames. Optional Low Power Mode lowers toolbar refraction resolution during movement only."
+  ],
+  "2026-12-12-lasso-mask-title": ["套索移動時保留筆跡和擦除痕跡", "Keep ink intact when moving a lasso selection"],
+  "2026-12-12-lasso-mask-body": [
+    "以前把字移到擦過的位置，筆畫可能缺一塊，附近的字也可能被誤擦。現在移動和縮放會保留原來的缺口，不影響其他筆跡。改善了深色模式和不同紙色下的工具列與目錄對比度，修復了連續切換頁面偶爾無回應的問題，效能報告也會區分不同的算繪後端。",
+    "Moving handwriting over an old eraser mark could hide parts of a stroke or erase nearby ink. Moving and resizing now preserve existing gaps without cutting into other strokes. Toolbars and the contents list are easier to read across themes and paper colors. Rapid page changes no longer stall during initialization, and performance reports separate rendering backends."
+  ],
 };

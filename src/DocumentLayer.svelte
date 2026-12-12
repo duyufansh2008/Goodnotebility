@@ -66,7 +66,7 @@
   }
 </script>
 <svelte:window bind:innerWidth={width} bind:innerHeight={height}/>
-<div class="document-layer" style:transform={'matrix('+[camera.zoom,0,0,camera.zoom,-camera.x*camera.zoom,-camera.y*camera.zoom].join(',')+')'}>
+<div class="document-layer" style:will-change="transform" style:transform={'matrix('+[camera.zoom,0,0,camera.zoom,-camera.x*camera.zoom,-camera.y*camera.zoom].join(',')+')'}>
   {#each mounted as f (f.id)}
     <img class="document-page" class:arriving={f.doc.id===arriving} use:glassPage={f} use:pageSource={f} alt={f.label} draggable="false"
       style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}

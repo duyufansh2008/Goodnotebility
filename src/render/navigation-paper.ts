@@ -1,3 +1,4 @@
+import { readRenderSettings } from './preferences.mjs';
 import { union, type Box, type Camera } from '../ink';
 import type { Scene } from '../scene';
 
@@ -9,19 +10,46 @@ export class NavigationPaper {
   extent={width:0,height:0};
   private damage?:Box;
   private anchor?:Camera;
-  private positionedAnchor?:Camera;
   private width=0;
   private height=0;
   private dpr=0;
   private density=0;
   private tileQuality=1;
-  get opticalQuality(){return Math.max(.875,this.tileQuality);}
+  // Each board mounts after leaving settings. Keep storage reads off the frame path.
+  readonly navigationGlassScale=readRenderSettings().powerSaving ? .8 : 1;
   origin?:Camera;
   revision=0;
   lastPaint?:Box;
 
   constructor(){
     this.layer.className='navigation-paper';this.layer.setAttribute('aria-hidden','true');
+  }
+  private host!:HTMLElement;
+  private handoff=0;
+  mount(surface:HTMLElement){
+    this.host=surface;
+    surface.querySelector('.document-layer')!.append(this.layer);
+  }
+  cancelHandoff(){
+    cancelAnimationFrame(this.handoff);
+    this.handoff=0;
+  }
+  hide(worker:boolean){
+    if(!this.host.hasAttribute('data-navigating'))return;
+    if(!worker){
+      this.cancelHandoff();
+      this.host.removeAttribute('data-navigating');
+      return;
+    }
+    if(this.handoff)return;
+    // The OffscreenCanvas submission message may precede the compositor.
+    // Keep the aligned tiles through one paint, unless a new view takes over.
+    this.handoff=requestAnimationFrame(()=>{
+      this.handoff=requestAnimationFrame(()=>{
+        this.handoff=0;
+        this.host.removeAttribute('data-navigating');
+      });
+    });
   }
   invalidate(area:Box){this.damage=union(this.damage,area);}
   prepare(scene:Scene,view:Camera,width:number,height:number,quality=1,settled=true){
@@ -35,13 +63,18 @@ export class NavigationPaper {
       left+width/scale>this.extent.width || top+height/scale>this.extent.height;
     // During a pinch, keep the same world-space raster grid across small
     // zoom changes and viewport crossings. Settle on the exact final scale.
-    const scaleChanged=settled ? scale!==1 : scale<.67 || scale>1.65;
+    const scaleChanged=settled ? scale!==1 : scale<.5 || scale>2;
     const restore=settled && (this.tileQuality!==quality || this.density!==this.nativeDensity(dpr,width,height));
     if(!origin || resized || outside || scaleChanged || restore){
-      const zoom=!origin || resized || scaleChanged || restore ? view.zoom : origin.zoom;
+      // Snap a moving grid to reusable octaves. Never quantize the camera.
+      const zoom=settled || !origin || resized ? view.zoom :
+        scaleChanged ? 2**Math.round(Math.log2(view.zoom)) : origin.zoom;
       const boxWidth=width*zoom/view.zoom,boxHeight=height*zoom/view.zoom;
-      const density=settled ? this.nativeDensity(dpr,width,height) : Math.min(this.nativeDensity(dpr,boxWidth,boxHeight),
-        Math.sqrt(4*1024*1024/(boxWidth*boxHeight)),this.density||dpr);
+      // Reuse the same 512px tiles across the padded region. A continuous
+      // density change while zooming out would invalidate the entire grid.
+      const native=this.nativeDensity(dpr,width,height);
+      const limit=Math.min(4096/Math.max(boxWidth,boxHeight),Math.sqrt(4*1024*1024/(boxWidth*boxHeight)));
+      const density=settled ? native : Math.min(native,this.density || dpr,2**(Math.floor(Math.log2(limit)*2)/2));
       if(resized || scaleChanged || restore || !this.anchor || density!==this.density){
         this.density=density;
         this.tileQuality=quality;
@@ -56,8 +89,6 @@ export class NavigationPaper {
       origin=this.origin={x:view.x-padX/zoom,y:view.y-padY/zoom,zoom};
       if(!this.anchor || Math.abs(origin.x-this.anchor.x)*zoom>8192 ||
           Math.abs(origin.y-this.anchor.y)*zoom>8192)this.anchor={...origin};
-      if(this.layer.style.width!==cssWidth+'px')this.layer.style.width=cssWidth+'px';
-      if(this.layer.style.height!==cssHeight+'px')this.layer.style.height=cssHeight+'px';
       area={x:0,y:0,right:cssWidth,bottom:cssHeight};
     }else if(this.damage){
       const b=this.damage,k=origin.zoom;
@@ -74,15 +105,17 @@ export class NavigationPaper {
     scene.eachTile(this.anchor!,density,extent,(tile,x,y,w,h)=>{
       if(!tile)return;
       const canvas=tile.canvas as HTMLCanvasElement;
-      if(this.anchor!==this.positionedAnchor || !old.has(canvas)){
-        canvas.style.left=x/density+'px';canvas.style.top=y/density+'px';
-        canvas.style.width=w/density+'px';canvas.style.height=h/density+'px';
+      if(!old.delete(canvas)){
+        // Tile bounds are immutable world units. Rounded screen coordinates
+        // belong to the raster output, not to the document's CSS transform.
+        const b=tile.box;
+        canvas.style.left=b.x+'px';canvas.style.top=b.y+'px';
+        canvas.style.width=(b.right-b.x)+'px';canvas.style.height=(b.bottom-b.y)+'px';
+        this.layer.append(canvas);
       }
-      if(!old.delete(canvas))this.layer.append(canvas);
       this.visible.push({canvas,x:x/density-dx,y:y/density-dy,w:w/density,h:h/density});
     },this.tileQuality);
     for(const canvas of old)canvas.remove();
-    this.positionedAnchor=this.anchor;
     this.lastPaint=area;this.revision++;
   }
   private nativeDensity(dpr:number,width:number,height:number){
@@ -98,13 +131,7 @@ export class NavigationPaper {
     this.prepare(scene,view,width,height,quality,false);
     const origin=this.origin!,scale=view.zoom/origin.zoom;
     const x=(origin.x-view.x)*view.zoom,y=(origin.y-view.y)*view.zoom;
-    this.position(view);
     return {x,y,ratio:1/scale};
   }
-  position(view:Camera){
-    const anchor=this.anchor;
-    if(anchor)this.layer.style.transform='translate3d('+(anchor.x-view.x)*view.zoom+'px,'+
-      (anchor.y-view.y)*view.zoom+'px,0) scale('+view.zoom/anchor.zoom+')';
-  }
-  close(){this.layer.remove();this.layer.replaceChildren();this.visible=[];}
+  close(){this.cancelHandoff();this.layer.remove();this.layer.replaceChildren();this.visible=[];}
 }

@@ -68,6 +68,7 @@ export class Drawing {
   private waiting=false;
   private pencilPreview:PencilPreview;
   private immediatePencil=false;
+  private pencilFrame=0;
   private submitted?:{camera:Camera;ratio:number;area:Box;sequence:number;pencil?:ReturnType<typeof takePencil>;presented?:()=>void};
   private nextPresentation?:()=>void;
   private gpu?:Awaited<ReturnType<typeof openPaper>>;
@@ -103,6 +104,7 @@ export class Drawing {
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
     const surface=canvas.parentElement!;
+    this.navigationPaper.mount(surface);
     const grid=surface.querySelector('.paper-grid');
     const paper=(target:EventTarget|null)=>target===canvas || target===grid;
     const chat=(target:EventTarget|null):target is Element=>target instanceof Element && !!target.closest('.assistant-frame');
@@ -127,7 +129,7 @@ export class Drawing {
     surface.addEventListener('pointerrawupdate',event=>{
       const e=event as PointerEvent;
       if(e.pointerType==='pen' && ink(e) && !this.gesture)this.pointerPreview(e,!!this.active);
-    },opts);
+    },{...opts,capture:true});
     surface.addEventListener('pointerout',e=>{if(ink(e) && this.canHover(e) && !this.active)this.hide();},opts);
     for(const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
       surface.addEventListener(type,e=>{
@@ -232,13 +234,15 @@ export class Drawing {
       },1200);
     }
   }
-  dispose() { clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
+  dispose() { cancelAnimationFrame(this.pencilFrame);clearTimeout(this.recovery);this.pacing.close();clearTimeout(this.navigationTimer);this.cancelCameraFrame?.();releaseGlass(this.navigationPaper);this.navigationPaper.close();this.canvas.parentElement?.removeAttribute('data-navigating');this.pencilPreview.dispose();clearTimeout(this.predictionTimer);this.gpu?.close();clearTimeout(this.aiTimer);clearTimeout(this.holdTimer);cancelAnimationFrame(this.settlePose);cancelAnimationFrame(this.settlePosition);clearTimeout(this.hideTimer); this.events.abort(); this.observer.disconnect(); cancelAnimationFrame(this.frame); }
   private resize() {
     this.rect=this.canvas.getBoundingClientRect();
     const width=Math.max(1,this.rect.width), height=Math.max(1,this.rect.height);
-    // Bound individual backing stores on iPad while supersampling fine ink at rest.
-    const ceiling=Math.min((window.devicePixelRatio || 1)*1.5,4,4096/Math.max(width,height),Math.sqrt(9*1024*1024/(width*height)));
-    const ratio=ceiling;
+    // On a Retina display, oversampling multiplies both the mask and the
+    // paper's pixel traffic. Keep native pixels, and supersample low-DPI ink.
+    const dpr=window.devicePixelRatio || 1;
+    const density=Math.max(dpr,Math.min(2,dpr*1.5));
+    const ratio=Math.min(density,4,4096/Math.max(width,height),Math.sqrt(9*1024*1024/(width*height)));
     const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio));
     if(this.canvas.width===w && this.canvas.height===h && ratio===this.ratio) return;
     this.pencilPreview.reset();
@@ -249,23 +253,21 @@ export class Drawing {
     this.full=true;
   }
   private clearNavigationPaper(){
-    this.canvas.parentElement?.removeAttribute('data-navigating');
+    this.navigationPaper.hide(this.gpu?.name==='webgpu-worker');
   }
-  // Keep prepared tiles mounted between gestures so the first move only reveals the layer.
   private paintNavigation(){
     const paper=this.navigationPaper;
     const start=performance.now();
     this.pacing.wake();
     this.moved({...this.camera},true);
     const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height),this.pacing.quality);
-    if(!paper.layer.isConnected)this.canvas.before(paper.layer);
     const host=this.canvas.parentElement;
     if(host && !host.hasAttribute('data-navigating'))host.setAttribute('data-navigating','');
     prepareGlass(paper);
-    navigationPainted(this.camera,mapping,this.pacing.quality);
+    navigationPainted(this.camera,mapping);
     navigationDelivered();
     const elapsed=performance.now()-start;
-    this.pacing.feedback(start,elapsed,{pending:this.gpu?.pending??0},true);
+    this.pacing.navigation(start,elapsed,this.gpu?.pending??0);
     this.pacing.update('navigation',elapsed);
   }
   private settleNavigation(){
@@ -285,6 +287,7 @@ export class Drawing {
     callback();
   }
   changed(interactive=false) {
+    this.navigationPaper.cancelHandoff();
     const starting=interactive && !this.interactiveNavigation;
     if(!interactive || starting)this.pencilPreview.reset();
     this.navigating=true;
@@ -295,8 +298,7 @@ export class Drawing {
     this.rendered=0;
     if(!interactive)this.moved({...this.camera});
     if(starting){
-      // On the first move, reveal the prepared tiles and the live glass together.
-      // Later samples position the layers immediately and share one optical pass per frame.
+      // Reveal the first move immediately. Later samples share the browser frame.
       cancelAnimationFrame(this.frame);this.frame=0;
       this.paintNavigation();
     }else{
@@ -331,6 +333,15 @@ export class Drawing {
       return;
     }
     if(this.localPencil()){
+      // First contact paints synchronously. Keep all coalesced samples, but
+      // only rasterize the revisable tip once for the next display frame.
+      if(input && this.active!.points.length>1){
+        this.pencilFrame ||= requestAnimationFrame(()=>{
+          this.pencilFrame=0;
+          if(this.localPencil())this.schedule();
+        });
+        return;
+      }
       if(this.sizeDirty){this.resize();this.sizeDirty=false;}
       const start=detailedRendering?performance.now():0;
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
@@ -344,8 +355,11 @@ export class Drawing {
     }
     if(this.paperBlocked){this.waiting=true;return;}
     const now=performance.now();
-    // The first contact can reach the worker before the next browser paint.
-    if(input && this.gpu?.name==='webgpu-worker' && this.pacing.early(now) && !document.hidden){
+    // The fallback canvas can place the first dot before the next animation
+    // callback too. Never pull a pending full-paper repaint into a pen event.
+    const firstDot=!this.gpu && !this.full && !this.sizeDirty && !this.pendingInk &&
+      this.active?.tool==='pencil' && this.active.points.length===1 && !this.rendered;
+    if(input && !document.hidden && (firstDot || this.gpu?.name==='webgpu-worker' && this.pacing.early(now))){
       cancelAnimationFrame(this.frame);this.frame=0;this.renderQueued(now);return;
     }
     if(!this.frame)this.frame=requestAnimationFrame(stamp=>{
@@ -359,7 +373,6 @@ export class Drawing {
     if(this.sizeDirty){this.resize();this.sizeDirty=false;}
     if(!this.active){
       this.navigationPaper.prepare(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
-      if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);
       warmGlass(this.navigationPaper);
     }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];
@@ -807,6 +820,7 @@ export class Drawing {
   finish(keep=true) {
     if(!keep)discardPencil(this.canvas);
     if (!this.active) return;
+    cancelAnimationFrame(this.pencilFrame);this.pencilFrame=0;
     const consumed=!keep || this.consumed || !!(this.aiCue && this.pressedMark);
     this.consumed=false;this.cancelCue();this.pressedMark=undefined;
     clearTimeout(this.holdTimer);this.holdAnchor=undefined;this.heldShape=undefined;

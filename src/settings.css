@@ -1,0 +1,102 @@
+/* Shared by both renderer builds. Each pane scrolls inside the safe area. */
+main.settings-board {
+  font-family:"SF Pro Text","PingFang SC","PingFang TC","Noto Sans CJK SC",sans-serif;
+  overflow:hidden;
+}
+.settings-board .settings-content {
+  height:100%;
+  max-width:65rem;
+  display:grid;
+  grid-template-columns:clamp(12rem,26%,15rem) minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+  gap:20px 28px;
+  padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 0 max(24px,env(safe-area-inset-left));
+}
+.settings-header {grid-column:1/-1}
+.settings-header h1 {letter-spacing:-.025em}
+.settings-navigation,.settings-detail {
+  display:grid;
+  min-width:0;
+  align-content:start;
+  overscroll-behavior:contain;
+  overflow:auto;
+  padding:12px 12px max(24px,env(safe-area-inset-bottom));
+  margin:-12px -12px 0;
+  scrollbar-width:thin;
+}
+.settings-navigation {gap:12px}
+.settings-navigation button {justify-content:flex-start}
+.settings-detail {gap:16px}
+.settings-detail .settings-section {
+  min-width:0;
+  grid-template-columns:minmax(0,1fr);
+  padding:clamp(16px,3.2vw,28px);
+  border-radius:24px;
+  gap:16px;
+}
+.settings-detail .settings-section h2 {font-size:1.2rem;line-height:1.35;letter-spacing:-.018em}
+.settings-detail .settings-section p {line-height:1.6}
+.settings-detail .settings-section > * {max-width:100%;min-width:0;overflow-wrap:anywhere}
+.settings-detail .settings-row {flex-wrap:wrap;row-gap:12px}
+.settings-detail .settings-row + .settings-row {padding-top:12px;border-top:1px solid var(--write-line,#d7e2ec)}
+.settings-detail .settings-row > .appearance-select {width:min(14rem,60%)}
+.settings-board-name {flex:1 1 9rem}
+.settings-actions {margin-inline-start:auto}
+.settings-detail .settings-confirm button {max-width:100%;padding-inline:14px;white-space:normal;line-height:1.25}
+.settings-detail .settings-form input {font-size:16px}
+.settings-detail .render-charts {width:100%}
+.settings-detail .render-compare button {min-height:44px}
+.settings-drive,.settings-confirm,.settings-form {gap:12px}
+.settings-drive > :first-child,.render-switch > :first-child {width:100%;justify-content:space-between;min-height:48px}
+.settings-board .policy-links a {display:inline-flex;align-items:center;min-height:44px}
+.settings-paper {
+  position:relative;
+  width:100%;
+  height:clamp(116px,19vh,178px);
+  border:1px solid var(--write-line,#d7e2ec);
+  border-radius:15px;
+  overflow:hidden;
+  color:#223957;
+}
+:root[data-paper-color="black"] .settings-paper,
+:root.dark:is(:not([data-paper-color]),[data-paper-color="auto"]) .settings-paper {color:#f5f7fc}
+.settings-paper .paper-grid {inset:0;background-size:24px 24px;will-change:auto}
+.settings-paper svg {position:relative;display:block;width:100%;height:100%}
+.settings-detail .settings-resources {display:flex;flex-wrap:wrap;gap:12px;padding-block:18px}
+.settings-resources button {flex:1 1 auto}
+@media (max-width:719px) {
+  .settings-board .settings-content {
+    max-width:38rem;
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto auto minmax(0,1fr);
+    gap:14px;
+    padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));
+  }
+  .settings-navigation {
+    grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;
+    margin-block-end:-12px;padding-bottom:12px;
+  }
+  .settings-navigation button {justify-content:center;min-width:0;padding-inline:0;gap:0}
+  .settings-navigation button svg {display:none}
+  .settings-detail {gap:12px}
+  .settings-detail .settings-section {padding:16px;gap:12px}
+  .settings-detail .settings-row > .appearance-select {width:min(13rem,62%)}
+  .settings-detail .settings-section h2 {font-size:1.1rem}
+  .settings-board-name {flex-basis:100%}
+  .settings-board-actions {margin-inline-start:0}
+}
+@media (max-width:440px) {
+  .settings-detail .render-settings .appearance-select,.settings-detail:lang(en) .settings-row > .appearance-select {width:100%}
+  .settings-navigation:lang(en) button {font-size:13px}
+}
+@media (max-width:350px) {
+  .settings-detail .settings-actions button,.settings-resources button {padding-inline:14px}
+}
+@media (max-height:480px) {
+  .settings-board .settings-content {padding-top:max(6px,env(safe-area-inset-top));row-gap:8px}
+}
+@media (max-width:380px) {
+  .settings-header button {padding-inline:12px}
+  .settings-header:lang(en) h1 {font-size:1.25rem}
+  .settings-navigation:lang(en) button {font-size:12px}
+}

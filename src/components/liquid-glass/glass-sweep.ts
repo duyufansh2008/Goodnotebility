@@ -1160,7 +1160,7 @@ export function sweepPage(options:SweepOptions): boolean {
   if(canSweep() && !playing && navigator.gpu && wave===undefined && (tune?.look??SWEEP.look)==='wave'){
     const prepared=prepareTransitions()
     if(prepared){
-      if(waitingForWave)return true
+      if(waitingForWave)return false
       waitingForWave=true
       void prepared.then(()=>{
         waitingForWave=false

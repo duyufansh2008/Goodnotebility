@@ -2,6 +2,7 @@
   import {tr} from './i18n';
   import { onMount, tick } from 'svelte';
   import App from './App.svelte';
+  import {finishDiagnostics} from './render/diagnostics';
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
@@ -99,6 +100,7 @@
     channel?.postMessage('deleted');
   }
   function select(id:number|'settings',doc=''){
+    if(id!==view && typeof view==='number' && view>0)finishDiagnostics();
     initialDoc=doc;view=id;
     const personal=typeof id==='number' && id>0;
     if(personal){
@@ -106,6 +108,7 @@
       try{localStorage.setItem(activeKey,String(id));}catch{}
     }
     const url=new URL(location.href);
+    if(url.pathname===settingsPath && id!=='settings')url.hash='';
     url.pathname=id==='settings'?settingsPath:personal?workspacePath:journalPath;
     history.replaceState(null,'',url);
     document.title=tr(id==='settings'?'设置 · Miles':id===0?'画布更新记录 · Miles':'手写画布 · Miles');
@@ -198,7 +201,7 @@
           }
           configure();
           if(errorMessages[authResult])cloudStatus=errorMessages[authResult];
-          if(authResult)history.replaceState(null,'',location.pathname);
+          if(authResult)history.replaceState(null,'',location.pathname+(entryPath===settingsPath?'#account':''));
           void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
         }
       }catch{/* The original notebook remains usable if the board list cannot be opened. */}

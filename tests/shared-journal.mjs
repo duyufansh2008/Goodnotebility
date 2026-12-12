@@ -24,7 +24,9 @@ try{
         assert.equal(await p.getByRole('button',{name:'画板与账户',exact:true}).count(),0);
         await p.getByRole('button',{name:'设置',exact:true}).click();
         await p.getByRole('main',{name:'设置',exact:true}).waitFor();
+        await p.getByRole('button',{name:'账户',exact:true}).click();
         await p.getByRole('switch',{name:'Google Drive 自动同步'}).waitFor();
+        await p.getByRole('button',{name:'纸张',exact:true}).click();
         await p.getByRole('button',{name:'查看更新日志',exact:true}).click();
         await p.getByRole('main',{name:'更新日志',exact:true}).waitFor();
         await p.locator('.paper.ready').waitFor();
@@ -65,7 +67,7 @@ try{
       assert.equal(await readerInk(),0);
       await u.getByRole('combobox').click();await u.getByRole('option',{name:'画板 1',exact:true}).click();
       await u.getByRole('main',{name:'无限手写画布'}).waitFor();await u.locator('.paper.ready').waitFor();
-      await u.getByRole('button',{name:'设置',exact:true}).click();await u.getByRole('button',{name:'退出登录'}).click();await u.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
+      await u.getByRole('button',{name:'设置',exact:true}).click();await u.getByRole('button',{name:'账户',exact:true}).click();await u.getByRole('button',{name:'退出登录'}).click();await u.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
       assert.equal((await req(u,'journal')).status(),401);
       assert.deepEqual(errors,[]);console.log(name+' login, protected endpoints, live ink, undo, read-only, board return and logout passed');
     }finally{await b.close();}

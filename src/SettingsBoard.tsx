@@ -11,6 +11,7 @@ import { Switch } from './components/liquid-glass/controls/Switch';
 import { language, tr } from './i18n';
 import { policies } from './policies';
 import './board-glass.css';
+import './settings.css';
 
 type Props = {
   online: boolean;
@@ -30,6 +31,28 @@ type Props = {
   ready: () => void;
   back?: () => void;
 };
+
+const sections = [
+  {id:'paper', label:tr('纸张'), icon:'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 0v18M12 7a5 5 0 0 1 0 10'},
+  {id:'performance', label:tr('性能'), icon:'M4 18a9.5 9.5 0 1 1 16 0M12 14l4-6M6 12H5m14 0h-1M8 8l-1-1M12 6V5M10 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0'},
+  {id:'boards', label:tr('画板'), icon:'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v18m4-13h4'},
+  {id:'account', label:tr('账户'), icon:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0Z'},
+] as const;
+type Section=typeof sections[number]['id'];
+
+function PaperPreview(){
+  return <div className="settings-paper" aria-hidden="true">
+    <div className="paper-grid"/>
+    <svg viewBox="0 0 280 116" fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M50 77 Q124 59 220 66" stroke="#ffc941" strokeWidth="21" opacity=".52"/>
+      <g stroke="currentColor" strokeWidth="3.6">
+        <path d="M47 76 Q69 36 87 28 Q91 29 74 70 Q102 34 116 31 Q122 33 98 73 Q91 90 119 63"/>
+        <path d="M129 52 Q110 85 131 72 Q158 56 162 30 C166 9 136 52 140 74 Q144 85 172 61 C184 46 164 46 158 65 C153 83 176 77 190 57 M136 39l-1 2 M204 50 Q179 51 196 65 C216 80 172 83 187 72 Q207 62 221 62"/>
+      </g>
+      <path d="M77 93 Q151 77 212 85" stroke="#3485dc" strokeWidth="3"/>
+    </svg>
+  </div>;
+}
 
 const appearanceOptions = [
   {value: 'system', label: tr('跟随系统')},
@@ -69,6 +92,13 @@ function PreferenceSelect({name,label,options,value}: {
 type Action = '' | 'drive' | 'legacy';
 
 function SettingsBoard(p: Props) {
+  const [section, setSection]=useState<Section>(()=>sections.find(item=>item.id===location.hash.slice(1))?.id ??
+    (p.boards.length ? 'paper' : 'boards'));
+  function navigate(id:Section){
+    if(id===section)return;
+    history.replaceState(history.state,'','#'+id);
+    setSection(id);
+  }
   const [theme, pattern, paperColor] = useSyncExternalStore(observePreferences, preferenceSnapshot).split('/');
   const [driveSwitchVersion, resetDriveSwitch] = useState(0);
   const [action, setAction] = useState<Action>('');
@@ -101,30 +131,41 @@ function SettingsBoard(p: Props) {
   return <div className="settings-content">
     <header className="settings-header">
       <h1 ref={heading} tabIndex={-1}>{tr('设置')}</h1>
-      {p.back && <GlassButton disabled={busy} onClick={p.back}>{tr('返回画板')}</GlassButton>}
+      {p.back && <GlassButton size="lg" disabled={busy} onClick={p.back} iconPosition="start"
+        icon={<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none"/></svg>}>
+        {tr('返回画板')}
+      </GlassButton>}
     </header>
-    <section className="settings-section" aria-label={tr('外观')}>
-      <PreferenceSelect name="appearance" label={tr('外观')} options={appearanceOptions} value={theme}/>
-      <PreferenceSelect name="paperPattern" label={tr('背景图案')} options={patternOptions} value={pattern}/>
-      <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
-    </section>
-    <RenderSettings/>
-    <section className="settings-section" aria-label={tr('更新日志')}>
-      <div className="settings-row">
-        <h2>{tr('更新日志')}</h2>
-        <GlassButton disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</GlassButton>
-      </div>
-    </section>
-    <section className="settings-section" aria-label={tr('入门教程')}>
-      <div className="settings-row">
-        <h2>{tr('入门教程')}</h2>
-        <GlassButton disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</GlassButton>
-      </div>
-    </section>
+    <nav className="settings-navigation" aria-label={tr('设置')}>
+      {sections.map(({id,label,icon})=>
+        <GlassButton key={id} size="lg" material="tinted" disabled={busy} pull={false}
+          aria-current={id===section?'page':undefined} onClick={()=>navigate(id)}
+          className={id===section?'bg-[#2264b9] text-white':'bg-[#e8eff8] text-[#234363] dark:bg-[#323d4d] dark:text-white'}
+          iconPosition="start" icon={<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={icon}/></svg>}>
+          {label}
+        </GlassButton>)}
+    </nav>
+    <div key={section} className="settings-detail" data-section={section}>
+    {section==='paper' && <>
+      <section className="settings-section" aria-labelledby="paper-title">
+        <h2 id="paper-title">{tr('外观与纸张')}</h2>
+        <PaperPreview/>
+        <PreferenceSelect name="appearance" label={tr('外观')} options={appearanceOptions} value={theme}/>
+        <PreferenceSelect name="paperPattern" label={tr('背景图案')} options={patternOptions} value={pattern}/>
+        <PreferenceSelect name="paperColor" label={tr('纸张颜色')} options={colorOptions} value={paperColor}/>
+      </section>
+      <section className="settings-section settings-resources" aria-label={tr('入门教程')}>
+        <GlassButton size="lg" disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</GlassButton>
+        <GlassButton size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</GlassButton>
+      </section>
+    </>}
+    {section==='performance' && <RenderSettings/>}
+    {section==='boards' &&
     <section className="settings-section" aria-labelledby="settings-boards-title">
       <div className="settings-row">
         <h2 id="settings-boards-title">{tr('我的画板')}</h2>
-        <GlassButton disabled={busy} onClick={() => run(p.create,setBoardError)}>{tr('新建画板')}</GlassButton>
+        <GlassButton size="lg" disabled={busy} onClick={() => run(p.create,setBoardError)}>{tr('新建画板')}</GlassButton>
       </div>
       {p.boards.length ? <ul className="settings-board-list">
         {p.boards.map(({id, name: saved, current}) => {
@@ -136,10 +177,10 @@ function SettingsBoard(p: Props) {
                 {current && <p>{tr('当前画板')}</p>}
               </div>
               <div className="settings-actions settings-board-actions">
-                <GlassButton disabled={busy || renaming === id} aria-label={tr('重命名「{0}」',title)}
+                <GlassButton size="lg" disabled={busy || renaming === id} aria-label={tr('重命名「{0}」',title)}
                   onClick={() => { setBoardError(''); setRenaming(id); setName(saved); }}>{tr('重命名')}</GlassButton>
-                <GlassButton disabled={busy} aria-label={tr('删除「{0}」',title)}
-                  onClick={() => void remove(id,title)}>{tr('删除')}</GlassButton>
+                <GlassButton size="lg" disabled={busy} aria-label={tr('删除「{0}」',title)}
+                  material="tinted" className="bg-[#fae7ea] text-[#9d2033] dark:bg-[#562c39] dark:text-[#ffccd3]" onClick={() => void remove(id,title)}>{tr('删除')}</GlassButton>
               </div>
             </div>
             {renaming === id && <form className="settings-form" onSubmit={e => { e.preventDefault(); if (name.trim()) void run(() => p.rename(id,name.trim()),setBoardError); }}>
@@ -148,19 +189,20 @@ function SettingsBoard(p: Props) {
                 <GlassInput value={name} onValueChange={setName} maxLength={100} autoFocus disabled={busy} clearLabel={tr('清除画板名称')} className="w-full"/>
               </Field>
               <div className="settings-actions">
-                <GlassButton disabled={busy} onClick={() => setRenaming(undefined)}>{tr('取消')}</GlassButton>
-                <GlassButton type="submit" disabled={busy || !name.trim()}>{tr('保存名称')}</GlassButton>
+                <GlassButton size="lg" disabled={busy} onClick={() => setRenaming(undefined)}>{tr('取消')}</GlassButton>
+                <GlassButton size="lg" type="submit" disabled={busy || !name.trim()}>{tr('保存名称')}</GlassButton>
               </div>
             </form>}
           </li>;
         })}
       </ul> : <p>{tr('还没有画板')}</p>}
       {boardError && <p role="alert">{boardError}</p>}
-    </section>
+    </section>}
+    {section==='account' &&
     <section className="settings-section" aria-labelledby="board-account-title">
-      <h2 id="board-account-title">{tr('账户')}</h2>
+      <h2 id="board-account-title">{tr('账户与同步')}</h2>
       {p.google && <div className="settings-drive">
-        <Switch key={driveSwitchVersion} label={tr('Google Drive 自动同步')} size="md" labelSide="left" checked={p.enabled} disabled={busy}
+        <Switch key={driveSwitchVersion} label={tr('Google Drive 自动同步')} size="lg" labelSide="left" checked={p.enabled} disabled={busy}
           onChange={value => {
             setError('');
             if (value) {
@@ -171,26 +213,27 @@ function SettingsBoard(p: Props) {
           }}/>
         <p role="status">{p.status}</p>
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&
-          <GlassButton disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</GlassButton>}
+          <GlassButton size="lg" disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</GlassButton>}
         {action === 'drive' && <div className="settings-confirm">
           <p>{tr('开启后，浏览器会把此账户的画板和附件同步到你的 Google Drive 应用专用目录。Miles Write 无法读取你的普通 Drive 文件。')}</p>
           <div className="settings-actions">
-            <GlassButton disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
-            <GlassButton disabled={busy || !p.online} onClick={() => run(() => p.toggle(true))}>{tr('同意并授权 Google Drive')}</GlassButton>
+            <GlassButton size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
+            <GlassButton size="lg" disabled={busy || !p.online} onClick={() => run(() => p.toggle(true))}>{tr('同意并授权 Google Drive')}</GlassButton>
           </div>
         </div>}
       </div>}
       {p.legacy && (action === 'legacy' ? <div className="settings-confirm">
         <p>{tr('旧版画板未关联账户。确认这些画板属于你后，会把它们复制到当前 Google 账户。')}{p.enabled ? tr('已开启同步，副本也会上传到 Drive。') : tr('副本将先保存在本机。')}</p>
         <div className="settings-actions">
-          <GlassButton disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
-          <GlassButton disabled={busy} onClick={() => run(p.migrate)}>{tr('确认归入当前账户')}</GlassButton>
+          <GlassButton size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</GlassButton>
+          <GlassButton size="lg" disabled={busy} onClick={() => run(p.migrate)}>{tr('确认归入当前账户')}</GlassButton>
         </div>
-      </div> : <GlassButton disabled={busy} onClick={() => setAction('legacy')}>{tr('取回本机旧画板')}</GlassButton>)}
+      </div> : <GlassButton size="lg" disabled={busy} onClick={() => setAction('legacy')}>{tr('取回本机旧画板')}</GlassButton>)}
       {error && <p role="alert">{error}</p>}
-      <GlassButton disabled={busy} onClick={() => run(p.logout)}>{tr('退出登录')}</GlassButton>
+      <GlassButton size="lg" disabled={busy} onClick={() => run(p.logout)}>{tr('退出登录')}</GlassButton>
       <nav className="policy-links">{policies.map(policy => <a key={policy.path} href={policy.path}>{policy.copy[language].title}</a>)}</nav>
-    </section>
+    </section>}
+    </div>
     <GlassDialog alert controller={confirmDelete.controller}>
       <GlassDialogContent className="settings-delete-dialog" tint={0.94} blur={20} optics={{frostMix:1}}>
         <GlassDialogTitle>{tr('删除「{0}」？',deleteTitle)}</GlassDialogTitle>

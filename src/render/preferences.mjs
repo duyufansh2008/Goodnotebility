@@ -6,10 +6,11 @@ export function readRenderSettings() {
     const settings=JSON.parse(localStorage.getItem(settingsKey) ?? '{}');
     return {
       mode:settings.mode==='previous' || settings.mode==='webgpu' ? settings.mode : 'auto',
+      powerSaving:settings.powerSaving===true,
       recording:settings.recording===true,
       share:settings.share!==false
     };
-  } catch { return {mode:'auto',recording:false,share:true}; }
+  } catch { return {mode:'auto',powerSaving:false,recording:false,share:true}; }
 }
 
 export function deviceClass() {
@@ -20,5 +21,5 @@ export function deviceClass() {
 }
 
 export function renderVariant(mode=readRenderSettings().mode) {
-  return mode==='previous' || mode==='auto' && deviceClass()==='ipad' ? 'previous' : 'current';
+  return mode==='previous' ? 'previous' : 'current';
 }

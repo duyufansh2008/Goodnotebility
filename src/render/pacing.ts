@@ -46,8 +46,10 @@ export class FramePacing {
   quality=1;
   private tick=0;
   private remaining=0;
+  private interval=0;
   private previous=0;
   private intervals:number[]=[];
+  private burstPeriod=Infinity;
   private pressure=0;
   private lastQuality=-Infinity;
   private lastSubmit=-Infinity;
@@ -60,12 +62,16 @@ export class FramePacing {
   }
   private measure=(now:number)=>{
     const dt=now-this.previous;
+    this.interval=this.previous && dt>0 ? dt : 0;
     if(this.previous && dt>0 && dt<100){
       this.intervals.push(dt);
       if(this.intervals.length>16)this.intervals.shift();
       if(this.intervals.length>=3){
         const intervals=this.intervals.slice().sort((a,b)=>a-b);
-        this.period=intervals[Math.floor(intervals.length*.2)];
+        // Use the fastest sustained cadence in this burst. Missed callbacks
+        // during a pinch are load, not a reason to double the frame budget.
+        this.burstPeriod=Math.min(this.burstPeriod,intervals[Math.floor(intervals.length*.2)]);
+        this.period=this.burstPeriod;
       }
     }
     if(detailedRendering && this.previous && !document.hidden){
@@ -74,7 +80,11 @@ export class FramePacing {
     }
     this.previous=now;
     this.tick=--this.remaining ? requestAnimationFrame(this.measure) : 0;
-    if(!this.tick)this.previous=0;
+    if(!this.tick){
+      this.previous=0;
+      this.intervals.length=0;
+      this.burstPeriod=Infinity;
+    }
   };
   early(now:number){return now-this.lastSubmit>=this.period-Math.min(1.5,this.period*.2);}
   submitted(now:number){this.lastSubmit=now;}
@@ -87,7 +97,14 @@ export class FramePacing {
       this.pressure<.37 && load<.45 && now-this.lastQuality>650 ? Math.min(1,this.quality+.125) : this.quality;
     if(next!==this.quality){this.quality=next;this.lastQuality=now;}
   }
-  settle(){this.pressure=0;this.quality=1;}
+  navigation(now:number,cpuMs:number,pending:number){
+    // Compositing can miss refreshes even when the JS submission is cheap.
+    // Sample the browser clock, not the time between sparse touch events.
+    const budget=Math.min(1000/60,this.period);
+    const missed=this.interval>budget*1.45;
+    this.feedback(now,missed ? Math.max(cpuMs,this.period*1.5) : cpuMs,{pending},true);
+  }
+  settle(){this.pressure=0;this.quality=1;this.interval=0;}
   update(layer:Layer,cpuMs:number){
     if(!detailedRendering)return;
     refresh={period:this.period,frameMs:this.frameMs,quality:this.quality};

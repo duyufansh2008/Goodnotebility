@@ -19,15 +19,24 @@ try {
     if(path==='src/render/navigation-paper.ts')continue;
     const file=resolve(staging,path);
     let value=git('show',baselineRevision+':'+path);
+    if(path==='src/scene.ts')value=value.toString()
+      .replace('import { drawStroke','import { comparePaint, paintOrder, drawStroke')
+      .replace('stroke.id.localeCompare(this.latestId)','paintOrder(stroke).localeCompare(this.latestId)')
+      .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')
+      .replace('a.stroke.id.localeCompare(b.stroke.id)','comparePaint(a.stroke,b.stroke)');
     if(path==='src/glass.ts'){
       const prepare=/export function prepareGlass[\s\S]+?(?=export function warmGlass)/;
-      const shared=readFileSync('src/glass.ts','utf8').match(prepare)?.[0];
+      const glass=readFileSync('src/glass.ts','utf8');
+      const shared=glass.match(prepare)?.[0];
       if(!shared || !prepare.test(value.toString()))throw Error('Missing glass atlas preparation');
+      // Older engines paint each visible control on its own canvas. Both
+      // builds use the same view geometry for that fallback.
+      const lens=/      lens\(\)\{[\s\S]+?(?=      drawn\(\))/;
+      const view=glass.match(lens)?.[0];
+      if(!view || !lens.test(value.toString()))throw Error('Missing toolbar lens');
       value=value.toString().replace(prepare,()=>shared)
-        .replace('  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera);\n  for(const refresh',
-          '  if(atlas)lensRenderer?.drawPaperLenses(atlas,camera,.8);\n  for(const refresh')
-        .replace('prepareGlass(source);if(atlas)renderer.drawPaperLenses(atlas,camera);',
-          'prepareGlass(source);if(atlas)renderer.drawPaperLenses(atlas,camera,movingPaper?.8:1);');
+        .replace(lens,()=>view.replace('paintPatch(back,box,w,h);','direct?.observe(back.canvas);paintPatch(back,box,w,h);'))
+        .replaceAll('drawPaperLenses(atlas,camera)', 'drawPaperLenses(atlas,camera,movingPaper?source?.navigationGlassScale:1)');
     }
     if(path==='src/render/lens-texture.ts')value=value.toString()
       .replace('damage?:Box}', 'damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void}')
