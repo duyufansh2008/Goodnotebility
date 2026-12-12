@@ -29,6 +29,12 @@ export class Scene {
   wide = new Set<Entry>();
   tiles = new Map<string,Tile>();
   documents = new Map<string,DocumentItem>();
+  inBox(box:Box){
+    const keys=cells(box);
+    const found=keys?new Set(this.wide):new Set(this.entries.values());
+    for(const key of keys??[])for(const entry of this.grid.get(key)??[])found.add(entry);
+    return [...found].filter(e=>overlap(box,e.box));
+  }
   get(id:string) { return this.documents.get(id) ?? this.entries.get(id)?.stroke; }
   all():Item[] { return [...this.documents.values(), ...Array.from(this.entries.values(),e=>e.stroke)].sort((a,b)=>a.id.localeCompare(b.id)); }
   set(stroke: Item, visible: boolean) {
@@ -128,10 +134,7 @@ export class Scene {
     }
     const span = tileSize/scale;
     const box = { x:x*span, y:y*span, right:(x+1)*span, bottom:(y+1)*span };
-    const keys = cells(box);
-    const found = keys ? new Set(this.wide) : new Set(this.entries.values());
-    for (const k of keys ?? []) for (const e of this.grid.get(k) ?? []) found.add(e);
-    const visible=[...found].filter(e=>overlap(box,e.box));
+    const visible=this.inBox(box);
     if(!visible.length)return;
     const canvas = raster(); canvas.width = canvas.height = tileSize;
     const ctx = rasterContext(canvas);

@@ -2,7 +2,7 @@
   import {tr} from "./i18n";
   import { onMount } from 'svelte';
   import { currentSession, signOut, receiptKey, type Session } from './access';
-  import Workspace from './Workspace.svelte';
+
   import Home from './Home.svelte';
   import {isHome} from './routes';
   import './write.css';
@@ -28,7 +28,11 @@
 {#if home}
   <Home error={errors[result || ''] || ''} signedIn={!!session.role}/>
 {:else if session.role && (!admin || session.subject==='admin')}
-  <Workspace role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
+  {#await import('./Workspace.svelte') then module}
+    <module.default role={session.role} logout={signOut} driveGranted={!!session.drive} authResult={result || ''}/>
+  {:catch}
+    <main class="login-screen"><button type="button" onclick={()=>location.reload()}>{tr('无法打开画板，点此重试')}</button></main>
+  {/await}
 {:else if admin}
   <main class="login-screen" aria-label={tr('画布登录')}>{#if ready}<div class="login-panel" use:mountLogin></div>{/if}</main>
 {:else if ready}
