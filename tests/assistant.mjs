@@ -31,7 +31,7 @@ async function exercise(name){
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:data});
     await page.getByRole('button',{name:'添加到当前画板'}).click();
     await page.getByRole('button',{name:'确认放置'}).click();
-    await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth>0);
+    await page.locator('.document-page[aria-label="study.pdf · 1"] > canvas').waitFor();
     await page.mouse.move(164,100);await page.mouse.down();await page.mouse.move(264,100,{steps:10});await page.mouse.up();
     await page.getByRole('button',{name:'文字',exact:true}).click();await page.mouse.click(122,160);
     await page.getByRole('textbox',{name:'编辑画布文字'}).fill('What is an LLM?');await page.keyboard.press('Control+Enter');
@@ -105,7 +105,7 @@ async function exercise(name){
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
     await page.getByRole('button',{name:'添加到当前画板'}).click();
     await page.getByRole('button',{name:'确认放置'}).click();
-    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.document-page')).some(el=>el.alt.startsWith('diagram') && el.naturalWidth));
+    await page.waitForFunction(()=>document.querySelector('img[alt="diagram.png · 1"]')?.naturalWidth>0);
     const photo=await page.locator('img[alt="diagram.png · 1"]').boundingBox();
     const x=photo.x+30,yPhoto=photo.y+50;
     await page.mouse.move(x,yPhoto);await page.mouse.down();await page.mouse.move(x+68,yPhoto,{steps:8});await page.mouse.up();
