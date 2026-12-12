@@ -2,7 +2,8 @@ import {tr} from './i18n.ts';
 import {scoped} from './access';
 import type {DocumentItem} from './documents';
 
-export type Turn={id:string;question:string;answer:string;output:string|DocumentItem};
+export type Source={id:string;page:number;label:string};
+export type Turn={sources?:Source[];edit?:boolean;id:string;question:string;answer:string;output:string|DocumentItem};
 export type Conversation={id:string;updated:number;turns:Turn[]};
 export type Summary={id:string;updated:number;title:string};
 const summary=(c:Conversation):Summary=>({id:c.id,updated:c.updated,title:c.turns[0]?.question.slice(0,180) ?? ''});

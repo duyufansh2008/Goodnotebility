@@ -1,18 +1,23 @@
 import {imageOf,importDocument,pageImage} from './local-media';
 import type {DocumentItem} from './documents';
 
+export async function previewImage(source:string,overlay?:HTMLCanvasElement){
+  const img=await imageOf(source);
+  const scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
+  const c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
+  try{
+    const ctx=c.getContext('2d')!;
+    ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(img,0,0,c.width,c.height);
+    if(overlay)ctx.drawImage(overlay,0,0,c.width,c.height);
+    return c.toDataURL('image/jpeg',.76);
+  }finally{c.width=c.height=1;}
+}
 export async function previewPages(doc:DocumentItem) {
   const result:string[]=[];
   for(let index=0;index<Math.min(2,doc.pages.length);index++){
-    const img=await imageOf(await pageImage(doc,index));
-    const scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
-    const c=document.createElement('canvas');
-    c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
-    try{
-      const ctx=c.getContext('2d')!;
-      ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);
-      ctx.drawImage(img,0,0,c.width,c.height);result.push(c.toDataURL('image/jpeg',.76));
-    }finally{c.width=c.height=1;}
+    result.push(await previewImage(await pageImage(doc,index)));
   }
   return result;
 }
