@@ -1,6 +1,7 @@
 <script lang="ts">
   import {tr} from './i18n';
   import type { DocumentItem } from './documents';
+  import Icon from './Icon.svelte';
   import { glass } from './glass';
   let {doc,index,jump}:{doc:DocumentItem;index:number;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let expanded=$state(false),host:HTMLDivElement;
@@ -31,6 +32,9 @@
     drag=undefined;
   }
   function key(e:KeyboardEvent){
+    if(doc.pdfMode==='flip' && (e.key==='ArrowLeft' || e.key==='ArrowRight')){
+      e.preventDefault();e.stopPropagation();go(index-index%2+(e.key==='ArrowLeft'?-2:2));return;
+    }
     const actions:Record<string,number>={ArrowDown:index+1,ArrowUp:index-1,PageDown:index+1,PageUp:index-1,Home:0,End:doc.pages.length-1};
     if(e.key in actions){e.preventDefault();e.stopPropagation();go(actions[e.key]);}
     else if(e.key==='Escape'){expanded=false;host.querySelector('button')?.focus();}
@@ -43,9 +47,17 @@
       <input type="range" aria-label={tr("选择 PDF 页码")} aria-orientation="vertical" onkeydown={key} min="1" max={doc.pages.length} value={index+1} oninput={e=>go(+e.currentTarget.value-1)}/>
     </div>
   {/if}
+  <div class="page-buttons">
+  {#if doc.pdfMode==='flip'}<button class="material" use:glass disabled={index<2} aria-label={tr('上一页')} onclick={()=>go(index-index%2-2)}><Icon name="back"/></button>{/if}
   <button class="page-badge material" use:glass aria-label={tr("{0}，第 {1} 页，共 {2} 页",doc.name,index+1,doc.pages.length)}
     aria-expanded={expanded} onpointerdown={down} onpointermove={move} onpointerup={up} onlostpointercapture={()=>drag=undefined}
     onpointercancel={()=>{drag=undefined;expanded=false;}} onkeydown={key} onclick={e=>{if((!suppressClick || !e.detail) && doc.pages.length>1)expanded=!expanded;suppressClick=false;}}>
-    {index+1}<span aria-hidden="true">/</span>{doc.pages.length}
+    {doc.pdfMode==='flip'?index-index%2+1:index+1}{#if doc.pdfMode==='flip' && index-index%2+1<doc.pages.length}–{index-index%2+2}{/if}<span aria-hidden="true">/</span>{doc.pages.length}
   </button>
+  {#if doc.pdfMode==='flip'}<button class="material next" use:glass disabled={index-index%2+2>=doc.pages.length} aria-label={tr('下一页')} onclick={()=>go(index-index%2+2)}><Icon name="back"/></button>{/if}
+  </div>
 </div>
+<style>
+  .page-buttons{display:flex;gap:5px}
+  .next :global(svg){rotate:180deg}
+</style>

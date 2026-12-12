@@ -72,7 +72,7 @@ export function mediaTransform(image:MediaItem,a:Position,b:Position){
 export function sameBlock(a:Block,b:Block){
   if(a.id!==b.id || a.x!==b.x || a.y!==b.y || (a.rotation??0)!==(b.rotation??0))return false;
   if(a.tool==='text' && b.tool==='text')return a.text===b.text && a.size===b.size && a.width===b.width && a.color===b.color;
-  return a.tool==='document' && b.tool==='document' && a.kind===b.kind && a.name===b.name &&
+  return a.tool==='document' && b.tool==='document' && a.kind===b.kind && a.pdfMode===b.pdfMode && a.name===b.name &&
     a.pages.length===b.pages.length && a.pages.every((p,i)=>p.width===b.pages[i].width && p.height===b.pages[i].height && p.image===b.pages[i].image) &&
     JSON.stringify(a.rows)===JSON.stringify(b.rows) && JSON.stringify(a.notes)===JSON.stringify(b.notes);
 }

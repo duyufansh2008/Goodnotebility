@@ -242,8 +242,9 @@
         }
         window.addEventListener('focus',update);
         const last=Number(localStorage.getItem(activeKey));
+        if(Number.isSafeInteger(last) && last>0)lastPersonal=last;
         await refresh();
-        if(boards.includes(last))view=lastPersonal=last;
+        if(boards.includes(lastPersonal))view=lastPersonal;
         if(google){
           if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
           sessionStorage.removeItem(enabledKey);

@@ -9,13 +9,15 @@ export type DocumentPage = {
 };
 export type BookNote={page:number;text:string};
 export const videoTypes=['video/mp4','video/webm','video/quicktime','video/ogg'];
+export type PdfMode='single'|'double'|'flip';
 export type DocumentItem = {
+  pdfMode?:PdfMode;
   id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'|'video'|'epub'; rows?:Rows;
   videoType?:string; notes?:BookNote[];
   x:number; y:number; pages:DocumentPage[]; original?:string; rotation?:number;
 };
-export type MediaItem=DocumentItem & {kind:'image'|'video'|'epub'};
-export const isMedia=(doc:DocumentItem|undefined):doc is MediaItem=>doc?.kind==='image' || doc?.kind==='epub' || doc?.kind==='video';
+export type MediaItem=DocumentItem & ({kind:'image'|'video'|'epub'}|{kind:'pdf';pdfMode:'flip'});
+export const isMedia=(doc:DocumentItem|undefined):doc is MediaItem=>doc?.kind==='image' || doc?.kind==='epub' || doc?.kind==='video' || doc?.kind==='pdf' && doc.pdfMode==='flip';
 export type ImageItem=DocumentItem & {kind:'image'};
 export const isImage=(doc:DocumentItem|undefined):doc is ImageItem=>doc?.kind==='image';
 export const pdfPageLimit=1000, pageLimit=120, previewLimit=72*1024*1024;
@@ -26,17 +28,29 @@ export const documentAccept=assistantAccept+',.epub,application/epub+zip,.mp4,.m
 const pdfDataPrefix='data:application/pdf;base64,';
 const pdfDataLimit=pdfDataPrefix.length+4*Math.ceil(localFileLimit/3);
 export function pageFrames(item:DocumentItem) {
+  const pair=item.pdfMode==='double' || item.pdfMode==='flip';
   let y=item.y;
   return item.pages.map((page,index)=>{
-    const rect:Box={x:item.x,y,right:item.x+page.width,bottom:y+page.height};
-    y=rect.bottom+16;
+    const previous=pair && index%2?item.pages[index-1]:undefined;
+    const x=item.x+(previous?previous.width+(item.pdfMode==='flip'?2:12):0);
+    const rect:Box={x,y,right:x+page.width,bottom:y+page.height};
+    if(!pair)y=rect.bottom+16;
+    else if(previous && item.pdfMode==='double')y+=Math.max(page.height,previous.height)+16;
     return {page,rect,box:rotatedBounds(item,rect),doc:item,index};
   });
+}
+export type PageFrame=ReturnType<typeof pageFrames>[number];
+export function visibleFrames(doc:DocumentItem,index=0){
+  const frames=pageFrames(doc);
+  if(doc.pdfMode!=='flip')return frames;
+  const start=2*Math.floor(Math.min(index,frames.length-1)/2);
+  return frames.slice(start,start+2);
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
 export function validDocument(d:DocumentItem,lazyPdf=true) {
   if(!['pdf','image','word','presentation','text','sheet','video','epub'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>(d.kind==='pdf'?pdfPageLimit:pageLimit))return false;
+  if(d.pdfMode!==undefined && (d.kind!=='pdf' || !['single','double','flip'].includes(d.pdfMode)))return false;
   if((d.kind==='epub' || d.kind==='video') && (!d.original || d.pages.length!==1))return false;
   if(d.kind==='video' && !videoTypes.includes(d.videoType!))return false;
   if(d.notes!==undefined){

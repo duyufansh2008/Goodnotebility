@@ -1,24 +1,35 @@
 <script lang="ts">
   import {tr} from './i18n';
   import type {Snippet} from 'svelte';
-  import { pageFrames, type DocumentItem } from './documents';
-  import type { Camera } from './ink';
+  import {drawPageMarks,pageMarks} from './pdf-ink';
+  import { visibleFrames, type DocumentItem,type PageFrame } from './documents';
+  import type { Camera,Stroke } from './ink';
   import PageScrubber from './PageScrubber.svelte';
   import { glassPage } from './glass';
   import { untrack } from 'svelte';
-  let {documents,camera,jump,children,arriving=''}:{children:Snippet;arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
+  let {documents,camera,jump,children,turns,ink,arriving=''}:{turns:Map<string,number>;ink:Stroke[];children:Snippet;arriving?:string;documents:DocumentItem[];camera:Camera;jump:(doc:DocumentItem,index:number)=>void}=$props();
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
-  const frames=$derived(documents.flatMap(doc=>pageFrames(doc).map(f=>({...f,id:doc.id+'-'+f.index,label:doc.name+' · '+(f.index+1)}))));
+  const frames=$derived(documents.flatMap(doc=>visibleFrames(doc,turns.get(doc.id)).map(f=>({...f,id:doc.id+'-'+f.index,label:doc.name+' · '+(f.index+1)}))));
   // The ordered page list of each document admits a binary search. Only
   // visit the range in the viewport and one screen of prefetch on either side.
   const ranges=$derived.by(()=>{
     const spans:{start:number;end:number;ordered:boolean}[]=[];
     for(let start=0;start<frames.length;){
-      const end=start+frames[start].doc.pages.length;
-      spans.push({start,end,ordered:!frames[start].doc.rotation});start=end;
+      let end=start+1;
+      while(end<frames.length && frames[end].doc===frames[start].doc)end++;
+      spans.push({start,end,ordered:!frames[start].doc.rotation && frames[start].doc.pdfMode!=='double' && frames[start].doc.pdfMode!=='flip'});start=end;
     }
     return spans;
   });
+  const marks=$derived(pageMarks(ink));
+  function annotate(canvas:HTMLCanvasElement,initial:{frame:PageFrame;strokes:Stroke[]}){
+    let previous:Stroke[]|undefined;
+    const update=({frame,strokes}:typeof initial)=>{
+      // Moving and rotating the PDF only changes its CSS transform.
+      if(strokes!==previous){drawPageMarks(canvas,frame,strokes);previous=strokes;}
+    };
+    update(initial);return {update};
+  }
   let lastMounted:typeof frames=[];
   // Keep the visible pages and the four nearest prefetch candidates.
   // Frame indexes preserve the document paint order, including overlapping pages.
@@ -128,11 +139,18 @@
     {#if !f.page.image && f.doc.kind==='pdf' && f.doc.original}
       <div class="document-page" class:arriving={f.doc.id===arriving} use:pageSource={f} role="img" aria-label={f.label}
         style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
-        style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`0 ${f.doc.y-f.rect.y}px`}></div>
+        style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`${f.doc.x-f.rect.x}px ${f.doc.y-f.rect.y}px`}></div>
     {:else}
     <img class="document-page" class:arriving={f.doc.id===arriving} use:glassPage={f} src={f.page.image} alt={f.label} draggable="false"
       style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
-      style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`0 ${f.doc.y-f.rect.y}px`}/>
+      style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`${f.doc.x-f.rect.x}px ${f.doc.y-f.rect.y}px`}/>
+    {/if}
+    {@const strokes=marks.get(f.id)}
+    {#if f.doc.kind==='pdf' && strokes}
+      <canvas class="pdf-ink" aria-hidden="true" use:annotate={{frame:f,strokes}}
+        style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
+        style:transform={f.doc.rotation?'rotate('+f.doc.rotation+'rad)':null}
+        style:transform-origin={(f.doc.x-f.rect.x)+'px '+(f.doc.y-f.rect.y)+'px'}></canvas>
     {/if}
   {/each}
   {@render children()}
@@ -148,6 +166,7 @@
 {/if}
 
 <style>
+  .pdf-ink{position:absolute;pointer-events:none;mix-blend-mode:multiply}
   .notice.retry{top:auto;bottom:max(80px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:75%;pointer-events:auto}
   .retry button{display:block;margin:auto;color:inherit;font-weight:600;text-decoration:underline;min-height:44px}
 </style>

@@ -2,7 +2,8 @@
   import {tr} from './i18n';
   import { onMount, untrack } from 'svelte';
   import {mediaTransform,resizeBlock,rotateBlock,moveBlock,blockCenter} from './blocks';
-  import { isMedia, pageFrames, type DocumentItem } from './documents';
+  import PdfModes from './PdfModes.svelte';
+  import { isMedia, visibleFrames, type DocumentItem } from './documents';
   import type { Camera } from './ink';
   import Icon from './Icon.svelte';
 
@@ -11,7 +12,8 @@
   let dialog:HTMLDialogElement, sheets:HTMLDivElement;
   let current=$state.raw<DocumentItem>(untrack(()=>doc)),revealing=$state(false);
   let width=$state(window.innerWidth),height=$state(window.innerHeight);
-  const frames=$derived(pageFrames(current));
+  const media=$derived(current.kind!=='pdf' && isMedia(current));
+  const frames=$derived(visibleFrames(current));
   const visible=$derived(frames.filter((f,i)=>!i || ((f.box.bottom-camera.y)*camera.zoom>=-32 &&
     (f.box.y-camera.y)*camera.zoom<=height+32 && (f.box.right-camera.x)*camera.zoom>=-32 &&
     (f.box.x-camera.x)*camera.zoom<=width+32)));
@@ -20,7 +22,7 @@
   const position=(e:PointerEvent)=>({x:camera.x+e.clientX/camera.zoom,y:camera.y+e.clientY/camera.zoom});
   onMount(()=>{dialog.showModal();dialog.querySelector<HTMLButtonElement>('.placement-page')?.focus({preventScroll:true});});
   function down(e:PointerEvent){
-    if(revealing || e.button!==0 || contacts.size>=(isMedia(current)?2:1) ||
+    if(revealing || e.button!==0 || contacts.size>=(media?2:1) ||
       (e.target instanceof Element && e.target.closest('.placement-actions')))return;
     contacts.set(e.pointerId,position(e));
     if(contacts.size===2 && isMedia(current)){
@@ -83,13 +85,16 @@
         style:left={(f.rect.x-camera.x)*camera.zoom+'px'} style:top={(f.rect.y-camera.y)*camera.zoom+'px'}
         style:transform-origin="0 0" style:transform={current.rotation?'rotate('+current.rotation+'rad)':null}
         style:width={f.page.width*camera.zoom+'px'} style:height={f.page.height*camera.zoom+'px'}>
-        {#if isMedia(current)}<img src={f.page.image} alt="" draggable="false"/>{/if}
+        {#if media}<img src={f.page.image} alt="" draggable="false"/>{/if}
       </button>
     {/each}
   </div>
   <div class="placement-actions material">
-    <span id="place-hint">{isMedia(current)?tr("双指缩放、旋转"):tr("拖动调整位置")}</span>
-    {#if isMedia(current)}
+    {#if current.kind==='pdf'}
+      <PdfModes doc={current} choose={mode=>current={...current,pdfMode:mode==='single'?undefined:mode}}/>
+    {/if}
+    <span id="place-hint">{media?tr("双指缩放、旋转"):tr("拖动调整位置")}</span>
+    {#if media}
       <div class="placement-tools">
         <button aria-label={tr('缩小')} onclick={()=>adjust(1/1.2)}><Icon name="minus"/></button>
         <button aria-label={tr('放大')} onclick={()=>adjust(1.2)}><Icon name="plus"/></button>
@@ -104,6 +109,7 @@
 <style>
   .placement-tools{display:flex}
   .placement-tools button{width:40px;height:40px;padding:0}
+  @media(max-width:640px){.placement-actions:has(:global(.pdf-modes)) span{display:none}.placement-actions:has(:global(.pdf-modes)){gap:2px}}
   @media(max-width:550px){.placement-actions:has(.placement-tools) span{display:none}}
   .placement-page img{display:block;width:100%;height:100%;pointer-events:none}
 </style>

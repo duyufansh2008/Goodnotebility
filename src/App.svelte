@@ -18,6 +18,7 @@
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
   import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
+  import {pdfAnchor,pdfHit} from './pdf-ink';
   import BookReader from './BookReader.svelte';
   import {spreadFrame} from './book-spread';
   import MediaLayer from './MediaLayer.svelte';
@@ -27,7 +28,7 @@
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
-  import { documentAccept, download, isMedia, isImage, pageFrames, type DocumentItem } from './documents';
+  import { documentAccept, download, isMedia, isImage, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import TextFormats from './TextFormats.svelte';
   import AssistantCue from './AssistantCue.svelte';
@@ -130,8 +131,21 @@
     reading=doc.id;
     fitMedia(spreadFrame(doc).box);
   }
+  let turns=$state.raw(new Map<string,number>());
+  const pdfs=$derived(paperDocuments.filter(d=>d.kind==='pdf').reverse().map(doc=>visibleFrames(doc,turns.get(doc.id))));
+  function pdfAt(point:Position){
+    for(const frames of pdfs){
+      const hit=pdfHit(frames,point);
+      if(hit)return hit;
+    }
+  }
   function addStroke(stroke:Stroke){
-    const book=reader?.anchor(stroke.points[0]);
+    const point=stroke.points[0];
+    let book=reader?.anchor(point);
+    if(!book && !log){
+      const hit=pdfAt(point);
+      if(hit?.doc.pdfMode)book=pdfAnchor(hit);
+    }
     add([book?{...stroke,book}:stroke]);
   }
   let clipboardTimer:ReturnType<typeof setTimeout>;
@@ -160,7 +174,7 @@
     assistant={...assistant,object};
     if(commit)saveChat(board,object);
   }
-  function captureVersion(){return [revision,reading,reader?.currentPage(),canvas.clientWidth,canvas.clientHeight,camera.x,camera.y,camera.zoom].join('/');}
+  function captureVersion(){return [revision,reading,reader?.currentPage(),...turns.values(),canvas.clientWidth,canvas.clientHeight,camera.x,camera.y,camera.zoom].join('/');}
   function closeAssistant(){
     assistant=null;
     saveChat(board,null);
@@ -168,7 +182,7 @@
   }
   async function captureBoard(){
     const version=captureVersion();
-    const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight,reader?.capture());
+    const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight,reader?.capture(),turns);
     return {image,version};
   }
   function chooseSelection(){
@@ -243,7 +257,7 @@
     if(log || !loaded || disposed || engine.scene.get(before.id)!==before){message(tr("这个块已更新，请重新选择"));return false;}
     const put=after?[after]:[];
     const remove:Item[]=[before];
-    if(!after && before.tool==='document' && before.kind==='epub')remove.push(...bookInk.filter(s=>s.book?.id===before.id));
+    if(!after && before.tool==='document' && (before.kind==='epub' || before.kind==='pdf'))remove.push(...bookInk.filter(s=>s.book?.id===before.id));
     history.push({before:remove,after:put});future=[];counts();apply(remove,put);
     if(!after)canvas.focus({preventScroll:true});
     return true;
@@ -410,7 +424,10 @@
         newFiles.add(doc.id);
       }
     }
-    catch{/* Offline or unavailable naming never blocks editing. */}
+    catch{
+      // Keep a failed file queued but leave its attempt marked until reconnect.
+      if(doc && engine.scene.documents.get(doc.id)?.name===doc.name)newFiles.add(doc.id);
+    }
     finally{naming=undefined;if(doc)scheduleNames();}
   }
   let stopReveal=()=>{};
@@ -610,7 +627,7 @@
         if(sameStroke(old,s))continue;
         engine.setStroke(old,false);changed.add(s.id);
       }
-      else if(old && ((journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.setStroke(old,false);changed.add(s.id);}
+      else if(old && ((old.tool==='document' && s.tool==='document' && old.pdfMode!==s.pdfMode) || (journal && old!==s) || (old.tool==='text' && s.tool==='text' && old.text!==s.text))){engine.setStroke(old,false);changed.add(s.id);}
       else if(!old)changed.add(s.id);
       engine.setStroke(s,true);
     }
@@ -688,13 +705,46 @@
     const input=e.currentTarget as HTMLInputElement,f=input.files?.[0];input.value='';
     if(f)void importLocalFile(f);
   }
+  function setPdfMode(doc:DocumentItem,mode:PdfMode){
+    if((doc.pdfMode??'single')===mode || !loaded || readonly || busy || engine.scene.get(doc.id)!==doc)return;
+    finishText();clearSelection();engine.finish();
+    const frames=visibleFrames(doc,turns.get(doc.id));
+    const center={x:camera.x+canvas.clientWidth/(2*camera.zoom),y:camera.y+canvas.clientHeight/(2*camera.zoom)};
+    const index=pdfHit(frames,center)?.index??frames.reduce((best,frame)=>
+      Math.abs(frame.box.y+frame.box.bottom-2*center.y)<Math.abs(best.box.y+best.box.bottom-2*center.y)?frame:best).index;
+    const updated={...doc,pdfMode:mode,rotation:undefined};
+    const before:Item[]=[doc],after:Item[]=[updated];
+    if(!doc.pdfMode){
+      // Older boards used absolute pen positions. Bind the original ink to
+      // the page it started on before the first change in layout.
+      const old:Stroke[]=[];
+      for(const {stroke} of engine.scene.entries.values()){
+        if(isStroke(stroke) && stroke.tool!=='eraser' && pdfAt(stroke.points[0])?.doc===doc)old.push(stroke);
+      }
+      before.push(...old);
+      const anchored=prepareMove(engine.scene,old).map(s=>({...s,book:pdfAnchor(pdfHit(frames,s.points[0])!)}));
+      after.push(...anchored);
+    }
+    history.push({before,after});future=[];counts();apply(before,after);
+    goToPage(updated,index,true);
+  }
   function goToPage(doc:DocumentItem,index:number,fit=false){
     const frame=pageFrames(doc)[index];
     if(!frame)return;
     if(doc.kind==='pdf')selectedPdf=doc.id;
     finishText();closePanels();engine.hide();
     const w=canvas.clientWidth,h=canvas.clientHeight;
-    const b=doc.id===reading?spreadFrame(doc).box:frame.box,width=b.right-b.x,height=b.bottom-b.y;
+    if(doc.pdfMode==='flip'){
+      turns=new Map(turns).set(doc.id,index-index%2);
+      rememberPage(doc.id,index+1);
+      if(!fit)return;
+    }
+    let b=doc.id===reading?spreadFrame(doc).box:frame.box;
+    if(fit && (doc.pdfMode==='double' || doc.pdfMode==='flip')){
+      const pair=pageFrames(doc).slice(index-index%2,index-index%2+2);
+      b=pair.reduce((box,item)=>union(box,item.box),b);
+    }
+    const width=b.right-b.x,height=b.bottom-b.y;
     const zoom=fit ? Math.max(.125,Math.min(1,(w-112)/width,(h-64)/height)) : engine.camera.zoom;
     engine.camera={x:b.x+(width-w/zoom)/2,y:b.y+(height-h/zoom)/2,zoom};
     engine.changed();
@@ -730,7 +780,9 @@
     }
     placement=null;arriving=doc.id;clearTimeout(arrivalTimer);
     arrivalTimer=setTimeout(()=>arriving='',240);
-    add([doc]);message(tr("已添加 ")+doc.name);docsButton.focus({preventScroll:true});
+    add([doc]);
+    if(doc.pdfMode==='double' || doc.pdfMode==='flip')goToPage(doc,0,true);
+    message(tr("已添加 ")+doc.name);docsButton.focus({preventScroll:true});
   }
   async function openFile(f:File) {
     if(readonly || disposed || !loaded || busy || placement || switching)return;
@@ -748,7 +800,7 @@
         if(!picker)throw Error(tr("画板选择器尚未就绪"));
         const {returnValue}=await picker.ask();
         if(returnValue==='new'){
-          if(d.kind!=='epub' && d.kind!=='video'){await switchTo(d);return;}
+          if(d.kind!=='epub' && d.kind!=='video' && d.kind!=='pdf'){await switchTo(d);return;}
           newBoard=true;
         }else if(returnValue!=='current'){docsButton.focus({preventScroll:true});return;}
       }
@@ -777,7 +829,7 @@
     finishText();busy=tr("正在准备导出");
     try{
       const {annotatedPdf}=await import('./export-documents');
-      download(await annotatedPdf(d,engine.scene.all().filter(item=>!isStroke(item) || !item.book),text=>busy=text),d.name.replace(/\.pdf$/i,'')+tr("-批注.pdf"));
+      download(await annotatedPdf(d,engine.scene.all(),text=>busy=text),d.name.replace(/\.pdf$/i,'')+tr("-批注.pdf"));
     }catch(err){message((err as Error).message || tr("无法导出文件"));}
     finally{busy='';}
   }
@@ -862,13 +914,25 @@
     if(demo)engine.fingerWriting=fingerWriting=true;
     if(!temporary)try{engine.fingerWriting=fingerWriting=localStorage.getItem(fingerWritingKey)==='true';}catch{}
     engine.onPageSwipe=point=>{
-      if(!reader || selecting || lasso || tool==='text' || placement || editing || !reader.anchor(point))return;
-      return step=>reader?.turn(step);
+      if(selecting || lasso || tool==='text' || placement || editing)return;
+      if(reader?.anchor(point))return step=>reader?.turn(step);
+      const hit=pdfAt(point);
+      if(hit?.doc.pdfMode==='flip')return step=>{
+        const next=hit.index-hit.index%2+step*2;
+        if(next>=0 && next<hit.doc.pages.length)goToPage(hit.doc,next);
+      };
     };
     if(!log && !temporary)engine.onImagePinch=(a,b)=>{
-      if(!loaded || selecting || lasso || tool!=='pencil' || placement || editing || previewing)return;
-      if(reader?.anchor(a) || reader?.anchor(b))return;
-      const photo=[...documents].reverse().find(d=>d.id!==reading && isMedia(d) && containsBlock(d,a.x,a.y) && containsBlock(d,b.x,b.y));
+      if(!loaded || selecting || lasso || placement || editing || previewing)return;
+      const onLeft=reader?.anchor(a),onRight=reader?.anchor(b);
+      const pdf=pdfAt(a)?.doc;
+      let photo:DocumentItem|undefined;
+      if(onLeft || onRight){
+        if(onLeft && onRight)photo=activeBook;
+      }else if(pdf?.pdfMode==='flip' && pdfAt(b)?.doc===pdf)photo=pdf;
+      else if(!fingerWriting && tool==='pencil'){
+        photo=[...documents].reverse().find(d=>d.id!==reading && d.kind!=='pdf' && isMedia(d) && containsBlock(d,a.x,a.y) && containsBlock(d,b.x,b.y));
+      }
       if(!isMedia(photo))return;
       const resize=mediaTransform(photo,a,b);
       selected=photo;
@@ -945,7 +1009,12 @@
       if(gone)return;
       for(const s of rows)engine.setStroke(s,true);
       reopenHistory(rows);
-      refreshDocuments();refreshAnnotations();loaded=true;
+      refreshDocuments();refreshAnnotations();
+      turns=new Map(documents.filter(d=>d.pdfMode==='flip').map(d=>{
+        const index=Math.max(0,Math.min(progress(d.id)-1,d.pages.length-1));
+        return [d.id,index-index%2];
+      }));
+      loaded=true;
       if(personalPaper)engine.afterNextPaint(()=>{
         if(boardReveal==='loading')boardReveal='entering';
       });
@@ -975,7 +1044,7 @@
     style:width={'calc(125% + '+48*gridZoom+'px)'}
     style:height={'calc(125% + '+48*gridZoom+'px)'}
     style:transform={'translate3d('+((-camera.x%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,'+((-camera.y%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,0) scale('+camera.zoom/gridZoom+')'}></div>
-  <DocumentLayer documents={paperDocuments} {camera} {arriving} jump={goToPage}>
+  <DocumentLayer documents={paperDocuments} {turns} ink={bookInk} {camera} {arriving} jump={goToPage}>
     {#if assistant}
       {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
       {:catch}<button class="material" style:position="absolute" style:pointer-events="auto" style:left={assistant.object.x+'px'} style:top={assistant.object.y+'px'} onclick={closeAssistant}>{tr("助教未能载入，点此返回画布")}</button>{/await}
@@ -1083,7 +1152,7 @@
     {/if}
   </aside>
   {#if !temporary}
-    <FilePanel open={filesOpen} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
+    <FilePanel layout={setPdfMode} open={filesOpen} docs={documents} busy={!!busy} bind:selected={selectedPdf} trigger={docsButton} close={()=>filesOpen=false}
       visit={d=>goToPage(d,0,true)} choose={()=>attachment.click()} save={saveDocument} saveBoard={exportFile}/>
     <div class="clipboard-target" bind:this={clipboardTarget} contenteditable="true" tabindex="-1"
       role="textbox" aria-label={tr("画布文件剪贴板")} inputmode="none" onbeforeinput={e=>e.preventDefault()}></div>

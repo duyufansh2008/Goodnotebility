@@ -16,7 +16,8 @@ export function pageAt(doc:DocumentItem,point:{x:number;y:number},first:number,c
   const local=rotatePoint(doc,point.x,point.y,-rotation);
   const dx=(local.x-x)/scale,dy=(local.y-y)/scale;
   if(dx<0 || dy<0 || dy>leafHeight || dx>leafWidth*2 || !count)return;
-  const page=Math.min(first+Number(dx>=leafWidth),count);
+  const page=first+Number(dx>=leafWidth);
+  if(page>count)return;
   return {id:doc.id,page,x,y,scale,rotation};
 }
 

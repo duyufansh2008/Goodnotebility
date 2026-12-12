@@ -1,4 +1,5 @@
 import {tr} from './i18n.ts';
+import {drawPageMarks,pageMarks} from './pdf-ink';
 import {Scene} from './scene';
 import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
@@ -33,11 +34,22 @@ export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progr
   const pages=pdf.getPages(),scene=new Scene();
   for(const item of items)if(item.tool!=='document')scene.set(item,true);
   if(pages.length!==item.pages.length)throw Error(tr("保存的页数与原 PDF 不符"));
-  for(const [i,{box,page}] of pageFrames(item).entries()){
+  const marks=pageMarks(scene.bookInk.values());
+  for(const frame of pageFrames(item)){
+    const {index:i,box,page}=frame;
     progress(tr("正在导出 PDF · ")+(i+1)+' / '+pages.length);
-    const ink=inkEntries(scene.inBox(box).map(e=>e.stroke));
-    if(!ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))continue;
-    const layer=inkLayer(box,ink);
+    const ink=item.pdfMode==='flip'?[]:inkEntries(scene.inBox(box).map(e=>e.stroke));
+    const strokes=marks.get(item.id+'-'+i);
+    if(!strokes && !ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))continue;
+    const layer=ink.length?inkLayer(box,ink):document.createElement('canvas');
+    if(strokes){
+      const overlay=ink.length?document.createElement('canvas'):layer;
+      drawPageMarks(overlay,frame,strokes,2.5);
+      if(overlay!==layer){
+        layer.getContext('2d')!.drawImage(overlay,0,0,layer.width,layer.height);
+        overlay.width=overlay.height=1;
+      }
+    }
     try{
       const image=await pdf.embedPng(await encoded(layer));
       pages[i].pushOperators(pushGraphicsState(),concatTransformationMatrix(...page.pdfMatrix!));
