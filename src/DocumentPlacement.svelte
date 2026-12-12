@@ -1,8 +1,8 @@
 <script lang="ts">
   import {tr} from './i18n';
   import { onMount, untrack } from 'svelte';
-  import {imageTransform} from './blocks';
-  import { isImage, pageFrames, type DocumentItem } from './documents';
+  import {mediaTransform,resizeBlock,rotateBlock,moveBlock,blockCenter} from './blocks';
+  import { isMedia, pageFrames, type DocumentItem } from './documents';
   import type { Camera } from './ink';
   import Icon from './Icon.svelte';
 
@@ -16,15 +16,15 @@
     (f.box.y-camera.y)*camera.zoom<=height+32 && (f.box.right-camera.x)*camera.zoom>=-32 &&
     (f.box.x-camera.x)*camera.zoom<=width+32)));
   const contacts=new Map<number,{x:number;y:number}>();
-  let pinch:ReturnType<typeof imageTransform>|undefined;
+  let pinch:ReturnType<typeof mediaTransform>|undefined;
   const position=(e:PointerEvent)=>({x:camera.x+e.clientX/camera.zoom,y:camera.y+e.clientY/camera.zoom});
   onMount(()=>{dialog.showModal();dialog.querySelector<HTMLButtonElement>('.placement-page')?.focus({preventScroll:true});});
   function down(e:PointerEvent){
-    if(revealing || e.button!==0 || contacts.size>=(isImage(current)?2:1) ||
+    if(revealing || e.button!==0 || contacts.size>=(isMedia(current)?2:1) ||
       (e.target instanceof Element && e.target.closest('.placement-actions')))return;
     contacts.set(e.pointerId,position(e));
-    if(contacts.size===2 && isImage(current)){
-      const [a,b]=contacts.values();pinch=imageTransform(current,a,b);
+    if(contacts.size===2 && isMedia(current)){
+      const [a,b]=contacts.values();pinch=mediaTransform(current,a,b);
     }
     dialog.setPointerCapture(e.pointerId);e.preventDefault();
   }
@@ -39,6 +39,14 @@
   function stop(e:PointerEvent){
     if(e.type==='pointerup')move(e);
     if(contacts.delete(e.pointerId))pinch=undefined;
+  }
+  function adjust(factor:number,angle=0){
+    if(revealing || !isMedia(current))return;
+    const c=blockCenter(current);
+    const resized=resizeBlock(current,factor);
+    if(resized.tool!=='document' || !isMedia(resized))return;
+    const next=blockCenter(resized);
+    current=rotateBlock(moveBlock(resized,c.x-next.x,c.y-next.y),(current.rotation??0)+angle) as DocumentItem;
   }
   function key(e:KeyboardEvent){
     if(revealing || !(e.target instanceof Element) || !e.target.closest('.placement-page'))return;
@@ -75,17 +83,27 @@
         style:left={(f.rect.x-camera.x)*camera.zoom+'px'} style:top={(f.rect.y-camera.y)*camera.zoom+'px'}
         style:transform-origin="0 0" style:transform={current.rotation?'rotate('+current.rotation+'rad)':null}
         style:width={f.page.width*camera.zoom+'px'} style:height={f.page.height*camera.zoom+'px'}>
-        {#if isImage(current)}<img src={f.page.image} alt="" draggable="false"/>{/if}
+        {#if isMedia(current)}<img src={f.page.image} alt="" draggable="false"/>{/if}
       </button>
     {/each}
   </div>
   <div class="placement-actions material">
-    <span id="place-hint">{isImage(current)?tr("双指缩放、旋转"):tr("拖动调整位置")}</span>
+    <span id="place-hint">{isMedia(current)?tr("双指缩放、旋转"):tr("拖动调整位置")}</span>
+    {#if isMedia(current)}
+      <div class="placement-tools">
+        <button aria-label={tr('缩小')} onclick={()=>adjust(1/1.2)}><Icon name="minus"/></button>
+        <button aria-label={tr('放大')} onclick={()=>adjust(1.2)}><Icon name="plus"/></button>
+        <button aria-label={tr('旋转')} onclick={()=>adjust(1,Math.PI/12)}><Icon name="rotate"/></button>
+      </div>
+    {/if}
     <button disabled={revealing} onclick={cancel}>{tr("取消")}</button>
     <button class="place-confirm" disabled={revealing} onclick={place}><Icon name="check"/>{tr("确认放置")}</button>
   </div>
 </dialog>
 
 <style>
+  .placement-tools{display:flex}
+  .placement-tools button{width:40px;height:40px;padding:0}
+  @media(max-width:550px){.placement-actions:has(.placement-tools) span{display:none}}
   .placement-page img{display:block;width:100%;height:100%;pointer-events:none}
 </style>

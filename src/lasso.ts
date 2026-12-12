@@ -145,6 +145,7 @@ export function transformInk(strokes:Stroke[],change:InkTransform):Stroke[]{
 
 export function sameStroke(a:Stroke,b:Stroke){
   if(a===b)return true;
+  if(JSON.stringify(a.book)!==JSON.stringify(b.book))return false;
   if(a.tool!==b.tool || a.group!==b.group || a.size!==b.size || a.angle!==b.angle ||
     a.color!==b.color || a.stabilizeZoom!==b.stabilizeZoom || a.points.length!==b.points.length)return false;
   if(a.afterEraser!==b.afterEraser || JSON.stringify(a.erasures)!==JSON.stringify(b.erasures))return false;

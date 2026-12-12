@@ -4,7 +4,7 @@ import { textBounds, paintText } from './text';
 import { shapePath } from './shapes';
 import { comparePaint, paintOrder, drawStroke, inkPath, overlap, strokeBounds } from './ink';
 import type { DocumentItem } from './documents';
-import type { Box, Camera, InkItem, Item } from './ink';
+import type { Box, Camera, InkItem, Item, Stroke } from './ink';
 
 const tileSize = 512, cellSize = 512;
 type Entry = { stroke: InkItem; box: Box; path?: Path2D };
@@ -35,12 +35,19 @@ export class Scene {
     for(const key of keys??[])for(const entry of this.grid.get(key)??[])found.add(entry);
     return [...found].filter(e=>overlap(box,e.box));
   }
-  get(id:string) { return this.documents.get(id) ?? this.entries.get(id)?.stroke; }
-  all():Item[] { return [...this.documents.values(), ...Array.from(this.entries.values(),e=>e.stroke)].sort((a,b)=>a.id.localeCompare(b.id)); }
+  // Page annotations are persistent board items, outside the global tile and eraser grid.
+  bookInk=new Map<string,Stroke>();
+  get(id:string) { return this.bookInk.get(id) ?? this.documents.get(id) ?? this.entries.get(id)?.stroke; }
+  all():Item[] { return [...this.documents.values(), ...this.bookInk.values(), ...Array.from(this.entries.values(),e=>e.stroke)].sort((a,b)=>a.id.localeCompare(b.id)); }
   set(stroke: Item, visible: boolean) {
     if(stroke.tool==='document'){
       if(visible)this.documents.set(stroke.id,stroke);
       else this.documents.delete(stroke.id);
+      return;
+    }
+    if(stroke.tool!=='text' && stroke.book){
+      if(visible)this.bookInk.set(stroke.id,stroke);
+      else this.bookInk.delete(stroke.id);
       return;
     }
     const old = this.entries.get(stroke.id);

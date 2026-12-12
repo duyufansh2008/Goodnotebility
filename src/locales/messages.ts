@@ -1,5 +1,7 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
+  "书中没有可显示的正文":["書中沒有可顯示的正文","No readable pages in this book"],
+  "跳到书页":["跳至書頁","Go to page"],
   "双指缩放、旋转":["雙指縮放、旋轉","Pinch or twist to resize and rotate"],
   "支持照片、视频、EPUB、PDF、Word、PowerPoint 和纯文本":["支援照片、影片、EPUB、PDF、Word、PowerPoint 和純文字","Choose a photo, video, EPUB, PDF, Word, PowerPoint or text file"],
   "视频和电子书请导入个人画板":["影片和電子書請匯入個人畫板","Import videos and books into a personal board"],
@@ -375,6 +377,7 @@ export const messages:Record<string,readonly [string,string]>={
   "编辑文字块":["編輯文字塊","Edit text"],
   "编辑":["編輯","Edit"],
   "缩小所选块":["縮小所選塊","Shrink selection"],
+  "旋转":["旋轉","Rotate"],
   "缩小":["縮小","Shrink"],
   "放大所选块":["放大所選塊","Enlarge selection"],
   "放大":["放大","Enlarge"],

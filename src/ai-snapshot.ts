@@ -1,19 +1,21 @@
 import { overlap, type Camera } from './ink';
-import { pageFrames } from './documents';
+import { pageFrames,type DocumentItem } from './documents';
 import { pageImage,imageOf } from './local-media';
 import { Scene, surface } from './scene';
 import { rotateCanvas } from './rotation';
+import {leafWidth,leafHeight} from './book-spread';
 import { pendingMath } from './canvas-math';
 
 // Freeze the visible document frames and committed ink before the dialog or on-screen keyboard can resize the view.
-export async function snapshot(scene:Scene,camera:Camera,width:number,height:number) {
+type OpenBook={doc:DocumentItem;scale:number;render:()=>Promise<HTMLCanvasElement>};
+export async function snapshot(scene:Scene,camera:Camera,width:number,height:number,book?:OpenBook) {
   const scale=Math.min(2,2048/Math.max(width,height));
   const ink=surface(),out=surface();
   out.width=ink.width=Math.max(1,Math.round(width*scale));
   out.height=ink.height=Math.max(1,Math.round(height*scale));
   const box={x:camera.x,y:camera.y,right:camera.x+width/camera.zoom,bottom:camera.y+height/camera.zoom};
   const frames=[...scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id))
-    .flatMap(pageFrames).filter(f=>overlap(f.box,box));
+    .filter(doc=>doc.id!==book?.doc.id).flatMap(pageFrames).filter(f=>overlap(f.box,box));
   try{
     const math=pendingMath();
     if(math){
@@ -36,6 +38,12 @@ export async function snapshot(scene:Scene,camera:Camera,width:number,height:num
       ctx.save();rotateCanvas(ctx,doc);
       ctx.drawImage(img,rect.x,rect.y,page.width,page.height);
       ctx.restore();
+    }
+    if(book){
+      const spread=await book.render();
+      ctx.save();rotateCanvas(ctx,book.doc);
+      ctx.drawImage(spread,book.doc.x,book.doc.y,leafWidth*2*book.scale,leafHeight*book.scale);
+      ctx.restore();spread.width=spread.height=1;
     }
     ctx.resetTransform();ctx.drawImage(ink,0,0);
     return out.toDataURL('image/jpeg',.86);

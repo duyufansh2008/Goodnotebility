@@ -1,13 +1,13 @@
-import {isImage,pageFrames,type ImageItem} from './documents';
+import {isMedia,pageFrames,type MediaItem} from './documents';
 import {union,type Box,type Item} from './ink';
 import {isSheet,sheetLayout,type Sheet} from './sheet';
 import {layoutText,type TextItem} from './text';
 import {rotatePoint,rotatedBounds} from './rotation';
 
-export type Transformable=TextItem|ImageItem;
+export type Transformable=TextItem|MediaItem;
 export type Block=Transformable|Sheet;
-export const transformable=(block:Block):block is Transformable=>block.tool==='text' || isImage(block);
-export const editableBlock=(item:Item|undefined):item is Block=>item?.tool==='text' || (item?.tool==='document' && (isImage(item) || isSheet(item)));
+export const transformable=(block:Block):block is Transformable=>block.tool==='text' || isMedia(block);
+export const editableBlock=(item:Item|undefined):item is Block=>item?.tool==='text' || (item?.tool==='document' && (isMedia(item) || isSheet(item)));
 export const contains=(box:Box,x:number,y:number,pad=0)=>x>=box.x-pad && x<=box.right+pad && y>=box.y-pad && y<=box.bottom+pad;
 export function blockRect(block:Block):Box{
   if(block.tool==='text')return layoutText(block).box;
@@ -51,12 +51,12 @@ export function resizeBlock(block:Block,factor:number):Block{
 }
 
 type Position={x:number;y:number};
-export function imageTransform(image:ImageItem,a:Position,b:Position){
+export function mediaTransform(image:MediaItem,a:Position,b:Position){
   const angle=Math.atan2(b.y-a.y,b.x-a.x);
   const distance=Math.max(.001,Math.hypot(b.x-a.x,b.y-a.y));
-  return (first:Position,second:Position):ImageItem=>{
+  return (first:Position,second:Position):MediaItem=>{
     const dx=second.x-first.x,dy=second.y-first.y;
-    const resized=resizeBlock(image,Math.hypot(dx,dy)/distance) as ImageItem;
+    const resized=resizeBlock(image,Math.hypot(dx,dy)/distance) as MediaItem;
     const scale=resized.pages[0].width/image.pages[0].width;
     const delta=Math.atan2(dy,dx)-angle;
     const rotation=(image.rotation??0)+delta;
@@ -74,5 +74,5 @@ export function sameBlock(a:Block,b:Block){
   if(a.tool==='text' && b.tool==='text')return a.text===b.text && a.size===b.size && a.width===b.width && a.color===b.color;
   return a.tool==='document' && b.tool==='document' && a.kind===b.kind && a.name===b.name &&
     a.pages.length===b.pages.length && a.pages.every((p,i)=>p.width===b.pages[i].width && p.height===b.pages[i].height && p.image===b.pages[i].image) &&
-    JSON.stringify(a.rows)===JSON.stringify(b.rows);
+    JSON.stringify(a.rows)===JSON.stringify(b.rows) && JSON.stringify(a.notes)===JSON.stringify(b.notes);
 }

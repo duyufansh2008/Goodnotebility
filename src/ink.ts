@@ -8,7 +8,10 @@ import type { Shape } from './shapes.ts';
 export type Tool = 'pencil' | 'eraser' | 'marker';
 export type Point = { x: number; y: number; t: number; p: number; alt: number; az: number; roll: number };
 type Erasure = {size:number;points:Point[]};
-export type Stroke = { afterEraser?:string; erasures?:Erasure[]; id: string; tool: Tool; size: number; angle: number; points: Point[]; group?: string; stabilizeZoom?: number; shape?: Shape; color?: string };
+// Keep samples in world coordinates. The transform at pen-down lets ink follow
+// the page without rewriting samples as the book moves or changes scale.
+export type BookAnchor={id:string;page:number;x:number;y:number;scale:number;rotation:number};
+export type Stroke = { book?:BookAnchor; afterEraser?:string; erasures?:Erasure[]; id: string; tool: Tool; size: number; angle: number; points: Point[]; group?: string; stabilizeZoom?: number; shape?: Shape; color?: string };
 export type InkItem = Stroke | TextItem;
 export type Item = InkItem | DocumentItem;
 export type Box = { x: number; y: number; right: number; bottom: number };
@@ -221,6 +224,12 @@ export function validateBackup(value: unknown): Item[] {
          (s.rotation!==undefined && !within(s.rotation,-Math.PI,Math.PI)) ||
          !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error(tr("文本数据无效"));
       continue;
+    }
+    if(s.book!==undefined){
+      const b=s.book;
+      if(!b || typeof b.id!=='string' || !/^[\w-]{1,96}$/.test(b.id) || !Number.isInteger(b.page) ||
+        !within(b.page,1,99999) || !within(b.scale,1e-6,100) || !within(b.rotation,-Math.PI,Math.PI) ||
+        !within(b.x,-1e10,1e10) || !within(b.y,-1e10,1e10) || s.erasures || s.afterEraser || s.group)throw Error(tr('笔划数据无效'));
     }
     if (typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) ||
         !within(s.size, .05, 1024) || !within(s.angle,-Math.PI*2,Math.PI*2) ||

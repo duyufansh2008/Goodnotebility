@@ -14,6 +14,8 @@ export type DocumentItem = {
   videoType?:string; notes?:BookNote[];
   x:number; y:number; pages:DocumentPage[]; original?:string; rotation?:number;
 };
+export type MediaItem=DocumentItem & {kind:'image'|'video'|'epub'};
+export const isMedia=(doc:DocumentItem|undefined):doc is MediaItem=>doc?.kind==='image' || doc?.kind==='epub' || doc?.kind==='video';
 export type ImageItem=DocumentItem & {kind:'image'};
 export const isImage=(doc:DocumentItem|undefined):doc is ImageItem=>doc?.kind==='image';
 export const pdfPageLimit=1000, pageLimit=120, previewLimit=72*1024*1024;
@@ -46,7 +48,7 @@ export function validDocument(d:DocumentItem,lazyPdf=true) {
       pages.add(note.page);
     }
   }
-  if(d.rotation!==undefined && (d.kind!=='image' || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
+  if(d.rotation!==undefined && (!isMedia(d) || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
   if(d.kind!=='pdf' && d.original!==undefined && !(typeof d.original==='string' && d.original.length<=pdfDataLimit+100 &&
     /^data:application\/octet-stream;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;
