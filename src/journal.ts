@@ -1,6 +1,7 @@
 import { api } from './access';
 import type { Item } from './ink';
 import { openNotebook, readNotebook, saveChange } from './storage';
+import {journalLayout} from './journal-layout';
 import { releaseNotes } from './releases';
 type Change=[string,Item|null];
 type Row=[string,Item|null,number];
@@ -44,14 +45,15 @@ export class SharedJournal {
         const q=db.transaction('published').objectStore('published').getAllKeys();
         q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
       });
-      const defaults=new Map(releaseNotes().map(s=>[s.id,s]));
+      const relocate=journalLayout(rows);
+      const defaults=new Map(releaseNotes(true).map(s=>[s.id,s]));
       const ids=new Set(rows.map(s=>s.id));
       const edits:Change[]=[];
       for(const item of rows){
         const seed=defaults.get(item.id);
         // Older printed text was positioned by measuring the local system font.
-        if(seed && item.tool==='text' && !item.rotation && seed.text===item.text && seed.size===item.size && seed.color===item.color && seed.width===item.width && seed.x===item.x && seed.y===item.y)continue;
-        edits.push([item.id,item]);
+        if(seed && item.tool==='text' && !item.rotation && seed.text===item.text && seed.size===item.size && seed.color===item.color && seed.width===item.width && seed.x===item.x)continue;
+        edits.push([item.id,relocate(item)]);
       }
       for(const id of published)if(typeof id==='string' && !ids.has(id))edits.push([id,null]);
       if(edits.length)await this.write(edits,true);

@@ -4,7 +4,8 @@ import {googleAuth} from './google.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createPrivateKey, randomBytes, scrypt, sign, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { releaseNotes } from '../src/releases.ts';
+import {journalLayout} from '../src/journal-layout.ts';
+import {releaseNotes,newestRelease} from '../src/releases.ts';
 import { validateBackup } from '../src/ink.ts';
 
 const derive=promisify(scrypt);
@@ -38,6 +39,19 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
   db.exec('BEGIN IMMEDIATE');
   try{
     const rev=revision.get().rev+1;
+    db.exec('CREATE TABLE IF NOT EXISTS journal_layout (id INTEGER PRIMARY KEY, newest TEXT NOT NULL)');
+    if(db.prepare('SELECT newest FROM journal_layout WHERE id=1').get()?.newest!==newestRelease){
+      const rows=db.prepare('SELECT value,edited FROM journal WHERE value IS NOT NULL').all();
+      const items=rows.map(row=>JSON.parse(row.value));
+      const relocate=journalLayout(items);
+      const update=db.prepare('UPDATE journal SET value=?,rev=? WHERE id=?');
+      const date=releaseNotes()[1];
+      for(const [i,item] of items.entries()){
+        const next=item.id===date.id && !rows[i].edited?date:relocate(item);
+        if(next!==item)update.run(JSON.stringify(next),rev,item.id);
+      }
+      db.prepare('INSERT OR REPLACE INTO journal_layout VALUES(1,?)').run(newestRelease);
+    }
     for(const item of releaseNotes())seed.run(item.id,JSON.stringify(item),rev);
     db.exec('COMMIT');
   }catch(err){db.exec('ROLLBACK');throw err;}

@@ -14,7 +14,7 @@ const navigation=new Map([
 const hashed=url=>url.startsWith(root+'assets/') && /-[\w-]{8,}\.(?:js|css|woff2)$/.test(url);
 const offlinePdf=url=>/\/assets\/(?:pdf-import-|pdf-resources-|pdf\.worker\.|pdfjs-)/.test(url);
 const core=[...urls].filter(url=>!offlinePdf(url) &&
-  !/\/(?:word\.html|assets\/(?:intelligent-view-|presentation-import-|word-|word-import-|export-documents-|es-|assistant-xlsx-|jszip\.|LICENSE-|KaTeX_|katex-|canvas-math-renderer-))/.test(url));
+  !/\/(?:word\.html|assets\/(?:intelligent-view-|epub-|video-|presentation-import-|word-|word-import-|export-documents-|es-|assistant-xlsx-|jszip\.|LICENSE-|KaTeX_|katex-|canvas-math-renderer-))/.test(url));
 const workspace=[...urls].filter(url=>offlinePdf(url) || /\/assets\/(?:KaTeX_|katex-|canvas-math-renderer-)/.test(url));
 const inflight=new Map();
 async function obtain(cache,url,old=[]){

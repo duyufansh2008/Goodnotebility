@@ -50,6 +50,25 @@ export function resizeBlock(block:Block,factor:number):Block{
   return k===1?block:{...block,pages:block.pages.map(p=>({...p,width:p.width*k,height:p.height*k}))};
 }
 
+type Position={x:number;y:number};
+export function imageTransform(image:ImageItem,a:Position,b:Position){
+  const angle=Math.atan2(b.y-a.y,b.x-a.x);
+  const distance=Math.max(.001,Math.hypot(b.x-a.x,b.y-a.y));
+  return (first:Position,second:Position):ImageItem=>{
+    const dx=second.x-first.x,dy=second.y-first.y;
+    const resized=resizeBlock(image,Math.hypot(dx,dy)/distance) as ImageItem;
+    const scale=resized.pages[0].width/image.pages[0].width;
+    const delta=Math.atan2(dy,dx)-angle;
+    const rotation=(image.rotation??0)+delta;
+    // Fix the point between the fingers, including when size was clamped.
+    const start={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    const point=rotatePoint(start,image.x,image.y,delta);
+    return {...resized,rotation:Math.atan2(Math.sin(rotation),Math.cos(rotation)),
+      x:(first.x+second.x)/2+(point.x-start.x)*scale,
+      y:(first.y+second.y)/2+(point.y-start.y)*scale};
+  };
+}
+
 export function sameBlock(a:Block,b:Block){
   if(a.id!==b.id || a.x!==b.x || a.y!==b.y || (a.rotation??0)!==(b.rotation??0))return false;
   if(a.tool==='text' && b.tool==='text')return a.text===b.text && a.size===b.size && a.width===b.width && a.color===b.color;

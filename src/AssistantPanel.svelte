@@ -14,7 +14,7 @@
   import {readAttachment} from './assistant-media';
   import {artifactDocument} from './assistant-output';
   import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Summary,type Turn} from './assistant-history';
-  import {documentAccept,type DocumentItem} from './documents';
+  import {assistantAccept,type DocumentItem} from './documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
   async function attach(e:Event){
@@ -232,7 +232,7 @@
         <span>{reading?tr("正在读取附件…"):attachment?.name+' · '+tr("{0} 页预览",attachment?.pages.length ?? 0)}</span>
         <button type="button" aria-label={tr("移除附件")} disabled={pending || reading} onclick={()=>{attachment=undefined;fileError='';}}><Icon name="close"/></button>
       </div>{/if}
-      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label={tr("选择助教附件")} accept={documentAccept}/>
+      <input class="file" type="file" bind:this={picker} onchange={attach} aria-label={tr("选择助教附件")} accept={assistantAccept}/>
       <form onsubmit={e=>{e.preventDefault();if(question.trim() || attachment)void ask(question);}}>
       <button type="button" aria-label={tr("上传文档或图片")} title={tr("上传文档或图片")} disabled={pending || reading} onclick={()=>picker.click()}><Icon name="upload"/></button>
       <textarea bind:this={composer} aria-label={tr("向画布助教提问")} placeholder={turns.length?tr("继续追问…"):tr("想问这张画布什么？")} rows="1" maxlength="2000" bind:value={question} onkeydown={enter}></textarea>

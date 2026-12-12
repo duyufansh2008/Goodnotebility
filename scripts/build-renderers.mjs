@@ -45,7 +45,17 @@ try {
       .replace('damage?:Box}', 'damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void}')
       .replace('        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);','        atlas.paint(dx,dy,dw,dh);\n        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dx);');
     if(path==='src/write.css')value=value.toString().replace('.paper-grid{position:absolute;pointer-events:none;', '.paper-grid{position:absolute;pointer-events:none;transform-origin:0 0;');
-    if (path==='src/canvas.ts') value=tracePreviousRenderer(value.toString());
+    if (path==='src/canvas.ts') {
+      // Both renderers share gesture ownership and cancellation, not their drawing paths.
+      const current=readFileSync(path,'utf8');
+      const gestures=current.slice(current.indexOf('  onImagePinch?'),current.indexOf('  zoom(z:number'));
+      value=tracePreviousRenderer(value.toString())
+        .replace(/  private pair\(\) \{[\s\S]*?(?=  zoom\(z:number)/,gestures)
+        .replace('this.finger=finger;this.gesture=undefined;', 'this.finishPinch(false);this.finger=finger;this.gesture=undefined;')
+        .replace('this.touches=contacts;', "if(event.type==='touchcancel')this.finishPinch(false);this.touches=contacts;")
+        .replace('if (!this.nativeHands && this.touches.delete(e.pointerId))', 'if(!this.nativeHands && this.touches.has(e.pointerId))this.finishPinch(false);if (!this.nativeHands && this.touches.delete(e.pointerId))')
+        .replace('private interrupt() {', 'private interrupt() { this.finishPinch(false);');
+    }
     if (path.startsWith('src/render/') && path.endsWith('.ts')) value=tracePreviousGPU(path,value.toString());
     mkdirSync(dirname(file),{recursive:true});
     writeFileSync(file,value);

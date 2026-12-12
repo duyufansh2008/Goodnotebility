@@ -1,5 +1,5 @@
 import type {Scene} from './scene';
-import {comparePaint,drawStroke,paintOrder,inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink';
+import {comparePaint,drawStroke,paintOrder,inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink.ts';
 
 export type Position = {x:number;y:number};
 export type InkTransform = {x:number;y:number;scale:number;anchor:Position};

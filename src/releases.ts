@@ -372,9 +372,15 @@ const releases=[
     '取消文字编辑更可靠，离线文件按需下载',
     '按 Esc 取消的草稿曾在重开时出现。现在会写回原文。跨设备删除遇到未上传的改动时，会留下本机恢复副本。大画板可分段备份到同一个文件。首页先准备书写，打开画板后再补齐 PDF 和公式。设置中可下载完整离线包，也可单独开启 AI 自动命名。'
   ],
+  [
+    '2026-12-12-books-video',
+    '在画板上读书、看视频，双指调整照片',
+    '**EPUB** 导入后显示封面，点开即可翻页、搜索和写笔记。\n**视频** 可以暂停、拖动进度或前后跳 10 秒。原文件随画板保存。\n**照片** 放置时可双指缩放和旋转。关闭单指书写后，用笔时也能直接调整照片。\n**PDF** 从最多 120 页提高到 1,000 页。更新记录改为最新的排在上面。'
+  ],
 ] as const;
 
-export function releaseNotes():TextItem[] {
+export const newestRelease=releasePrefix+releases.at(-1)![0]+'-title';
+export function releaseNotes(legacy=false):TextItem[] {
   const notes:TextItem[]=[];
   let y=40;
   function block(id:string,text:string,size:number,color='#252831'){
@@ -385,8 +391,8 @@ export function releaseNotes():TextItem[] {
     y+=lines*size*1.5+10;
   }
   block('title','画布更新记录',32);
-  block('date','2026 年 12 月 10 日',15,'#506580');
-  for(const [id,title,body] of releases){
+  block('date',legacy?'2026 年 12 月 10 日':'2026 年 12 月 12 日',15,'#506580');
+  for(const [id,title,body] of legacy?releases:[...releases].reverse()){
     y+=16;block(id+'-title',title,23);block(id+'-body',body,17);
   }
   return notes;
