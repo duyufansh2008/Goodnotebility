@@ -159,12 +159,14 @@ try{
   const revoked=a.p.waitForResponse(res=>res.url().endsWith('/drive-token') && res.request().method()==='DELETE');
   await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).click();
   assert.equal((await revoked).status(),200);
+  await a.p.getByText('同步已关闭，服务器已移除同步凭据',{exact:true}).waitFor();
   await a.button('退出登录').click();
   await a.p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
   await a.login();
   await a.settings();
   assert.equal(await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'false');
-  await a.p.getByText('同步已关闭，服务器已移除同步凭据',{exact:true}).waitFor();
+  // A fresh Google login granted Drive again. Do not display the previous confirmation.
+  await a.p.getByText('同步已关闭',{exact:true}).waitFor();
   await a.enable();
   await a.settings('画板');
   await a.button('新建画板').click();
