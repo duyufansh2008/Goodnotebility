@@ -4,10 +4,10 @@
   import Icon from './Icon.svelte';
   import type {Hit,LocalSearch,Status} from './search/types';
 
-  let {boards,titles,recovery,create,open,settings,search,status}:{
+  let {boards,titles,recovery,create,open,settings,search,status,sync}:{
     boards:number[];titles:Record<number,string>;recovery:number[];
     create:()=>Promise<void>;open:(id:number,hit?:Hit)=>void;
-    settings:(section?:string)=>void;search?:LocalSearch;status:Status;
+    settings:(section?:string)=>void;search?:LocalSearch;status:Status;sync:string;
   }=$props();
   let query=$state(''),searching=$state(false),input=$state<HTMLInputElement>();
   let error=$state(''),creating=$state(false),limit=$state(40);
@@ -55,7 +55,9 @@
       </div>
     </header>
     <div class="heading">
-      <h1>{tr('我的画板')}</h1>
+      <div><h1>{tr('我的画板')}</h1>
+        {#if sync}<p class="library-sync" role="status">{sync}</p>{/if}
+      </div>
       <button type="button" class="new" disabled={creating} onclick={add}><Icon name="plus"/>{tr('新建画板')}</button>
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
@@ -124,6 +126,7 @@
   .heading{margin:clamp(40px,8vh,88px) 0 28px}
   h1{font:680 clamp(29px,4vw,42px)/1.16 "SF Pro Display","PingFang SC","PingFang TC","Helvetica Neue",sans-serif;letter-spacing:-.04em;margin:0}
   .new{background:#155fc5;color:white;padding:0 20px;flex:none}
+  .library-sync{color:var(--muted);font-size:14px;margin:9px 0 0;line-height:1.45}
   .books{display:grid;grid-template-columns:repeat(auto-fill,minmax(204px,1fr));gap:36px 26px}
   .book{display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch;text-align:left;justify-content:stretch;align-content:start;gap:13px;min-width:0;border-radius:10px}
   .book b{font-size:16px;font-weight:550;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding-left:3px}

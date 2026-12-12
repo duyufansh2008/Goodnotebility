@@ -119,8 +119,10 @@ try{
       const shot=async label=>{if(process.env.WRITE_SHOTS){await page.waitForTimeout(650);await page.screenshot({path:process.env.WRITE_SHOTS+'-'+name+'-'+label+'.png'});}};
       async function switchBoard(id){
         await select.click();
-        await page.getByRole('option',{name:'画板 '+id,exact:true}).click();
-        await page.waitForFunction(id=>document.querySelector('[role=combobox]')?.textContent?.includes('画板 '+id),id);
+        // The 2.6s local naming timer can fire while the menu is opening on slower devices.
+        const expected=id===2?/^(画板 2|独立\.pdf)$/:/^(画板 1|讲义\.pdf)$/;
+        await page.getByRole('option',{name:expected}).click();
+        await select.getByText(expected).first().waitFor();
         await page.locator('.paper.ready').waitFor();
       }
       assert.match(await select.innerText(),/画板 1/);
@@ -157,9 +159,9 @@ try{
       await pick('取消.pdf');await btn('添加到当前画板').click();await frame.waitFor();await page.keyboard.press('Escape');
       await frame.waitFor({state:'hidden'});assert.equal(await page.locator('main').getAttribute('style'),view);
       await pick('独立.pdf');await btn('新建画板').click();await btn('确认放置').click();await doc('独立.pdf').waitFor();
-      assert.match(await select.innerText(),/画板 2/);assert.equal(await doc('讲义.pdf').count(),0);
-      await page.reload();await doc('独立.pdf').waitFor();assert.match(await select.innerText(),/画板 2/);
-      await select.click();await page.getByRole('option',{name:'画板 1',exact:true}).waitFor();
+      assert.match(await select.innerText(),/^(画板 2|独立\.pdf)$/);assert.equal(await doc('讲义.pdf').count(),0);
+      await page.reload();await doc('独立.pdf').waitFor();assert.match(await select.innerText(),/^(画板 2|独立\.pdf)$/);
+      await select.click();await page.getByRole('option',{name:/^(画板 1|讲义\.pdf)$/}).waitFor();
       await page.waitForFunction(()=>[...document.querySelectorAll('[role=option]')].every(el=>Number(getComputedStyle(el).opacity)>.96));
       await shot('select');
       await page.keyboard.press('Escape');
@@ -175,8 +177,9 @@ try{
         await tab.getByRole('button',{name:'确认放置'}).click();
         await tab.getByRole('img',{name:filename+' · 1',exact:true}).waitFor();
       }));
-      const assigned=await Promise.all([page,other].map(tab=>tab.getByRole('combobox').innerText()));
-      assert.deepEqual(assigned.sort(),['画板 3','画板 4']);
+      // Distinct board identities must survive concurrent creation and automatic naming.
+      const assigned=await Promise.all([page,other].map(tab=>tab.evaluate(()=>history.state.board)));
+      assert.deepEqual(assigned.sort(),[3,4]);
       await other.close();
       await select.click();await page.getByRole('option',{name:'设置',exact:true}).click();
       await page.getByRole('button',{name:'查看更新日志',exact:true}).click();

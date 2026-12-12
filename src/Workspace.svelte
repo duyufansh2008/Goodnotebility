@@ -314,7 +314,7 @@
   {#if view==='settings'}
     <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
   {:else if view==='home'}
-    <Library {boards} {titles} {recovery} {create} {open} {status} search={search?.actions}
+    <Library sync={enabled?cloudStatus:''} {boards} {titles} {recovery} {create} {open} {status} search={search?.actions}
       settings={id=>{section=id??'';void navigate('settings');}}/>
   {:else if !tutorial}
     {#key view}<App hit={target} {changed} search={status.enabled?search?.actions:undefined} autoNaming={autoNaming && !recovery.includes(view)} cloudStatus={recovery.includes(view)?tr('恢复副本仅存本机，请到设置的画板页处理'):cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}

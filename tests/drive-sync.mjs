@@ -68,7 +68,7 @@ async function device(subject,loginGrant='drive'){
     await button('返回主页').click();await p.locator('.library [data-board]').first().click();await synced();
   }
   async function synced(){
-    try{await p.waitForFunction(()=>document.querySelector('.account-save-status')?.textContent.includes('已同步到 Google Drive'));}
+    try{await p.waitForFunction(()=>document.querySelector('.account-save-status,.library-sync')?.textContent.includes('已同步到 Google Drive'));}
     catch(e){throw Error('Sync state: '+await p.locator('body').innerText()+'; '+JSON.stringify(await p.evaluate(()=>({enabled:localStorage.getItem('miles-write-drive-enabled:'+JSON.parse(localStorage.getItem('miles-write-google-session'))?.subject),drive:JSON.parse(localStorage.getItem('miles-write-google-session'))?.drive}))),{cause:e});}
   }
   async function exportBoard(){
