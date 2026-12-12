@@ -81,7 +81,7 @@
   onkeydown={key} oncancel={e=>{e.preventDefault();if(!revealing)cancel();}}>
   <div bind:this={sheets} class="placement-sheets" class:revealing>
     {#each visible as f (f.index)}
-      <button class="placement-page" aria-label={tr("拖动资料或使用方向键调整位置")}
+      <button class="placement-page" class:video-cover={current.kind==='video'} aria-label={tr("拖动资料或使用方向键调整位置")}
         style:left={(f.rect.x-camera.x)*camera.zoom+'px'} style:top={(f.rect.y-camera.y)*camera.zoom+'px'}
         style:transform-origin="0 0" style:transform={current.rotation?'rotate('+current.rotation+'rad)':null}
         style:width={f.page.width*camera.zoom+'px'} style:height={f.page.height*camera.zoom+'px'}>

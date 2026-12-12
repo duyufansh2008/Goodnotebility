@@ -29,7 +29,7 @@
 :root.dark .paper-grid {
   background-image: radial-gradient(circle,#46494e .65px,transparent .95px);
 }
-:is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page,.placement-page,.editor textarea,.nib-sample) {
+:is(.paper,.gpu-paper,.navigation-paper,.pencil-tip,.document-page:not(.video-cover),.placement-page:not(.video-cover),.editor textarea,.nib-sample) {
   filter: var(--write-night-colors);
 }
 :is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }

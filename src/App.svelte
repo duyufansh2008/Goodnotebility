@@ -18,7 +18,7 @@
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
   import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
-  import {pdfAnchor,pdfHit} from './pdf-ink';
+  import {pdfAnchor} from './pdf-ink';
   import BookReader from './BookReader.svelte';
   import {spreadFrame} from './book-spread';
   import MediaLayer from './MediaLayer.svelte';
@@ -28,7 +28,7 @@
   import GlassSlider from './GlassSlider.svelte';
   import FilePanel from './FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from './file-clipboard';
-  import { documentAccept, download, isMedia, isImage, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from './documents';
+  import { documentAccept, download, isMedia, canTransformFile, type FileItem, pageHit, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import TextFormats from './TextFormats.svelte';
   import AssistantCue from './AssistantCue.svelte';
@@ -40,7 +40,6 @@
   import Lasso from './Lasso.svelte';
   import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,previewInk,transformInk,type InkTransform,type Position} from './lasso';
   import {mediaTransform,blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
-  import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
   import './write.css';
 
@@ -105,6 +104,7 @@
   let mathReady=$state(false);
   let documents=$state.raw<DocumentItem[]>([]), filesOpen=$state(false), selectedPdf=$state(''), busy=$state(''), attachment=$state<HTMLInputElement>(null!);
   let clipboardTarget=$state<HTMLDivElement>(null!),restoreClipboardFocus=()=>{};
+  let mediaLayer=$state.raw<ReturnType<typeof MediaLayer>>();
   let reading=$state(''),reader=$state.raw<ReturnType<typeof BookReader>>();
   const activeBook=$derived(documents.find(d=>d.id===reading && d.kind==='epub'));
   const paperDocuments=$derived(activeBook?documents.filter(d=>d!==activeBook):documents);
@@ -132,14 +132,16 @@
     fitMedia(spreadFrame(doc).box);
   }
   let turns=$state.raw(new Map<string,number>());
-  const pdfs=$derived(paperDocuments.filter(d=>d.kind==='pdf').reverse().map(doc=>visibleFrames(doc,turns.get(doc.id))));
+  const fileFrames=$derived([...paperDocuments].reverse().map(doc=>visibleFrames(doc,turns.get(doc.id))));
   function pdfAt(point:Position){
-    for(const frames of pdfs){
-      const hit=pdfHit(frames,point);
+    for(const frames of fileFrames){
+      if(frames[0]?.doc.kind!=='pdf')continue;
+      const hit=pageHit(frames,point);
       if(hit)return hit;
     }
   }
   function addStroke(stroke:Stroke){
+    if(selected && !selecting)clearSelection();
     const point=stroke.points[0];
     let book=reader?.anchor(point);
     if(!book && !log){
@@ -149,7 +151,7 @@
     add([book?{...stroke,book}:stroke]);
   }
   let clipboardTimer:ReturnType<typeof setTimeout>;
-  let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
+  let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing=$state.raw<Block|null>(null);
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
   let inkPreview:{source:Stroke[];overlay:ReturnType<typeof previewInk>}|undefined;
@@ -198,7 +200,10 @@
   function selectedInk(ids:string[]){
     lassoStrokes=ids.map(id=>engine.scene.get(id)).filter((item):item is Stroke=>isStroke(item) && item.tool!=='eraser');
   }
-  function inkSelect(points:Position[]){selectedInk(selectInk(engine.scene,points));}
+  function inkSelect(points:Position[]){
+    selectedInk(selectInk(engine.scene,points));
+    if(lassoStrokes.length)clearSelection();
+  }
   function replaceInk(before:Stroke[],after:Stroke[]){
     for(const stroke of before)engine.setStroke(stroke,false);
     for(const stroke of after)engine.setStroke(stroke,true);
@@ -234,10 +239,6 @@
     const group=groupedInk?undefined:crypto.randomUUID();
     const before=lassoStrokes;
     commitInk(before,before.map(stroke=>({...stroke,group})));
-  }
-  function navigateLasso(before:Position,after:Position,ratio:number){
-    engine.zoom(engine.camera.zoom*ratio,before,true);
-    engine.panBy(before.x-after.x,before.y-after.y);
   }
   function clearSelection(){
     blockControls?.finishCell();
@@ -461,6 +462,32 @@
     closePanels();
   }
   function chooseColor(color:string){if(tool!=='eraser' && validColor(color)){colors[tool]=color;remember();}}
+  function fileAt(pos:Position):FileItem|undefined{
+    const video=mediaLayer?.playingVideo();
+    if(video && canTransformFile(video) && containsBlock(video,pos.x,pos.y))return video;
+    if(activeBook && canTransformFile(activeBook) && reader?.anchor(pos))return activeBook;
+    for(const frames of fileFrames){
+      const hit=pageHit(frames,pos);
+      if(hit)return canTransformFile(hit.doc)?hit.doc:undefined;
+    }
+  }
+  function selectBlock(block:Block|null,pos:Position){
+    const repeat=!!block && selected?.id===block.id;
+    if(!repeat){clearSelection();flushSync(()=>{selected=block;});}
+    if(isSheet(block))blockControls?.tap(pos.x,pos.y,repeat);
+    else if(repeat && block?.tool==='text')startText(block,block);
+  }
+  function tapFile(pos:Position,id?:string){
+    if(!loaded || readonly || placement || previewing)return false;
+    const file=id?documents.find(d=>d.id===id):fileAt(pos);
+    if(!file || !canTransformFile(file)){
+      if(selected)clearSelection();
+      return false;
+    }
+    finishText();closePanels();clearLasso();engine.hide();
+    selectBlock(file,pos);
+    return true;
+  }
   function editAt(pos:{x:number;y:number}){
     if(readonly)return;
     finishText();closePanels();engine.hide();
@@ -470,18 +497,8 @@
       if(stroke.tool!=='text' || !contains(box,pos.x,pos.y,4))continue;
       if(containsBlock(stroke,pos.x,pos.y,4) && (!hit || hit.id.localeCompare(stroke.id)<0))hit=stroke;
     }
-    if(selecting){
-      const doc=[...documents].reverse().find(d=>{
-        const p=rotatePoint(d,pos.x,pos.y,-(d.rotation??0));
-        return pageFrames(d).some(f=>contains(f.rect,p.x,p.y));
-      });
-      const block=hit ?? (editableBlock(doc)?doc:null);
-      const repeat=!!block && selected?.id===block.id;
-      if(!repeat){clearSelection();flushSync(()=>{selected=block;});}
-      if(isSheet(block))blockControls?.tap(pos.x,pos.y,repeat);
-      else if(repeat && block?.tool==='text')startText(block,block);
-      return;
-    }
+    if(selecting){selectBlock(hit ?? fileAt(pos) ?? null,pos);return;}
+    if(!hit && !log && !temporary && tapFile(pos))return;
     const item=hit ?? {id:newId(),tool:'text',...pos,width:Math.min(544,Math.max(96,canvas.clientWidth/camera.zoom-(pos.x-camera.x)-18/camera.zoom)),size:sizes.text,color:colors.text,text:''};
     startText(item,hit);
   }
@@ -517,8 +534,7 @@
   }
   function blockLabel(block:Block){
     if(block.tool==='text')return tr("已选择文字：")+displayedText(block).slice(0,36);
-    if(block.kind==='video' || block.kind==='epub')return block.name;
-    return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
+    return (block.kind==='image'?tr("已选择图片："):isSheet(block)?tr("已选择表格："):'')+block.name;
   }
   let gridZoom=$state(1);
   let browserFps=$state<number>(),navigationFps=$state<number>(),writingFps=$state<number>();
@@ -710,7 +726,7 @@
     finishText();clearSelection();engine.finish();
     const frames=visibleFrames(doc,turns.get(doc.id));
     const center={x:camera.x+canvas.clientWidth/(2*camera.zoom),y:camera.y+canvas.clientHeight/(2*camera.zoom)};
-    const index=pdfHit(frames,center)?.index??frames.reduce((best,frame)=>
+    const index=pageHit(frames,center)?.index??frames.reduce((best,frame)=>
       Math.abs(frame.box.y+frame.box.bottom-2*center.y)<Math.abs(best.box.y+best.box.bottom-2*center.y)?frame:best).index;
     const updated={...doc,pdfMode:mode,rotation:undefined};
     const before:Item[]=[doc],after:Item[]=[updated];
@@ -722,7 +738,7 @@
         if(isStroke(stroke) && stroke.tool!=='eraser' && pdfAt(stroke.points[0])?.doc===doc)old.push(stroke);
       }
       before.push(...old);
-      const anchored=prepareMove(engine.scene,old).map(s=>({...s,book:pdfAnchor(pdfHit(frames,s.points[0])!)}));
+      const anchored=prepareMove(engine.scene,old).map(s=>({...s,book:pdfAnchor(pageHit(frames,s.points[0])!)}));
       after.push(...anchored);
     }
     history.push({before,after});future=[];counts();apply(before,after);
@@ -773,6 +789,7 @@
   }
   function placeDocument(doc:DocumentItem){
     if(!placement || disposed)return;
+    mediaLayer?.stop();
     if(placement.newBoard){
       const {previousView,previousPdf}=placement;
       placement=null;engine.camera=previousView;selectedPdf=previousPdf;engine.changed();
@@ -861,11 +878,11 @@
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     if(!log && e.key.toLowerCase()==='v'){chooseSelection();return;}
     if(!temporary && !log && e.key.toLowerCase()==='l'){chooseLasso();return;}
-    if(lasso && e.key==='Escape'){if(lassoStrokes.length)clearLasso();else leaveLasso();return;}
-    if(selecting && !filesOpen && !panel){
+    if(lasso && !selected && e.key==='Escape'){if(lassoStrokes.length)clearLasso();else leaveLasso();return;}
+    if((selecting || selected) && !filesOpen && !panel){
       if(e.key==='Escape'){clearSelection();selectButton?.focus();return;}
       if(selected && (e.key==='Delete' || e.key==='Backspace')){e.preventDefault();changeBlock(selected,null);return;}
-      if(e.target===canvas){
+      if(selecting && e.target===canvas){
         if(selected && (e.key==='Enter' || e.key==='F2')){e.preventDefault();editSelected();return;}
         if(e.key==='ArrowRight' || e.key==='ArrowLeft'){
           e.preventDefault();
@@ -922,30 +939,28 @@
         if(next>=0 && next<hit.doc.pages.length)goToPage(hit.doc,next);
       };
     };
-    if(!log && !temporary)engine.onImagePinch=(a,b)=>{
-      if(!loaded || selecting || lasso || placement || editing || previewing)return;
-      const onLeft=reader?.anchor(a),onRight=reader?.anchor(b);
-      const pdf=pdfAt(a)?.doc;
-      let photo:DocumentItem|undefined;
-      if(onLeft || onRight){
-        if(onLeft && onRight)photo=activeBook;
-      }else if(pdf?.pdfMode==='flip' && pdfAt(b)?.doc===pdf)photo=pdf;
-      else if(!fingerWriting && tool==='pencil'){
-        photo=[...documents].reverse().find(d=>d.id!==reading && d.kind!=='pdf' && isMedia(d) && containsBlock(d,a.x,a.y) && containsBlock(d,b.x,b.y));
-      }
-      if(!isMedia(photo))return;
-      const resize=mediaTransform(photo,a,b);
-      selected=photo;
-      return {
-        move:(first,second)=>previewBlock(photo,resize(first,second)),
-        end:commit=>{
-          const next=previewing;
-          previewBlock(photo,null);
-          if(commit && next && !sameBlock(photo,next))changeBlock(photo,next);
-          selected=null;
-        }
+    if(!log && !temporary){
+      engine.onFileTap=tapFile;
+      engine.onFilePinch=(a,b)=>{
+        if(!loaded || placement || editing || previewing)return;
+        const file=fileAt(a);
+        if(!file || fileAt(b)!==file)return;
+        const keepSelection=selected?.id===file.id || selecting;
+        if(selected && selected.id!==file.id)clearSelection();
+        if(lassoStrokes.length)clearLasso();
+        const resize=mediaTransform(file,a,b);
+        selected=file;
+        return {
+          move:(first,second)=>previewBlock(file,resize(first,second)),
+          end:commit=>{
+            const next=previewing;
+            previewBlock(file,null);
+            if(commit && next && !sameBlock(file,next))changeBlock(file,next);
+            if(!keepSelection)selected=null;
+          }
+        };
       };
-    };
+    }
     if(log)engine.camera.zoom=Math.max(.25,Math.min(1,(canvas.clientWidth-78)/620));
     const paper=canvas.parentElement!;
     const dismiss=(e:Event)=>{
@@ -1057,17 +1072,17 @@
     {/key}
   {/if}
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
-  {#if loaded && !log && !temporary}
-    <MediaLayer {documents} {camera} {reading} {openBook} {fitMedia}/>
-  {/if}
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if lasso && !filesOpen && !placement && !assistant}
     <Lasso {camera} box={previewBox ?? inkBox} count={lassoStrokes.length} grouped={groupedInk}
       select={inkSelect} clear={clearLasso} transform={transformSelection} group={groupInk}
-      navigate={navigateLasso} wheel={e=>engine.wheel(e)}/>
+      wheel={e=>engine.wheel(e)}/>
   {/if}
-  {#if selecting && selected && !editing && !filesOpen && !placement}
-    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} {canvas} {camera} {mathReady} change={changeBlock} preview={previewBlock}
+  {#if loaded && !log && !temporary}
+    <MediaLayer bind:this={mediaLayer} {documents} {camera} {reading} {openBook} {fitMedia}/>
+  {/if}
+  {#if selected && !editing && !filesOpen && !placement && !assistant}
+    {#key selected.id}<BlockSelection bind:this={blockControls} block={selected} previewItem={previewing} {selecting} spread={selected.id===reading?0:turns.get(selected.id)} {canvas} {camera} {mathReady} change={changeBlock} preview={previewBlock}
       editText={editSelected} {message} focusCanvas={()=>canvas.focus({preventScroll:true})}/>{/key}
   {/if}
   {#if editing}
@@ -1163,7 +1178,7 @@
     <button aria-label={tr("重做")} disabled={!redoCount} onclick={redo}><Icon name="redo"/></button>
   </div>
   {/if}
-  {#if !log}<span class="sr" role="status">{selecting && selected?blockLabel(selected):''}</span>{/if}
+  {#if !log}<span class="sr" role="status">{selected?blockLabel(selected):''}</span>{/if}
   <span class="saved sr">{status}</span><span class="sr" role="status">{busy || note || (status.endsWith(tr(" · 请导出")) ? status : '')}</span>
   {#if busy!==tr("正在选择画板") && (busy || note || status.endsWith(tr(" · 请导出")))}<div class="notice material" use:glass aria-hidden="true">{busy || note || status}</div>{/if}
   {#if placement}

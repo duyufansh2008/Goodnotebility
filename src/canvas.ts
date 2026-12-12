@@ -26,7 +26,8 @@ export class Drawing {
   active?: Stroke;
   private pointer?: number;
   private finger?:{nativeId?:number};
-  private textTap?: {id:number;pos:XY};
+  private tap?: {id:number;pos:XY;time:number;edit:boolean;file?:string};
+  onFileTap?:(point:XY,file?:string)=>boolean;
   private panMouse?:number;
   private poseTime = -Infinity;
   private penTouch?: number;
@@ -120,14 +121,26 @@ export class Drawing {
     const paper=(target:EventTarget|null)=>target===canvas || target===grid;
     const chat=(target:EventTarget|null):target is Element=>target instanceof Element && !!target.closest('.assistant-frame');
     const writable=(target:EventTarget|null)=>chat(target) && !target.closest('button,a,input,textarea,select,.intelligent,[contenteditable=true]');
+    // Native controls and the lasso own one finger. Share the two-finger
+    // recognizer with the paper, even when contacts start on different layers.
+    const overlay=(target:EventTarget|null)=>target instanceof Element && !target.closest('.lasso-actions') && target.closest<HTMLElement>('.board-media,.lasso-stage');
     const ink=(e:PointerEvent)=>paper(e.target) || (e.pointerType==='pen' && writable(e.target));
     surface.addEventListener('pointerdown',e=>{
       if(ink(e) || (e.button===1 && chat(e.target))){
         if(embedded)this.rect=canvas.getBoundingClientRect();
         this.down(e);
+      }else{
+        const layer=overlay(e.target);
+        if(layer)this.down(e,layer);
       }
-    },opts);
-    surface.addEventListener('pointermove',e=>{if(ink(e))this.move(e);},opts);
+    },{...opts,capture:true});
+    surface.addEventListener('pointermove',e=>{
+      if(this.tap?.id===e.pointerId){
+        const p=this.local(e);
+        if(Math.hypot(p.x-this.tap.pos.x,p.y-this.tap.pos.y)>5)this.tap=undefined;
+      }
+      if(ink(e) || (e.pointerType==='touch' && overlay(e.target)))this.move(e);
+    },{...opts,capture:true});
     // Capture may be rejected or lost on rapid Pencil lifts. Terminals can target another element.
     window.addEventListener('pointerup',this.up,{...opts,capture:true});
     window.addEventListener('pointercancel',this.cancel,{...opts,capture:true});
@@ -144,12 +157,18 @@ export class Drawing {
     surface.addEventListener('pointerout',e=>{if(ink(e) && this.canHover(e) && !this.active)this.hide();},opts);
     for(const type of ['touchstart','touchmove','touchend','touchcancel'] as const)
       surface.addEventListener(type,e=>{
-        if(paper(e.target) || (writable(e.target) && Array.from(e.changedTouches).some(t=>(t as Touch & {touchType?:string}).touchType==='stylus'))){
+        if(overlay(e.target) || paper(e.target)){
+          if(embedded && type==='touchstart')this.rect=canvas.getBoundingClientRect();
+          if(paper(e.target))this.stylusTouch(e);
+          const hands=Array.from(e.touches??e.targetTouches??[]).filter(t=>
+            (t as Touch & {touchType?:string}).touchType!=='stylus' && (!t.target || paper(t.target) || overlay(t.target)));
+          this.fingers(e,hands,hands.length===1 && !!overlay(hands[0].target));
+        }else if(writable(e.target) && Array.from(e.changedTouches).some(t=>(t as Touch & {touchType?:string}).touchType==='stylus')){
           if(embedded && type==='touchstart')this.rect=canvas.getBoundingClientRect();
           this.stylusTouch(e);
         }
-      },{...opts,passive:false});
-    surface.addEventListener('gesturestart',e=>{if(paper(e.target))e.preventDefault();},{...opts,passive:false});
+      },{...opts,passive:false,capture:true});
+    surface.addEventListener('gesturestart',e=>{if(paper(e.target) || overlay(e.target))e.preventDefault();},{...opts,passive:false});
     surface.addEventListener('wheel',e=>{
       if(paper(e.target)){
         if(embedded && !e.ctrlKey && !e.metaKey)return;
@@ -618,18 +637,17 @@ export class Drawing {
     return first && Math.abs(first.t-p.t)<50 &&
       Math.hypot(first.x-p.x,first.y-p.y)*this.camera.zoom<7;
   }
-  private down = (e:PointerEvent) => {
+  private down = (e:PointerEvent,layer?:HTMLElement) => {
     if(((e.pointerType==='mouse' && e.button===1) || (this.readonly && e.pointerType!=='touch' && e.button===0)) && !this.active){
-      e.preventDefault();this.textTap=undefined;this.panMouse=e.pointerId;this.capture(e.pointerId);
+      e.preventDefault();this.tap=undefined;this.panMouse=e.pointerId;this.capture(e.pointerId);
       this.touches.set(e.pointerId,this.local(e));this.startGesture();return;
     }
-    const settings=this.settings();
-    if(!settings){
-      this.textTap=e.isPrimary!==false && e.button===0 && !this.touches.size ? {id:e.pointerId,pos:this.local(e)} : undefined;
-      if(e.pointerType!=='touch')return;
-    }
+    const settings=layer?null:this.settings();
+    if(e.pointerType==='touch' && ((this.active && !this.finger) || this.palm(e.width,e.height)))return;
+    this.tap=e.isPrimary!==false && e.button===0 && !this.touches.size && (!settings || this.onFileTap)
+      ? {id:e.pointerId,pos:this.local(e),time:e.timeStamp,edit:!layer && !settings,file:layer?.dataset.file} : undefined;
+    if(!settings && e.pointerType!=='touch')return;
     if (e.pointerType==='touch') {
-      if((this.active && !this.finger) || this.palm(e.width,e.height))return;
       const pos=this.local(e);
       this.handPointers.set(e.pointerId,{pos,time:e.timeStamp});
       if(this.nativeHands){
@@ -638,7 +656,9 @@ export class Drawing {
       }
       if(this.touches.size>=2)return;
       const draw=this.fingerWriting && settings && !this.touches.size;
-      this.touches.set(e.pointerId,pos);this.capture(e.pointerId);
+      this.touches.set(e.pointerId,pos);
+      if(layer && this.touches.size===1)return;
+      if(!layer)this.capture(e.pointerId);
       if(draw){
         this.cursor.dataset.device='touch';
         this.begin(this.fingerPoint(pos,e.timeStamp),pos,e.pointerId,{});
@@ -682,11 +702,11 @@ export class Drawing {
           if(event.type==='touchend' && last && (p.x!==last.x || p.y!==last.y))
             this.active.points.push({...p,p:p.p || last.p});
           if(event.type==='touchend')this.adjustHeld(p);
+          if(event.type==='touchend' && this.tap?.id===this.pointer)this.resolveTap(pos,p.t);
           this.lastEnd=p.t;this.finish();
         }
       }
     }
-    if(event.targetTouches)this.fingers(event);
   };
   private pairHand(id:number,pos:XY){
     let match:HandPointer|undefined,nearest=2;
@@ -699,15 +719,13 @@ export class Drawing {
     if(match)match.nativeId=id;
     return match;
   }
-  private fingers(event:TouchEvent) {
-    const direct=(t:Touch)=>(t as Touch & {touchType?:string}).touchType!=='stylus';
-    const hands=Array.from(event.targetTouches).filter(direct);
+  private fingers(event:TouchEvent,hands:Touch[],passThrough:boolean) {
     if(!hands.length && !this.nativeHands)return;
-    if(event.cancelable)event.preventDefault();
+    if(event.cancelable && !passThrough && (hands.length || this.gesture || this.finger))event.preventDefault();
     const mayBegin=!this.nativeHands && !this.gesture && event.type==='touchstart';
     if(!this.nativeHands){this.touches.clear();this.gesture=undefined;}
     this.nativeHands=hands.length>0;
-    if(hands.length>1)this.textTap=undefined;
+    if(hands.length>1)this.tap=undefined;
     const down=new Set(hands.map(t=>t.identifier));
     for(const id of this.ignoredHands)if(!down.has(id))this.ignoredHands.delete(id);
     const contacts=new Map<number,XY>();
@@ -735,6 +753,10 @@ export class Drawing {
     this.touches=contacts;
     // Two fingers take over navigation before the provisional first stroke reaches history.
     if(this.finger && contacts.size>1)this.finish(false);
+    if(passThrough){
+      this.finishPinch(event.type!=='touchcancel');this.gesture=undefined;this.swipe=undefined;
+      return;
+    }
     if(this.finger){
       this.finger.nativeId??=contacts.keys().next().value;
       const sample=Array.from(event.changedTouches).find(t=>t.identifier===this.finger?.nativeId);
@@ -744,6 +766,7 @@ export class Drawing {
         if(ended || event.type==='touchmove' && event.timeStamp-this.pointerSampleTime>=32){
           this.sampleNativeFinger(sample,event.timeStamp,ended);
         }
+        if(ended && event.type==='touchend' && this.tap?.id===this.pointer)this.resolveTap(this.local(sample),event.timeStamp);
         if(ended)this.finish(event.type!=='touchcancel');
       }
       if(this.finger)return;
@@ -837,8 +860,6 @@ export class Drawing {
     if(this.predicted.length) this.predictionExpiry=e.timeStamp+2*this.cadence;
   }
   private move = (e:PointerEvent) => {
-    const tap=this.textTap;
-    if(tap && tap.id===e.pointerId && Math.hypot(this.local(e).x-tap.pos.x,this.local(e).y-tap.pos.y)>5)this.textTap=undefined;
     if(e.pointerType==='touch' && this.finger && e.pointerId===this.pointer && this.active){
       if(!this.nativeHands)this.touches.set(e.pointerId,this.local(e));
       this.pointerSampleTime=e.timeStamp;this.append(e);this.schedule(true);this.pointerPreview(e,true);
@@ -871,13 +892,19 @@ export class Drawing {
       this.pointerPreview(e,true,samples);
     } else if (!this.active) this.pointerPreview(e,false);
   };
-  private up = (e:PointerEvent) => {
-    const tap=this.textTap;
-    if(tap?.id===e.pointerId){
-      this.textTap=undefined;
-      const p=this.local(e);
-      if(!this.settings() && Math.hypot(p.x-tap.pos.x,p.y-tap.pos.y)<=5)this.editAt({x:this.camera.x+p.x/this.camera.zoom,y:this.camera.y+p.y/this.camera.zoom});
+  private resolveTap(p:XY,time:number){
+    const tap=this.tap;
+    this.tap=undefined;
+    if(!tap || Math.hypot(p.x-tap.pos.x,p.y-tap.pos.y)>5)return;
+    const point={x:this.camera.x+p.x/this.camera.zoom,y:this.camera.y+p.y/this.camera.zoom};
+    if(tap.edit && !this.settings())this.editAt(point);
+    else if(time-tap.time<400 && this.onFileTap?.(point,tap.file) && (tap.id===this.pointer || this.finger)){
+      // Discard only the provisional dot. A drag keeps its normal ink/eraser behavior.
+      this.finish(false);
     }
+  }
+  private up = (e:PointerEvent) => {
+    if(this.tap?.id===e.pointerId)this.resolveTap(this.local(e),e.timeStamp);
     if(this.panMouse===e.pointerId){this.panMouse=undefined;this.touches.delete(e.pointerId);this.startGesture();return;}
     if (e.pointerType==='touch') {
       if(this.finger && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t){
@@ -897,13 +924,13 @@ export class Drawing {
   };
   private cancel = (e:PointerEvent) => {
     this.handPointers.delete(e.pointerId);
-    this.textTap=undefined;if(this.panMouse===e.pointerId)this.panMouse=undefined;
+    this.tap=undefined;if(this.panMouse===e.pointerId)this.panMouse=undefined;
     if(this.finger && e.pointerId===this.pointer)this.finish(false);
     if(!this.nativeHands && this.touches.has(e.pointerId))this.finishPinch(false);
     if (!this.nativeHands && this.touches.delete(e.pointerId)) this.startGesture();
     if ((e.pointerType==='pen' || e.pointerType==='mouse') && e.pointerId===this.pointer && this.active && e.timeStamp>=this.active.points[0].t) {this.lastEnd=e.timeStamp;this.finish();}
   };
-  private interrupt() { this.finishPinch(false);this.textTap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
+  private interrupt() { this.finishPinch(false);this.tap=undefined;this.panMouse=undefined;this.finish();this.cancelCue();this.pressedMark=undefined;this.consumed=false;this.nativeHands=false;this.handPointers.clear();this.ignoredHands.clear(); this.touches.clear(); this.gesture=undefined; this.hide();if(this.interactiveNavigation)this.settleNavigation(); }
   finish(keep=true) {
     if(!keep)discardPencil(this.canvas);
     if (!this.active) return;
@@ -934,8 +961,8 @@ export class Drawing {
     // A normal iPad finger can cover 44 CSS px. Pen contact already suppresses every hand.
     return Math.max(width,height)>105 || Math.min(width,height)>70;
   }
-  onImagePinch?:(a:XY,b:XY)=>{move:(a:XY,b:XY)=>void;end:(commit:boolean)=>void}|undefined;
-  private imagePinch?:ReturnType<NonNullable<Drawing['onImagePinch']>>;
+  onFilePinch?:(a:XY,b:XY)=>{move:(a:XY,b:XY)=>void;end:(commit:boolean)=>void}|undefined;
+  private filePinch?:ReturnType<NonNullable<Drawing['onFilePinch']>>;
   onPageSwipe?:(point:XY)=>((step:number)=>void)|undefined;
   private swipe?:{turn:(step:number)=>void;dx:number};
   private handPoints(){
@@ -943,7 +970,7 @@ export class Drawing {
     return [...this.touches.values()].map(p=>({x:x+p.x/zoom,y:y+p.y/zoom}));
   }
   private finishPinch(commit:boolean){
-    this.imagePinch?.end(commit);this.imagePinch=undefined;
+    this.filePinch?.end(commit);this.filePinch=undefined;
     if(!commit)this.swipe=undefined;
   }
   private pair() {
@@ -960,10 +987,10 @@ export class Drawing {
       const turn=this.onPageSwipe(this.handPoints()[0]);
       if(turn)this.swipe={turn,dx:0};
     }
-    if(pair?.distance && !this.active && this.onImagePinch){
+    if(pair?.distance && !this.active && this.onFilePinch){
       const [a,b]=this.handPoints();
-      this.imagePinch=this.onImagePinch(a,b);
-      if(this.imagePinch && this.interactiveNavigation)this.settleNavigation();
+      this.filePinch=this.onFilePinch(a,b);
+      if(this.filePinch && this.interactiveNavigation)this.settleNavigation();
     }
     if(!pair && this.interactiveNavigation)this.settleNavigation();
     if(!this.active){
@@ -978,9 +1005,9 @@ export class Drawing {
   private updateGesture() {
     const pair=this.pair(), g=this.gesture;
     if (!g || !pair || this.consumed) return;
-    if(this.imagePinch){
+    if(this.filePinch){
       const [a,b]=this.handPoints();
-      if(b)this.imagePinch.move(a,b);
+      if(b)this.filePinch.move(a,b);
       return;
     }
     if(this.swipe){

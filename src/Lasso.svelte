@@ -5,7 +5,7 @@
   import {glass} from './glass';
   import Icon from './Icon.svelte';
 
-  let {camera,box,count,grouped,select,clear,transform,group,navigate,wheel}:{
+  let {camera,box,count,grouped,select,clear,transform,group,wheel}:{
     camera:Camera;
     box?:Box;
     count:number;
@@ -14,14 +14,13 @@
     clear:()=>void;
     transform:(value:InkTransform|null,commit?:boolean)=>void;
     group:()=>void;
-    navigate:(before:Position,after:Position,ratio:number)=>void;
     wheel:(event:WheelEvent)=>void;
   }=$props();
   let stage:HTMLElement;
   let line=$state.raw<Position[]>([]);
   type Gesture = {id:number;mode:'trace'|'move'|'scale';start:Position;box?:Box};
   let gesture:Gesture|undefined;
-  const fingers=new Map<number,Position>();
+  const fingers=new Set<number>();
   let frame=0, last:Position|undefined;
   const screen=(p:Position)=>({x:(p.x-camera.x)*camera.zoom,y:(p.y-camera.y)*camera.zoom});
   const topLeft=$derived(box?screen(box):undefined);
@@ -33,17 +32,12 @@
     return {x:e.clientX-rect.left,y:e.clientY-rect.top};
   }
   function world(p:Position){return {x:camera.x+p.x/camera.zoom,y:camera.y+p.y/camera.zoom};}
-  function pairing(){
-    if(fingers.size!==2)return;
-    const [a,b]=[...fingers.values()];
-    return {pos:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:Math.hypot(a.x-b.x,a.y-b.y)};
-  }
   function begin(event:PointerEvent){
     if(event.button!==0)return;
     const target=event.target;
     if(!(target instanceof Element) || target.closest('.lasso-actions'))return;
     const pt=local(event);
-    if(event.pointerType==='touch')fingers.set(event.pointerId,pt);
+    if(event.pointerType==='touch')fingers.add(event.pointerId);
     stage.setPointerCapture(event.pointerId);
     if(fingers.size>1){cancel();return;}
     if(gesture)return;
@@ -67,10 +61,6 @@
   }
   function move(event:PointerEvent){
     const pt=local(event);
-    const pair=pairing();
-    if(fingers.has(event.pointerId))fingers.set(event.pointerId,pt);
-    const next=pairing();
-    if(pair && next && pair.distance>0){navigate(pair.pos,next.pos,next.distance/pair.distance);return;}
     if(gesture?.id!==event.pointerId)return;
     if(gesture.mode==='trace'){trace(world(pt));return;}
     last=world(pt);
