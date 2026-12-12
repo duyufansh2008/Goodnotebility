@@ -537,4 +537,9 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "快速切換縮放方向或放手時，筆跡曾短暫錯位。現在註記和文件一起移動，底圖切換時保留對齊的筆跡。開啟設定裡的效能取樣，畫板會分別顯示瀏覽器和平移縮放影格率。短手勢跨兩個影格就能留下記錄。省電模式預設關閉，開啟後只在移動時降低工具列折射精度。",
     "Ink could briefly shift when a pinch reversed or ended. Annotations now move with the document and stay aligned while the final view loads. Start sampling in Performance to see browser and pan/zoom FPS on the board. Short gestures count once they span two frames. Optional Low Power Mode lowers toolbar refraction resolution during movement only."
   ],
+  "2026-12-12-lasso-mask-title": ["套索移動時保留筆跡和擦除痕跡", "Keep ink intact when moving a lasso selection"],
+  "2026-12-12-lasso-mask-body": [
+    "以前把字移到擦過的位置，筆畫可能缺一塊，附近的字也可能被誤擦。現在移動和縮放會保留原來的缺口，不影響其他筆跡。改善了深色模式和不同紙色下的工具列與目錄對比度，修復了連續切換頁面偶爾無回應的問題，效能報告也會區分不同的算繪後端。",
+    "Moving handwriting over an old eraser mark could hide parts of a stroke or erase nearby ink. Moving and resizing now preserve existing gaps without cutting into other strokes. Toolbars and the contents list are easier to read across themes and paper colors. Rapid page changes no longer stall during initialization, and performance reports separate rendering backends."
+  ],
 };

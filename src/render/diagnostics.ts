@@ -66,7 +66,7 @@ function group() {
     device:deviceClass(),paper,glass:surface(root.glassRenderer),atlas,controls:surface(root.sliderRenderer),
     build:root.renderBuild ?? 'development'};
 }
-const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.paper,report.build].join('/');
+const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.device,report.paper,report.glass,report.atlas,report.controls,report.build].join('/');
 export function metric(key:Metric,value:number) {
   if (!recording || location.pathname!==workspacePath || document.hidden || !Number.isFinite(value) || value<0) return;
   if (key!=='inkMs' && performance.now()-recentInteraction>750) return;

@@ -34,7 +34,7 @@
   import type { Stroke } from './ink';
   import BlockSelection from './BlockSelection.svelte';
   import Lasso from './Lasso.svelte';
-  import {isStroke,lassoBounds,sameStroke,selectInk,selectInkErasers,transformInk,type InkTransform,type Position} from './lasso';
+  import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,transformInk,type InkTransform,type Position} from './lasso';
   import {blockBox,contains,containsBlock,editableBlock,sameBlock,type Block} from './blocks';
   import {rotatePoint} from './rotation';
   import {isSheet} from './sheet';
@@ -104,7 +104,7 @@
   let selecting=$state(false),selected=$state.raw<Block|null>(null),previewing:Block|null=null;
   let blockControls=$state.raw<ReturnType<typeof BlockSelection>>(), selectButton=$state<HTMLButtonElement>();
   let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
-  let inkPreview:{before:Stroke[];after:Stroke[]}|undefined;
+  let inkPreview:{before:Stroke[];source:Stroke[];after:Stroke[]}|undefined;
   const inkBox=$derived(lassoBounds(lassoStrokes));
   const groupedInk=$derived(!!lassoStrokes[0]?.group && lassoStrokes.every(s=>s.group===lassoStrokes[0].group));
   const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
@@ -161,11 +161,12 @@
     if(!change){stopInkPreview();return;}
     if(!lassoStrokes.length)return;
     const ids=new Set(lassoStrokes.map(stroke=>stroke.id));
-    const before=inkPreview?.before ?? [...lassoStrokes,...selectInkErasers(engine.scene.entries.values(),ids)];
-    const after=transformInk(before,change);
+    const before=inkPreview?.before ?? lassoStrokes;
+    const source=inkPreview?.source ?? prepareMove(engine.scene.entries.values(),before);
+    const after=transformInk(source,change);
     if(commit){stopInkPreview();commitInk(before,after);return;}
     replaceInk(inkPreview?.after ?? before,after);
-    inkPreview={before,after};
+    inkPreview={before,source,after};
     selectedInk([...ids]);
   }
   function groupInk(){

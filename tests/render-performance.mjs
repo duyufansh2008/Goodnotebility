@@ -82,13 +82,16 @@ try {
       await page.getByText('本机模式对照',{exact:true}).waitFor();
       const result=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),report);
       assert.deepEqual([...new Set(Object.values(result.local).map(g=>g.variant))].sort(),['current','previous']);
-      for(const g of Object.values(result.local)){
+      for(const [key,g] of Object.entries(result.local)){
         assert.equal(g.device,'ipad');
-        assert(g.metrics.frameMs?.some(n=>n>0),JSON.stringify({engine:name,mode:g.mode,metrics:Object.keys(g.metrics)}));
-        assert(g.metrics.frameFps?.some(n=>n>0),'browser FPS is recorded');
-        assert(g.metrics.navigationFps?.some(n=>n>0),'board navigation FPS is recorded');
-        if(CDP)assert(g.metrics.inkMs?.some(n=>n>0),'trusted automation pen events are sampled');
-        else assert.equal(g.metrics.inkMs,undefined,'mouse input is not Apple Pencil');
+        assert.equal(key,[g.mode,g.variant,g.device,g.paper,g.glass,g.atlas,g.controls,g.build].join('/'));
+      }
+      // A fallback can split pen and navigation samples between backends.
+      for(const variant of ['current','previous']){
+        const groups=Object.values(result.local).filter(g=>g.variant===variant);
+        const sampled=metric=>groups.some(g=>g.metrics[metric]?.some(n=>n>0));
+        for(const metric of ['frameMs','frameFps','navigationFps'])assert(sampled(metric),variant+' '+metric);
+        assert.equal(sampled('inkMs'),!!CDP,'only trusted pen events are sampled');
       }
       const toggle=page.getByRole('switch',{name:'把性能统计发送给 Miles Write'});
       await toggle.click();

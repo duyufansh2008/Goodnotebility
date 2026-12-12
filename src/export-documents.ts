@@ -1,12 +1,12 @@
 import {tr} from './i18n.ts';
-import { drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
+import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
 import { textBounds, paintText } from './text';
 import { pageFrames, type DocumentItem } from './documents';
 import { bitmap,pdfBytes } from './local-media';
 import { prepareMath } from './canvas-math';
 
 function inkEntries(items:Item[]) {
-  return items.flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?textBounds(s):strokeBounds(s)}]);
+  return [...items].sort(comparePaint).flatMap(s=>s.tool==='document'?[]:[{s,box:s.tool==='text'?textBounds(s):strokeBounds(s)}]);
 }
 type Ink=ReturnType<typeof inkEntries>;
 function inkLayer(box:Box,ink:Ink) {

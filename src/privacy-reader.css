@@ -33,6 +33,7 @@ a:focus-visible {outline:2px solid #235db2;outline-offset:4px;border-radius:3px}
 @media(max-width:770px){
   .privacy-layout {grid-template-columns:1fr;gap:24px}
   .privacy-contents {position:static;grid-row:1;padding:12px 14px;background:#ecf2fa;border:1px solid #cfd9e6;border-radius:10px}
+  :root.dark .privacy-contents {background:#222b36}
 }
 
 :root.dark {

@@ -1,4 +1,4 @@
-import {inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink';
+import {paintOrder,inkPoints, overlap, strokeBounds, union, type Box, type Item, type Stroke} from './ink';
 
 export type Position = {x:number;y:number};
 export type InkTransform = {x:number;y:number;scale:number;anchor:Position};
@@ -62,20 +62,24 @@ export function selectInk(entries:Iterable<{stroke:Item;box:Box}>,polygon:Positi
   return [...ids];
 }
 
-export function selectInkErasers(entries:Iterable<{stroke:Item;box:Box}>,selected:Set<string>){
-  const strokes=[...entries].filter(e=>isStroke(e.stroke));
-  return strokes.filter((entry):entry is {stroke:Stroke;box:Box}=>{
-    if(entry.stroke.tool!=='eraser')return false;
-    // Erasers are ordered operations on the whole board. Carry a mark only if
-    // its affected ink belongs to the selection, leaving shared marks in place.
-    const affected=strokes.filter(other=>other.stroke.tool!=='eraser' && other.stroke.id<entry.stroke.id && overlap(other.box,entry.box));
-    return affected.length>0 && affected.every(other=>selected.has(other.stroke.id));
-  }).map(({stroke})=>stroke);
+export function prepareMove(entries:Iterable<{stroke:Item;box:Box}>,selected:Stroke[]){
+  const marks=[...entries].filter((e):e is {stroke:Stroke;box:Box}=>e.stroke.tool==='eraser');
+  const last=marks.reduce((id,e)=>e.stroke.id.localeCompare(id)>0?e.stroke.id:id,'');
+  return selected.map(s=>{
+    const order=paintOrder(s);
+    if(last.localeCompare(order)<=0)return s;
+    const box=strokeBounds(s),erasures=[...s.erasures??[]];
+    for(const {stroke,box:area} of marks){
+      if(stroke.id.localeCompare(order)>0 && overlap(area,box))
+        erasures.push({size:stroke.size,points:stroke.points});
+    }
+    return {...s,afterEraser:last,erasures};
+  });
 }
 
 export function transformInk(strokes:Stroke[],change:InkTransform):Stroke[]{
   let min=0,max=Infinity;
-  for(const stroke of strokes){
+  for(const s of strokes)for(const stroke of [s,...s.erasures??[]]){
     min=Math.max(min,.05/stroke.size);
     max=Math.min(max,1024/stroke.size);
   }
@@ -84,6 +88,9 @@ export function transformInk(strokes:Stroke[],change:InkTransform):Stroke[]{
   const move=(p:Position)=>({x:anchor.x+(p.x-anchor.x)*scale+change.x,y:anchor.y+(p.y-anchor.y)*scale+change.y});
   return strokes.map(stroke=>({
     ...stroke,size:stroke.size*scale,
+    ...(stroke.erasures && {erasures:stroke.erasures.map(mask=>({
+      size:mask.size*scale,points:mask.points.map(p=>({...p,...move(p)}))
+    }))}),
     points:(scale===1?stroke.points:[...inkPoints(stroke)]).map(p=>({...p,...move(p)})),
     ...(scale!==1 && {stabilizeZoom:undefined}),
     ...(stroke.shape && {shape:{...stroke.shape,...move(stroke.shape),rx:stroke.shape.rx*scale,ry:stroke.shape.ry*scale}}),
@@ -94,6 +101,7 @@ export function sameStroke(a:Stroke,b:Stroke){
   if(a===b)return true;
   if(a.tool!==b.tool || a.group!==b.group || a.size!==b.size || a.angle!==b.angle ||
     a.color!==b.color || a.stabilizeZoom!==b.stabilizeZoom || a.points.length!==b.points.length)return false;
+  if(a.afterEraser!==b.afterEraser || JSON.stringify(a.erasures)!==JSON.stringify(b.erasures))return false;
   if(JSON.stringify(a.shape)!==JSON.stringify(b.shape))return false;
   return a.points.every((p,i)=>{
     const q=b.points[i];

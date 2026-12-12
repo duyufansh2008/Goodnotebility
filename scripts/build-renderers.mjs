@@ -19,6 +19,11 @@ try {
     if(path==='src/render/navigation-paper.ts')continue;
     const file=resolve(staging,path);
     let value=git('show',baselineRevision+':'+path);
+    if(path==='src/scene.ts')value=value.toString()
+      .replace('import { drawStroke','import { comparePaint, paintOrder, drawStroke')
+      .replace('stroke.id.localeCompare(this.latestId)','paintOrder(stroke).localeCompare(this.latestId)')
+      .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')
+      .replace('a.stroke.id.localeCompare(b.stroke.id)','comparePaint(a.stroke,b.stroke)');
     if(path==='src/glass.ts'){
       const prepare=/export function prepareGlass[\s\S]+?(?=export function warmGlass)/;
       const glass=readFileSync('src/glass.ts','utf8');

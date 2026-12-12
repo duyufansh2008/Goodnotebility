@@ -32,6 +32,7 @@
   filter: var(--write-night-colors);
 }
 :is(.live-lenses, .glass-surface) { filter: var(--write-night-colors) }
+:root[data-paper-color="black"] main.personal-paper .material:not([data-glass-ready]),
 :root.dark .material:not([data-glass-ready]),
 :root.dark .menu-skin[data-card] {
   background: #2f3946df;
@@ -42,6 +43,8 @@
 :root.dark :is(.demo-board .tool,.demo-board .edits button) { color: var(--write-text) }
 :root.dark :is(.journal-role,.placement-actions span,.filename,.policy-header p,.login-copy) { color: var(--write-muted) }
 :root.dark .account-save-status { color: var(--write-muted); background: #242c36ed }
+:root.dark .editor-formats { background: #282e36f5; --write-accent: #9cc6ff }
+:root[data-paper-color="black"] main.personal-paper .tool.chosen { color: #9cc6ff }
 :root.dark :is(.policy-header,.login-panel,.block-actions) {
   color: var(--write-text);
   background: var(--write-panel);
@@ -98,10 +101,12 @@
 :root[data-paper-pattern="blank"] :is(main.personal-paper, .settings-paper) .paper-grid { background-image: none }
 :root[data-paper-color="black"] main.personal-paper { color: #edf0f3 }
 :root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper {
+  --write-accent: #164b8a;
   --write-text: #252831;
   color: var(--write-text);
 }
 :root.dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper .assistant-frame {
+  --write-accent: #9cc6ff;
   --write-text: #edf0f3;
 }
 

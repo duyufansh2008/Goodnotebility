@@ -1,7 +1,7 @@
 import { raster, rasterContext, type Raster, type RasterContext } from './render/raster';
 import { textBounds, paintText } from './text';
 import { shapePath } from './shapes';
-import { drawStroke, inkPath, overlap, strokeBounds } from './ink';
+import { comparePaint, paintOrder, drawStroke, inkPath, overlap, strokeBounds } from './ink';
 import type { DocumentItem } from './documents';
 import type { Box, Camera, InkItem, Item } from './ink';
 
@@ -52,8 +52,8 @@ export class Scene {
         if (!bucket?.size) this.grid.delete(key);
       }
     }
-    const append = visible && stroke.id.localeCompare(this.latestId)>0;
-    if (append) this.latestId=stroke.id;
+    const append = visible && paintOrder(stroke).localeCompare(this.latestId)>0;
+    if (append) this.latestId=paintOrder(stroke);
     for (const [key,tile] of this.tiles) if (overlap(tile.box,entry.box)) {
       // A pinch leaves cached tiles at several resolutions. Defer appends
       // until each tile is actually needed instead of painting every scale
@@ -104,7 +104,7 @@ export class Scene {
     const canvas = raster(); canvas.width = canvas.height = tileSize;
     const ctx = rasterContext(canvas);
     ctx.setTransform(scale,0,0,scale,-x*tileSize,-y*tileSize);
-    for (const e of visible.sort((a,b)=>a.stroke.id.localeCompare(b.stroke.id))) {
+    for (const e of visible.sort((a,b)=>comparePaint(a.stroke,b.stroke))) {
       this.drawEntry(ctx,e);
     }
     tile={canvas,box,revision:0};
