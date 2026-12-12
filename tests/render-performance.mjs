@@ -104,7 +104,7 @@ try {
       assert(data.groups.some(group=>group.variant==='previous' && group.metrics.frameMs.count>0));
       const hist=Array(bins.inkMs.length+1).fill(0);
       hist[0]=4;
-      const batch={id:crypto.randomUUID(),build:'index-integrityTest',device:'other',mode:'previous',variant:'previous',
+      const batch={id:crypto.randomUUID(),build:'index-integrity-'+name,device:'other',mode:'previous',variant:'previous',
         paper:'canvas2d',glass:'webgl2',atlas:'webgl2',controls:'css',metrics:{inkMs:hist}};
       const post=(payload,requestOrigin=origin)=>ctx.request.post(origin+reportPath,{data:payload,headers:{Origin:requestOrigin}});
       assert.equal((await post(batch,'https://invalid.test')).status(),403);
