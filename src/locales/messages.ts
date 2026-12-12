@@ -2,6 +2,11 @@
 export const messages:Record<string,readonly [string,string]>={
   "省电模式":["省電模式","Low Power Mode"],
   "平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。":["平移或縮放時降低工具列的玻璃折射精度，停下後恢復。筆跡和文件的清晰度不變。","Use lower resolution for toolbar refraction while panning or zooming. Full detail returns when you stop. Ink and documents stay sharp."],
+  "书写更新帧率":["書寫更新影格率","Ink updates"],
+  "新版渲染":["新版算繪","Current renderer"],
+  "书写":["書寫","Ink"],
+  "最近画板":["最近畫板","Last board"],
+  "标准画质":["標準畫質","Standard detail"],
   "浏览器交互帧率":["瀏覽器互動影格率","Browser FPS during interaction"],
   "画板平移与缩放帧率":["畫板平移與縮放影格率","Board FPS during pan and zoom"],
   "画板帧率 P50":["畫板影格率 P50","Board FPS P50"],

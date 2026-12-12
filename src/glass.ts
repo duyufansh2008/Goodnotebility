@@ -41,8 +41,8 @@ export function paperPainted(canvas:HTMLCanvasElement,view:Camera,area:Box,ratio
 }
 
 type PageFrame=ReturnType<typeof pageFrames>[number];
-const pages=new Map<HTMLImageElement,PageFrame>();
-export function glassPage(img:HTMLImageElement,frame:PageFrame) {
+const pages=new Map<HTMLImageElement|HTMLCanvasElement,PageFrame>();
+export function glassPage(img:HTMLImageElement|HTMLCanvasElement,frame:PageFrame) {
   const refresh=()=>{
     pagesRevision++;
     if(source && !pageFrame)pageFrame=requestAnimationFrame(()=>{
@@ -54,6 +54,7 @@ export function glassPage(img:HTMLImageElement,frame:PageFrame) {
     for(const update of surfaces.values())update();
   };
   pagesRevision++;pages.set(img,frame);img.addEventListener('load',refresh);
+  if(img instanceof HTMLCanvasElement)refresh();
   return {update(next:PageFrame){
     pages.set(img,next);
     if(next.doc!==frame.doc)refresh();
@@ -93,7 +94,7 @@ function paintBackground(back:CanvasRenderingContext2D,camera:Camera,ox:number,o
   for(const [img,{doc,box:b,rect,page}] of pages){
     const x=(b.x-camera.x)*camera.zoom-ox,y=(b.y-camera.y)*camera.zoom-oy;
     const w=(b.right-b.x)*camera.zoom,h=(b.bottom-b.y)*camera.zoom;
-    if(!img.complete || !img.naturalWidth || x>=W || y>=H || x+w<=0 || y+h<=0)continue;
+    if(img instanceof HTMLImageElement && (!img.complete || !img.naturalWidth) || x>=W || y>=H || x+w<=0 || y+h<=0)continue;
     back.save();
     back.translate(-camera.x*camera.zoom-ox,-camera.y*camera.zoom-oy);back.scale(camera.zoom,camera.zoom);
     rotateCanvas(back,doc);

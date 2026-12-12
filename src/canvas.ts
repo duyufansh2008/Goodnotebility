@@ -1,4 +1,4 @@
-import {discardPencil, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
+import {discardPencil, writingDelivered, finishWriting, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';
 import { inkKnot, cueAt, type InkCue } from './ai-gesture';
 import type { openPaper } from './render/paper-display';
 import { paperQueueLimit } from './render/paper-frame';
@@ -183,6 +183,7 @@ export class Drawing {
         this.clearNavigationPaper();
         this.pencilPreview.presented(frame.sequence,this.camera,this.ratio,()=>this.predicted);
         paperPainted(this.gpu.canvas,frame.camera,frame.area,frame.ratio,this.pencilPreview,!!this.active);
+        if(this.active)writingDelivered();
         pencilDelivered(frame.pencil);
         this.presented(frame.presented);
       }
@@ -346,6 +347,7 @@ export class Drawing {
       const start=detailedRendering?performance.now():0;
       const area=this.pencilPreview.draw(this.active!,this.predicted,this.camera,this.ratio);
       if(area){
+        writingDelivered();
         pencilDelivered(takePencil(this.canvas,this.active!.id));
         paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
         this.pacing.update('ink',start?performance.now()-start:0);
@@ -393,6 +395,7 @@ export class Drawing {
           this.pencilPreview.presented(this.pencilPreview.sequence,this.camera,this.ratio,()=>this.predicted);
         }
         paperPainted(this.gpu?.canvas ?? this.canvas,this.camera,area,this.ratio,this.gpu?this.pencilPreview:undefined,!!this.active);
+        if(this.active)writingDelivered();
         pencilDelivered(pencil);
         this.presented(presented);
       }
@@ -833,6 +836,7 @@ export class Drawing {
     if(!consumed)this.pencilPreview.finish(s,this.camera,this.ratio);
     else this.pencilPreview.reset();
     if(!keep){this.full=true;this.rendered=0;}
+    if(this.active)finishWriting();
     this.active=undefined; this.pointer=undefined; this.penTouch=undefined;this.finger=undefined;this.pointerSampleTime=-Infinity; this.predicted=[]; this.lastPreview=undefined;
 
     if(!consumed){

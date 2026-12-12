@@ -438,10 +438,11 @@
     return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
   let gridZoom=$state(1);
-  let browserFps=$state<number>(),navigationFps=$state<number>();
+  let browserFps=$state<number>(),navigationFps=$state<number>(),writingFps=$state<number>();
   onMount(()=>{
     if(recording && !temporary && !log)return watchRates((key,value)=>{
       if(key==='frameFps')browserFps=value;
+      else if(key==='writingFps')writingFps=value;
       else navigationFps=value;
     });
   });
@@ -886,7 +887,7 @@
   {:else if !demo}
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
     {#if recording && !log && !temporary}
-      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS</div>
+      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS{#if writingFps!==undefined} · {tr('书写')} {writingFps} FPS{/if}</div>
     {/if}
     {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {/if}

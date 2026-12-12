@@ -5,13 +5,14 @@ import {GlassSelect} from './components/liquid-glass/glass-select';
 import {tr} from './i18n';
 import {readRenderSettings,renderVariant,settingsKey, type RenderMode, type RenderSettings as Preferences} from './render/preferences.mjs';
 import {readReports,saveReports,flush,uploadReports,type Metric,type RenderReport} from './render/diagnostics';
-import {bins,histogramSize,percentile} from './render/report-shape.mjs';
+import {bins,edgesFor,histogramSize,percentile} from './render/report-shape.mjs';
 import './render-settings.css';
 
 const names:Record<RenderMode,string>={auto:'自动选择',previous:'原版渲染',webgpu:'最新版 WebGPU'};
 const metrics:Record<Metric,[string,string]> = {
   inkMs:['触笔事件到墨迹交付','ms'],
   frameFps:['浏览器交互帧率','FPS'],
+  writingFps:['书写更新帧率','FPS'],
   navigationFps:['画板平移与缩放帧率','FPS'],
   frameMs:['交互帧间隔','ms'],
   cpuMs:['纸面主线程绘制与提交','ms'],
@@ -25,19 +26,24 @@ const metrics:Record<Metric,[string,string]> = {
 const keys=Object.keys(metrics) as Metric[];
 function metricValue(values:number[],key:Metric,q:number) {
   const sample=percentile(values,key,q);
-  return sample ? (sample.overflow?'>':'≈')+sample.value : '—';
+  if(!sample)return '—';
+  const exact=key.endsWith('Fps') && values.length===bins[key].length+1;
+  return (sample.overflow?'>':exact?'':'≤')+sample.value;
 }
 function Distribution({report,metric}: {report:RenderReport;metric:Metric}) {
   const [name,unit]=metrics[metric];
   const values=report.metrics[metric] ?? [];
   const total=histogramSize(values);
-  const highest=Math.max(1,...values);
+  const edges=edgesFor(metric,values);
+  const stride=edges.length>100?6:1;
+  const bars=Array.from({length:Math.ceil(values.length/stride)},(_,i)=>histogramSize(values.slice(i*stride,(i+1)*stride)));
+  const highest=Math.max(1,...bars);
   return <article className="render-chart">
     <h4>{tr(name)}{unit && <small> {unit}</small>}</h4>
     {total ? <>
       <div className="render-histogram" aria-hidden="true">
-        {values.map((count,i)=><i key={i} style={{'--bar':count/highest} as React.CSSProperties}
-          title={`${i===bins[metric].length?'> ': '≤ '}${bins[metric][Math.min(i,bins[metric].length-1)]} ${unit} · ${count}`}/>)}
+        {bars.map((count,i)=><i key={i} style={{'--bar':count/highest} as React.CSSProperties}
+          title={`${i*stride===edges.length?'> ': '≤ '}${edges[Math.min((i+1)*stride-1,edges.length-1)]} ${unit} · ${count}`}/>)}
       </div>
       <div className="render-axis" aria-hidden="true"><span>0</span><span>{bins[metric].at(-1)}{unit && ' '+unit}+</span></div>
       <dl className="render-percentiles">
@@ -70,6 +76,7 @@ export function RenderSettings() {
   const groups=Object.entries(report.local).reverse();
   const build=document.documentElement.dataset.renderBuild;
   const current=groups.find(([key])=>key===selected) ??
+    groups.find(([,group])=>group.build===build && group.mode===settings.mode && group.powerSaving===settings.powerSaving) ??
     groups.find(([,group])=>group.build===build && group.mode===settings.mode) ??
     groups.find(([,group])=>group.mode===settings.mode) ?? groups.at(0);
   const save=(next:Preferences,reload=false)=>{
@@ -82,7 +89,9 @@ export function RenderSettings() {
     else if (next.share) void uploadReports();
   };
   const actual=document.documentElement.dataset.renderVariant ?? renderVariant(settings.mode);
-  const title=(group:RenderReport)=>tr(names[group.mode])+' · '+group.paper;
+  const title=(group:RenderReport)=>tr(names[group.mode])+' · '+group.paper+
+    (group.powerSaving===undefined?'':' · '+tr(group.powerSaving?'省电模式':'标准画质'));
+  const backend=document.querySelector('canvas.paper.ready')?.getAttribute('data-renderer') ?? document.documentElement.dataset.lastPaper;
   return <>
     <section className="settings-section render-settings" aria-labelledby="render-settings-title">
       <h2 id="render-settings-title">{tr('渲染模式')}</h2>
@@ -92,7 +101,7 @@ export function RenderSettings() {
           options={Object.entries(names).map(([value,label])=>({value,label:tr(label)}))}/>
       </div>
       <p>{tr('自动模式优先使用 WebGPU，浏览器不支持时会自动切换。遇到显示问题可选原版。')}</p>
-      <p className="render-active">{tr('当前生效')} <strong>{tr(names[settings.mode])} · {tr(actual==='previous'?'原版渲染':'最新版 WebGPU')}</strong></p>
+      <p className="render-active">{tr('当前生效')} <strong>{tr(names[settings.mode])} · {tr(actual==='previous'?'原版渲染':'新版渲染')}{backend && ' · '+tr('最近画板')+' '+backend}</strong></p>
       {mode!==settings.mode && <GlassButton size="lg" onClick={()=>{flush();save({...settings,mode},true);}}>{tr('应用并重新加载')}</GlassButton>}
       <div className="render-switch">
         <Switch key={switchKey} label={tr('省电模式')} checked={settings.powerSaving} size="lg" labelSide="left"
@@ -110,7 +119,7 @@ export function RenderSettings() {
       </div>
       <p>{tr(settings.recording?'采样已开启。返回画板写几笔、平移或缩放，再打开这里查看。':'开始后返回画板，用 Apple Pencil 落笔、连续书写，再平移和缩放。切换模式后可重复同一组动作。')}</p>
       {current && <div className="frame-summary">
-        {(['frameFps','navigationFps'] as const).map(key=><div key={key}>
+        {(['frameFps','navigationFps','writingFps'] as const).filter(key=>key!=='writingFps' || current[1].metrics.writingFps).map(key=><div key={key}>
           <span>{tr(metrics[key][0])} · P50</span>
           <strong>{metricValue(current[1].metrics[key]??[],key,.5)} FPS</strong>
           <small>{tr('{0} 个样本',histogramSize(current[1].metrics[key]??[]))}</small>

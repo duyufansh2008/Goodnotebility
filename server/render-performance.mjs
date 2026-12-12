@@ -1,4 +1,4 @@
-import {bins, comparableMetrics, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../src/render/report-shape.mjs';
+import {bins, edgesFor, comparableMetrics, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../src/render/report-shape.mjs';
 
 const retention=30*86400;
 const quota=60000;
@@ -9,6 +9,7 @@ function validate(data) {
   if (!data || typeof data!=='object' || Array.isArray(data) ||
       typeof data.id!=='string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(data.id) ||
       typeof data.build!=='string' || !/^index-[A-Za-z0-9_-]{6,24}$/.test(data.build) ||
+      ('powerSaving' in data && typeof data.powerSaving!=='boolean') ||
       !known(devices,data.device) || !known(modes,data.mode) || !known(variants,data.variant) ||
       !known(paperBackends,data.paper) || !known(glassBackends,data.glass) ||
       !known(glassBackends,data.atlas) || !known(glassBackends,data.controls) ||
@@ -18,7 +19,7 @@ function validate(data) {
   const metrics={};
   for (const [key,counts] of Object.entries(data.metrics)) {
     if (!Object.hasOwn(bins,key) || !Array.isArray(counts) ||
-        counts.length!==bins[key].length+1 || !counts.every(n=>Number.isInteger(n) && n>=0 && n<=10000) ||
+        counts.length!==edgesFor(key,counts).length+1 || !counts.every(n=>Number.isInteger(n) && n>=0 && n<=10000) ||
         histogramSize(counts)>10000) throw fail(422,'Invalid metric histogram');
     if (histogramSize(counts)) metrics[key]=counts;
   }
@@ -71,6 +72,10 @@ export function openRenderPerformance(db,origin) {
       if (!known(devices,device)) throw fail(400,'Invalid device');
       const groups=new Map();
       for (const {metrics,...dimensions} of rows.iterate(device,now-retention)) {
+        // Keep the existing database and queued pre-upgrade reports readable.
+        const [mode,power]=dimensions.mode.split('/');
+        dimensions.mode=mode;
+        if(power)dimensions.powerSaving=power==='saving';
         const key=JSON.stringify(dimensions);
         let group=groups.get(key);
         if (!group) {
@@ -103,7 +108,8 @@ export function openRenderPerformance(db,origin) {
     let data;
     try {data=JSON.parse(Buffer.concat(parts).toString());} catch {throw fail(400,'Invalid JSON');}
     const r=validate(data);
-    accepted+=Number(insert.run(r.id,now,r.device,r.mode,r.variant,r.build,r.paper,r.glass,r.atlas,r.controls,JSON.stringify(r.metrics)).changes);
+    const mode=r.powerSaving===undefined?r.mode:r.mode+(r.powerSaving?'/saving':'/standard');
+    accepted+=Number(insert.run(r.id,now,r.device,mode,r.variant,r.build,r.paper,r.glass,r.atlas,r.controls,JSON.stringify(r.metrics)).changes);
     res.writeHead(204,{'Cache-Control':'no-store'}).end();
   };
   return {handle,close:()=>clearInterval(timer)};

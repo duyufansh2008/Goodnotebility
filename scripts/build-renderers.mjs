@@ -25,7 +25,7 @@ try {
       .replace('this.latestId=stroke.id','this.latestId=paintOrder(stroke)')
       .replace('a.stroke.id.localeCompare(b.stroke.id)','comparePaint(a.stroke,b.stroke)');
     if(path==='src/glass.ts'){
-      const prepare=/export function prepareGlass[\s\S]+?(?=export function warmGlass)/;
+      const prepare=/type PageFrame=[\s\S]+?(?=export function warmGlass)/;
       const glass=readFileSync('src/glass.ts','utf8');
       const shared=glass.match(prepare)?.[0];
       if(!shared || !prepare.test(value.toString()))throw Error('Missing glass atlas preparation');

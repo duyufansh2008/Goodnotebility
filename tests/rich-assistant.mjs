@@ -65,7 +65,7 @@ async function exercise(engine){
     const pdf=await PDFDocument.create();pdf.addPage([280,380]).drawText('Canvas reference');
     await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'reference.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
     await page.getByRole('button',{name:'添加到当前画板'}).click();await page.getByRole('button',{name:'确认放置'}).click();
-    await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth>0);
+    await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth>0 || document.querySelector('.document-page > canvas')?.width>0);
     await page.evaluate(()=>{
       window.stages=[];
       const read=()=>{const s=document.querySelector('.assistant-frame')?.dataset.stage;if(s && !window.stages.includes(s))window.stages.push(s);};

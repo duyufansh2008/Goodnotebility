@@ -4,23 +4,23 @@ export function tracePreviousRenderer(source) {
     if (source.split(before).length!==2) throw Error('Previous renderer probe anchor changed: '+before);
     source=source.replace(before,after);
   };
-  replace("import { prepareMath }", "import {discardPencil, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';\nimport { prepareMath }");
+  replace("import { prepareMath }", "import {discardPencil, writingDelivered, finishWriting, metric, navigationDelivered, resetNavigationFps, pencilDelivered, pencilStarted, takePencil} from './render/diagnostics';\nimport { prepareMath }");
   replace('sequence:number;presented?', "sequence:number;pencil?:ReturnType<typeof takePencil>;presented?");
-  replace('this.presented(frame.presented);','pencilDelivered(frame.pencil);\n          this.presented(frame.presented);');
+  replace('this.presented(frame.presented);','if(this.active)writingDelivered();pencilDelivered(frame.pencil);\n          this.presented(frame.presented);');
   replace('if(area)paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);',`if(area){
-        pencilDelivered(takePencil(this.canvas,this.active!.id));
+        writingDelivered();pencilDelivered(takePencil(this.canvas,this.active!.id));
         paperPainted(this.gpu!.canvas,this.camera,area,this.ratio,this.pencilPreview,true);
       }`);
   replace('const presented=this.nextPresentation;', 'const presented=this.nextPresentation;\n    const pencil=takePencil(this.canvas);');
   replace('sequence:this.pencilPreview.sequence,presented};','sequence:this.pencilPreview.sequence,presented,pencil};');
-  replace('this.presented(presented);','pencilDelivered(pencil);\n        this.presented(presented);');
+  replace('this.presented(presented);','if(this.active)writingDelivered();pencilDelivered(pencil);\n        this.presented(presented);');
   replace('const cost=Math.max(performance.now()-start,this.workerCost);','if(area)metric(\'cpuMs\',performance.now()-start);\n    const cost=Math.max(performance.now()-start,this.workerCost);');
   replace('finger?:{nativeId?:number}) {','finger?:{nativeId?:number},trustedPenTime?:number) {');
   replace('this.active={...settings,id:newId(),points:[p]};','this.active={...settings,id:newId(),points:[p]};\n    pencilStarted(this.canvas,this.active.id,trustedPenTime);');
   replace('else this.begin(p,pos,e.pointerId);','else this.begin(p,pos,e.pointerId,undefined,e.isTrusted && e.pointerType===\'pen\'?e.timeStamp:undefined);');
   replace('if(!paired) this.begin({...p,roll:0},pos);','if(!paired) this.begin({...p,roll:0},pos,undefined,undefined,event.isTrusted?event.timeStamp:undefined);');
   replace('p.t>=this.lastEnd) this.begin(p,pos,e.pointerId);','p.t>=this.lastEnd) this.begin(p,pos,e.pointerId,undefined,e.isTrusted?e.timeStamp:undefined);');
-  replace('finish(keep=true) {','finish(keep=true) {\n    if(!keep)discardPencil(this.canvas);');
+  replace('finish(keep=true) {','finish(keep=true) {\n    if(this.active)finishWriting();if(!keep)discardPencil(this.canvas);');
   replace('    const surface=canvas.parentElement!;', '    const surface=canvas.parentElement!;\n    this.navigationPaper.mount(surface);');
   replace('    if(!paper.layer.isConnected)this.canvas.before(paper.layer);','');
   replace('      if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);','');

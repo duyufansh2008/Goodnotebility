@@ -143,3 +143,5 @@
 @media (max-width:840px) {
   .frame-readout {top:auto;bottom:calc(max(8px,env(safe-area-inset-bottom)) + 42px)}
 }
+
+.document-page > canvas {display:block;width:100%;height:100%}

@@ -100,7 +100,11 @@
     channel?.postMessage('deleted');
   }
   function select(id:number|'settings',doc=''){
-    if(id!==view && typeof view==='number' && view>0)finishDiagnostics();
+    if(id!==view && typeof view==='number' && view>0){
+      const backend=document.querySelector<HTMLCanvasElement>('canvas.paper.ready')?.dataset.renderer;
+      if(backend)document.documentElement.dataset.lastPaper=backend;
+      finishDiagnostics();
+    }
     initialDoc=doc;view=id;
     const personal=typeof id==='number' && id>0;
     if(personal){

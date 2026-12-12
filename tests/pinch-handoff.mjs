@@ -34,7 +34,7 @@ try{
       await page.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:'Pinch.pdf',mimeType:'application/pdf',buffer:pdf});
       await button('添加到当前画板').click();
       await button('确认放置').click();
-      await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth);
+      await page.waitForFunction(()=>document.querySelector('.document-page > canvas')?.width);
       await page.evaluate(()=>window.paperSettled());
       const result=await page.evaluate(async()=>{
         const paper=document.querySelector('.paper'),guide=document.querySelector('.document-page');
