@@ -67,8 +67,10 @@ export function RenderSettings() {
       window.removeEventListener('storage',refresh);
     };
   },[]);
-  const groups=Object.entries(report.local).sort(([a],[b])=>a.localeCompare(b));
+  const groups=Object.entries(report.local).reverse();
+  const build=document.documentElement.dataset.renderBuild;
   const current=groups.find(([key])=>key===selected) ??
+    groups.find(([,group])=>group.build===build && group.mode===settings.mode) ??
     groups.find(([,group])=>group.mode===settings.mode) ?? groups.at(0);
   const save=(next:Preferences,reload=false)=>{
     try {localStorage.setItem(settingsKey,JSON.stringify(next));}
@@ -92,6 +94,11 @@ export function RenderSettings() {
       <p>{tr('自动模式优先使用 WebGPU，浏览器不支持时会自动切换。遇到显示问题可选原版。')}</p>
       <p className="render-active">{tr('当前生效')} <strong>{tr(names[settings.mode])} · {tr(actual==='previous'?'原版渲染':'最新版 WebGPU')}</strong></p>
       {mode!==settings.mode && <GlassButton size="lg" onClick={()=>{flush();save({...settings,mode},true);}}>{tr('应用并重新加载')}</GlassButton>}
+      <div className="render-switch">
+        <Switch key={switchKey} label={tr('省电模式')} checked={settings.powerSaving} size="lg" labelSide="left"
+          onChange={powerSaving=>save({...settings,powerSaving})}/>
+      </div>
+      <p>{tr('平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。')}</p>
       {error && <p role="alert">{tr('无法保存渲染设置，请检查浏览器的本机存储权限。')}</p>}
     </section>
     <section className="settings-section render-settings" aria-labelledby="render-report-title">
@@ -102,7 +109,16 @@ export function RenderSettings() {
         </GlassButton>
       </div>
       <p>{tr(settings.recording?'采样已开启。返回画板写几笔、平移或缩放，再打开这里查看。':'开始后返回画板，用 Apple Pencil 落笔、连续书写，再平移和缩放。切换模式后可重复同一组动作。')}</p>
-      <div className="render-sharing">
+      {current && <div className="frame-summary">
+        {(['frameFps','navigationFps'] as const).map(key=><div key={key}>
+          <span>{tr(metrics[key][0])} · P50</span>
+          <strong>{metricValue(current[1].metrics[key]??[],key,.5)} FPS</strong>
+          <small>{tr('{0} 个样本',histogramSize(current[1].metrics[key]??[]))}</small>
+        </div>)}
+      </div>}
+      {current && <p className="report-source">{title(current[1])} · {current[1].build}{current[1].build!==build && ' · '+tr('历史版本')}</p>}
+      <p>{tr('画板上的数字显示最近一次采样。平移或缩放至少跨两帧才有读数。网页无法强制屏幕以 120 Hz 刷新。')}</p>
+      <div className="render-switch">
         <Switch key={switchKey} label={tr('把性能统计发送给 Miles Write')} checked={settings.share} size="lg" labelSide="left"
           onChange={share=>save({...settings,share})}/>
       </div>
@@ -129,7 +145,7 @@ export function RenderSettings() {
         <h3>{title(current[1])}</h3>
         <p>{tr('玻璃 {0} · 工具栏 {1} · 控件 {2}',current[1].glass,current[1].atlas,current[1].controls)} · <code>{current[1].build}</code></p>
         <p>{tr('分位数按直方图区间上界显示。GPU 时戳和纹理占用只在后端提供数据时显示。')}</p>
-        <p>{tr('每半秒分别统计浏览器动画回调次数和画板视野更新次数。P5 表示较慢时段。')}</p>
+        <p>{tr('按半秒或短手势统计浏览器动画回调和画板视野更新。同一帧只计一次。P5 表示较慢时段。')}</p>
         <div className="render-charts">{keys.map(key=><Distribution key={key} metric={key} report={current[1]}/>)}</div>
         {confirmClear ? <div className="settings-row"><p>{tr('删除本机统计和待传批次？')}</p><GlassButton size="lg" onClick={()=>setConfirmClear(false)}>{tr('取消')}</GlassButton>
           <GlassButton size="lg" onClick={()=>{saveReports({local:{},queue:[],uploaded:0});setConfirmClear(false);}}>{tr('确认清除')}</GlassButton></div>

@@ -1,9 +1,15 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
+  "省电模式":["省電模式","Low Power Mode"],
+  "平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。":["平移或縮放時降低工具列的玻璃折射精度，停下後恢復。筆跡和文件的清晰度不變。","Use lower resolution for toolbar refraction while panning or zooming. Full detail returns when you stop. Ink and documents stay sharp."],
   "浏览器交互帧率":["瀏覽器互動影格率","Browser FPS during interaction"],
   "画板平移与缩放帧率":["畫板平移與縮放影格率","Board FPS during pan and zoom"],
   "画板帧率 P50":["畫板影格率 P50","Board FPS P50"],
-  "每半秒分别统计浏览器动画回调次数和画板视野更新次数。P5 表示较慢时段。":["每半秒分別統計瀏覽器動畫回呼次數和畫板視野更新次數。P5 表示較慢時段。","Half-second windows count browser callbacks and board camera updates separately. P5 reflects slower periods."],
+  "浏览器":["瀏覽器","Browser"],
+  "平移缩放":["平移縮放","Pan/zoom"],
+  "历史版本":["歷史版本","Earlier build"],
+  "画板上的数字显示最近一次采样。平移或缩放至少跨两帧才有读数。网页无法强制屏幕以 120 Hz 刷新。":["畫板上的數字顯示最近一次取樣。平移或縮放至少跨兩個影格才有讀數。網頁無法強制螢幕以 120 Hz 更新。","The board shows the latest sample. Pan or zoom across at least two frames for a reading. Websites cannot force a 120 Hz refresh rate."],
+  "按半秒或短手势统计浏览器动画回调和画板视野更新。同一帧只计一次。P5 表示较慢时段。":["按半秒或短手勢統計瀏覽器動畫回呼和畫板視野更新。同一影格只計一次。P5 表示較慢時段。","Browser callbacks and camera updates are counted once per frame in half-second windows or shorter gestures. P5 reflects slower periods."],
   "渲染模式":["渲染模式", "Rendering mode"],
   "选择渲染模式":["選擇渲染模式", "Choose rendering mode"],
   "自动选择":["自動選擇", "Automatic"],

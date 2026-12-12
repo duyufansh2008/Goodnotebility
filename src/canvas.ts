@@ -104,6 +104,7 @@ export class Drawing {
     this.shadow=cursor.querySelector('.barrel-shadow')!; this.tipElement=cursor.querySelector('.tip-outline')!;
     const opts = { signal:this.events.signal };
     const surface=canvas.parentElement!;
+    this.navigationPaper.mount(surface);
     const grid=surface.querySelector('.paper-grid');
     const paper=(target:EventTarget|null)=>target===canvas || target===grid;
     const chat=(target:EventTarget|null):target is Element=>target instanceof Element && !!target.closest('.assistant-frame');
@@ -252,20 +253,18 @@ export class Drawing {
     this.full=true;
   }
   private clearNavigationPaper(){
-    this.canvas.parentElement?.removeAttribute('data-navigating');
+    this.navigationPaper.hide(this.gpu?.name==='webgpu-worker');
   }
-  // Keep prepared tiles mounted between gestures so the first move only reveals the layer.
   private paintNavigation(){
     const paper=this.navigationPaper;
     const start=performance.now();
     this.pacing.wake();
     this.moved({...this.camera},true);
     const mapping=paper.present(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height),this.pacing.quality);
-    if(!paper.layer.isConnected)this.canvas.before(paper.layer);
     const host=this.canvas.parentElement;
     if(host && !host.hasAttribute('data-navigating'))host.setAttribute('data-navigating','');
     prepareGlass(paper);
-    navigationPainted(this.camera,mapping,this.pacing.quality);
+    navigationPainted(this.camera,mapping);
     navigationDelivered();
     const elapsed=performance.now()-start;
     this.pacing.navigation(start,elapsed,this.gpu?.pending??0);
@@ -288,6 +287,7 @@ export class Drawing {
     callback();
   }
   changed(interactive=false) {
+    this.navigationPaper.cancelHandoff();
     const starting=interactive && !this.interactiveNavigation;
     if(!interactive || starting)this.pencilPreview.reset();
     this.navigating=true;
@@ -298,8 +298,7 @@ export class Drawing {
     this.rendered=0;
     if(!interactive)this.moved({...this.camera});
     if(starting){
-      // On the first move, reveal the prepared tiles and the live glass together.
-      // Later samples position the layers immediately and share one optical pass per frame.
+      // Reveal the first move immediately. Later samples share the browser frame.
       cancelAnimationFrame(this.frame);this.frame=0;
       this.paintNavigation();
     }else{
@@ -374,7 +373,6 @@ export class Drawing {
     if(this.sizeDirty){this.resize();this.sizeDirty=false;}
     if(!this.active){
       this.navigationPaper.prepare(this.scene,this.camera,Math.max(1,this.rect.width),Math.max(1,this.rect.height));
-      if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);
       warmGlass(this.navigationPaper);
     }
     if(this.predicted.length && performance.now()>=this.predictionExpiry)this.predicted=[];

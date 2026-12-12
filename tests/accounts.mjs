@@ -119,3 +119,17 @@ export async function enter(page,url,role='user'){
   });
   await page.evaluate(()=>window.paperSettled());
 }
+
+// Exercise the published frontend without sending notes or performance data.
+export async function enterRenderFixture(page,url){
+  if(!process.env.WRITE_URL)return enter(page,url);
+  await installPaperReader(page);
+  await page.route('**/write/api/**',route=>route.fulfill({json:{role:'user',subject:'fixture-preview'}}));
+  await page.addInitScript(()=>localStorage.setItem('miles-write-tutorial-seen:fixture-preview','yes'));
+  await page.goto(new URL(workspacePath,url).href);
+  await page.waitForFunction(()=>{
+    const paper=document.querySelector('canvas.paper.ready');
+    return paper && paper.dataset.renderer!=='initializing';
+  });
+  await page.evaluate(()=>window.paperSettled());
+}

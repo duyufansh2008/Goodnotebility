@@ -51,7 +51,7 @@ export function discardPencil(canvas:HTMLCanvasElement) {
 }
 
 let recentInteraction=-Infinity;
-let raf=0, previousFrame=0, windowStart=0, windowFrames=0, flushTimer=0, retryTimer=0, uploading=false;
+let raf=0, previousFrame=0, flushTimer=0, retryTimer=0, uploading=false;
 let lastGroup:ReturnType<typeof group>,groupAt=-Infinity;
 const batches=new Map<string,RenderReport>();
 function surface(value:string|undefined) {
@@ -94,6 +94,8 @@ export function flush() {
   for (const [key,report] of batches) {
     const old=saved.local[key];
     const metrics=old?.build===report.build?old.metrics:{};
+    // Object iteration now preserves last-use order for the comparison UI.
+    delete saved.local[key];
     saved.local[key]={...report,metrics:mergeMetrics(metrics,report.metrics)};
     if (readRenderSettings().share && report.build!=='development') {
       saved.queue.push({...report,id:crypto.randomUUID()});
@@ -132,47 +134,83 @@ export async function uploadReports() {
   }
 }
 
-let navigationStarted=0,navigationFrames=0;
-export function navigationDelivered() {
-  if(!recording || document.hidden || location.pathname!==workspacePath || performance.now()-recentInteraction>750)return;
-  const now=performance.now();
-  if(!navigationStarted){navigationStarted=now;return;}
-  navigationFrames++;
-  const elapsed=now-navigationStarted;
-  if(elapsed>=500){
-    metric('navigationFps',Math.round(1000*navigationFrames/elapsed));
-    navigationStarted=now;navigationFrames=0;
+// Count a camera that changed more than once between browser paints only
+// once. A short pinch contributes its own interval, without the idle tail.
+type RateKey='frameFps'|'navigationFps';
+let cameraChanged=false,ending=false;
+let showRate:((key:RateKey,fps:number)=>void)|undefined;
+export function watchRates(update:typeof showRate){
+  showRate=update;
+  return ()=>{if(showRate===update)showRate=undefined;};
+}
+function rateWindow(key:RateKey){
+  let start=0,last=0,frames=0;
+  function publish(){
+    if(frames && last>start){
+      const fps=Math.round(1000*frames/(last-start));
+      metric(key,fps);
+      showRate?.(key,fps);
+    }
+    start=last;
+    frames=0;
   }
+  return {
+    tick(now:number){
+      if(last && now>last)frames++;
+      else start=now;
+      last=now;
+      if(now-start>=500)publish();
+    },
+    finish(){
+      publish();
+      start=last=0;
+    }
+  };
 }
-export function resetNavigationFps() {
-  if(recording)navigationStarted=navigationFrames=0;
+const browserRate=rateWindow('frameFps'),navigationRate=rateWindow('navigationFps');
+export function navigationDelivered(){
+  if(recording && raf && !document.hidden && location.pathname===workspacePath)cameraChanged=true;
 }
-
+export function resetNavigationFps(){
+  if(!recording)return;
+  if(cameraChanged)ending=true;
+  else navigationRate.finish();
+}
+function endInteraction(){
+  cancelAnimationFrame(raf);
+  raf=previousFrame=0;
+  cameraChanged=ending=false;
+  browserRate.finish();
+  navigationRate.finish();
+}
+export function finishDiagnostics(){
+  if(!recording)return;
+  endInteraction();
+  recentInteraction=-Infinity;
+  groupAt=-Infinity;
+  flush();
+}
+function tick(now:number){
+  // Stop sampling when the input stream stops. Counting quiet frames after
+  // every flick used to make short gestures look like the idle refresh rate.
+  if(document.hidden || location.pathname!==workspacePath || now-recentInteraction>120 && !cameraChanged){
+    endInteraction();return;
+  }
+  if(previousFrame && now>previousFrame)metric('frameMs',now-previousFrame);
+  browserRate.tick(now);
+  if(cameraChanged)navigationRate.tick(now);
+  if(ending)navigationRate.finish();
+  cameraChanged=ending=false;
+  previousFrame=now;
+  raf=requestAnimationFrame(tick);
+}
 function observeInput(event:Event) {
-  if (!event.isTrusted || document.hidden) return;
+  if (!event.isTrusted || document.hidden || location.pathname!==workspacePath) return;
   const target=event.target;
   if (!(target instanceof Element) || target.closest('button,input,textarea,select') || !target.closest('main')?.querySelector('canvas.paper.ready')) return;
   if (event.type==='pointermove' && !(event as PointerEvent).buttons) return;
   recentInteraction=performance.now();
-  if (raf) return;
-  previousFrame=windowStart=windowFrames=0;
-  const tick=(now:number)=>{
-    raf=0;
-    if (document.hidden || now-recentInteraction>750) return;
-    if (!previousFrame) windowStart=now;
-    else {
-      metric('frameMs',now-previousFrame);
-      windowFrames++;
-      const elapsed=now-windowStart;
-      if(elapsed>=500){
-        metric('frameFps',Math.round(1000*windowFrames/elapsed));
-        windowStart=now;windowFrames=0;
-      }
-    }
-    previousFrame=now;
-    raf=requestAnimationFrame(tick);
-  };
-  raf=requestAnimationFrame(tick);
+  if(!raf)raf=requestAnimationFrame(tick);
 }
 export function reportPaperGPU(v:GPUStats) {
   if(typeof v.gpuMs==='number')metric('gpuMs',v.gpuMs);
@@ -195,8 +233,8 @@ export function startDiagnostics() {
       window.addEventListener(type,observeInput,{capture:true,passive:true});
     }
     window.addEventListener('write-gpu-metrics',gpuSample);
-    window.addEventListener('pagehide',flush);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){resetNavigationFps();flush();}else void uploadReports();});
+    window.addEventListener('pagehide',finishDiagnostics);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)finishDiagnostics();else void uploadReports();});
   }
   window.addEventListener('online',()=>void uploadReports());
   void uploadReports();

@@ -529,4 +529,12 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "iPad 的自動模式已從原版切換到新版。快速書寫時保留每個取樣點，合併同一影格的筆尖繪製。雙指縮放時重複使用更多紙面圖塊。設定依紙張、效能、畫板和帳戶分類，平板使用側欄，手機使用頂部導覽。變更紙色和底紋即可預覽。",
     "Automatic now uses the latest renderer on iPad. Fast strokes keep each sample while combining tip updates within a frame. Pinching reuses more paper tiles. Settings puts Paper, Speed, Boards and Account in a sidebar on tablets and along the top on phones. Preview paper colors and patterns as you choose them."
   ],
+  "2026-12-12-pinch-fps-title": [
+    "縮放時保持註記對齊，新增省電模式和影格率顯示",
+    "Aligned annotations, Low Power Mode and live frame rates"
+  ],
+  "2026-12-12-pinch-fps-body": [
+    "快速切換縮放方向或放手時，筆跡曾短暫錯位。現在註記和文件一起移動，底圖切換時保留對齊的筆跡。開啟設定裡的效能取樣，畫板會分別顯示瀏覽器和平移縮放影格率。短手勢跨兩個影格就能留下記錄。省電模式預設關閉，開啟後只在移動時降低工具列折射精度。",
+    "Ink could briefly shift when a pinch reversed or ended. Annotations now move with the document and stay aligned while the final view loads. Start sampling in Performance to see browser and pan/zoom FPS on the board. Short gestures count once they span two frames. Optional Low Power Mode lowers toolbar refraction resolution during movement only."
+  ],
 };

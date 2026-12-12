@@ -14,7 +14,10 @@ export function lensTexture(upload:(image:HTMLCanvasElement,w:number,h:number,pa
     const bx=((view.x-atlas.origin.x)*atlas.origin.zoom+x*k)*sx;
     const by=((view.y-atlas.origin.y)*atlas.origin.zoom+y*k)*sy;
     const bw=w*k*sx,bh=h*k*sy;
-    const outside=bx<left || by<top || bx+bw>left+width || by+bh>top+height;
+    // A lens can extend beyond the paper at a viewport edge. Re-uploading
+    // the same clamped patch cannot provide any additional pixels there.
+    const outside=Math.max(0,bx)<left || Math.max(0,by)<top ||
+      Math.min(image.width,bx+bw)>left+width || Math.min(image.height,by+bh)>top+height;
     const relocate=!previous || previous.origin!==atlas.origin || outside;
     if(relocate){
       width=Math.min(image.width,Math.ceil(bw+192*sx));

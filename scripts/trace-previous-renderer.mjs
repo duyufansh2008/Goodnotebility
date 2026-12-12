@@ -21,6 +21,12 @@ export function tracePreviousRenderer(source) {
   replace('if(!paired) this.begin({...p,roll:0},pos);','if(!paired) this.begin({...p,roll:0},pos,undefined,undefined,event.isTrusted?event.timeStamp:undefined);');
   replace('p.t>=this.lastEnd) this.begin(p,pos,e.pointerId);','p.t>=this.lastEnd) this.begin(p,pos,e.pointerId,undefined,e.isTrusted?e.timeStamp:undefined);');
   replace('finish(keep=true) {','finish(keep=true) {\n    if(!keep)discardPencil(this.canvas);');
+  replace('    const surface=canvas.parentElement!;', '    const surface=canvas.parentElement!;\n    this.navigationPaper.mount(surface);');
+  replace('    if(!paper.layer.isConnected)this.canvas.before(paper.layer);','');
+  replace('      if(!this.navigationPaper.layer.isConnected)this.canvas.before(this.navigationPaper.layer);','');
+  replace("  private clearNavigationPaper(){\n    this.canvas.parentElement?.removeAttribute('data-navigating');",
+    "  private clearNavigationPaper(){\n    this.navigationPaper.hide(this.gpu?.name==='webgpu-worker');");
+  replace('  changed(interactive=false) {','  changed(interactive=false) {\n    this.navigationPaper.cancelHandoff();');
   replace('    const mapping=paper.present','    this.moved({...this.camera},true);\n    const mapping=paper.present');
   replace('    if(interactive && !starting)this.navigationPaper.position(this.camera);\n    this.moved({...this.camera});',
     '    if(!interactive)this.moved({...this.camera});');

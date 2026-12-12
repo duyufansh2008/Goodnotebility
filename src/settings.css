@@ -47,7 +47,7 @@ main.settings-board {
 .settings-detail .render-charts {width:100%}
 .settings-detail .render-compare button {min-height:44px}
 .settings-drive,.settings-confirm,.settings-form {gap:12px}
-.settings-drive > :first-child,.render-sharing > :first-child {width:100%;justify-content:space-between;min-height:48px}
+.settings-drive > :first-child,.render-switch > :first-child {width:100%;justify-content:space-between;min-height:48px}
 .settings-board .policy-links a {display:inline-flex;align-items:center;min-height:44px}
 .settings-paper {
   position:relative;

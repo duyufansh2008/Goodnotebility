@@ -2,6 +2,7 @@
   import {tr} from './i18n';
   import { onMount, tick } from 'svelte';
   import App from './App.svelte';
+  import {finishDiagnostics} from './render/diagnostics';
   import type { settingsBoard } from './SettingsBoard';
   import { createBoard, listBoards, openBoards, titleBoard } from './storage';
   import type { DocumentItem } from './documents';
@@ -99,6 +100,7 @@
     channel?.postMessage('deleted');
   }
   function select(id:number|'settings',doc=''){
+    if(id!==view && typeof view==='number' && view>0)finishDiagnostics();
     initialDoc=doc;view=id;
     const personal=typeof id==='number' && id>0;
     if(personal){

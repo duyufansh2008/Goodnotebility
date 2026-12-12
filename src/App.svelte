@@ -3,6 +3,7 @@
   import {language,tr} from './i18n';
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
+  import {recording,watchRates} from './render/diagnostics';
   import { newId, nib, union, validateBackup } from './ink';
   import { boardFile, checkFileSize, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
@@ -436,6 +437,13 @@
     return (isImage(block)?tr("已选择图片："):tr("已选择表格："))+block.name;
   }
   let gridZoom=$state(1);
+  let browserFps=$state<number>(),navigationFps=$state<number>();
+  onMount(()=>{
+    if(recording && !temporary && !log)return watchRates((key,value)=>{
+      if(key==='frameFps')browserFps=value;
+      else navigationFps=value;
+    });
+  });
   function moved(c:Camera,moving=false) {
     camera=c;
     if(!moving || c.zoom<gridZoom*.8 || c.zoom>gridZoom*1.25)gridZoom=c.zoom;
@@ -876,6 +884,9 @@
     </article>
   {:else if !demo}
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
+    {#if recording && !log && !temporary}
+      <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS</div>
+    {/if}
     {#if !log}<div class="account-save-status" role="status">{status}{google ? ' · '+(status===tr('已存本机')?cloudStatus:enabled?tr('等待同步'):tr('同步已关闭')) : ''}</div>{/if}
   {/if}
   {#if log}

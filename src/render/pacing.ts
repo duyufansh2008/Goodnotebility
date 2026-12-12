@@ -49,6 +49,7 @@ export class FramePacing {
   private interval=0;
   private previous=0;
   private intervals:number[]=[];
+  private burstPeriod=Infinity;
   private pressure=0;
   private lastQuality=-Infinity;
   private lastSubmit=-Infinity;
@@ -67,7 +68,10 @@ export class FramePacing {
       if(this.intervals.length>16)this.intervals.shift();
       if(this.intervals.length>=3){
         const intervals=this.intervals.slice().sort((a,b)=>a-b);
-        this.period=intervals[Math.floor(intervals.length*.2)];
+        // Use the fastest sustained cadence in this burst. Missed callbacks
+        // during a pinch are load, not a reason to double the frame budget.
+        this.burstPeriod=Math.min(this.burstPeriod,intervals[Math.floor(intervals.length*.2)]);
+        this.period=this.burstPeriod;
       }
     }
     if(detailedRendering && this.previous && !document.hidden){
@@ -76,7 +80,11 @@ export class FramePacing {
     }
     this.previous=now;
     this.tick=--this.remaining ? requestAnimationFrame(this.measure) : 0;
-    if(!this.tick)this.previous=0;
+    if(!this.tick){
+      this.previous=0;
+      this.intervals.length=0;
+      this.burstPeriod=Infinity;
+    }
   };
   early(now:number){return now-this.lastSubmit>=this.period-Math.min(1.5,this.period*.2);}
   submitted(now:number){this.lastSubmit=now;}
