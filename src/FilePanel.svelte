@@ -1,9 +1,10 @@
 <script lang="ts">
   import {tr} from './i18n';
-  import type { DocumentItem } from './documents';
+  import PdfModes from './PdfModes.svelte';
+  import type { DocumentItem,PdfMode } from './documents';
   import GlassMenu from './GlassMenu.svelte';
   import Icon from './Icon.svelte';
-  let {docs,busy,choose,save,saveBoard,visit,trigger,close,open,selected=$bindable()}:{docs:DocumentItem[];busy:boolean;choose:()=>void;save:(item:DocumentItem)=>void;saveBoard:()=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string;open:boolean}=$props();
+  let {docs,busy,choose,save,saveBoard,visit,layout,trigger,close,open,selected=$bindable()}:{layout:(doc:DocumentItem,mode:PdfMode)=>void;docs:DocumentItem[];busy:boolean;choose:()=>void;save:(item:DocumentItem)=>void;saveBoard:()=>void;visit:(doc:DocumentItem)=>void;trigger:HTMLButtonElement;close:()=>void;selected:string;open:boolean}=$props();
   let exportError=$state('');
   async function exportSheet(doc:DocumentItem){
     try{exportError='';await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
@@ -32,6 +33,7 @@
           {#each pdfs as d}<option value={d.id}>{d.name}</option>{/each}
         </select>
       {:else}<span class="filename" title={pdf.name}>{pdf.name}</span>{/if}
+      <PdfModes doc={pdf} choose={mode=>layout(pdf,mode)}/>
       <button role="menuitem" class="file-action" onclick={()=>save(pdf)} disabled={busy}><Icon name="download"/>{tr("导出批注 PDF")}</button>
     </div>
   {/if}

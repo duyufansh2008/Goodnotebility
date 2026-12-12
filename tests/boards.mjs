@@ -156,7 +156,7 @@ try{
       assert.equal(await doc('取消.pdf').count(),0);
       await pick('取消.pdf');await btn('添加到当前画板').click();await frame.waitFor();await page.keyboard.press('Escape');
       await frame.waitFor({state:'hidden'});assert.equal(await page.locator('main').getAttribute('style'),view);
-      await pick('独立.pdf');await btn('新建画板').click();await doc('独立.pdf').waitFor();
+      await pick('独立.pdf');await btn('新建画板').click();await btn('确认放置').click();await doc('独立.pdf').waitFor();
       assert.match(await select.innerText(),/画板 2/);assert.equal(await doc('讲义.pdf').count(),0);
       await page.reload();await doc('独立.pdf').waitFor();assert.match(await select.innerText(),/画板 2/);
       await select.click();await page.getByRole('option',{name:'画板 1',exact:true}).waitFor();
@@ -172,6 +172,7 @@ try{
         const filename='并行'+i+'.pdf';
         await tab.getByLabel('导入本机文件',{exact:true}).setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
         await tab.getByRole('button',{name:'新建画板'}).click();
+        await tab.getByRole('button',{name:'确认放置'}).click();
         await tab.getByRole('img',{name:filename+' · 1',exact:true}).waitFor();
       }));
       const assigned=await Promise.all([page,other].map(tab=>tab.getByRole('combobox').innerText()));

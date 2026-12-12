@@ -960,7 +960,7 @@ export class Drawing {
       const turn=this.onPageSwipe(this.handPoints()[0]);
       if(turn)this.swipe={turn,dx:0};
     }
-    if(pair?.distance && !this.active && !this.fingerWriting && this.onImagePinch){
+    if(pair?.distance && !this.active && this.onImagePinch){
       const [a,b]=this.handPoints();
       this.imagePinch=this.onImagePinch(a,b);
       if(this.imagePinch && this.interactiveNavigation)this.settleNavigation();

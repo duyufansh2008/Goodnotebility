@@ -229,7 +229,7 @@ export function validateBackup(value: unknown): Item[] {
       const b=s.book;
       if(!b || typeof b.id!=='string' || !/^[\w-]{1,96}$/.test(b.id) || !Number.isInteger(b.page) ||
         !within(b.page,1,99999) || !within(b.scale,1e-6,100) || !within(b.rotation,-Math.PI,Math.PI) ||
-        !within(b.x,-1e10,1e10) || !within(b.y,-1e10,1e10) || s.erasures || s.afterEraser || s.group)throw Error(tr('笔划数据无效'));
+        !within(b.x,-1e10,1e10) || !within(b.y,-1e10,1e10))throw Error(tr('笔划数据无效'));
     }
     if (typeof s.tool !== 'string' || !Object.hasOwn(limits,s.tool) ||
         !within(s.size, .05, 1024) || !within(s.angle,-Math.PI*2,Math.PI*2) ||

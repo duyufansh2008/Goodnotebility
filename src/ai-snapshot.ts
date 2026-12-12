@@ -1,5 +1,6 @@
 import { overlap, type Camera } from './ink';
-import { pageFrames,type DocumentItem } from './documents';
+import {drawPageMarks,pageMarks} from './pdf-ink';
+import { visibleFrames,type DocumentItem } from './documents';
 import { pageImage,imageOf } from './local-media';
 import { Scene, surface } from './scene';
 import { rotateCanvas } from './rotation';
@@ -8,14 +9,15 @@ import { pendingMath } from './canvas-math';
 
 // Freeze the visible document frames and committed ink before the dialog or on-screen keyboard can resize the view.
 type OpenBook={doc:DocumentItem;scale:number;render:()=>Promise<HTMLCanvasElement>};
-export async function snapshot(scene:Scene,camera:Camera,width:number,height:number,book?:OpenBook) {
+export async function snapshot(scene:Scene,camera:Camera,width:number,height:number,book?:OpenBook,turns=new Map<string,number>()) {
   const scale=Math.min(2,2048/Math.max(width,height));
   const ink=surface(),out=surface();
   out.width=ink.width=Math.max(1,Math.round(width*scale));
   out.height=ink.height=Math.max(1,Math.round(height*scale));
   const box={x:camera.x,y:camera.y,right:camera.x+width/camera.zoom,bottom:camera.y+height/camera.zoom};
+  const marks=pageMarks(scene.bookInk.values());
   const frames=[...scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id))
-    .filter(doc=>doc.id!==book?.doc.id).flatMap(pageFrames).filter(f=>overlap(f.box,box));
+    .filter(doc=>doc.id!==book?.doc.id).flatMap(d=>visibleFrames(d,turns.get(d.id))).filter(f=>overlap(f.box,box));
   try{
     const math=pendingMath();
     if(math){
@@ -33,10 +35,17 @@ export async function snapshot(scene:Scene,camera:Camera,width:number,height:num
     for(let y=Math.floor(box.y/24)*24+12;y<box.bottom;y+=24)
       for(let x=Math.floor(box.x/24)*24+12;x<box.right;x+=24){ctx.moveTo(x+.7/camera.zoom,y);ctx.arc(x,y,.7/camera.zoom,0,Math.PI*2);}
     ctx.fill();
-    for(const {doc,index,page,rect} of frames){
+    for(const frame of frames){
+      const {doc,index,page,rect}=frame;
       const img=await imageOf(await pageImage(doc,index));
       ctx.save();rotateCanvas(ctx,doc);
       ctx.drawImage(img,rect.x,rect.y,page.width,page.height);
+      const strokes=marks.get(doc.id+'-'+index);
+      if(doc.kind==='pdf' && strokes){
+        const layer=document.createElement('canvas');
+        drawPageMarks(layer,frame,strokes);ctx.drawImage(layer,rect.x,rect.y,page.width,page.height);
+        layer.width=layer.height=1;
+      }
       ctx.restore();
     }
     if(book){
