@@ -111,7 +111,15 @@
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
   let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<string>|undefined;auto:boolean;restore:boolean}|null>(null);
-  const boardViewport=()=>({width:canvas.clientWidth,height:canvas.clientHeight});
+  // A new or recalled chat must leave its close and resize controls clear of the toolbar.
+  function boardViewport(){
+    const toolbar=assistButton?.closest('aside');
+    const board=canvas.parentElement!;
+    const edits=board.querySelector<HTMLElement>('.edits');
+    const fps=board.querySelector<HTMLElement>('.frame-readout');
+    const bottom=fps && fps.offsetTop>canvas.clientHeight/2 ? fps : edits;
+    return {width:toolbar?.offsetLeft ?? canvas.clientWidth,height:bottom?.offsetTop || canvas.clientHeight};
+  }
   function positionChat(object:BoardChat,commit:boolean){
     if(!assistant || object.id!==assistant.object.id)return;
     assistant={...assistant,object};
@@ -670,7 +678,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
-    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup]')) || e.isComposing || e.keyCode===229)return;
+    if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup],.plain-options')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
     if(e.target instanceof HTMLTextAreaElement){
       if(e.key==='Escape' || (e.key==='Enter' && (e.metaKey || e.ctrlKey))){e.preventDefault();finishText(e.key==='Escape');}

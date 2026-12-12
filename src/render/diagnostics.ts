@@ -1,3 +1,4 @@
+import {powerSaving} from '../power';
 import {workspacePath} from '../routes';
 import type {GPUStats} from './gpu-work';
 import {deviceClass, readRenderSettings, renderVariant} from './preferences.mjs';
@@ -63,10 +64,10 @@ function group() {
   const root=document.documentElement.dataset;
   const paper=document.querySelector<HTMLCanvasElement>('canvas.paper.ready')?.dataset.renderer;
   if (!paper || !paperBackends.includes(paper)) return;
-  const atlas=surface(document.querySelector<HTMLElement>('.live-lenses:not([hidden])')?.dataset.renderer);
-  const {mode,powerSaving}=readRenderSettings();
+  const atlas=powerSaving?"off":surface(document.querySelector<HTMLElement>('.live-lenses:not([hidden])')?.dataset.renderer);
+  const {mode}=readRenderSettings();
   return {mode,powerSaving,variant:root.renderVariant==='previous'?'previous' as const:'current' as const,
-    device:deviceClass(),paper,glass:surface(root.glassRenderer),atlas,controls:surface(root.sliderRenderer),
+    device:deviceClass(),paper,glass:powerSaving?"off":surface(root.glassRenderer),atlas,controls:powerSaving?"off":surface(root.sliderRenderer),
     build:root.renderBuild ?? 'development'};
 }
 const reportKey=(report:RenderReport)=>[report.mode,report.variant,report.device,report.paper,report.glass,report.atlas,report.controls,report.build,report.powerSaving].join('/');

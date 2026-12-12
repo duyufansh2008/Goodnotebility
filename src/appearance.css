@@ -8,6 +8,7 @@
   --write-line: #3c4653;
   --write-text: #edf0f3;
   --write-muted: #b8c4d3;
+  --write-danger: #ffb8b6;
   --write-accent: #9cc6ff;
   --tutor-surface: linear-gradient(145deg,#343138f2,#282931ed);
   --tutor-compose: #292d36;
@@ -150,3 +151,45 @@
 @media (max-width:540px) {
   .frame-readout {bottom:calc(max(8px,env(safe-area-inset-bottom)) + 54px);max-width:calc(100% - 96px);width:max-content}
 }
+
+/* Opaque controls must stay readable above ink, photos and either paper color. */
+:root[data-power-saving] {
+  --control-bg:#fff;
+  --control-edge:#cbd7e5;
+  --control-text:#203953;
+  --control-muted:#edf3fa;
+  --control-on:#dcecff;
+  --control-accent:#1959ae;
+}
+:root[data-power-saving].dark,
+:root[data-power-saving][data-paper-color="black"] main.personal-paper {
+  --control-bg:#293442;
+  --control-edge:#4a5a70;
+  --control-text:#edf4ff;
+  --control-muted:#364459;
+  --control-on:#324f73;
+  --control-accent:#a4ceff;
+}
+:root[data-power-saving].dark:is([data-paper-color="white"],[data-paper-color="cream"]) main.personal-paper {
+  --control-bg:#fff;
+  --control-edge:#cbd7e5;
+  --control-text:#203953;
+  --control-muted:#edf3fa;
+  --control-on:#dcecff;
+  --control-accent:#1959ae;
+}
+:root[data-power-saving] .material {
+  -webkit-backdrop-filter:none !important;
+  backdrop-filter:none !important;
+  background:var(--control-bg) !important;
+  box-shadow:0 0 0 1px var(--control-edge),0 2px 5px #122d4810 !important;
+}
+:root[data-power-saving] .material:is(.tools,.palette,.edits,.notice,.menu-skin,.lasso-actions) {border-radius:16px}
+:root[data-power-saving] .selection.material {
+  background:var(--control-on) !important;
+  box-shadow:none !important;
+  border-radius:12px;
+}
+:root[data-power-saving] .tool.chosen {color:var(--control-accent)}
+:root[data-power-saving] .tool {border-radius:12px}
+:root[data-power-saving] .glass-slider input {accent-color:#2468c8}

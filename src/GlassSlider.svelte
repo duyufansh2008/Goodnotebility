@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { powerSaving } from './power';
   import { onMount } from 'svelte';
   import { drawTrack } from './vendor/liquid-glass/controls/glass/draw';
   import { PRESS, pressedLens, saturate, sliderOptics, stepSpring } from './vendor/liquid-glass/controls/glass/physics';
   import type { GlassViewHandle, GlassViewSpec } from './vendor/liquid-glass/controls/glass/runtime';
 
   let {label,min,max,step=1,value=$bindable(),onchange,oncommit}:{label:string;min:number;max:number;step?:number;value:number;onchange:()=>void;oncommit:()=>void}=$props();
-  let canvas:HTMLCanvasElement, width=$state(0), pressed=$state(false), ready=$state(false);
+  let canvas=$state<HTMLCanvasElement>()!, width=$state(0), pressed=$state(false), ready=$state(false);
   let handle:GlassViewHandle|undefined;
   const fraction=$derived((value-min)/(max-min));
   const unit=12/32, margin=80, top=80;
@@ -35,12 +36,20 @@
     const input=e.currentTarget as HTMLInputElement;
     pointer=e.pointerId;
     input.setPointerCapture(pointer);
-    // The CSS fallback uses the browser's own thumb and native drag.
-    if(!ready)return;
+    if(!ready && !powerSaving)return;
     const box=input.getBoundingClientRect();
     if(!box.width)return;
-    const {lens,x}=lensAt(box.width/unit);
     const local=e.clientX-box.left;
+    if(powerSaving){
+      // WebKit may stop updating the native thumb while the pointer is
+      // captured. Keep using the range input for keyboard and accessibility.
+      const start=local/box.width;
+      drag={x:e.clientX,start,width:box.width};
+      input.focus({preventScroll:true});e.preventDefault();
+      setFraction(start);
+      return;
+    }
+    const {lens,x}=lensAt(box.width/unit);
     let start=fraction;
     if(Math.abs(local/unit-x)>lens.hx+8){start=local/box.width;setFraction(start);}
     drag={x:e.clientX,start,width:box.width};
@@ -79,6 +88,7 @@
     };
   }
   onMount(()=>{
+    if(powerSaving)return;
     let disposed=false;
     const unavailable=()=>{ready=false;};
     canvas.addEventListener('glassunavailable',unavailable);
@@ -95,7 +105,7 @@
   $effect(()=>{void fraction;void width;void pressed;handle?.invalidate();});
 </script>
 <div class="glass-slider" class:ready bind:clientWidth={width}>
-  <canvas bind:this={canvas} aria-hidden="true"></canvas>
+  {#if !powerSaving}<canvas bind:this={canvas} aria-hidden="true"></canvas>{/if}
   <input type="range" aria-label={label} {min} {max} {step} {value} oninput={e=>inputValue(e.currentTarget)}
     onpointerdown={down} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end} onkeydown={key}/>
 </div>

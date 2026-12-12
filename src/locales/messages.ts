@@ -1,7 +1,8 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
+  "液态玻璃已关闭":["液態玻璃已關閉","Liquid Glass is off"],
   "省电模式":["省電模式","Low Power Mode"],
-  "平移或缩放时降低工具栏的玻璃折射精度，停下后恢复。笔迹和文档的清晰度不变。":["平移或縮放時降低工具列的玻璃折射精度，停下後恢復。筆跡和文件的清晰度不變。","Use lower resolution for toolbar refraction while panning or zooming. Full detail returns when you stop. Ink and documents stay sharp."],
+  "关闭全部液态玻璃效果，使用普通按钮和滑块。笔迹和文档的清晰度不变。手机默认开启，切换时会重新载入设置。":["關閉所有液態玻璃效果，使用一般按鈕和滑桿。筆跡與文件清晰度不變。手機預設開啟，切換時會重新載入設定。","Turn off all Liquid Glass effects and use standard buttons and sliders. Ink and documents stay sharp. On by default on phones. Switching reloads settings."],
   "书写更新帧率":["書寫更新影格率","Ink updates"],
   "新版渲染":["新版算繪","Current renderer"],
   "书写":["書寫","Ink"],

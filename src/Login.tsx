@@ -1,7 +1,8 @@
+import {powerSaving} from './power';
+import {Button} from './controls';
 import {tr} from './i18n';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {GlassButton} from './components/liquid-glass/glass-button';
 import {prepareTransitions,sweepFrom,sweepPage} from './components/liquid-glass/glass-sweep';
 import {googleLogin} from './access';
 import {homeCopy,loginLabel} from './home';
@@ -15,16 +16,16 @@ function Login({initial,tryDemo}:{initial:string;tryDemo:()=>void}){
   }
   return <>
     <div className="home-actions">
-      <GlassButton size="lg" material="tinted" className="bg-[#a7f2d7] text-[#132c36]" disabled={pending} onClick={signIn}>
+      <Button size="lg" material="tinted" className="bg-[#a7f2d7] text-[#132c36]" disabled={pending} onClick={signIn}>
         {pending?tr('正在前往 Google…'):loginLabel}
-      </GlassButton>
-      <GlassButton size="lg" material="tinted" className="bg-[#243753] text-white" asChild>
-        <a href="#try-write" onPointerEnter={()=>void prepareTransitions()} onFocus={()=>void prepareTransitions()} onClick={event=>{
+      </Button>
+      <Button size="lg" material="tinted" className="bg-[#243753] text-white" asChild>
+        <a href="#try-write" onPointerEnter={()=>{if(!powerSaving)void prepareTransitions();}} onFocus={()=>{if(!powerSaving)void prepareTransitions();}} onClick={event=>{
           if(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)return;
           event.preventDefault();
-          if(!sweepPage({...sweepFrom(event.currentTarget,'center'),colors:['#1c2852','#285bae','#76c5ea','#b5f1d8'],work:Promise.resolve(),change:tryDemo}))tryDemo();
+          if(powerSaving || !sweepPage({...sweepFrom(event.currentTarget,'center'),colors:['#1c2852','#285bae','#76c5ea','#b5f1d8'],work:Promise.resolve(),change:tryDemo}))tryDemo();
         }}>{homeCopy.try}</a>
-      </GlassButton>
+      </Button>
     </div>
     {error && <p className="home-login-error" role="alert">{error}</p>}
   </>;

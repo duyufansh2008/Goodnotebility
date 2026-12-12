@@ -1,4 +1,3 @@
-import { readRenderSettings } from './preferences.mjs';
 import { union, type Box, type Camera } from '../ink';
 import type { Scene } from '../scene';
 
@@ -15,8 +14,6 @@ export class NavigationPaper {
   private dpr=0;
   private density=0;
   private tileQuality=1;
-  // Each board mounts after leaving settings. Keep storage reads off the frame path.
-  readonly navigationGlassScale=readRenderSettings().powerSaving ? .8 : 1;
   origin?:Camera;
   revision=0;
   lastPaint?:Box;
