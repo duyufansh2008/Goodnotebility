@@ -13,9 +13,9 @@ function save(name,data){
   writeFileSync(dir+name,data);
   manifest[name]={size:Buffer.byteLength(data),hash:hash(data)};
 }
-function model(file,repo,expected){
+function model(file,repo,expected,revision='main'){
   const path=cache+'/'+file;
-  const url='https://huggingface.co/PaddlePaddle/'+repo+'/resolve/main/'+(file.endsWith('yml')?'inference.yml':'inference.onnx');
+  const url='https://huggingface.co/PaddlePaddle/'+repo+'/resolve/'+revision+'/'+(file.endsWith('yml')?'inference.yml':'inference.onnx');
   if(!existsSync(path) || hash(readFileSync(path))!==expected){
     const tmp=path+'.'+process.pid;
     execFileSync('curl',['-fsSL','--proto','=https','--retry','2','--max-time','240',url,'-o',tmp]);
@@ -33,6 +33,9 @@ for(const [name,onnx,yml] of [
   const dict=parse(model(name+'.inference.yml',repo,yml).toString()).PostProcess.character_dict;
   save(name+'.json',JSON.stringify(['',...dict,' ']));
 }
+// The native high quality mode uses a separate detector. Keep it out of the Web download manifest.
+writeFileSync(dir+'medium-det.onnx',model('medium-det.onnx','PP-OCRv6_medium_det_onnx',
+  'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1','61323801669c338b7891481ec7bac61ce31b576a'));
 save('det.onnx',model('det.onnx','PP-OCRv5_mobile_det_onnx','a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d'));
 for(const [name,entry,suffix] of [['gpu','ort','.jsep'],['cpu','ort.wasm','']]){
   const dist='node_modules/onnxruntime-web/dist/';

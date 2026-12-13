@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/search-assets.mjs && vite",
-    "build": "node scripts/search-assets.mjs && node scripts/build-renderers.mjs",
+    "build": "node scripts/search-assets.mjs && node scripts/build-renderers.mjs && node ios/ci/journal.mjs --publish",
     "build:server": "bun build server/assistant.mjs --target=node --outfile=dist-server/assistant.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node tests/browser.mjs"

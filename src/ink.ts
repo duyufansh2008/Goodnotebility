@@ -11,7 +11,7 @@ type Erasure = {size:number;points:Point[]};
 // Keep samples in world coordinates. The transform at pen-down lets ink follow
 // the page without rewriting samples as the book moves or changes scale.
 export type BookAnchor={id:string;page:number;x:number;y:number;scale:number;rotation:number};
-export type Stroke = { book?:BookAnchor; afterEraser?:string; erasures?:Erasure[]; id: string; tool: Tool; size: number; angle: number; points: Point[]; group?: string; stabilizeZoom?: number; shape?: Shape; color?: string };
+export type Stroke = { book?:BookAnchor; afterEraser?:string; erasures?:Erasure[]; id: string; tool: Tool; size: number; angle: number; points: Point[]; group?: string; stabilizeZoom?: number; shape?: Shape; color?: string; customGray?:true };
 export type InkItem = Stroke | TextItem;
 export type Item = InkItem | DocumentItem;
 export type Box = { x: number; y: number; right: number; bottom: number };
@@ -168,7 +168,7 @@ export function drawStroke(ctx:RasterContext,s:Stroke,path=s.shape ? shapePath(s
     return;
   }
   composite(ctx,s.tool);
-  const color=pigment(ctx,s.tool,s.color);
+  const color=pigment(s);
   if(s.shape){
     const contact=nib(s.points[Math.floor(s.points.length/2)],s);
     ctx.strokeStyle=color;ctx.lineWidth=2*Math.sqrt(contact.a*contact.b);
@@ -179,33 +179,16 @@ export function composite(ctx: RasterContext, tool: Tool) {
   ctx.globalAlpha = tool === 'marker' ? 0.46 : 1;
   ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : tool === 'marker' ? 'multiply' : 'source-over';
 }
-export function graphitePixels(hex:string) {
-  const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
-  const pixels=new Uint8ClampedArray(32*32*4);
-  let seed=42;
-  for(let i=0;i<pixels.length;i+=4){
-    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
-    const grain=(seed>>>24)%42-11;
-    pixels.set([rgb[0]+grain,rgb[1]+grain,rgb[2]+grain,255],i);
-  }
-  return pixels;
+// Old boards stored the graphite preset as dark gray. Distinguish an explicit
+// choice of that exact gray on new boards without rewriting archived strokes.
+export const oldGraphite='#282828';
+export function pencilColor(color?:string,customGray?:boolean){
+  return !color || (color===oldGraphite && !customGray)?'#000000':color;
 }
-const graphite=new Map<string,CanvasPattern>();
-export function pigment(ctx: RasterContext, tool: Tool, color?:string) {
-  if (tool === 'marker') return color ?? '#f1d53c';
-  if (tool === 'eraser') return '#000';
-  const hex=color?.toLowerCase() ?? '#282828';
-  let pattern=graphite.get(hex);
-  if (!pattern) {
-    const tile = raster();
-    tile.width = tile.height = 32;
-    const painter = rasterContext(tile);
-    painter.putImageData(new ImageData(graphitePixels(hex),32,32),0,0);
-    pattern=ctx.createPattern(tile,'repeat')!;
-    if(graphite.size>=16)graphite.delete(graphite.keys().next().value!);
-    graphite.set(hex,pattern);
-  }
-  return pattern;
+export function pigment({tool,color,customGray}:Pick<Stroke,'tool'|'color'|'customGray'>){
+  if(tool==='marker')return color ?? '#f1d53c';
+  if(tool==='eraser')return '#000000';
+  return pencilColor(color,customGray);
 }
 export function validateBackup(value: unknown): Item[] {
   const v = value as { format?: string; version?: number; strokes?: Item[] } | null;
@@ -235,6 +218,7 @@ export function validateBackup(value: unknown): Item[] {
         !within(s.size, .05, 1024) || !within(s.angle,-Math.PI*2,Math.PI*2) ||
         (s.shape!==undefined && (s.tool==='eraser' || !validShape(s.shape))) ||
         (s.group!==undefined && (s.tool==='eraser' || typeof s.group!=='string' || !/^[\w-]{1,96}$/.test(s.group))) ||
+        (s.customGray!==undefined && (s.customGray!==true || s.tool!=='pencil' || s.color!==oldGraphite)) ||
         (s.stabilizeZoom!==undefined && (s.tool!=='pencil' || !within(s.stabilizeZoom,0.125,8))) ||
         (s.afterEraser!==undefined && (s.tool==='eraser' || typeof s.afterEraser!=='string' || !/^[\w-]{1,96}$/.test(s.afterEraser))) ||
         (s.erasures!==undefined && (!s.afterEraser || !Array.isArray(s.erasures) || s.erasures.length>100000))) throw Error(tr("笔划数据无效"));

@@ -14,7 +14,7 @@ import type { Box, Camera, Item, Point, Stroke, Tool } from './ink';
 import { Scene, surface } from './scene';
 import { prepareMath } from './canvas-math';
 
-type Settings = { tool: Tool; size: number; angle: number; color?:string };
+type Settings = Pick<Stroke,'tool'|'size'|'angle'|'color'|'customGray'>;
 type XY = {x:number; y:number};
 const clamp = (n:number, min:number, max:number) => Math.max(min,Math.min(max,n));
 type HandPointer={pos:XY;time:number;nativeId?:number};
@@ -1106,7 +1106,7 @@ export class Drawing {
       const real=bounds(slice,s.size), pixels=this.pixels(real);
       dirty=union(dirty,real);
       if(pixels.right>pixels.x && pixels.bottom>pixels.y)this.maskPixels=union(this.maskPixels,pixels);
-      mask.save(); mask.setTransform(k,0,0,k,-x*k,-y*k); mask.fillStyle=pigment(mask,s.tool,s.color);
+      mask.save(); mask.setTransform(k,0,0,k,-x*k,-y*k); mask.fillStyle=pigment(s);
       mask.fill(inkPath(s,slice)); mask.restore(); this.rendered=stable;
     }
     if(this.lastPreview)dirty=union(dirty,this.lastPreview);
@@ -1127,13 +1127,13 @@ export class Drawing {
       if(scratch.height<h) scratch.height=h;
       const temp=scratch.getContext('2d')!;
       temp.clearRect(0,0,w,h); temp.drawImage(this.mask,area.x,area.y,w,h,0,0,w,h);
-      temp.save(); temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y); temp.fillStyle=pigment(temp,s.tool,s.color);
+      temp.save(); temp.setTransform(k,0,0,k,-x*k-area.x,-y*k-area.y); temp.fillStyle=pigment(s);
       temp.fill(inkPath(s,tip)); temp.restore();
       ctx.drawImage(scratch,0,0,w,h,area.x,area.y,w,h);
     } else {
       ctx.drawImage(this.mask,area.x,area.y,w,h,area.x,area.y,w,h);
       if(tip.length) {
-        ctx.setTransform(k,0,0,k,-x*k,-y*k); ctx.fillStyle=pigment(ctx,s.tool,s.color);
+        ctx.setTransform(k,0,0,k,-x*k,-y*k); ctx.fillStyle=pigment(s);
         ctx.fill(inkPath(s,tip));
       }
     }

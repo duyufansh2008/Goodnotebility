@@ -18,6 +18,14 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     cipher.setAuthTag(bytes.subarray(-16));return Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]).toString();
   }
   db.exec(`CREATE TABLE IF NOT EXISTS google_flows(state TEXT PRIMARY KEY,browser TEXT,verifier TEXT,owner TEXT,session_id TEXT,expires INTEGER);
+    CREATE TABLE IF NOT EXISTS ios_google_flows (
+      flow TEXT PRIMARY KEY REFERENCES google_flows(state) ON DELETE CASCADE,
+      challenge TEXT NOT NULL, nonce TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ios_google_tickets (
+      ticket TEXT PRIMARY KEY, challenge TEXT NOT NULL, nonce TEXT NOT NULL,
+      subject TEXT NOT NULL, role TEXT NOT NULL, grant TEXT NOT NULL, expires INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS drive_grants(subject TEXT PRIMARY KEY,refresh TEXT NOT NULL);`);
   const cookie='; Path=/write/api/auth/google/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
   async function exchange(params){
@@ -49,9 +57,34 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       ...(mode==='drive'?{prompt:'consent',login_hint:s.subject}:{prompt:'select_account consent'})}).toString();
     return {url:url.href};
   }
+  // The system browser and URLSession have separate cookie jars. Do not
+  // transfer cookies via the redirect or give the browser a native login.
+  const proofPattern=/^[a-zA-Z0-9_-]{43}$/;
+  async function beginNative(req,res,url){
+    const challenge=url.searchParams.get('challenge'),nonce=url.searchParams.get('state');
+    if(!proofPattern.test(challenge) || !proofPattern.test(nonce))throw fail(400,'无效的授权请求');
+    const {url:location}=await start(req,res,'login');
+    const flow=hash(new URL(location).searchParams.get('state'));
+    db.prepare('INSERT INTO ios_google_flows VALUES(?,?,?)').run(flow,challenge,nonce);
+    res.writeHead(303,{Location:location,'Referrer-Policy':'no-referrer'});res.end();
+  }
+  function completeNative(req,res,input){
+    const {code,state,verifier}=input ?? {};
+    if(![code,state,verifier].every(x=>typeof x==='string' && proofPattern.test(x)))
+      throw fail(400,'无效的授权请求');
+    // Delete only on a complete match. Intercepting the private URL scheme
+    // is insufficient both to exchange the ticket and to invalidate it.
+    const login=db.prepare('DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? RETURNING *')
+      .get(hash(code),state,hash(verifier),Date.now());
+    if(!login)throw fail(403,'授权已失效，请重新登录');
+    if(login.grant)db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(login.subject,login.grant);
+    return issue(req,res,login.role,login.subject);
+  }
   async function finish(req,res,url){
+    const digest=hash(url.searchParams.get('state') || '');
+    const native=db.prepare('SELECT * FROM ios_google_flows WHERE flow=?').get(digest);
     const flow=db.prepare('DELETE FROM google_flows WHERE state=? AND browser=? AND expires>? RETURNING *').get(
-      hash(url.searchParams.get('state') || ''),hash(/(?:^|;\s*)write_google_flow=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || ''),Date.now());
+      digest,hash(/(?:^|;\s*)write_google_flow=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || ''),Date.now());
     const clear='write_google_flow=; Max-Age=0'+cookie;
     res.setHeader('Set-Cookie',clear);res.setHeader('Referrer-Policy','no-referrer');
     let result='failed';
@@ -73,12 +106,27 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         }else{
           const admin=adminEmail && identity.email_verified===true && typeof identity.email==='string' &&
             identity.email.toLowerCase()===adminEmail;
+          if(native){
+            const grant=tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
+              && tokens.refresh_token?seal(tokens.refresh_token):'';
+            const ticket=secret(),now=Date.now();
+            db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
+            if(db.prepare('SELECT COUNT(*) AS n FROM ios_google_tickets').get().n>=4096)throw Error();
+            db.prepare('INSERT INTO ios_google_tickets VALUES(?,?,?,?,?,?,?)')
+              .run(hash(ticket),native.challenge,native.nonce,sub,admin?'admin':'user',grant,now+60000);
+            res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({code:ticket,state:native.nonce})});
+            res.end();return;
+          }
           const sync=saveGrant(sub,tokens);
           issue(req,res,admin?'admin':'user',sub,clear);
           result=sync?'login-drive':'login-local';
         }
       }
     }catch{/* Keep authorization codes, tokens and Google responses out of logs and URLs. */}
+    if(native && flow){
+      res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({error:result,state:native.nonce})});
+      res.end();return;
+    }
     const landing=flow?.owner?settingsPath:result.startsWith('login-')?workspacePath:homePath;
     res.writeHead(303,{Location:landing+'?google='+result});res.end();
   }
@@ -89,5 +137,5 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     if(!result.access_token || !result.scope?.split(' ').includes(drive))throw fail(403,'未获得 Google Drive 权限');
     return {subject:s.subject,token:result.access_token,expires:Date.now()+Number(result.expires_in)*1000};
   }
-  return {start,finish,granted,token,forget};
+  return {start,finish,beginNative,completeNative,granted,token,forget};
 }

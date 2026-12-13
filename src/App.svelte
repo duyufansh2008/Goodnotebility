@@ -4,7 +4,7 @@
   import { flushSync, onMount } from 'svelte';
   import { Drawing } from './canvas';
   import {recording,watchRates} from './render/diagnostics';
-  import { newId, nib, union, validateBackup } from './ink';
+  import { newId, nib, oldGraphite, pencilColor, union, validateBackup } from './ink';
   import { boardFile, readBoardFile, attachmentSize, checkAttachments, readView, ranges, type BoardView } from './board-file';
   import type { Camera, Item, Tool } from './ink';
   import { openNotebook, readNotebook, saveChange, titleDocument } from './storage';
@@ -84,11 +84,11 @@
   let resumeGlass=()=>{};
   type Mode=Tool|'text';
   type Change={before:Item[];after:Item[]};
-  const palette=[[tr("石墨"),'#282828'],[tr("蓝"),'#265ebb'],[tr("红"),'#c84549'],[tr("绿"),'#39805b'],[tr("黄"),'#f1d53c'],[tr("紫"),'#885abc']];
   const tools: {id:Mode; name:string}[]=[{id:'pencil',name:tr("铅笔")},{id:'eraser',name:tr("橡皮")},{id:'marker',name:tr("荧光笔")},{id:'text',name:tr("文字")}];
   const uprightTip={p:0.5,alt:Math.PI/2,az:0,roll:0};
   let tool=$state<Mode>('pencil'), sizes=$state({pencil:3,eraser:26,marker:15,text:20}), angle=$state(35);
-  let colors=$state({pencil:'#282828',marker:'#f1d53c',text:'#282828'}), panel=$state(false);
+  const palette=$derived([tool==='pencil'?[tr("黑"),pencilColor()]:[tr("石墨"),oldGraphite],[tr("蓝"),'#265ebb'],[tr("红"),'#c84549'],[tr("绿"),'#39805b'],[tr("黄"),'#f1d53c'],[tr("紫"),'#885abc']]);
+  let colors=$state({pencil:pencilColor(),marker:'#f1d53c',text:'#282828'}), panel=$state(false);
   const fingerWritingKey='miles-write-finger-writing';
   let fingerWriting=$state(false);
   function setFingerWriting(checked:boolean){
@@ -495,9 +495,9 @@
     clearTimeout(viewTimer);
     viewTimer=setTimeout(saveView,200);
   }
-  function currentView():BoardView{return {camera:engine.camera,tool,sizes,angle,colors,selectedPdf};}
+  function currentView():BoardView{return {camera:engine.camera,tool,sizes,angle,colors,selectedPdf,...(colors.pencil===oldGraphite && {customGray:true})};}
   function restoreView(view:BoardView){
-    engine.camera=view.camera;tool=view.tool;sizes=view.sizes;angle=view.angle;colors=view.colors;selectedPdf=view.selectedPdf;
+    engine.camera=view.camera;tool=view.tool;sizes=view.sizes;angle=view.angle;colors={...view.colors,pencil:pencilColor(view.colors.pencil,view.customGray)};selectedPdf=view.selectedPdf;
   }
   function saveView(){
     if(loaded && !temporary)try{localStorage.setItem(viewKey(),JSON.stringify({...currentView(),...(placement && {camera:placement.previousView,selectedPdf:placement.previousPdf})}));}catch{}
@@ -1029,7 +1029,7 @@
   onMount(()=>{
     let gone=false,polling=false,initializing=false;
     if(log){if(role!=='offline')journal=new SharedJournal();resumeGlass=deferGlassDuringIntro();}
-    engine=new Drawing(canvas,cursor,()=>readonly || selecting || lasso || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]})},addStroke,moved,editAt,
+    engine=new Drawing(canvas,cursor,()=>readonly || selecting || lasso || tool==='text' ? null : {tool,size:sizes[tool],angle:angle*Math.PI/180,...(tool==='eraser'?{}:{color:colors[tool]}),...(tool==='pencil' && colors.pencil===oldGraphite && {customGray:true as const})},addStroke,moved,editAt,
       log || temporary?undefined:{cue:v=>{cue=v;if(v)void loadAssistant().catch(()=>{});},open:(v,mark)=>openAssistant(v,true,mark)},!!demo);
     engine.readonly=readonly;
     if(demo)engine.fingerWriting=fingerWriting=true;

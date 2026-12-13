@@ -16,12 +16,10 @@ struct Vertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(2) var base:texture_2d<f32>;
 @group(0) @binding(3) var mask:texture_2d<f32>;
 struct Settings {
-  screen:vec4f, color:vec4f, paper:vec4f, shape:vec4f, rotation:vec4f, baseOrigin:vec4f
+  screen:vec4f, color:vec4f, origins:vec4f, shape:vec4f, rotation:vec4f
 }
 @group(0) @binding(4) var<uniform> u:Settings;
 @group(0) @binding(5) var tip:texture_2d<f32>;
-@group(0) @binding(6) var grain:texture_2d<f32>;
-@group(0) @binding(7) var repeatSampler:sampler;
 struct Contact {
   @builtin(position) pos:vec4f,
   @location(0) ellipse:vec4f, @location(1) angle:vec4f,
@@ -53,8 +51,8 @@ fn local(p:vec2f,rotation:vec2f)->vec2f {
   return vec4f(clamp(inside+.5,0,1));
 }
 @fragment fn inkPixel(@builtin(position) fragmentPosition:vec4f) -> @location(0) vec4f {
-  let point=fragmentPosition.xy+u.paper.zw;
-  let p=vec2i(point.xy);let dst=textureLoad(base,p-vec2i(u.baseOrigin.xy),0);
+  let point=fragmentPosition.xy+u.origins.xy;
+  let p=vec2i(point.xy);let dst=textureLoad(base,p-vec2i(u.origins.zw),0);
   let tool=u32(u.screen.w);
   if(tool==0u){return dst;}
   var coverage=max(textureLoad(mask,p,0).r,textureLoad(tip,p,0).r);
@@ -70,7 +68,5 @@ fn local(p:vec2f,rotation:vec2f)->vec2f {
     let a=coverage*.46;let src=u.color.rgb*a;
     return vec4f(src*(1-dst.a)+dst.rgb*(1-a)+src*dst.rgb,a+dst.a*(1-a));
   }
-  let uv=(point.xy/u.screen.z+u.paper.xy)/32;
-  let rgb=textureSampleLevel(grain,repeatSampler,uv,0).rgb;
-  return vec4f(rgb*coverage,coverage)+dst*(1-coverage);
+  return vec4f(u.color.rgb*coverage,coverage)+dst*(1-coverage);
 }

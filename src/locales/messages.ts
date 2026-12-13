@@ -292,6 +292,7 @@ export const messages:Record<string,readonly [string,string]>={
   "未获得 Google Drive 权限":["未取得 Google Drive 權限","Google Drive permission is required"]
 ,
   "画板选择器未能载入，请重新打开画布":["畫板選擇器未能載入，請重新開啟畫布","Couldn’t load the board picker. Reopen the canvas."],
+  "黑":["黑","Black"],
   "石墨":["石墨","Graphite"],
   "蓝":["藍","Blue"],
   "红":["紅","Red"],
