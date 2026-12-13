@@ -64,6 +64,28 @@ struct DocumentPackage {
         return String(url.path.dropFirst())
     }
 
+    func officeText(slides: Bool) throws -> [String] {
+        let paths = slides ? files.keys.filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending } : ["word/document.xml"]
+        guard paths.count <= 120 else { throw DocumentError.slides }
+        var result: [String] = []
+        for path in paths {
+            try Task.checkCancellation()
+            var text = "", capture = false
+            try xml(path) { event in
+                switch event {
+                case .start("t", _): capture = true
+                case .text(let value) where capture: text += value
+                case .end("t"): capture = false
+                case .end("p"): text += "\n"
+                default: break
+                }
+            }
+            result.append(text)
+        }
+        return result
+    }
+
     func sheet() throws -> [[String]] {
         var shared: [String] = []
         var current = ""
