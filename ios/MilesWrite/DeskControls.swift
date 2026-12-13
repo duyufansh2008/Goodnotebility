@@ -129,7 +129,11 @@ extension WritingDesk {
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, index in
                                   guard let block = board.blocks.first(where: { $0.id == id }) else { return }
-                                  if index >= 0 && index != block.page { page(block, index - block.page) }
+                                  if index >= 0 && index != block.page && index < Documents.pageCount(block) {
+                                      var destination = block
+                                      destination.page = index
+                                      board.apply(destination, centerNew: false)
+                                  }
                                   board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
                                   board.instrument = .move
                                   board.selected = id

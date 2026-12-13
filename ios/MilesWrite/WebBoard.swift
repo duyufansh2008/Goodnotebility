@@ -280,6 +280,9 @@ enum WebBoard {
             try Documents.collectPageInk(&blocks[i], drawing: &drawing)
         }
         for block in blocks {
+            // Only PDF has a page-ink representation in a web archive.
+            // Never silently omit annotations kept on other document pages.
+            guard block.documentInk?.isEmpty != false else { throw WebBoardError.page }
             guard block.valid else { throw WebBoardError.invalid }
             try autoreleasepool {
                 try writer.append(encodeBlock(block), weight: block.kind == .text ? block.text.utf16.count : 0)

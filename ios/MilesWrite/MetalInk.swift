@@ -164,12 +164,19 @@ final class MetalInk {
         requestDrawable()
     }
 
+    // nextDrawable may block and is safe on a render worker. Keep every
+    // other layer operation on the main actor, including drawable-size checks.
+    private struct DrawableSource: @unchecked Sendable {
+        let layer: CAMetalLayer
+        func next() -> CAMetalDrawable? { layer.nextDrawable() }
+    }
+
     private func requestDrawable() {
         guard !acquiring, reserved == nil else { return }
         acquiring = true
-        let surface = layer
+        let source = DrawableSource(layer: layer)
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            let drawable = surface.nextDrawable()
+            let drawable = source.next()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.acquiring = false

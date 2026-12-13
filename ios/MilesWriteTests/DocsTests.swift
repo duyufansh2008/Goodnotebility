@@ -162,6 +162,9 @@ extension DocsTests {
             XCTAssertNotEqual(clean, marked)
             block.page = 2
             let restored = try BoardStore.decode(BoardStore.encode(Board(blocks: [block])))
+            XCTAssertThrowsError(try WebBoard.export(restored, visible: block.frame)) {
+                XCTAssertEqual($0 as? WebBoardError, .page)
+            }
             block = try XCTUnwrap(restored.blocks.first)
             XCTAssertFalse(try Documents.restorePageInk(&block, drawing: &drawing))
             let annotated = try Documents.document(Documents.annotatedPDF(block, drawing: drawing))
