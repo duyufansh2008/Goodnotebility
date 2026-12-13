@@ -61,7 +61,9 @@ extension WritingDesk {
                 history.offset(x: max(16, geo.safeAreaInsets.leading), y: size.height - 48 - max(16, geo.safeAreaInsets.bottom))
                 statusBar(width: max(100, size.width - 224))
                     .position(x: size.width / 2, y: size.height - max(8, geo.safeAreaInsets.bottom) - 10)
-                toolbar(step: step).position(x: size.width - edge - 28, y: size.height / 2)
+                toolbar(step: step)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: board.instrument)
+                    .position(x: size.width - edge - 28, y: size.height / 2)
                 if board.palette {
                     let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
                     let y = top + max(0, min(145, CGFloat(slot) * step - 18))
@@ -70,7 +72,7 @@ extension WritingDesk {
                         .offset(y: y)
                 }
                 if filesOpen {
-                    webFiles.frame(maxHeight: size.height - 60)
+                    webFiles.transition(.scale(scale: 0.93, anchor: .trailing).combined(with: .opacity)).frame(maxHeight: size.height - 60)
                         .position(x: size.width - edge - 64 - 128, y: size.height / 2)
                 }
                 if let staged { placement(staged, size: size) }
@@ -110,7 +112,6 @@ extension WritingDesk {
         guard !tutorVisible else { return }
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
-        tutorOffset = .zero
         if let point = board.summonCenter {
             tutorAnchor = point
             board.summonCenter = nil
@@ -119,14 +120,9 @@ extension WritingDesk {
     }
 
     private func tutor(in size: CGSize) -> some View {
-        let origin = tutorAnchor.map { CGPoint(x: ($0.x - board.visible.minX) * board.canvas.zoomScale,
-                                                y: ($0.y - board.visible.minY) * board.canvas.zoomScale) }
-            ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-        let w = min(448, max(1, size.width - 28)), h = min(500, max(1, size.height - 78))
-        let left = origin.x + w + 30 <= size.width ? origin.x + 18 : origin.x - w - 18
-        let x = max(12, min(size.width-w-12, left + tutorOffset.width))
-        let y = max(64, min(size.height-h-14, origin.y-h*0.4 + tutorOffset.height))
-        return AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
+        TutorFrame(board: board, screen: size, anchor: tutorAnchor,
+                   key: "tutor.pose." + library.workspace + "." + book.id.uuidString) {
+            AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
@@ -142,17 +138,7 @@ extension WritingDesk {
                                   board.selected = id
                                   tutorVisible = false
                               }, visible: board.visible, selectedID: board.selected)
-            .id(account.subject)
-            .frame(width: w, height: h)
-            .overlay(alignment: .top) {
-                Capsule().fill(.secondary.opacity(0.55)).frame(width: 36, height: 4)
-                    .frame(width: 88, height: 24).contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace: .global).onEnded { value in
-                        tutorOffset.width = x - left + value.translation.width
-                        tutorOffset.height = y - (origin.y-h*0.4) + value.translation.height
-                    })
-            }
-            .offset(x: x, y: y)
+        }.id(account.subject)
     }
 
     func beginText(at point: CGPoint) {
@@ -291,7 +277,7 @@ extension WritingDesk {
             DeskIcon(name).frame(width: 48, height: step).contentShape(Rectangle())
                 .foregroundStyle(active ? Color(UIColor(inkHex: "#20569b")) : Color.primary.opacity(0.84))
                 .background {
-                    if active { Lens() }
+                    if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
                 }
         }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])

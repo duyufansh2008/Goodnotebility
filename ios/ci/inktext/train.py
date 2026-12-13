@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+from time import perf_counter
 from pathlib import Path
 from zipfile import ZipFile
 import xml.etree.ElementTree as XML
@@ -94,6 +95,7 @@ def evaluate_hanzi(groups):
         ("Tegaki timestamps", [XML.parse(f).getroot() for f in sorted((ROOT / "timed").glob("*.xml"))])
     ]:
         total = eligible = first = top3 = 0
+        start = perf_counter()
         for entry in entries:
             label, paths = strokes(entry)
             if label not in alphabet:
@@ -103,12 +105,13 @@ def evaluate_hanzi(groups):
             if n not in groups or label not in groups[n]:
                 continue
             eligible += 1
-            v = han_feature(paths).reshape(-1).astype(np.float32) * 255
+            v = np.floor(han_feature(paths).reshape(-1) * 255 + .5).astype(np.float32)
             dist = ((codes[n] - v) ** 2).mean(axis=1)
-            ranked = labels[n][np.argsort(dist)[:3]]
+            ranked = labels[n][np.argsort(dist, kind="stable")[:3]]
             first += int(ranked[0] == label)
             top3 += int(label in ranked)
-        print(name, "available/in-vocabulary/count match/top1/top3", len(entries), total, eligible, first, top3)
+        print(name, "available/in-vocabulary/count match/top1/top3", len(entries), total, eligible, first, top3,
+              "wall seconds including feature extraction", round(perf_counter() - start, 3))
 
 
 # Ordered pen-down paths authored for this project. Coordinates increase downwards.
@@ -212,8 +215,10 @@ def notation():
         labels=labels, version=1, hidden=w.flatten().tolist(), output=v.flatten().tolist(),
         bias=b.tolist(), offset=c.tolist()))
     for name, pairs in test.items():
+        start = perf_counter()
         features = np.array([notation_feature(p) for _, p in pairs])
         logits = np.maximum(0, features @ w.T + b) @ v.T + c
+        print(name, "batched seconds including feature extraction", round(perf_counter() - start, 3))
         allowed = set(label for label, _ in pairs)
         for mode in ["mixed", "restricted"]:
             if mode == "restricted":
@@ -230,6 +235,7 @@ def notation():
 
 
 if __name__ == "__main__":
+    if len(list((ROOT / "timed").glob("*.xml"))) != 53:
+        raise ValueError("Run fetch.py in a clean scratch folder before evaluating")
     notation()
     hanzi()
-
