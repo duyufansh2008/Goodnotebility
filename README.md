@@ -61,9 +61,11 @@ open ios/MilesWrite.xcodeproj
 
 ```bash
 bun run check
+bun run check:shared
 bun run build
 bunx playwright install chromium webkit
-node tests/board-home.mjs
+bun run test:smoke
+node tests/ui/board-home.mjs
 ```
 
 ## 许可证
