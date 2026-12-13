@@ -104,6 +104,7 @@ final class InkModelTests: XCTestCase {
         XCTAssertTrue(live.predicted.isEmpty)
     }
 
+    @MainActor
     func testLiftPreservesPreviewFootprintAndTiltAfterReload() throws {
         let samples = [[40.0,40,0,0.3,1,2,1], [40,90,6,0.4,1.3,1,0],
                        [41,92,10,0.5,1.2,1,0.4], [92,80,14,0.22,1.45,2,0.9]].map(sample)
