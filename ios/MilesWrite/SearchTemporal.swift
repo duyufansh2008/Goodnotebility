@@ -395,4 +395,3 @@ struct InkTranscript: Sendable {
         return changes
     }
 }
-

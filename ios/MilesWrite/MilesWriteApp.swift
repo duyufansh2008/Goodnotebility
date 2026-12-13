@@ -68,7 +68,8 @@ struct WritingDesk: View {
     @Binding var showLibrary: Bool
     @State var tutorVisible = false
     @State var tutorAuto = false
-    @State var tutorOffset = CGSize.zero
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Namespace var lens
     @State var showSettings = false
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?

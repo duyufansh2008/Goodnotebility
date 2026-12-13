@@ -549,7 +549,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    var followsViewport = false
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if followsViewport { objectWillChange.send() }
         positionObjects()
         meter.tick(lowPower: lowPower, action: zoomingBoard ? .zoom : .pan)
         changed()
