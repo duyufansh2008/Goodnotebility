@@ -1,0 +1,104 @@
+import SwiftUI
+import PencilKit
+
+extension WritingDesk {
+    @ViewBuilder
+    func sheet(_ target: DeskPanel) -> some View {
+        switch target {
+        case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .recognition:
+            if let selected = board.inkSelection {
+                let box = selected.bounds
+                InkRecognition(drawing: selected, rect: box, workspace: library.workspace) { text in
+                    let rect = CGRect(x: box.minX, y: box.maxY + 14,
+                                      width: max(220, min(760, box.width)), height: max(60, box.height))
+                    board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
+                                           text: text, color: board.tools.textColor ?? "#282828",
+                                           size: board.tools.textSize ?? 20), centerNew: false)
+                }
+            }
+        case .search:
+            BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page in
+                openResult(book, point: point, id: id, page: page)
+            }, ask: { showLibrary = false; showTutor(auto: false) })
+        case .editor:
+            NavigationStack {
+                BlockEditor(block: $pending)
+                    .navigationTitle(pending.kind == .text ? "文字" : "表格")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("取消") { panel = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") {
+                                if pending.kind == .text && pending.title.tutorTrim.isEmpty { pending.title = String(pending.text.prefix(32)) }
+                                board.apply(pending)
+                                panel = nil
+                            }.disabled(pending.kind == .text && pending.text.isEmpty)
+                        }
+                    }
+            }
+        case .importFile:
+            BoardFilePicker { url in
+                panel = nil
+                if let url { load(url, importedCopy: true) }
+            }.ignoresSafeArea()
+        case .scanner:
+            ScanCamera { result in
+                panel = nil
+                if let result { perform { placePDF(try result.get()) } }
+            }.ignoresSafeArea()
+        case .share:
+            if let url = sharing { TutorShareSheet(url: url) }
+        }
+    }
+
+    func openResult(_ book: Notebook, point: CGPoint, id: String?, page: Int?) {
+        guard !book.archived, book.directory == library.current.directory,
+              let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
+        let target = Destination(point: point, block: id, page: page)
+        perform {
+            if library.current.id == entry.id { navigate(target) }
+            else { try library.open(entry); destination = target }
+            showLibrary = false
+        }
+    }
+
+}
+
+struct TraceDetails: View {
+    let board: CanvasController
+    var body: some View {
+        let trace = board.trace.last
+        List {
+            if let last = trace.samples.last {
+                Section("最近一笔") {
+                    LabeledContent("采样点", value: String(trace.samples.count))
+                    LabeledContent("修正次数", value: String(board.trace.updateCount))
+                    LabeledContent("压力", value: Double(last.force).formatted(.percent))
+                    LabeledContent("倾角", value: degrees(last.altitude))
+                    LabeledContent("方位角", value: degrees(last.azimuth))
+                    LabeledContent("侧旋", value: degrees(last.roll))
+                    CanvasPlot(samples: trace.samples).frame(height: 140)
+                }
+            } else { Text("在画板书写一笔后再查看。") }
+            Text("折线表示实际采样的压力变化。预测点只用于实时预览。").font(.footnote)
+        }.navigationTitle("采样与笔迹追踪")
+    }
+    private func degrees(_ angle: CGFloat) -> String { String(Int(angle * 180 / .pi)) + "°" }
+}
+
+private struct CanvasPlot: View {
+    let samples: [InkSample]
+    var body: some View {
+        SwiftUI.Canvas { context, size in
+            var path = Path()
+            let step = max(1, samples.count / 1200)
+            for i in stride(from: 0, to: samples.count, by: step) {
+                let x = CGFloat(i) / CGFloat(max(1, samples.count - 1)) * size.width
+                let point = CGPoint(x: x, y: size.height * (1 - samples[i].force))
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.stroke(path, with: .color(.accentColor), lineWidth: 2)
+        }
+    }
+}

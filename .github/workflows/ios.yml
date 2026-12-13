@@ -1,0 +1,116 @@
+name: Miles Write iOS
+on:
+  push:
+    branches: [main, feature/write-ios, 'release/ios-*']
+    tags: ['ios-v*']
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: 'Export an Ad Hoc IPA (main only, requires Apple distribution credentials)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}-${{ inputs.sign || false }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.sign }}
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  simulator:
+    if: github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test on iPad simulator
+        run: ios/ci/test.sh
+      - name: Save iPad preview
+        if: always() && (github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-'))
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-preview
+          path: |
+            ios/build/iPad.png
+            ios/build/Previews/
+            ios/build/interop-fixture.mileswrite
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Check signing request
+        if: inputs.sign && github.ref != 'refs/heads/main'
+        run: echo 'Ad Hoc signing is restricted to main.' >&2; exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - name: Read the iOS 1.0.1 web baseline for the bundled journal
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 68711e62b8df8f677e795440a285f815d8879078
+          path: .ios-web
+          sparse-checkout: |
+            src/releases.ts
+            src/locales/journal.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Compare native icons and release history to web sources
+        run: |
+          node ios/ci/icons.mjs --check
+          node ios/ci/journal.mjs --check .ios-web
+      - name: Test on iPad simulator before main and other manual builds
+        if: github.ref_type != 'tag' && github.ref != 'refs/heads/feature/write-ios' && !startsWith(github.ref, 'refs/heads/release/ios-')
+        run: ios/ci/test.sh
+      - name: Check CocoaPods for device build
+        run: pod --version
+      - name: Build and verify unsigned device IPA
+        if: ${{ !inputs.sign }}
+        run: ios/ci/package.sh unsigned
+      - name: Build and verify signed device IPA
+        if: inputs.sign && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_ADHOC_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROFILE_BASE64 }}
+        run: ios/ci/package.sh adhoc
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: MilesWrite-${{ inputs.sign && 'adhoc' || 'unsigned' }}
+          path: |
+            ios/build/MilesWrite-*.ipa
+            ios/build/MilesWrite-*.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: MilesWrite-unsigned
+      - name: Publish unsigned preview in this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c MilesWrite-unsigned.ipa.sha256
+          flags=()
+          if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+            --title "Miles Write iOS ${GITHUB_REF_NAME#ios-v}" \
+            --notes "Swift 原生画板，支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。请先用 .mwpk 备份重要资料。附带 .sha256 校验文件。[更新日志](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/CHANGELOG.md) · [兼容性、云服务和使用说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/README.md)" \
+            MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256

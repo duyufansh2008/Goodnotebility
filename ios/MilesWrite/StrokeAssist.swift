@@ -1,0 +1,424 @@
+import PencilKit
+
+extension InkModel {
+    /// Build editable PencilKit geometry exclusively from the corrected samples.
+    func stroke(color: UIColor, shape: Shape? = nil) -> PKStroke? {
+        guard let first = points.first else { return nil }
+        let controls: [PKStrokePoint]
+        if let shape {
+            let diameter = shapeWidth
+            let vertices = shape.kind == .rectangle || shape.kind == .square
+                ? shape.vertices.flatMap { [$0, $0, $0] } : shape.vertices
+            controls = vertices.enumerated().map { index, p in
+                PKStrokePoint(location: p, timeOffset: Double(index) * 0.005,
+                              size: CGSize(width: diameter, height: diameter),
+                              opacity: 1, force: first.force, azimuth: 0, altitude: .pi / 2)
+            }
+        } else {
+            controls = points.map { point in
+                let n = nib(point)
+                let az = (n.angle + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+                return PKStrokePoint(location: point.point, timeOffset: max(0, point.time - first.time),
+                                     size: CGSize(width: 2 * n.rx, height: 2 * n.ry),
+                                     opacity: 1, force: point.force, azimuth: az, altitude: point.altitude)
+            }
+        }
+        let ink = PKInk(instrument == .marker ? .marker : .monoline, color: color)
+        // Keep the editable stroke, but constrain PencilKit's spline and end caps
+        // to the same contact footprint that was visible before lift. Normalize
+        // overlapping ellipses and bridges into contours before archiving them.
+        let footprint = shape?.path.copy(strokingWithWidth: shapeWidth, lineCap: .round,
+                                         lineJoin: .round, miterLimit: 1) ?? path(points)
+        let mask = UIBezierPath(cgPath: footprint.normalized(using: .winding))
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()), mask: mask, randomSeed: PKStroke.milesSolidSeed)
+    }
+}
+
+/// Live paths use the Web brush equations. Only rebuild the tail or a corrected chunk.
+/// PencilKit keeps the resulting strokes editable by its native eraser and lasso.
+@MainActor
+final class LiveInk {
+    private let group = CALayer()
+    private let forecast = CAShapeLayer()
+    private let outline = CAShapeLayer()
+    private var chunks = [CAShapeLayer]()
+    private var metal: MetalInk?
+    private var drawingOnMetal = false
+    private weak var canvas: PKCanvasView?
+    var preferMetal = false {
+        didSet {
+            guard preferMetal != oldValue else { return }
+            if preferMetal, let canvas {
+                metal = MetalInk()
+                metal?.attach(to: canvas)
+            } else {
+                metal?.hide()
+                drawingOnMetal = false
+                metal = nil
+            }
+        }
+    }
+    private var model: InkModel?
+    private var previewShape: InkModel.Shape?
+    private var snapped: (InkModel.Shape, CGPoint)?
+    private var cue: Timer?
+    private var recent: (knot: InkModel.Knot, time: TimeInterval, path: PKStrokePath)?
+    private var pressed: (knot: InkModel.Knot, date: Date)?
+    private var consumed = false
+    private let prompt = UILabel()
+    private let orb: UIVisualEffectView = {
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) { effect = UIGlassEffect(style: .regular) }
+        else { effect = UIBlurEffect(style: .systemMaterial) }
+        let view = UIVisualEffectView(effect: effect)
+        view.frame.size = CGSize(width: 50, height: 50)
+        view.isUserInteractionEnabled = false
+        view.layer.cornerRadius = 25
+        view.clipsToBounds = true
+        let mark = UIImageView(image: UIImage(named: "desk-assistant-mark"))
+        mark.frame = view.bounds.insetBy(dx: 10, dy: 10)
+        mark.tintColor = .label
+        view.contentView.addSubview(mark)
+        return view
+    }()
+    private var hold: Timer?
+    private var expiry: Timer?
+    private let stride = 64
+    private var color = UIColor.black
+
+    var metalAttached: Bool { metal != nil && canvas != nil }
+    var isActive: Bool { model != nil }
+
+    func attach(to canvas: PKCanvasView) {
+        self.canvas = canvas
+        if preferMetal { metal = MetalInk(); metal?.attach(to: canvas) }
+        canvas.layer.addSublayer(group)
+        prompt.isHidden = true
+        prompt.text = NSLocalizedString("继续按住，发送画布截图", comment: "")
+        prompt.font = .systemFont(ofSize: 13, weight: .medium)
+        prompt.textAlignment = .center
+        prompt.backgroundColor = .secondarySystemBackground
+        prompt.layer.cornerRadius = 12
+        prompt.clipsToBounds = true
+        prompt.isUserInteractionEnabled = false
+        orb.isHidden = true
+        canvas.addSubview(orb)
+        canvas.addSubview(prompt)
+        group.addSublayer(forecast)
+        group.addSublayer(outline)
+        outline.lineJoin = .round
+        outline.lineCap = .round
+        outline.fillColor = nil
+    }
+
+    private func hideCue() {
+        prompt.isHidden = true
+        orb.isHidden = true
+        orb.layer.removeAllAnimations()
+        group.removeAnimation(forKey: "summon")
+        group.isHidden = false
+    }
+
+    private func showCue(_ knot: InkModel.Knot, in canvas: PKCanvasView) {
+        let z = canvas.zoomScale
+        let center = CGPoint(x: knot.center.x * z, y: knot.center.y * z)
+        let bounds = canvas.bounds
+        orb.center = center
+        orb.isHidden = false
+        prompt.sizeToFit()
+        prompt.bounds.size.width += 28
+        prompt.bounds.size.height += 10
+        let margin = min(bounds.width / 2, prompt.bounds.width / 2 + 6)
+        prompt.center = CGPoint(x: max(bounds.minX + margin, min(bounds.maxX - margin, center.x)),
+                                y: center.y > bounds.maxY - 90 ? center.y - 50 : center.y + 50)
+        prompt.isHidden = false
+        canvas.bringSubviewToFront(orb)
+        canvas.bringSubviewToFront(prompt)
+        UIAccessibility.post(notification: .announcement, argument: prompt.text)
+        guard !UIAccessibility.isReduceMotionEnabled else { group.isHidden = true; return }
+        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+        scale.values = [0.28, 1.08, 1]
+        scale.keyTimes = [0, 0.7, 1]
+        let appear = CABasicAnimation(keyPath: "opacity")
+        appear.fromValue = 0
+        appear.toValue = 1
+        let show = CAAnimationGroup()
+        show.animations = [scale, appear]
+        show.duration = 0.3
+        show.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        orb.layer.add(show, forKey: "appear")
+        let vanish = CABasicAnimation(keyPath: "transform")
+        vanish.fromValue = NSValue(caTransform3D: group.transform)
+        let end = CGAffineTransform(translationX: center.x, y: center.y)
+            .scaledBy(x: z * 0.32, y: z * 0.32)
+            .translatedBy(x: -knot.center.x, y: -knot.center.y)
+        vanish.toValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(end))
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = group.opacity
+        fade.toValue = 0
+        let dissolve = CAAnimationGroup()
+        dissolve.animations = [vanish, fade]
+        dissolve.duration = 0.35
+        dissolve.isRemovedOnCompletion = false
+        dissolve.fillMode = .forwards
+        group.add(dissolve, forKey: "summon")
+    }
+
+    func cancel() {
+        metal?.hide()
+        drawingOnMetal = false
+        hold?.invalidate()
+        hold = nil
+        cue?.invalidate()
+        cue = nil
+        hideCue()
+        pressed = nil
+        consumed = false
+        expiry?.invalidate()
+        expiry = nil
+        chunks.forEach { $0.removeFromSuperlayer() }
+        chunks.removeAll(keepingCapacity: true)
+        forecast.path = nil
+        outline.path = nil
+        previewShape = nil
+        snapped = nil
+        model = nil
+    }
+
+    func update(_ trace: StrokeTrace, in board: CanvasController) {
+        guard let sample = trace.samples.last else { cancel(); return }
+        guard !consumed else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if model == nil {
+            drawingOnMetal = preferMetal && metal != nil && !board.lowPower
+            let zoom = board.canvas.zoomScale
+            model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
+            let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
+            model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
+            group.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            color = board.tools.color(board.instrument, on: board.paper)
+            group.opacity = board.instrument == .marker ? 0.46 : 1
+            forecast.fillColor = color.cgColor
+            if board.askGesture, let last = recent, sample.time - last.time < 8,
+               hypot(sample.point.x-last.knot.center.x, sample.point.y-last.knot.center.y) <= last.knot.radius + 6/zoom,
+               board.lastInkDate == last.path.creationDate {
+                pressed = (last.knot, last.path.creationDate)
+                armAssistant(sample, in: board)
+            }
+            recent = nil
+        }
+        if let (shape, held) = snapped {
+            if moved(held, sample.point, zoom: board.canvas.zoomScale) {
+                cue?.invalidate()
+                hideCue()
+                previewShape = shape.adjusted(from: held, to: sample.point)
+            } else { previewShape = shape }
+            outline.path = previewShape?.path
+            return
+        }
+        let oldDeadline = model?.holdDeadline
+        let dirty = model?.update(trace.samples, predictions: trace.preview,
+                                  now: ProcessInfo.processInfo.systemUptime,
+                                  changedFrom: trace.dirtyIndex,
+                                  presentationTime: board.trace.estimatedPresentationTime) ?? 0
+        guard let model, !model.points.isEmpty else { return }
+        if drawingOnMetal {
+            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
+        }
+        if !drawingOnMetal { renderLayers(model, dirty: dirty) }
+        expiry?.invalidate()
+        if !model.predicted.isEmpty && !(drawingOnMetal && model.instrument == .marker) {
+            forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
+            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
+        } else { forecast.path = nil }
+        if board.askGesture {
+            if oldDeadline != model.holdDeadline {
+                pressed = nil
+                hideCue()
+                armAssistant(sample, in: board)
+            } else if sample.force >= 0.68, prompt.isHidden, let cue,
+                      cue.fireDate.timeIntervalSinceNow > 0.24 {
+                armAssistant(sample, in: board, delay: 0.24)
+            }
+        }
+        if oldDeadline != model.holdDeadline {
+            hold?.invalidate()
+            if board.shapeAssist, let deadline = model.holdDeadline {
+                hold = schedule(deadline) { [weak board] live in
+                    guard let board, let model = live.model, let tip = model.raw.last?.point,
+                          let shape = model.fittedShape() else { return }
+                    live.metal?.hide()
+                    live.snapped = (shape, tip)
+                    live.previewShape = shape
+                    live.chunks.forEach { $0.isHidden = true }
+                    live.forecast.path = nil
+                    live.outline.strokeColor = live.color.cgColor
+                    live.outline.lineWidth = model.shapeWidth
+                    live.outline.path = shape.path
+                    board.cursor.confirmShape(at: CGPoint(x: tip.x * model.zoom, y: tip.y * model.zoom))
+                }
+            }
+        }
+    }
+
+    private func renderLayers(_ model: InkModel, dirty: Int) {
+        let count = (model.points.count + stride - 1) / stride
+        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
+        let start = min(chunks.count, dirty / stride)
+        for index in start..<count {
+            if index == chunks.count {
+                let layer = CAShapeLayer()
+                layer.fillColor = color.cgColor
+                group.addSublayer(layer)
+                chunks.append(layer)
+            }
+            let lower = max(0, index * stride - 1)
+            let upper = min((index + 1) * stride, model.points.count)
+            chunks[index].path = model.path(model.points[lower..<upper])
+        }
+    }
+
+    private func moved(_ p: CGPoint, _ q: CGPoint, zoom: CGFloat) -> Bool {
+        hypot(p.x-q.x, p.y-q.y) * zoom > 3
+    }
+
+    private func armAssistant(_ sample: InkSample, in board: CanvasController, delay: Double? = nil) {
+        cue?.invalidate()
+        let wait = delay ?? (sample.force >= 0.68 ? 0.5 : 0.72)
+        cue = schedule(sample.time + wait) { [weak board] live in
+            guard let board, board.askGesture, let model = live.model,
+                  let knot = live.pressed?.knot ?? model.inkKnot() else { return }
+            if live.drawingOnMetal {
+                live.metal?.hide()
+                live.drawingOnMetal = false
+                live.renderLayers(model, dirty: 0)
+            }
+            live.prompt.text = board.allowGestureScreenshot
+                ? NSLocalizedString("继续按住，发送画布截图", comment: "")
+                : NSLocalizedString("继续按住，打开助教", comment: "")
+            live.showCue(knot, in: board.canvas)
+            live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
+                guard let board, board.askGesture, board.view.window != nil,
+                      board.view.window?.windowScene?.activationState == .foregroundActive else { return }
+                current.consumed = true
+                current.metal?.hide()
+                current.hideCue()
+                current.chunks.forEach { $0.isHidden = true }
+                current.outline.path = nil
+                if let pressed = current.pressed {
+                    var drawing = board.drawing
+                    guard drawing.strokes.last?.path.creationDate == pressed.date else { return }
+                    _ = drawing.strokes.popLast()
+                    board.replaceInk(drawing)
+                }
+                board.summonCenter = knot.center
+                board.ask = true
+            }
+        }
+    }
+
+    private func schedule(_ deadline: TimeInterval, _ action: @escaping @MainActor (LiveInk) -> Void) -> Timer {
+        let timer = Timer(timeInterval: max(0, deadline - ProcessInfo.processInfo.systemUptime),
+                          repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    func finish(_ trace: StrokeTrace, in board: CanvasController) {
+        defer { cancel() }
+        guard !consumed, var model, let end = trace.samples.last else { return }
+        model.update(trace.samples, ending: true, changedFrom: trace.dirtyIndex)
+        // Commit the shape the user saw. A late timer or a lift coordinate must
+        // never snap a freehand stroke or adjust the preview after the fact.
+        let shape = previewShape
+        guard let stroke = model.stroke(color: color, shape: shape) else { return }
+        board.appendInk(stroke)
+        if shape == nil, let workspace = board.inkWorkspace {
+            let samples = trace.samples
+            Task { await BoardSearchIndex.shared.sampleMotion(samples, workspace: workspace) }
+        }
+        if board.askGesture, let knot = model.inkKnot() {
+            recent = (knot, end.time, stroke.path)
+        }
+    }
+}
+
+/// One input adapter for the demo canvas and the document reader. Eraser,
+/// selection and ruler continue to operate on editable PKDrawing data.
+@MainActor
+final class EmbeddedInk {
+    private let trace = PencilTrace()
+    private let preview = CAShapeLayer()
+    private weak var canvas: PKCanvasView?
+    private var tool: PKInkingTool?
+    private var model: InkModel?
+
+    func configure(_ view: PKCanvasView) {
+        if canvas !== view {
+            canvas?.removeGestureRecognizer(trace)
+            canvas = view
+            view.addGestureRecognizer(trace)
+            view.layer.addSublayer(preview)
+            trace.onUpdate = { [weak self] in self?.draw($0, ending: false) }
+            trace.onEnd = { [weak self] trace, _ in self?.draw(trace, ending: true) }
+        }
+        let next = view.isRulerActive ? nil : view.tool as? PKInkingTool
+        if next?.inkType != tool?.inkType || next?.width != tool?.width {
+            preview.path = nil
+            model = nil
+        }
+        tool = next
+        trace.includeFinger = view.drawingPolicy == .anyInput
+        trace.zoom = max(0.01, view.zoomScale)
+        let defaults = UserDefaults.standard
+        let lowPower = defaults.bool(forKey: "lowPower")
+        trace.requestsLowLatency = next != nil && !lowPower
+        trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !lowPower
+        trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
+        if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }
+        else { view.drawingGestureRecognizer.isEnabled = next == nil }
+    }
+
+    private func draw(_ packet: StrokeTrace, ending: Bool) {
+        guard let view = canvas, let tool, !packet.samples.isEmpty else { preview.path = nil; model = nil; return }
+        if model == nil {
+            let instrument: Instrument = tool.inkType == .marker ? .marker : .pen
+            model = InkModel(zoom: trace.zoom, size: tool.width, angle: 0, instrument: instrument)
+            model?.frameDuration = 1 / Double(view.window?.screen.maximumFramesPerSecond ?? 60)
+        }
+        model?.update(packet.samples, predictions: packet.preview, ending: ending,
+                      changedFrom: packet.dirtyIndex, presentationTime: trace.estimatedPresentationTime)
+        guard let model else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if ending {
+            self.model = nil
+            preview.path = nil
+            guard let stroke = model.stroke(color: tool.color) else { return }
+            var drawing = view.drawing
+            drawing.strokes.append(stroke)
+            replace(view, with: drawing)
+        } else {
+            preview.setAffineTransform(.init(scaleX: model.zoom, y: model.zoom))
+            preview.fillColor = tool.color.cgColor
+            preview.opacity = model.instrument == .marker ? 0.46 : 1
+            preview.path = model.path(model.points)
+        }
+    }
+
+    private func replace(_ view: PKCanvasView, with drawing: PKDrawing) {
+        let prior = view.drawing
+        let undo = view.undoManager
+        undo?.disableUndoRegistration()
+        view.drawing = drawing
+        undo?.enableUndoRegistration()
+        undo?.registerUndo(withTarget: self) { [weak view] engine in
+            if let view { engine.replace(view, with: prior) }
+        }
+    }
+}

@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode=${1:-unsigned}
+case "$mode" in
+  unsigned|adhoc) ;;
+  *) echo "Expected unsigned or adhoc" >&2; exit 1 ;;
+esac
+mkdir -p build
+work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
+out="$PWD/build/MilesWrite-$mode.ipa"
+trap 'rm -rf "$work"' EXIT
+build=(xcodebuild -project MilesWrite.xcodeproj -scheme MilesWrite -configuration Release
+       -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
+       CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}")
+if [[ $mode == unsigned ]]; then
+  "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+  mkdir "$work/Payload"
+  ditto "$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app" "$work/Payload/MilesWrite.app"
+  (cd "$work" && /usr/bin/zip -qry package.ipa Payload)
+else
+  source ci/sign.sh
+  export_signed_ipa
+fi
+
+# Check the actual payload. An arm64 simulator build is not a device build.
+unzip -q "$work/package.ipa" -d "$work/inspect"
+app="$work/inspect/Payload/MilesWrite.app"
+plutil -lint "$app/Info.plist"
+[[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == bar.miles.MilesWrite ]]
+[[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]]
+xcrun lipo "$app/MilesWrite" -verify_arch arm64
+if [[ $mode == unsigned ]]; then
+  [[ ! -e "$app/_CodeSignature" && ! -e "$app/embedded.mobileprovision" ]]
+  if codesign -d "$app" 2>/dev/null; then echo 'Unexpected signature' >&2; exit 1; fi
+else
+  [[ -s "$app/embedded.mobileprovision" ]]
+  codesign --verify --deep --strict "$app"
+fi
+mv "$work/package.ipa" "$out"
+(cd build && shasum -a 256 "MilesWrite-$mode.ipa" > "MilesWrite-$mode.ipa.sha256")
