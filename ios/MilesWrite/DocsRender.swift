@@ -1,0 +1,187 @@
+import PDFKit
+import PencilKit
+import SwiftUI
+
+extension Documents {
+    static func fit(_ source: CGSize, in target: CGSize) -> CGSize {
+        guard source.width > 0, source.height > 0, target.width > 0, target.height > 0 else { return .zero }
+        let scale = min(target.width / source.width, target.height / source.height)
+        return CGSize(width: source.width * scale, height: source.height * scale)
+    }
+
+    // Use the same spread geometry for thumbnails and world-to-page ink export.
+    private static func spread(_ block: BoardBlock, pdf: PDFDocument) -> [(Int, CGRect)] {
+        let current = min(max(0, block.page), pdf.pageCount - 1)
+        let paired = block.mode == "double" || block.mode == "flip"
+        let first = paired ? current - current % 2 : current
+        var positions: [(Int, CGRect)] = []
+        var x: CGFloat = 0
+        for index in first..<min(pdf.pageCount, first + (paired ? 2 : 1)) {
+            guard let page = pdf.page(at: index) else { return [] }
+            let size = pageSize(page)
+            guard size.width >= 0.01, size.height >= 0.01, max(size.width, size.height) <= 32768 else { return [] }
+            positions.append((index, CGRect(origin: CGPoint(x: x, y: 0), size: size)))
+            x += size.width + 8
+        }
+        return positions
+    }
+
+    private static func render(_ page: PDFPage, rect: CGRect, ink: Data?, scale: CGFloat) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(rect)
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        page.draw(with: .cropBox, to: context)
+        context.restoreGState()
+        if let ink, let drawing = try? PKDrawing(data: ink), !drawing.strokes.isEmpty {
+            drawing.image(from: CGRect(origin: .zero, size: rect.size), scale: scale).draw(in: rect)
+        }
+    }
+
+    static func preview(_ block: BoardBlock, maxSize: CGSize) -> UIImage? {
+        guard maxSize.width.isFinite, maxSize.height.isFinite, min(maxSize.width, maxSize.height) >= 1 else { return nil }
+        let limit = CGSize(width: min(maxSize.width, 4096), height: min(maxSize.height, 4096))
+        let dimension = Int(max(limit.width, limit.height))
+        switch block.kind {
+        case .image:
+            return block.data.flatMap { thumbnail($0, maxPixel: dimension) }
+        case .video, .word, .presentation:
+            return block.thumbnail.flatMap { thumbnail($0, maxPixel: dimension) }
+        case .pdf:
+            guard let pdf = try? document(block.data) else { return nil }
+            let frames = spread(block, pdf: pdf)
+            guard !frames.isEmpty else { return nil }
+            let size = frames.reduce(CGRect.null) { $0.union($1.1) }.size
+            let result = fit(size, in: limit)
+            guard result.width >= 1, result.height >= 1 else { return nil }
+            let scale = result.width / size.width
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: result, format: format).image { context in
+                context.cgContext.scaleBy(x: scale, y: scale)
+                for (index, rect) in frames {
+                    if let page = pdf.page(at: index) {
+                        render(page, rect: rect, ink: block.pageInk?[index], scale: scale)
+                    }
+                }
+            }
+        case .epub, .text, .sheet:
+            let text: String
+            if block.kind == .epub {
+                let pages = block.text.components(separatedBy: "\u{c}")
+                guard pages.indices.contains(block.page) else { return nil }
+                text = pages[block.page]
+                if text.hasPrefix("\u{2}"), let data = block.data,
+                   let picture = try? DocumentPackage(data).read(String(text.dropFirst())) {
+                    return thumbnail(picture, maxPixel: dimension)
+                }
+            } else if block.kind == .sheet {
+                text = block.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+            } else { text = block.text }
+            guard !text.isEmpty else { return nil }
+            let size = fit(CGSize(width: 560, height: 780), in: limit)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.scaleBy(x: size.width / 560, y: size.height / 780)
+                UIColor.white.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 560, height: 780))
+                (String(text.prefix(3000)) as NSString).draw(
+                    in: CGRect(x: 28, y: 28, width: 504, height: 724),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 18), .foregroundColor: UIColor.black])
+            }
+        }
+    }
+
+    @MainActor
+    static func annotatedPDF(_ block: BoardBlock, drawing: PKDrawing) throws -> Data {
+        guard block.kind == .pdf, let original = block.data else { throw DocumentError.pdf }
+        let pdf = try document(original)
+        let frames = spread(block, pdf: pdf)
+        let spreadSize = frames.reduce(CGRect.null) { $0.union($1.1) }.size
+        let viewport = fit(spreadSize, in: block.frame.size)
+        guard viewport.width > 0, viewport.height > 0, block.rotation.isFinite else { throw DocumentError.pdf }
+        let scale = viewport.width / spreadSize.width
+        let worldToPage = CGAffineTransform(translationX: spreadSize.width / 2, y: spreadSize.height / 2)
+            .scaledBy(x: 1 / scale, y: 1 / scale)
+            .rotated(by: -block.rotation)
+            .translatedBy(x: -block.frame.midX, y: -block.frame.midY)
+        let layer = drawing.transformed(using: worldToPage)
+        if layer.strokes.isEmpty && block.pageInk?.isEmpty != false { return original }
+        for index in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
+            let size = pageSize(page)
+            guard size.width >= 0.01, size.height >= 0.01, max(size.width, size.height) <= 32768 else {
+                throw DocumentError.pdf
+            }
+            if let ink = block.pageInk?[index] { _ = try PKDrawing(data: ink) }
+        }
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: spreadSize))
+        return renderer.pdfData { context in
+            for index in 0..<pdf.pageCount {
+                autoreleasepool {
+                    guard let page = pdf.page(at: index) else { return }
+                    let rect = CGRect(origin: .zero, size: pageSize(page))
+                    let density = min(3, 4096 / max(rect.width, rect.height))
+                    context.beginPage(withBounds: rect, pageInfo: [:])
+                    render(page, rect: rect, ink: block.pageInk?[index], scale: density)
+                    if let frame = frames.first(where: { $0.0 == index })?.1, layer.bounds.intersects(frame) {
+                        layer.image(from: frame, scale: density).draw(in: rect)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct DocumentView: View {
+    let block: BoardBlock
+    @State private var image: UIImage?
+    @State private var loaded = false
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else if !loaded {
+                ProgressView()
+            } else {
+                Label(block.title, systemImage: "doc.richtext").font(.headline).padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial)
+            }
+            if block.kind == .video {
+                Image(systemName: "play.circle.fill").font(.largeTitle)
+                    .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+            }
+        }
+        .accessibilityLabel(block.title)
+        .task(id: RenderKey(block)) {
+            image = nil
+            loaded = false
+            let snapshot = block
+            let rendered = await Task.detached(priority: .userInitiated) {
+                Documents.preview(snapshot, maxSize: CGSize(width: 2048, height: 2048))
+            }.value
+            if !Task.isCancelled {
+                image = rendered
+                loaded = true
+            }
+        }
+    }
+
+    private struct RenderKey: Equatable {
+        let id: String, page: Int, mode: String
+        let bytes: Int
+        let pageInk: [Int: Data]?
+        init(_ block: BoardBlock) {
+            id = block.id
+            page = block.page
+            mode = block.mode
+            pageInk = block.pageInk
+            bytes = block.data?.count ?? 0
+        }
+    }
+}

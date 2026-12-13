@@ -21,3 +21,17 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var pageInk: [Int: Data]? = nil
     var thumbnail: Data? = nil
 }
+
+extension BoardBlock {
+    var valid: Bool {
+        id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
+        abs(frame.midX) <= 1e8 && abs(frame.midY) <= 1e8 &&
+        (0.01...32768).contains(frame.width) && (0.01...32768).contains(frame.height) &&
+        rotation.isFinite && (1...512).contains(size) && page >= 0 && page < 100000 &&
+        rows.count <= 10000 && rows.allSatisfy { $0.count <= 256 } &&
+        (data?.count ?? 0) <= 128 * 1024 * 1024
+    }
+    mutating func center(at point: CGPoint) {
+        frame.origin = CGPoint(x: point.x - frame.width / 2, y: point.y - frame.height / 2)
+    }
+}

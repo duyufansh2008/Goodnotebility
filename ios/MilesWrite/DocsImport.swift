@@ -1,0 +1,136 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import PDFKit
+import QuickLook
+import QuickLookThumbnailing
+import UIKit
+
+enum DocumentError: String, LocalizedError {
+    case invalid = "文件损坏、加密或格式不匹配。"
+    case large = "文件超过 128 MB 或解压后超过 192 MB，请拆分后导入。"
+    case unsupported = "设备无法打开此格式，请转换文件格式后再试。"
+    case spreadsheet = "可编辑表格支持 60 行、12 列，每格最多 240 个字符。"
+    case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
+    case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
+    case slides = "演示文稿超过 120 页，请拆分后导入。"
+    var errorDescription: String? { rawValue }
+}
+
+enum Documents {
+    static let maxBytes = 128 * 1024 * 1024
+
+    static func load(_ url: URL) async throws -> BoardBlock {
+        guard url.isFileURL else { throw DocumentError.unsupported }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let file = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+        guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
+        guard let size = file.fileSize, size <= maxBytes else { throw DocumentError.large }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: maxBytes + 1), !data.isEmpty,
+              data.count == size else { throw DocumentError.invalid }
+        try Task.checkCancellation()
+        let ext = url.pathExtension.lowercased()
+        var block = BoardBlock(kind: .image, title: String(url.lastPathComponent.prefix(255)), data: data)
+        var dimensions = CGSize(width: 540, height: 740)
+        switch ext {
+        case "pdf":
+            block.kind = .pdf
+            let pdf = try document(data)
+            for index in 0..<pdf.pageCount {
+                guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
+                let bounds = pageSize(page)
+                guard bounds.width >= 0.01, bounds.height >= 0.01,
+                      bounds.width <= 32768, bounds.height <= 32768 else { throw DocumentError.pdf }
+                if index == 0 { dimensions = bounds }
+            }
+        case "txt", "md":
+            block.kind = .text
+            guard data.count <= 1_200_000 else { throw DocumentError.text }
+            let encoding: String.Encoding = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) ? .utf16 : .utf8
+            guard let value = String(data: data, encoding: encoding), !value.contains("\0") else { throw DocumentError.text }
+            block.text = value
+            block.data = nil
+            dimensions = CGSize(width: 500, height: min(800, max(120, 35 * CGFloat(value.count / 23 + 1))))
+        case "xlsx":
+            block.kind = .sheet
+            block.rows = try DocumentPackage(data).sheet()
+            dimensions = CGSize(width: max(280, CGFloat(block.rows.map(\.count).max() ?? 1) * 120),
+                                height: max(100, CGFloat(block.rows.count + 1) * 40))
+        case "epub":
+            block.kind = .epub
+            let book = try DocumentPackage(data).book()
+            block.text = book.pages.joined(separator: "\u{c}")
+            block.thumbnail = book.cover
+        case "ppt", "pptx", "doc", "docx":
+            block.kind = ext.hasPrefix("ppt") ? .presentation : .word
+            if ext.hasSuffix("x") {
+                let package = try DocumentPackage(data)
+                try package.validateOffice(slides: block.kind == .presentation)
+            } else if !data.starts(with: [0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]) {
+                throw DocumentError.invalid
+            }
+            if block.kind == .presentation { dimensions = CGSize(width: 800, height: 450) }
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1080, height: 1440),
+                                                       scale: 1, representationTypes: .thumbnail)
+            if let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                block.thumbnail = thumbnail.uiImage.pngData()
+            }
+        case "mp4", "m4v", "mov", "webm", "ogv":
+            block.kind = .video
+            let asset = AVURLAsset(url: url)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            guard !tracks.isEmpty, try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 1080, height: 1080)
+            dimensions = CGSize(width: 800, height: 450)
+            if let picture = try? await generator.image(at: .zero).image {
+                let image = UIImage(cgImage: picture)
+                dimensions = image.size
+                block.thumbnail = image.jpegData(compressionQuality: 0.86)
+            }
+        case "jpg","jpeg","png","gif","heic","heif","avif","bmp","webp","tif","tiff":
+            guard let image = thumbnail(data, maxPixel: 1800) else { throw DocumentError.invalid }
+            dimensions = image.size
+        default: throw DocumentError.unsupported
+        }
+        try Task.checkCancellation()
+        let scale = min(1, 900 / dimensions.width, 1280 / dimensions.height)
+        block.frame.size = CGSize(width: max(1, dimensions.width * scale), height: max(1, dimensions.height * scale))
+        return block
+    }
+
+    static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, min(maxPixel, 4096)),
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
+    static func document(_ data: Data?) throws -> PDFDocument {
+        guard let data, let pdf = PDFDocument(data: data), !pdf.isLocked,
+              (1...1000).contains(pdf.pageCount) else { throw DocumentError.pdf }
+        return pdf
+    }
+
+    static func pageSize(_ page: PDFPage) -> CGSize {
+        let size = page.bounds(for: .cropBox).size
+        return page.rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    static func pageCount(_ block: BoardBlock) -> Int {
+        switch block.kind {
+        case .pdf: return (try? document(block.data).pageCount) ?? 0
+        case .epub: return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }
+        default: return 1
+        }
+    }
+}
