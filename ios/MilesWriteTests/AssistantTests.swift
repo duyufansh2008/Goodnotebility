@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 import UIKit
 import ZIPFoundation
@@ -465,4 +466,64 @@ extension AssistantTests {
                                                    current: current, blocks: [], recognize: false, model: .vision, limit: 2)
         XCTAssertTrue(none.isEmpty)
     }
+
+    func testDirectTutorStreamsAndRejectsTruncatedTools() throws {
+        var text = TutorCompletion()
+        let line = #"data: {"choices":[{"delta":{"content":"你好"}}]}"#
+        XCTAssertEqual(try text.feed(Data(line.utf8)), "你好")
+        XCTAssertThrowsError(try text.finish())
+        _ = try text.feed(Data("data: [DONE]".utf8))
+        XCTAssertEqual(try TutorProvider.parse(text.finish(), naming: false, catalogEnabled: false).answer, "你好")
+        var tool = TutorCompletion()
+        for chunk in [#"{"text":"练习","#, #""place":true}"#] {
+            let event: TutorJSON = ["choices": [["delta": ["tool_calls": [["index": 0, "function":
+                ["name": chunk.contains("text") ? "text" : "", "arguments": chunk]]]]]]]
+            var data = Data("data: ".utf8)
+            data.append(try JSONSerialization.data(withJSONObject: event))
+            _ = try tool.feed(data)
+        }
+        _ = try tool.feed(Data("data: [DONE]".utf8))
+        let result = try TutorProvider.parse(tool.finish(), naming: false, catalogEnabled: false)
+        XCTAssertEqual(result.proposal?["text"] as? String, "练习")
+        XCTAssertEqual(result.proposal?["place"] as? Bool, false)
+    }
+
+    func testLessonNotesIsolatedAndBounded() throws {
+        var thread = TutorThread()
+        for i in 0..<9 { try thread.remember("geometry lesson \(i)", provider: "a") }
+        try thread.remember("never forward", provider: "b")
+        let restored = try PropertyListDecoder().decode(TutorThread.self, from: PropertyListEncoder().encode(thread))
+        let value = restored.study(provider: "a", question: "geometry", ink: "ink", recognized: "")
+        XCTAssertFalse(value.contains("never forward"))
+        XCTAssertEqual(value.components(separatedBy: "geometry lesson").count, 7)
+        XCTAssertTrue(TutorThread().notes(for: "a").isEmpty)
+    }
+
+    @MainActor
+    func testLessonExerciseAndEditableGeometry() throws {
+        let text = """
+        练习
+        ```openui
+        root = Col([Slider($side, 1, 12, 1, "边长"), Text("面积 = " + ($side * $side))])
+        $side = 3
+        ```
+        """
+        let block = try Tutor.lessonBlock(text)
+        XCTAssertEqual(block.text, "练习")
+        XCTAssertNotNil(block.exerciseCode)
+        XCTAssertTrue(block.valid && block.needsNativeArchive)
+        let copy = try PropertyListDecoder().decode(BoardBlock.self, from: PropertyListEncoder().encode(block))
+        XCTAssertEqual(copy.exerciseCode, block.exerciseCode)
+        let diagram = try TutorDiagram.template(["layout": "geometry", "shape": "triangle", "label": "ABC"])
+        let result = try diagram.elements(at: CGPoint(x: 40, y: 60))
+        XCTAssertEqual(result.ink.count, 1)
+        XCTAssertEqual(result.captions.first?.text, "ABC")
+        let ink = PKDrawing(strokes: result.ink)
+        let focus = try XCTUnwrap(TutorFocus(ink))
+        XCTAssertLessThanOrEqual(max(focus.image.size.width, focus.image.size.height), 1201)
+        XCTAssertTrue(TutorFocus.describe(ink, within: CGRect(x: 0, y: 0, width: 10, height: 10)).isEmpty)
+        XCTAssertFalse(TutorFocus.describe(ink, within: ink.bounds).isEmpty)
+        XCTAssertThrowsError(try TutorDiagram.template(["layout": "line", "values": [1.0, Double.infinity]]))
+    }
+
 }

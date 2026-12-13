@@ -95,6 +95,9 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(req.method!=='GET' && req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
     const reply=value=>res.end(JSON.stringify(value));
     if(path==='/write/api/auth/google/callback' && req.method==='GET' && auth)return auth.finish(req,res,url);
+    if(path==='/write/api/auth/google/ios' && req.method==='GET' && auth)return auth.beginNative(req,res,url);
+    if(path==='/write/api/auth/google/ios' && req.method==='POST' && auth)
+      return reply(describe(auth.completeNative(req,res,await body(req,1024))));
     if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
       const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
     }

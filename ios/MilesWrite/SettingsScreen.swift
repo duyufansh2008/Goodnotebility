@@ -106,7 +106,7 @@ private struct NativeSettings: View {
     @State private var energyRestricted = false
     @State private var confirmRemoval = false
     @AppStorage("focusMode") private var focusMode = false
-    @AppStorage("tutorSearchWorkspace") private var tutorSearchWorkspace = true
+    @AppStorage("tutorSearchWorkspace") private var tutorSearchWorkspace = false
     @AppStorage("inkSampling") private var inkSampling = true
     @State private var showTrace = false
     @State private var navigateAfterDismiss: DeskPanel?
@@ -413,6 +413,7 @@ private struct NativeSettings: View {
                 .accessibilityIdentifier("settings-ai-models")
             Divider()
             toggle("允许助教按需检索画板", $tutorSearchWorkspace)
+            note("在当前工作区本机检索，发送前可核对摘录和按需查看的文件。圈选提问只使用选中笔迹，不检索其他画板。")
             note("只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。")
             Divider()
             action("根据当前画面建议名称") { dismiss(); suggest() }

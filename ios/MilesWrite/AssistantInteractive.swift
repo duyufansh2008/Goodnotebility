@@ -194,7 +194,7 @@ struct TutorExercise: Equatable {
     }
 }
 
-private struct TutorPlayground: View {
+struct TutorPlayground: View {
     let exercise: TutorExercise
     @State private var answers: [String: Double] = [:]
     @State private var flipped = Set<Int>()

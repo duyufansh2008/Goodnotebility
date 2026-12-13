@@ -42,11 +42,12 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var bookmarks: Set<Int>? = nil
     // World sizes, independent of the original PDF crop boxes. Optional for old notebooks.
     var pdfSizes: [CGSize]? = nil
+    var exerciseCode: String? = nil
 }
 
 extension BoardBlock {
     var needsNativeArchive: Bool {
-        documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
+        exerciseCode != nil || documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
     }
 
     var supportsMarkup: Bool {
@@ -65,6 +66,7 @@ extension BoardBlock {
     }
 
     var valid: Bool {
+        if let code = exerciseCode, kind != .text || code.utf8.count >= 16_000 { return false }
         if let sizes = pdfSizes {
             guard kind == .pdf, ["single", "double", "flip"].contains(mode),
                   (1...1000).contains(sizes.count), sizes.indices.contains(page),

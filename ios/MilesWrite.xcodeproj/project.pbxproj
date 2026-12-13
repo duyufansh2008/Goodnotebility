@@ -9,9 +9,12 @@
 /* Begin PBXBuildFile section */
 		02655E02B83BA1FB49A7258E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		03C9819C15496AEC7117BFD5 /* AssistantInteractive.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF9131206935720780E97233 /* AssistantInteractive.swift */; };
+		0B3F97ECA89E4E681B9DB26B /* TutorLesson.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A38F212BD9A08F8417F7A10 /* TutorLesson.swift */; };
+		B434E454A06DB940444707F2 /* TutorCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08354F52B5424F44E66DD652 /* TutorCompletion.swift */; };
 		059AD3987E5F49A3A6845651 /* HomeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B6F43337D82F5B6E9660A93 /* HomeCopy.swift */; };
 		0C290509CD140B580EB63FCC /* AssistantBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81AAE3B9B792E5AB1371DF14 /* AssistantBlocks.swift */; };
 		0CC16150A9ACF011894D266C /* Search.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 999AD141EF12B8FFE6C89C4D /* Search.xcstrings */; };
+		91EE24AFCA8318B00190560E /* TutorTools.json in Resources */ = {isa = PBXBuildFile; fileRef = 2DF9F2B7554128AB383D6D29 /* TutorTools.json */; };
 		0EB50095FAE360BEF1CD5B52 /* AssistantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D5AD31D0637358951E839FE /* AssistantTests.swift */; };
 		1065209AC5C065FA3C9896B7 /* SearchPaddle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E680B2177E100C3B2D6FA07B /* SearchPaddle.swift */; };
 		125247CB90F35685CF815579 /* PencilTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 397F17D15E4FCD267A49990E /* PencilTests.swift */; };
@@ -142,6 +145,7 @@
 		8FAAA14FCA9E4A5383120325 /* WritingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WritingTests.swift; sourceTree = "<group>"; };
 		91B283098834BA7E4931F92D /* CloudTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudTests.swift; sourceTree = "<group>"; };
 		999AD141EF12B8FFE6C89C4D /* Search.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Search.xcstrings; sourceTree = "<group>"; };
+		2DF9F2B7554128AB383D6D29 /* TutorTools.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = TutorTools.json; sourceTree = "<group>"; };
 		A0F50FC22EE2632B439EF3B2 /* WebInk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebInk.swift; sourceTree = "<group>"; };
 		A20762A6DA93C07F95BA90C4 /* HomeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeTests.swift; sourceTree = "<group>"; };
 		A267E50D73D1013D9D1F316A /* SearchView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
@@ -173,6 +177,8 @@
 		ED5C75EC3FEC24A62890C18C /* MetalInk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetalInk.swift; sourceTree = "<group>"; };
 		EEFF35EF92366C0D0B90E9F7 /* PencilTrace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PencilTrace.swift; sourceTree = "<group>"; };
 		EF9131206935720780E97233 /* AssistantInteractive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantInteractive.swift; sourceTree = "<group>"; };
+		7A38F212BD9A08F8417F7A10 /* TutorLesson.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorLesson.swift; sourceTree = "<group>"; };
+		08354F52B5424F44E66DD652 /* TutorCompletion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorCompletion.swift; sourceTree = "<group>"; };
 		F166F4EF936E6D074F72B151 /* JournalTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalTests.swift; sourceTree = "<group>"; };
 		F9639B461954CB6797DD93EB /* MilesWrite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MilesWrite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FE1FACCEDB52D2AE3C9773CD /* FilePanel.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = FilePanel.xcstrings; sourceTree = "<group>"; };
@@ -220,6 +226,8 @@
 				EEFF35EF92366C0D0B90E9F7 /* PencilTrace.swift */,
 				81AAE3B9B792E5AB1371DF14 /* AssistantBlocks.swift */,
 				EF9131206935720780E97233 /* AssistantInteractive.swift */,
+				7A38F212BD9A08F8417F7A10 /* TutorLesson.swift */,
+				08354F52B5424F44E66DD652 /* TutorCompletion.swift */,
 				C03FE75DC21E3B5D2E1788EE /* AssistantPanel.swift */,
 				003E2F0368528A7F752A4113 /* AssistantService.swift */,
 				4DC6B8EA04393062A87F0068 /* AssistantTools.swift */,
@@ -259,6 +267,7 @@
 				8503F9FEE8B79BC0681A6493 /* SettingsScreen.swift */,
 				65654F4F929B53F4626A220F /* SettingsTutorial.swift */,
 				999AD141EF12B8FFE6C89C4D /* Search.xcstrings */,
+				2DF9F2B7554128AB383D6D29 /* TutorTools.json */,
 				092F70354A2B641877EC8DA3 /* InkRecognition.swift */,
 				D86FD07A0656386DC7CEA2A5 /* PrivacyInfo.xcprivacy */,
 				ED5C75EC3FEC24A62890C18C /* MetalInk.swift */,
@@ -458,6 +467,7 @@
 				D1CCE8FD40DA1AEA59685B05 /* JournalReleases.json in Resources */,
 				AF38D4BA87DA17DBBC3A7B95 /* Settings.xcstrings in Resources */,
 				0CC16150A9ACF011894D266C /* Search.xcstrings in Resources */,
+				91EE24AFCA8318B00190560E /* TutorTools.json in Resources */,
 				638F24B2D02C4D9A4B7B3A3E /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -511,6 +521,8 @@
 				4B35693AC97A52B50A2FE51B /* PencilTrace.swift in Sources */,
 				0C290509CD140B580EB63FCC /* AssistantBlocks.swift in Sources */,
 				03C9819C15496AEC7117BFD5 /* AssistantInteractive.swift in Sources */,
+				0B3F97ECA89E4E681B9DB26B /* TutorLesson.swift in Sources */,
+				B434E454A06DB940444707F2 /* TutorCompletion.swift in Sources */,
 				AA18123D28113C7CAC7397E3 /* AssistantPanel.swift in Sources */,
 				A5FF2F981C0DB018FCA1E59A /* AssistantService.swift in Sources */,
 				EF149CCD7F4146B6EE5F0E31 /* AssistantTools.swift in Sources */,

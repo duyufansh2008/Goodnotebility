@@ -28,6 +28,7 @@ extension Tutor {
             guard original.kind == .text, let text = change["text"] as? String,
                   text.utf16.count <= 16_000, !text.tutorTrim.isEmpty else { throw TutorError() }
             result.text = text
+            result.exerciseCode = nil
             summary = text
         case "rename":
             guard let name = change["name"] as? String, name.utf16.count <= 255, !name.tutorTrim.isEmpty,
@@ -77,14 +78,23 @@ extension Tutor {
         return block
     }
 
+    static func lessonBlock(_ source: String) throws -> BoardBlock {
+        let parts = TutorAnswer.split(source)
+        guard let code = parts.code, TutorExercise.parse(code) != nil else { return try textBlock(source) }
+        var block = try textBlock(parts.body.isEmpty ? String(localized: "交互练习") : parts.body)
+        block.frame.size = CGSize(width: 440, height: 360)
+        block.exerciseCode = code
+        return block
+    }
+
     static func output(_ value: TutorJSON, previous: TutorTurn?) throws -> BoardBlock {
         guard let kind = value["kind"] as? String, value["place"] is Bool else { throw TutorError() }
         if kind == "previous" {
             guard let turn = previous, turn.isEdit != true else { throw TutorError("还没有上一条回答") }
             if var previous = turn.output { previous.id = UUID().uuidString; return previous }
-            return try textBlock(turn.answer)
+            return try lessonBlock(turn.answer)
         }
-        if kind == "text" { return try textBlock(value["text"] as? String ?? "") }
+        if kind == "text" { return try lessonBlock(value["text"] as? String ?? "") }
         guard let name = value["title"] as? String, name.utf16.count <= 64, !name.tutorTrim.isEmpty else { throw TutorError() }
         let title = name.replacingOccurrences(of: #"[/\\:*?"<>|]"#, with: " ", options: .regularExpression)
         if kind == "sheet" {
@@ -489,7 +499,7 @@ enum TutorWorkspace {
                 }
             } else {
                 for token in tokens {
-                    let hits = (try? await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)) ?? []
+                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)
                     for hit in hits {
                         let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
                         append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
@@ -499,11 +509,12 @@ enum TutorWorkspace {
             }
         }
         if recognize && ranking.count < limit && !tokens.isEmpty {
+            let chosen = try await BoardSearchIndex.shared.prepareForTutor(model)
             for book in candidates {
                 try Task.checkCancellation()
-                guard (try? SearchModel.checkPower()) != nil else { break }
+                try SearchModel.checkPower()
                 for token in tokens {
-                    let hits = (try? await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, model: model)) ?? []
+                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, model: chosen)
                     for hit in hits where !hit.approximate {
                         append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
                     }
