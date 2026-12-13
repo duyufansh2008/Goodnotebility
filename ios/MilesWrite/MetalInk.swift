@@ -135,8 +135,8 @@ final class MetalInk {
     }
 
     deinit {
-        let retired = layer
-        DispatchQueue.main.async { retired.removeFromSuperlayer() }
+        let retired = DrawableSource(layer: layer)
+        DispatchQueue.main.async { retired.layer.removeFromSuperlayer() }
     }
 
     func attach(to canvas: PKCanvasView) {

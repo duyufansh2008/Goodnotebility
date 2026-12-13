@@ -150,8 +150,8 @@ final class InkModelTests: XCTestCase {
         let archived = try PKDrawing(data: PKDrawing(strokes: [stroke]).dataRepresentation())
         let image = try XCTUnwrap(archived.image(from: rect, scale: scale).cgImage)
         let w = image.width, h = image.height
-        let alpha = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                           space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
+        let alpha = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w,
+                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
         alpha.translateBy(x: 0, y: CGFloat(h))
         alpha.scaleBy(x: 1, y: -1)
         alpha.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
@@ -160,7 +160,7 @@ final class InkModelTests: XCTestCase {
         let edge = contour.copy(strokingWithWidth: 1.5, lineCap: .round, lineJoin: .round, miterLimit: 1)
         var seen = 0, spill = 0
         for y in 0..<h {
-            for x in 0..<w where bytes[y * w + x] > 127 {
+            for x in 0..<w where bytes[(y * w + x) * 4 + 3] > 127 {
                 seen += 1
                 let p = CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)
                 if !contour.contains(p) && !edge.contains(p) { spill += 1 }
