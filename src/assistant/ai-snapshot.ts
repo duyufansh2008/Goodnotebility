@@ -17,7 +17,7 @@ export async function snapshot(scene:Scene,camera:Camera,width:number,height:num
   const box={x:camera.x,y:camera.y,right:camera.x+width/camera.zoom,bottom:camera.y+height/camera.zoom};
   const marks=pageMarks(scene.bookInk.values());
   const frames=[...scene.documents.values()].sort((a,b)=>a.id.localeCompare(b.id))
-    .filter(doc=>doc.id!==book?.doc.id).flatMap(d=>visibleFrames(d,turns.get(d.id))).filter(f=>overlap(f.box,box));
+    .filter(doc=>doc.kind!=='recording' && doc.id!==book?.doc.id).flatMap(d=>visibleFrames(d,turns.get(d.id))).filter(f=>overlap(f.box,box));
   try{
     const math=pendingMath();
     if(math){

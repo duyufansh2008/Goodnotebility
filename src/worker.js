@@ -2,8 +2,8 @@ const prefix='miles-write-offline-';
 const cacheName=prefix+'__VERSION__';
 const root=self.registration.scope;
 const files=/*FILES*/[];
-// Search is opt-in even when users ask for the complete offline application.
-const optional=new Set(files.filter(path=>/\/search-(engine|ocr)-/.test(path)).map(path=>new URL(path,root).href));
+// Search and voice transcription are opt-in even when users ask for the complete offline application.
+const optional=new Set(files.filter(path=>/\/(?:search-(?:engine|ocr)|voice-asr|asr)-/.test(path)).map(path=>new URL(path,root).href));
 for(const file of ['cpu.js','gpu.js'])optional.add(new URL('search-v1/'+file,root).href);
 const urls=new Set(files.map(path=>new URL(path,root).href).filter(url=>!optional.has(url)));
 const shell=new URL('index.html',root).href;

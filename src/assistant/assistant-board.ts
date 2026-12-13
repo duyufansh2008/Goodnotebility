@@ -26,6 +26,7 @@ const unavailable=()=>Error(tr('没有找到对应的画板资料或页码'));
 function catalog({scene,view,turns,reading,page,selected}:BoardView,question:string){
   const entries:Entry[]=[];
   for(const target of scene.documents.values()){
+    if(target.kind==='recording')continue;
     const open=reading===target.id;
     const frames=visibleFrames(target,turns.get(target.id));
     const hit=frames.find(f=>overlap(open?spreadFrame(target).box:f.box,view));

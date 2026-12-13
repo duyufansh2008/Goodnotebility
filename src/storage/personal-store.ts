@@ -3,6 +3,7 @@ import {validateBackup} from '../ink/ink';
 import {activeSubject,scoped} from '../app/access';
 import {tr} from '../locales/i18n';
 
+import {voicePrefix} from '../voice/recording.ts';
 type Board={uuid:string;title:string;manual:boolean;deleted?:true;recovery?:true};
 type Stamp={n:number;writer:string};
 type Key=[string,string];
@@ -33,7 +34,9 @@ export function openPersonal(){
 const writer=()=>crypto.randomUUID();
 function notify(db:IDBDatabase){window.dispatchEvent(new CustomEvent('write-local-change',{detail:db.name}));}
 async function stamp(tx:IDBTransaction,board:Board,ids:string[]){
-  if(board.recovery)return;
+  // The reserved local namespace covers both recordings and their deletion records.
+  ids=ids.filter(id=>!id.startsWith(voicePrefix));
+  if(board.recovery || !ids.length)return;
   const meta=tx.objectStore('meta');
   const n=(await request(meta.get('clock')) || 0)+1;
   const version={n,writer:writer()};
@@ -130,6 +133,7 @@ export async function pendingPack(db:IDBDatabase):Promise<Pack>{
       if(id===undefined)throw Error('缺少画板');
       const stamp:Stamp=await request(tx.objectStore('pending').get(key));
       const value=key[1]?await request(tx.objectStore('strokes').get([id,key[1]])):await request(boards.get(id));
+      if(key[1].startsWith(voicePrefix) || value?.kind==='recording' || value?.voice)throw Error('Local recording in sync queue');
       changes.push({key,stamp,value:value ?? null});
       if(value?.tool==='document')break;
     }
@@ -142,7 +146,7 @@ export function validatePack(pack:Pack){
   if(pack?.format!=='miles-write-drive' || pack.version!==1 || !Array.isArray(pack.changes) || pack.changes.length>48)throw Error('Drive 画板格式无效');
   for(const {key,stamp,value} of pack.changes){
     if(!Array.isArray(key) || key.length!==2 || !(key[0]==='home' || uuid(key[0])) || typeof key[1]!=='string' ||
-      !/^[\w-]{0,96}$/.test(key[1]) || !Number.isSafeInteger(stamp?.n) || stamp.n<1 || stamp.n>=Number.MAX_SAFE_INTEGER || !uuid(stamp.writer))throw Error('Drive 更改记录无效');
+      key[1].startsWith(voicePrefix) || !/^[\w-]{0,96}$/.test(key[1]) || !Number.isSafeInteger(stamp?.n) || stamp.n<1 || stamp.n>=Number.MAX_SAFE_INTEGER || !uuid(stamp.writer))throw Error('Drive 更改记录无效');
     if(!key[1]){
       const b=value as Board;
       if(b?.uuid!==key[0] || b.recovery!==undefined || typeof b.title!=='string' || b.title.length>100 || typeof b.manual!=='boolean' || (b.deleted!==undefined && b.deleted!==true))throw Error('Drive 画板记录无效');
@@ -170,7 +174,8 @@ export async function applyPack(db:IDBDatabase,file:string,pack:Pack,updates?:Ma
       if(!item && (value as Board).deleted){
         if(id===undefined){boards.add(tombstone(uuid));changed=true;}
         else if(!current?.deleted){
-          if(current && await request(pending.count(boardKeys(uuid)))){
+          const localAudio=IDBKeyRange.bound([id,voicePrefix],[id,voicePrefix+'\uffff']);
+          if(current && (await request(pending.count(boardKeys(uuid))) || await request(tx.objectStore('strokes').count(localAudio)))){
             // Keep the open local board and its strokes under a fresh identity.
             // Only an explicit choice in Settings may publish this copy.
             boards.put({uuid:writer(),title:(tr('本机恢复副本')+' · '+(current.title || id)).slice(0,100),manual:true,recovery:true},id);

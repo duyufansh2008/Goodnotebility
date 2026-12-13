@@ -183,8 +183,8 @@ main:has(.placement) :is(aside,.edits,.page-control){visibility:hidden}
 .journal-role{position:absolute;left:max(16px,env(safe-area-inset-left));top:max(70px,calc(env(safe-area-inset-top) + 60px));font-size:12px;color:#455567;pointer-events:none}
 .paper.readonly{cursor:grab}.paper.readonly:active{cursor:grabbing}
 
-@media(max-height:440px){
-  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/9),48px)}
+@media(max-height:508px){
+  .tools.personal{--tool-step:clamp(28px,calc((100dvh - 20px)/10),48px)}
   .tools.personal .tool{height:var(--tool-step)}
   .tools.personal .selection{height:var(--tool-step);transform:translateY(calc(var(--slot)*var(--tool-step)))}
 }

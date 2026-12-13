@@ -3,3 +3,4 @@ dist/
 dist-server/
 __pycache__/
 public/search-v1/
+public/voice-xasr-v1/

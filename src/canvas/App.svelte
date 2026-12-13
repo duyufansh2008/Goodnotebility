@@ -32,7 +32,7 @@
   import GlassSlider from '../components/GlassSlider.svelte';
   import FilePanel from '../documents/FilePanel.svelte';
   import { canReadClipboardPdf,clipboardLink,readClipboardPdf,transferFile } from '../documents/file-clipboard';
-  import { documentAccept, download, isMedia, canTransformFile, type FileItem, pageHit, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from '../documents/documents';
+  import { documentAccept, download, validDocument, isMedia, canTransformFile, type FileItem, pageHit, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from '../documents/documents';
   import Icon from '../components/Icon.svelte';
   import TextFormats from '../text/TextFormats.svelte';
   import type {BoardView as AssistantView,PendingEdit,Target} from '../assistant/assistant-board';
@@ -42,6 +42,7 @@
   import { snapshot } from '../assistant/ai-snapshot';
   import type { Anchor, InkCue } from '../ink/ai-gesture';
   import type { Stroke } from '../ink/ink';
+  import VoicePanel from '../voice/VoicePanel.svelte';
   import BlockSelection from './BlockSelection.svelte';
   import Lasso from './Lasso.svelte';
   import {isStroke,lassoBounds,sameStroke,selectInk,prepareMove,previewInk,transformInk,type InkTransform,type Position} from '../ink/lasso';
@@ -147,7 +148,15 @@
       if(hit)return hit;
     }
   }
+  let voicePanel=$state.raw<ReturnType<typeof VoicePanel>>(),voiceActive=$state(false);
+  function saveVoice(item:DocumentItem,prior?:DocumentItem){
+    if(!personalPaper || !loaded || disposed || switching || !validDocument(item) ||
+       (prior && engine.scene.get(prior.id)!==prior))throw Error();
+    checkAttachments(attachmentSize([...documents.filter(d=>d!==prior),item]));
+    commit(prior?[prior]:[],[item]);
+  }
   function addStroke(stroke:Stroke){
+    if(voiceActive && stroke.tool!=='eraser')voicePanel?.markStroke(stroke.id);
     if(selected && !selecting)clearSelection();
     const point=stroke.points[0];
     let book=reader?.anchor(point);
@@ -418,7 +427,7 @@
       newFiles.clear();
       if(!titles[board] && namingEligible){
         const first=Array.from(engine.scene.entries.values()).find(({stroke})=>stroke.tool==='text')?.stroke;
-        const title=(first?.tool==='text'?first.text.trim().split('\n')[0]:documents.find(d=>!unnamedFile(d))?.name)?.trim().slice(0,60);
+        const title=(first?.tool==='text'?first.text.trim().split('\n')[0]:documents.find(d=>d.kind!=='recording' && !unnamedFile(d))?.name)?.trim().slice(0,60);
         if(title)try{
           await renameBoard?.(board,title);
           namingEligible=false;localStorage.removeItem(namingKey());
@@ -494,11 +503,13 @@
   function tapFile(pos:Position,id?:string){
     if(!loaded || readonly || placement || previewing)return false;
     const file=id?documents.find(d=>d.id===id):fileAt(pos);
+    if(!file && !selecting && voicePanel?.replayAt(pos.x,pos.y))return true;
     if(!file || !canTransformFile(file)){
       if(selected)clearSelection();
       return false;
     }
     finishText();closePanels();clearLasso();engine.hide();
+    if(file.voice && !selecting && !voiceActive){clearSelection();voicePanel?.open(file,true);return true;}
     selectBlock(file,pos);
     return true;
   }
@@ -511,7 +522,11 @@
       if(stroke.tool!=='text' || !contains(box,pos.x,pos.y,4))continue;
       if(containsBlock(stroke,pos.x,pos.y,4) && (!hit || hit.id.localeCompare(stroke.id)<0))hit=stroke;
     }
-    if(selecting){selectBlock(hit ?? fileAt(pos) ?? null,pos);return;}
+    if(selecting){
+      const block=hit ?? fileAt(pos) ?? null;
+      if(block?.tool==='document' && block.voice)voicePanel?.open(block);
+      selectBlock(block,pos);return;
+    }
     if(!hit && !log && !temporary && tapFile(pos))return;
     const item=hit ?? {id:newId(),tool:'text',...pos,width:Math.min(544,Math.max(96,canvas.clientWidth/camera.zoom-(pos.x-camera.x)-18/camera.zoom)),size:sizes.text,color:colors.text,text:''};
     startText(item,hit);
@@ -696,6 +711,7 @@
     clearLasso();busy=tr("正在导入画板文件");
     try {
       const {items:all,view}=await readBoardFile(f);
+      if(log && all.some(item=>item.tool==='document' && item.voice))throw Error(tr('录音仅限个人画板'));
       await prepareMath(all)?.catch(()=>{});
       if(disposed)return;
       finishText();engine.finish();
@@ -842,6 +858,7 @@
     finishText();clearSelection();stopReveal();panel=false;filesOpen=!filesOpen;
   }
   async function switchTo(target:number|'new'|'settings'|'home'|DocumentItem){
+    if(voiceActive){message(tr('请先停止并保存录音'));return;}
     if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
     switching=true;
     try{
@@ -1073,7 +1090,7 @@
       catch{if(journal && !dirty.size)status=tr("共享日志连接中断，正在重试");}
       finally{polling=false;}
     }
-    function beforeLeave(e:BeforeUnloadEvent){if(dirty.size){e.preventDefault();e.returnValue='';}}
+    function beforeLeave(e:BeforeUnloadEvent){if(voiceActive || dirty.size){e.preventDefault();e.returnValue='';}}
     const cloudApplied=(event:Event)=>incoming((event as CustomEvent).detail);
     window.addEventListener('beforeunload',beforeLeave);window.addEventListener('write-cloud-applied',cloudApplied);
     window.addEventListener('keydown',key);document.addEventListener('visibilitychange',refresh);
@@ -1147,6 +1164,9 @@
   {/if}
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
+  {#if personalPaper && loaded}
+    <VoicePanel bind:this={voicePanel} bind:active={voiceActive} {camera} {documents} save={saveVoice} notice={message} inkBox={id=>engine.scene.entries.get(id)?.box}/>
+  {/if}
   {#if highlight}
     <div class="search-mark" aria-hidden="true" style:left={(highlight.x-camera.x)*camera.zoom-5+'px'} style:top={(highlight.y-camera.y)*camera.zoom-5+'px'}
       style:width={(highlight.right-highlight.x)*camera.zoom+10+'px'} style:height={(highlight.bottom-highlight.y)*camera.zoom+10+'px'}></div>
@@ -1231,6 +1251,13 @@
         {#if !temporary}
           <button class="tool" class:chosen={lasso && !filesOpen} aria-pressed={lasso} disabled={!loaded}
             aria-label={tr('套索')} title={tr('套索（L）')} onclick={chooseLasso}><Icon name="lasso"/></button>
+          <button class="tool" disabled={!loaded || !!busy} title={tr('录音')} aria-label={tr('录音')} aria-pressed={voiceActive}
+            onclick={()=>{closePanels();finishText();clearSelection();voicePanel?.toggle();}}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={voiceActive?'#dc4238':'currentColor'} stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <rect x="8.5" y="2" width="7" height="13" rx="3.5" fill={voiceActive?'#dc4238':'none'}/>
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/>
+            </svg>
+          </button>
           <button class="tool" bind:this={assistButton} disabled={!loaded} aria-label={tr("搜索 · 询问画布助教")} title={tr("搜索 · 询问画布助教")} onclick={openFromToolbar}><Icon name="search"/></button>
           <button class="tool" disabled={!loaded} aria-label={tr("设置")} title={tr("设置")} onclick={()=>switchTo('settings')}><Icon name="settings"/></button>
         {/if}

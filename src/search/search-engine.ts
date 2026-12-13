@@ -230,7 +230,7 @@ export class Engine{
             await this.idle();
             if(!current())break;
             try{
-              if(doc.kind==='video')continue;
+              if(doc.kind==='video' || doc.kind==='recording')continue;
               if(!this.docs.has(doc))this.docs.set(doc,fileKey(doc));
               const key=await this.docs.get(doc)!;
               if(previous?.files[doc.id]===key){
