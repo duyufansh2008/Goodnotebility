@@ -1,17 +1,15 @@
-import OnnxRuntimeBindings
+import NoteOCR
 import UIKit
 
 /// Confined to the BoardSearchIndex actor. Like search-ocr.ts, keep separate sessions
 /// for detection and recognition.
 final class PaddleSearch {
     let model: SearchModel
-    private var detector: ORTSession?
+    private var detector: NoteOCRSession?
     private let detectorPath: String
-    private let options: ORTSessionOptions
-    private let recognizer: ORTSession
-    private let reviewer: ORTSession?
+    private let recognizer: NoteOCRSession
+    private let reviewer: NoteOCRSession?
     private let dictionary: [String]
-    private let environment: ORTEnv
 
     final class Reading {
         let text: String, alternatives: [String]
@@ -43,21 +41,15 @@ final class PaddleSearch {
         let needed = model == .quality ? 4 : 3
         guard files.count == needed else { throw SearchModelError.invalid }
         self.model = model
-        let env = try ORTEnv(loggingLevel: .error)
-        environment = env
-        let options = try ORTSessionOptions()
-        self.options = options
-        try options.setIntraOpNumThreads(2)
-        try options.setGraphOptimizationLevel(.all)
         dictionary = try JSONDecoder().decode([String].self, from: Data(contentsOf: files[0].url))
         detectorPath = files[1].url.path
-        recognizer = try ORTSession(env: env, modelPath: files[2].url.path, sessionOptions: options)
+        recognizer = try NoteOCRSession(path: files[2].url.path)
         try SearchModel.checkPower()
-        reviewer = model == .quality ? try ORTSession(env: env, modelPath: files[3].url.path, sessionOptions: options) : nil
+        reviewer = model == .quality ? try NoteOCRSession(path: files[3].url.path) : nil
     }
 
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
-                     session: ORTSession) throws -> [Float] {
+                     session: NoteOCRSession) throws -> [Float] {
         try SearchModel.checkPower()
         let tensorWidth = detect ? width : max(320, width)
         guard width > 0, height > 0, region.width > 0, region.height > 0,
@@ -88,22 +80,8 @@ final class PaddleSearch {
                 }
             }
         }
-        guard let input = try session.inputNames().first, let name = try session.outputNames().first else {
-            throw SearchModelError.invalid
-        }
-        let shape: [NSNumber] = [1, 3, NSNumber(value: height), NSNumber(value: tensorWidth)]
-        let tensor = try ORTValue(tensorData: data, elementType: .float, shape: shape)
-        let outputs = try session.run(withInputs: [input: tensor], outputNames: [name], runOptions: nil)
-        guard let value = outputs[name] else { throw SearchModelError.invalid }
-        let info = try value.tensorTypeAndShapeInfo()
-        let bytesOut = try value.tensorData()
-        let count = bytesOut.length / MemoryLayout<Float>.stride
-        guard info.elementType == .float, count > 0,
-              detect ? count == height * width : info.shape.last?.intValue == dictionary.count else {
-            throw SearchModelError.invalid
-        }
-        let base = bytesOut.bytes.assumingMemoryBound(to: Float.self)
-        return Array(UnsafeBufferPointer(start: base, count: count))
+        let result = try session.run(data, width: tensorWidth, height: height, classes: detect ? 0 : dictionary.count)
+        return result.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
 
     static func decode(_ values: [Float], dictionary: [String]) throws -> (String, [String]) {
@@ -146,7 +124,7 @@ final class PaddleSearch {
 
     private func read(_ image: CGImage, region: CGRect) throws -> Reading {
         let width = Int(min(1280, max(1, ceil(48 * region.width / region.height))))
-        func recognize(_ session: ORTSession) throws -> Reading {
+        func recognize(_ session: NoteOCRSession) throws -> Reading {
             try autoreleasepool {
                 let scores = try run(image, region: region, width: width, height: 48, detect: false, session: session)
                 return try Self.candidate(scores, dictionary: dictionary)
@@ -199,7 +177,7 @@ final class PaddleSearch {
     func scan(_ image: CGImage, frame: CGRect) throws -> [BoardSearchIndex.Entry] {
         try SearchModel.checkPower()
         if detector == nil {
-            detector = try ORTSession(env: environment, modelPath: detectorPath, sessionOptions: options)
+            detector = try NoteOCRSession(path: detectorPath)
         }
         guard let detector else { throw SearchModelError.invalid }
         let scale = min(1, 960 / CGFloat(max(image.width, image.height)))

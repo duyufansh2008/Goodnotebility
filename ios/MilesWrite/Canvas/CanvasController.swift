@@ -24,6 +24,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
+    let voice = RecordingSession()
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
@@ -56,7 +57,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         (tiles.strokes.last ?? canvas.drawing.strokes.last)?.path.creationDate
     }
     var mayReload: Bool {
-        ready && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
+        ready && !voice.locked && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -204,6 +205,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     init(store: BoardStore) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
+        voice.connect(self, store: store)
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
@@ -600,6 +602,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func appendInk(_ stroke: PKStroke) {
+        voice.wrote(stroke)
         guard usesWebInk && stroke.hasMilesFootprint else {
             var next = drawing
             next.strokes.append(stroke)
@@ -639,6 +642,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         inkSelection = nil
+        if voice.capturing, !usesWebInk, let stroke = canvasView.drawing.strokes.last { voice.wrote(stroke) }
         canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
         changed()
         updateHistory()

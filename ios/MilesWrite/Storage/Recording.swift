@@ -21,6 +21,8 @@ struct Recording: Codable, Equatable {
     var transcript: [Cue] = []
     var summary: [Cue] = []
     var generated = false
+    var take: String?
+    var partial = false
     var duration: Double { clips.reduce(0) { $0 + $1.duration } }
     var valid: Bool {
         let length = duration
