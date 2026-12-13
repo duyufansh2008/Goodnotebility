@@ -11,6 +11,7 @@ final class WritingTests: XCTestCase {
         if homeStart.waitForExistence(timeout: 4) { homeStart.tap() }
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
+        if !pencil.isSelected { pencil.tap() }
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
         let palette = XCTAttachment(screenshot: app.screenshot())

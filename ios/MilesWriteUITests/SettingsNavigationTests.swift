@@ -26,7 +26,9 @@ final class SettingsNavigationTests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.20)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 6))
-        editor.typeText("Miles-write")
+        editor.tap()
+        editor.typeText("Miles")
+        XCTAssertEqual(editor.value as? String, "Miles")
         capture("Inline text")
         button("text-cancel").tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))

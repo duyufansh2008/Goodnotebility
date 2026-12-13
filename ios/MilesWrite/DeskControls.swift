@@ -292,10 +292,13 @@ private struct InlineEditor: View {
                     Button("完成") { save() }.disabled(block.text.utf16.count > 16000)
                 }.padding(8)
             }.frame(width: w, height: h).background(.background, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
                 .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
                         y: max(8, min(geo.size.height-h-8, (block.frame.minY-viewport.minY)*zoom)))
-                .onAppear { focused = true }
+                .task {
+                    await Task.yield()
+                    if !Task.isCancelled { focused = true }
+                }
         }
     }
 
