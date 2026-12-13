@@ -6,6 +6,11 @@ struct AccountPanel: View {
     @State private var password = ""
     @State private var disconnecting = false
     @State private var showingJournal = false
+    @State private var recovering: CloudRecovery?
+
+    private struct CloudRecovery: Identifiable {
+        let id: String
+    }
 
     private enum Detail: String, Identifiable {
         case guest, history
@@ -117,9 +122,16 @@ struct AccountPanel: View {
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
+                else if let remote = account.remoteBoard {
+                    Text(account.backupMessage).font(.footnote)
+                    Button("恢复云端画板", systemImage: "arrow.triangle.2.circlepath") {
+                        recovering = CloudRecovery(id: remote)
+                    }
+                    .accessibilityIdentifier("recover-remote-board")
+                }
                 else if account.syncPaused {
                     Button(account.backupMessage) { account.retrySync() }.font(.footnote)
-                } else if account.remoteBoard != nil || account.backupEnabled || !account.backupMessage.isEmpty {
+                } else if account.backupEnabled || !account.backupMessage.isEmpty {
                     Text(account.backupMessage).font(.footnote)
                 }
                 if !account.shelfIssue.isEmpty { Text(account.shelfIssue).font(.footnote) }
@@ -133,6 +145,16 @@ struct AccountPanel: View {
                 Task { await account.perform { try await account.disconnect() } }
             }
             Button("取消", role: .cancel) {}
+        }
+        .alert(item: $recovering) { recovery in
+            Alert(title: Text("从 Drive 恢复画板"),
+                  message: Text("云端版本会另存为新画板，并继续同步。原画板和历史版本保留在本机。"),
+                  primaryButton: .default(Text("另存并开启同步")) {
+                      Task {
+                          await account.perform { try await account.recoverRemoteBoard(recovery.id) }
+                      }
+                  },
+                  secondaryButton: .cancel(Text("取消")))
         }
     }
 

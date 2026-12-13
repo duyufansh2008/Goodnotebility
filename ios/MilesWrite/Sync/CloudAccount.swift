@@ -609,16 +609,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     let native = try WebBoard.export(scene, visible: .zero)
                     let checkpoint = try await Self.makeLink(copy, native: native, cursor: cursor)
                     try Task.checkCancellation()
-                    let local = UUID()
-                    let url = checkpointURL(for: local)
-                    // Write the link before publishing the notebook, so a
-                    // retry cannot leave an unlinked board on the shelf.
-                    try write(checkpoint, url: url)
-                    do { try library.appendRemote(scene, title: copy.title, id: local) }
-                    catch {
-                        try? FileManager.default.removeItem(at: url)
-                        throw error
-                    }
+                    _ = try importRemote(scene, title: copy.title, checkpoint: checkpoint, into: library)
                 } catch {
                     try Task.checkCancellation()
                     issue = error.localizedDescription
@@ -806,30 +797,45 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } catch { backupMessage = error.localizedDescription }
     }
 
-    // Called only from the explicit "import and sync" confirmation. Construct
-    // the baseline from a native round trip so opening it is never an edit.
-    func link(_ copy: CloudCopy, cursor: String, owner: String) async throws {
-        guard owner == subject, !owner.isEmpty, let library, let source, let active = checkpointURL else {
+    func recoverRemoteBoard(_ id: String) async throws {
+        guard remoteBoard == id, conflictingItems == 0, backupEnabled,
+              let library, let source, let active = checkpointURL else {
             throw CloudFailure.identity
         }
         let started = generation
+        let client = try await driveClient()
+        let (_, cursor) = try await client.changes(after: nil)
+        let copy = try await client.archive(only: id).copy(id: id)
+        // Use a native round trip so simply opening the copy is never an edit.
         let scene = try await Self.decode(copy.data)
         let snapshot = try WebBoard.export(scene, visible: .zero)
         var checkpoint = try await Self.makeLink(copy, native: snapshot, cursor: cursor)
-        let client = try await driveClient()
         checkpoint.cursor = try await client.checkedCursor(checkpoint)
         try Task.checkCancellation()
-        guard generation == started, owner == subject, active == checkpointURL,
-              library.current.id == source.id else { throw CloudFailure.identity }
-        let item = try library.appendRemote(scene, title: copy.title)
-        do {
-            try write(checkpoint, url: checkpointURL(for: item.id))
-            if remoteBoard == copy.id { enableBackup(false) }
-            UserDefaults.standard.set(consent(for: item.id), forKey: consentKey(item.id))
-        } catch {
-            throw CloudFailure.service(String(localized: "云端画板已另存到本机，但未开启同步。请检查存储空间。"))
-        }
+        guard generation == started, active == checkpointURL, remoteBoard == id,
+              backupEnabled, library.current.id == source.id else { throw CloudFailure.identity }
+        let item = try importRemote(scene, title: copy.title, checkpoint: checkpoint, into: library)
+        // Keep the old local board and its history, with only the new copy
+        // allowed to sync to this cloud ID.
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: exclusionKey(source.id))
+        defaults.removeObject(forKey: consentKey(source.id))
+        defaults.set(consent(for: item.id), forKey: consentKey(item.id))
+        stopActiveBackup()
         message = String(localized: "已另存到“我的画板”。打开新副本即可同步，原画板已保留。")
+    }
+
+    private func importRemote(_ scene: Board, title: String, checkpoint: CloudCheckpoint, into library: Library) throws -> Notebook {
+        let id = UUID()
+        let url = checkpointURL(for: id)
+        // Publish the association before the library index. A failed import
+        // leaves no unlinked copy that a subsequent scan could duplicate.
+        try write(checkpoint, url: url)
+        do { return try library.appendRemote(scene, title: title, id: id) }
+        catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
     }
 
     private nonisolated static func decode(_ data: Data) async throws -> Board {

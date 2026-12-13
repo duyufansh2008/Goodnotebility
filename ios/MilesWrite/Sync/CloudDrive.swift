@@ -89,7 +89,7 @@ struct CloudDrive {
         try await archive().copies()
     }
 
-    func archive() async throws -> CloudArchive {
+    func archive(only board: String? = nil) async throws -> CloudArchive {
         struct Page: Decodable {
             struct File: Decodable {
                 let id: String
@@ -118,13 +118,15 @@ struct CloudDrive {
             guard page.incompleteSearch != true else { throw CloudFailure.invalid }
             for file in page.files where file.name.hasPrefix("miles-write-v1-") {
                 guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
-                      let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit - bytes else {
+                      let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit else {
                     throw CloudFailure.exceeded
                 }
-                bytes += size
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
                 let data = try await media(url, size: size, hash: file.sha256Checksum)
-                try archive.apply(data)
+                if try archive.apply(data, only: board) {
+                    guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
+                    bytes += size
+                }
             }
             token = page.nextPageToken
             if let token, !seen.insert(token).inserted { throw CloudFailure.invalid }

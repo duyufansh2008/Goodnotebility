@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "恢复云端画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recover Cloud Board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原雲端畫板"
+          }
+        }
+      }
+    },
+    "从 Drive 恢复画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recover a Board from Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Drive 復原畫板"
+          }
+        }
+      }
+    },
+    "云端版本会另存为新画板，并继续同步。原画板和历史版本保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Drive version becomes a new synced board. Your original board and its history stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端版本會另存為新畫板，並繼續同步。原畫板和歷史版本保留在此裝置。"
+          }
+        }
+      }
+    },
     "同步所有画板": {
       "localizations": {
         "en": {

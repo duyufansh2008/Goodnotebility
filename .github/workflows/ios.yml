@@ -111,13 +111,11 @@ jobs:
           version="${GITHUB_REF_NAME#ios-v}"
           if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then flags+=(--prerelease); fi
           notes=$(mktemp)
-          awk -v version="$version" '
-            /^## / {
-              if (section) exit
-              section = ($2 == version)
-              next
-            }
-            section { print }
+          awk -v version="$version" -v base="${version%%-*}" '
+            /^## / { section = $2; next }
+            section == version { exact = exact $0 "\n" }
+            section == base { fallback = fallback $0 "\n" }
+            END { printf "%s", exact ~ /[^[:space:]]/ ? exact : fallback }
           ' ios/CHANGELOG.md > "$notes"
           if ! grep -q '[^[:space:]]' "$notes"; then
             echo "No iOS changelog entry for $version" >&2
