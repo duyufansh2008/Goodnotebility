@@ -44,7 +44,7 @@ struct AccountPanel: View {
                     .font(.subheadline)
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(CloudRowButtonStyle())
         .sheet(item: $detail) { page in
             NavigationStack {
                 Group {
@@ -106,10 +106,7 @@ struct AccountPanel: View {
     private var googleButton: some View {
         Button { Task { await account.perform { try await account.google() } } } label: {
             Label("使用 Google 登录", systemImage: "person.crop.circle")
-                .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
-                .foregroundStyle(.white)
-                .settingsGlass(lowPower: lowPower, tinted: true)
-        }.buttonStyle(.plain).accessibilityIdentifier("settings-sign-in")
+        }.accessibilityIdentifier("settings-sign-in")
     }
 
     @ViewBuilder private var signedIn: some View {
@@ -566,5 +563,15 @@ private struct DriveProgress: View {
             Spacer(minLength: 4)
             if account.canCancel { Button("取消") { account.cancelOperation() }.buttonStyle(.borderless) }
         }.frame(minHeight: 44)
+    }
+}
+
+private struct CloudRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.accentColor)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.55 : 1)
     }
 }

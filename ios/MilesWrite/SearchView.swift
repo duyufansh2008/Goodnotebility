@@ -7,7 +7,7 @@ struct BoardSearch: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var recognize = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.initial
+    @AppStorage("searchOCRModel") private var model = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
     @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
@@ -114,11 +114,7 @@ struct BoardSearch: View {
                 Label("本机手写与图片识别", systemImage: "text.viewfinder")
             }
             if recognize {
-                Picker(searchText("识别模型"), selection: $model) {
-                    ForEach(SearchModel.allCases, id: \.self) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
+                RecognitionChoice(model: $model)
                 if let loading {
                     SearchTransferView(transfer: loading)
                 }

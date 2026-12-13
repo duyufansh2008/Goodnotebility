@@ -44,7 +44,7 @@ struct AssistantPanel: View {
     @State private var share: TutorShare?
     @AppStorage("tutorSearchWorkspace") private var inspect = true
     @AppStorage("localOCR") private var localOCR = false
-    @AppStorage("searchOCRModel") private var ocrModel = SearchModel.initial
+    @AppStorage("searchOCRModel") private var ocrModel = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
     @State private var delivery = TutorDelivery()
     @State private var draftID = ""

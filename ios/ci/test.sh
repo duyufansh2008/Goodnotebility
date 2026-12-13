@@ -27,6 +27,7 @@ if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
     -only-testing:MilesWriteTests/CloudTests/testStaleDriveGrantDoesNotLeaveUserWaitingOrSendPayload
     -only-testing:MilesWriteTests/CloudTests/testLargeUploadHonorsChunkAcknowledgements
     -only-testing:MilesWriteTests/BoardTests/testCategoriesPersistAndCannotCrossWorkspaces
+    -only-testing:MilesWriteTests/SettingsTests/testTutorPlacementResetsToCurrentViewportAfterZoom
     -only-testing:MilesWriteTests/BoardTests/testAutomaticLocalTitleRespectsManualTitlesAndWorkspace
     -only-testing:MilesWriteUITests/HomeTests
     -only-testing:MilesWriteUITests/SettingsNavigationTests

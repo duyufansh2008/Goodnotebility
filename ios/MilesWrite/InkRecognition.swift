@@ -10,7 +10,7 @@ struct InkRecognition: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var enabled = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.initial
+    @AppStorage("searchOCRModel") private var model = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
 
     @State private var restricted = Self.energyRestricted
@@ -87,9 +87,7 @@ struct InkRecognition: View {
                     }
                 } else if !enabled {
                     Text(searchText("识别只在本机进行。首次使用所选模型可能需要下载文件。"))
-                    Picker(searchText("识别模型"), selection: $model) {
-                        ForEach(SearchModel.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
+                    RecognitionChoice(model: $model)
                     Button(searchText("启用本机搜索并识别")) { enabled = true }
                         .buttonStyle(.borderedProminent)
                 } else if lowPower || restricted {
@@ -112,17 +110,6 @@ struct InkRecognition: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(searchText("取消")) { dismiss() }
-                }
-                if enabled {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Picker(searchText("识别模型"), selection: $model) {
-                                ForEach(SearchModel.allCases, id: \.self) { Text($0.title).tag($0) }
-                            }
-                        } label: {
-                            Label(searchText("识别模型"), systemImage: "cpu")
-                        }.disabled(changed || saving)
-                    }
                 }
             }
         }

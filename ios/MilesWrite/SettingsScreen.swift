@@ -9,7 +9,7 @@ extension WritingDesk {
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,
-                       save: saveCurrent, create: { try create(Board()) },
+                       save: saveCurrent,
                        open: { target in panel = target },
                        suggest: nameFromContent,
                        exportBoard: { (book.name, try exportWeb()) },
@@ -44,9 +44,9 @@ struct SettingsCard<Items: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             if let title {
-                Text(settingText(title)).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(settingText(title)).font(.headline).accessibilityAddTraits(.isHeader)
             }
             content
         }
@@ -63,7 +63,6 @@ private struct NativeSettings: View {
     @ObservedObject var library: Library
     @State var section = PreferencePage.paper
     let save: () -> Bool
-    let create: () throws -> Void
     let open: (DeskPanel) -> Void
     let suggest: () -> Void
     let exportBoard: () throws -> (String, Data)
@@ -93,14 +92,13 @@ private struct NativeSettings: View {
     @State private var pendingName = ""
     @State private var removing: Notebook?
     @State private var showModelSettings = false
-    @State private var recognitionHelp = false
     @State private var clearSamples = false
     @State private var clearingSamples = false
     @State private var samplesCleared = false
     @State private var journal = false
     @State private var tutorial = false
     @State private var measuring = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.initial
+    @AppStorage("searchOCRModel") private var model = SearchModel.temporal
     @State private var rebuilding: Task<Void, Never>?
     @State private var scanProgress: Double = 0
     @State private var transfer: SearchTransfer?
@@ -148,6 +146,7 @@ private struct NativeSettings: View {
             .frame(maxWidth: 980, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .font(.body)
             .foregroundStyle(ink)
             .background(canvasColor.ignoresSafeArea())
             .tint(accent)
@@ -217,7 +216,7 @@ private struct NativeSettings: View {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
             }
-            .accessibilityLabel(settingText("返回画板"))
+            .accessibilityLabel(settingText("返回"))
             .accessibilityIdentifier("settings-close")
             Text(settingText("设置")).font(.system(size: 31, weight: .bold)).accessibilityAddTraits(.isHeader)
             Spacer()
@@ -405,6 +404,10 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
+        card("画板") {
+            toggle("自动命名", $autoName)
+            note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
+        }
         card("AI 与画布助教") {
             action("AI 模型") { showModelSettings = true }
                 .accessibilityIdentifier("settings-ai-models")
@@ -412,11 +415,7 @@ private struct NativeSettings: View {
             toggle("允许助教按需检索画板", $tutorSearchWorkspace)
             note("只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。")
             Divider()
-            toggle("自动命名", $autoName)
-            note("开启后，新画板首次加入文字或文件时会在本机取名。手写画板可手动请求助教命名。")
-            if autoName {
-                action("根据当前画面建议名称") { dismiss(); suggest() }
-            }
+            action("根据当前画面建议名称") { dismiss(); suggest() }
             toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
                 if !on { gesture = false }
             }
@@ -424,11 +423,6 @@ private struct NativeSettings: View {
             note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
         }
         card("画板列表") {
-            HStack {
-                action("新建画板", primary: true) { attempt { try persist(); try create(); dismiss() } }
-                Spacer()
-                Text(String(candidates.count)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-            }
             ForEach(candidates) { item in
                 Divider()
                 boardRow(item)
@@ -470,55 +464,20 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var searchSettings: some View {
-        card("本机笔迹采样") {
-            toggle("自动学习手写样本", $inkSampling)
-                .accessibilityIdentifier("settings-ink-sampling")
-            note("仅在本机学习书写节奏，以及笔迹融合中高可信或你确认的单字笔形。样本不随画板同步。关闭后停止自动采样，已有样本会保留。")
-            Button(settingText("清除本机手写样本"), role: .destructive) { clearSamples = true }
-                .frame(minHeight: 44)
-                .disabled(clearingSamples || rebuilding != nil)
-                .accessibilityIdentifier("settings-clear-ink-samples")
-                .confirmationDialog(settingText("清除当前空间的自动学习样本和手动纠错记录？"),
-                                    isPresented: $clearSamples, titleVisibility: .visible) {
-                    Button(settingText("清除本机手写样本"), role: .destructive) { resetInkSamples() }
-                    Button(settingText("取消"), role: .cancel) {}
-                }
-            if clearingSamples { ProgressView() }
-            else if samplesCleared { note("已清除本机手写样本，画板内容保持不变。") }
-        }
         card("手写识别与全局搜索") {
-            toggle("本机搜索", $ocr)
+            toggle("识别手写和图片", $ocr)
                 .onChange(of: ocr) { _, enabled in
                     stopRebuilding()
                     scanStatus = ""
                     if !enabled { Task { await BoardSearchIndex.shared.clear() } }
                 }
+            if !ocr { note("关闭后仍能搜画板名、输入的文字和文件名。") }
             if ocr {
-                HStack {
-                    Text(settingText("识别方式"))
-                    Button { recognitionHelp = true } label: {
-                        Image(systemName: "questionmark.circle").frame(width: 44, height: 44)
+                RecognitionChoice(model: $model)
+                    .onChange(of: model) { _, _ in
+                        stopRebuilding()
+                        scanStatus = ""
                     }
-                    .accessibilityLabel(settingText("两种识别方式有什么区别？"))
-                    .popover(isPresented: $recognitionHelp) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(settingText("轻量版 · 27.5 MB")).font(.headline)
-                            note("适合手写笔记。结合笔顺和字形，支持本机纠错。")
-                            Text(settingText("增强版 · 160 MB")).font(.headline)
-                            note("适合截图和扫描件。两个图像模型交叉识别，处理更慢，不使用笔顺。")
-                            note("只影响搜索和转文字，不改变笔迹或书写速度。")
-                        }.padding(20).frame(idealWidth: 320, maxWidth: 350)
-                    }
-                    Spacer()
-                    Picker(settingText("识别方式"), selection: $model) {
-                        Text(settingText("轻量版")).tag(SearchModel.temporal)
-                        Text(settingText("增强版")).tag(SearchModel.quality)
-                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 210)
-                }
-                if model != .temporal && model != .quality {
-                    Text(settingText("继续使用原有设置") + " · " + model.title)
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
                 if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
                 if rebuilding != nil {
                     if let transfer {
@@ -549,12 +508,28 @@ private struct NativeSettings: View {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
                                     ocr = false
-                                    model = .initial
+                                    model = .temporal
                                 } catch { self.error = error.localizedDescription }
                             }
                         }
                     }
             }
+        }
+        card("本机笔迹采样") {
+            toggle("自动学习手写样本", $inkSampling)
+                .accessibilityIdentifier("settings-ink-sampling")
+            note("仅本机保存书写节奏和纠正过的字。关闭后停止新增，清除样本不影响原笔迹。")
+            Button(settingText("清除本机手写样本"), role: .destructive) { clearSamples = true }
+                .frame(minHeight: 44)
+                .disabled(clearingSamples || rebuilding != nil)
+                .accessibilityIdentifier("settings-clear-ink-samples")
+                .confirmationDialog(settingText("清除当前空间的自动学习样本和手动纠错记录？"),
+                                    isPresented: $clearSamples, titleVisibility: .visible) {
+                    Button(settingText("清除本机手写样本"), role: .destructive) { resetInkSamples() }
+                    Button(settingText("取消"), role: .cancel) {}
+                }
+            if clearingSamples { ProgressView() }
+            else if samplesCleared { note("已清除本机手写样本，画板内容保持不变。") }
         }
     }
 
@@ -639,7 +614,7 @@ private struct NativeSettings: View {
     }
 
     private func note(_ key: String) -> some View {
-        Text(settingText(key)).font(.system(size: 14)).foregroundStyle(.secondary).lineSpacing(4)
+        Text(settingText(key)).font(.footnote).foregroundStyle(.secondary).lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -667,10 +642,14 @@ private struct NativeSettings: View {
 
     private func action(_ title: String, primary: Bool = false, execute: @escaping () -> Void) -> some View {
         Button(action: execute) {
-            Text(settingText(title)).font(.subheadline.weight(.semibold)).padding(.horizontal, 15)
-                .frame(minHeight: 44)
-                .foregroundStyle(primary ? Color.white : accent)
-                .settingsGlass(lowPower: lowPower, tinted: primary)
+            if primary {
+                Text(settingText(title)).font(.subheadline.weight(.semibold)).padding(.horizontal, 15)
+                    .frame(minHeight: 44).foregroundStyle(.white)
+                    .settingsGlass(lowPower: lowPower, tinted: true)
+            } else {
+                Text(settingText(title)).foregroundStyle(accent).frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
         }.buttonStyle(.plain)
     }
 
@@ -746,5 +725,52 @@ private struct SettingsPaperPreview: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(settingText("液态玻璃 · 书写预览"))
         .accessibilityValue(settingText(paper.pattern.rawValue) + " · " + settingText(paper.tone.rawValue))
+    }
+}
+
+
+/// Two presentation choices over the existing engines. Legacy selections
+/// remain active until the user explicitly switches.
+struct RecognitionChoice: View {
+    @Binding var model: SearchModel
+    @State private var help = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { help = true } label: {
+                HStack(spacing: 6) {
+                    Text(settingText("识别方式")).foregroundStyle(.primary)
+                    Image(systemName: "questionmark.circle").foregroundStyle(Color.accentColor)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(settingText("两种识别方式有什么区别？"))
+            .accessibilityIdentifier("recognition-help")
+            .popover(isPresented: $help) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(settingText("轻量版 · 27.5 MB")).font(.headline)
+                    Text(settingText("适合手写笔记。结合笔顺和字形，支持本机纠错。"))
+                    Text(settingText("增强版 · 160 MB")).font(.headline)
+                    Text(settingText("适合截图和扫描件。两个图像模型交叉识别，处理更慢，不使用笔顺。"))
+                    Text(settingText("只影响搜索和转文字，不改变笔迹或书写速度。")).foregroundStyle(.secondary)
+                }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    .padding(20).frame(idealWidth: 320, maxWidth: 350)
+            }
+            Spacer(minLength: 0)
+            if model == .temporal || model == .quality {
+                Picker(settingText("识别方式"), selection: $model) {
+                    Text(settingText("轻量版")).tag(SearchModel.temporal)
+                    Text(settingText("增强版")).tag(SearchModel.quality)
+                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 210)
+            } else {
+                Menu {
+                    Button(settingText("轻量版")) { model = .temporal }
+                    Button(settingText("增强版")) { model = .quality }
+                } label: {
+                    Text(model.title).font(.subheadline)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+            }
+        }
     }
 }

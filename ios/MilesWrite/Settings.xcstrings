@@ -2822,6 +2822,295 @@
           }
         }
       }
+    },
+    "两种识别方式有什么区别？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How do the two recognition modes differ?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兩種識別方式有什麼區別？"
+          }
+        }
+      }
+    },
+    "轻量版": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕量版"
+          }
+        }
+      }
+    },
+    "适合截图和扫描件。两个图像模型交叉识别，处理更慢，不使用笔顺。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For screenshots and scans. Two image recognizers check the text. It takes longer and does not use stroke order."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適合截圖和掃描件。兩個圖像模型交叉識別，處理更慢，不使用筆順。"
+          }
+        }
+      }
+    },
+    "只影响搜索和转文字，不改变笔迹或书写速度。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These settings affect search and text conversion. The pen and ink stay the same."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隻影響搜索和轉文字，不改變筆跡或書寫速度。"
+          }
+        }
+      }
+    },
+    "增强版": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enhanced"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增強版"
+          }
+        }
+      }
+    },
+    "识别方式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognition"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "識別方式"
+          }
+        }
+      }
+    },
+    "允许助教按需检索画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let the assistant search boards as needed"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許助教按需檢索畫板"
+          }
+        }
+      }
+    },
+    "轻量版 · 27.5 MB": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light · 27.5 MB"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕量版 · 27.5 MB"
+          }
+        }
+      }
+    },
+    "适合手写笔记。结合笔顺和字形，支持本机纠错。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For handwritten notes. Combines stroke order with letter shapes and supports local corrections."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適合手寫筆記。結合筆順和字形，支持本機糾錯。"
+          }
+        }
+      }
+    },
+    "自动命名": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic titles"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動命名"
+          }
+        }
+      }
+    },
+    "增强版 · 160 MB": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enhanced · 160 MB"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增強版 · 160 MB"
+          }
+        }
+      }
+    },
+    "只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search stays in the current workspace. Only relevant excerpts or pages are sent as needed. You can still ask questions and attach files with this off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只檢索當前空間，按需發送相關摘錄或頁面。關閉後仍可主動提問和附加文件。"
+          }
+        }
+      }
+    },
+    "识别手写和图片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognize handwriting and images"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "識別手寫和圖片"
+          }
+        }
+      }
+    },
+    "返回": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
+    "新画板用第一段文字或文件名命名。自己改过的名字会保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New boards use the first text or filename. Titles you set yourself are kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新畫板用第一段文字或文件名命名。自己改過的名字會保留。"
+          }
+        }
+      }
+    },
+    "仅本机保存书写节奏和纠正过的字。关闭后停止新增，清除样本不影响原笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing rhythm and corrected characters stay on this device. Turning this off stops new samples. Clearing samples keeps your handwriting intact."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅本機保存書寫節奏和糾正過的字。關閉後停止新增，清除樣本不影響原筆跡。"
+          }
+        }
+      }
+    },
+    "关闭后仍能搜画板名、输入的文字和文件名。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board titles, typed text and filenames remain searchable when this is off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉後仍能搜畫板名、輸入的文字和文件名。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

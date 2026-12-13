@@ -741,20 +741,20 @@ private struct PersonalShelf<Content: View>: View {
             ForEach(library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }) { item in
                 let position = numbers[item.id] ?? 0
                 ZStack(alignment: .bottomTrailing) {
-                Button {
-                    do { try open(item) } catch { failure = error.localizedDescription }
-                } label: {
-                    VStack(alignment: .leading, spacing: 13) {
-                        HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
-                            .aspectRatio(1.46, contentMode: .fit)
-                        Text(item.name).font(.system(size: compact ? 15 : 16, weight: .medium))
-                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 3).padding(.trailing, 40).frame(height: 32)
+                    Button {
+                        do { try open(item) } catch { failure = error.localizedDescription }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 13) {
+                            HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
+                                .aspectRatio(1.46, contentMode: .fit)
+                            Text(item.name).font(.system(size: compact ? 15 : 16, weight: .medium))
+                                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 3).padding(.trailing, 40).frame(height: 32)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("library-board-\(item.id)")
-                categoryMenu(item).offset(y: 6)
+                    .accessibilityIdentifier("library-board-\(item.id)")
+                    categoryMenu(item).offset(y: 6)
                 }
             }
         }

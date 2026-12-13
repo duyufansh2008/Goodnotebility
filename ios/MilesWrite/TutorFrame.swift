@@ -27,12 +27,6 @@ struct TutorPose: Codable, Equatable {
                width: size.width * scale * zoom, height: size.height * scale * zoom)
     }
 
-    func reveal(in screen: CGSize, zoom: CGFloat) -> (CGFloat, CGPoint) {
-        let width = size.width * scale, height = size.height * scale
-        let z = max(0.125, min(zoom, (screen.width - 28) / width, (screen.height - 78) / height))
-        return (z, CGPoint(x: position.x + width / 2, y: position.y + height / 2 - 25 / z))
-    }
-
     func scaled(_ factor: CGFloat, anchor: UnitPoint, zoom: CGFloat) -> Self {
         let next = max(0.42, min(3, scale * zoom * factor)) / zoom
         return Self(position: CGPoint(x: position.x + size.width * (scale - next) * anchor.x,

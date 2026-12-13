@@ -14,6 +14,13 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(app.buttons["library-account"].firstMatch.exists)
         XCTAssertFalse(app.buttons["home-google"].firstMatch.exists)
         capture(app, "Personal shelf")
+        app.buttons["library-account"].firstMatch.tap()
+        let close = app.buttons["settings-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-sign-in"].firstMatch.waitForExistence(timeout: 10))
+        capture(app, "Account in settings")
+        close.tap()
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 6))
         let intro = app.buttons["library-intro"].firstMatch
         XCTAssertTrue(intro.waitForExistence(timeout: 5))
         intro.tap()
