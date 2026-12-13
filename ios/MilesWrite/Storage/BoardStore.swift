@@ -294,8 +294,8 @@ final class Library: ObservableObject {
     }
 
     @discardableResult
-    func appendRemote(_ board: Board, title: String) throws -> Notebook {
-        try add(board, title: title, activate: false)
+    func appendRemote(_ board: Board, title: String, id: UUID = UUID()) throws -> Notebook {
+        try add(board, title: title, activate: false, id: id)
     }
 
     func create(_ board: Board, title: String) throws {
@@ -307,8 +307,7 @@ final class Library: ObservableObject {
         _ = try add(board, title: title, activate: false, source: source)
     }
 
-    private func add(_ board: Board, title: String, activate: Bool, source: String? = nil) throws -> Notebook {
-        let id = UUID()
+    private func add(_ board: Board, title: String, activate: Bool, source: String? = nil, id: UUID = UUID()) throws -> Notebook {
         var book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk", directory: directory)
         book.notabilitySource = source
@@ -331,13 +330,13 @@ final class Library: ObservableObject {
         fileprivate let folder: URL
     }
 
-    private var historyFolder: URL {
+    private func historyFolder(for book: Notebook) -> URL {
         directory.appending(path: "History", directoryHint: .isDirectory)
-            .appending(path: current.id.uuidString, directoryHint: .isDirectory)
+            .appending(path: book.id.uuidString, directoryHint: .isDirectory)
     }
 
     func revisions() throws -> [History] {
-        let folder = historyFolder
+        let folder = historyFolder(for: current)
         guard !locked else { throw CocoaError(.fileReadNoPermission) }
         if !FileManager.default.fileExists(atPath: folder.path) { return [] }
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
@@ -353,12 +352,13 @@ final class Library: ObservableObject {
     }
 
     /// History never moves across workspace directories or inherits Drive consent.
-    func snapshotHistory(reason: String, scene: Board? = nil) throws {
-        guard !locked, ["manual", "merge", "conflict", "removed", "cloud"].contains(reason) else {
+    func snapshotHistory(reason: String, scene: Board? = nil, book: Notebook? = nil) throws {
+        let target = book ?? current
+        guard !locked, books.contains(target), ["manual", "merge", "conflict", "removed", "cloud"].contains(reason) else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        let original = current.store.url
-        let folder = historyFolder
+        let original = target.store.url
+        let folder = historyFolder(for: target)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let time = Int64(Date().timeIntervalSince1970 * 1000)
         let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
@@ -366,7 +366,7 @@ final class Library: ObservableObject {
             try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
         } else if FileManager.default.fileExists(atPath: original.path) {
             if FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
-                try BoardStore.encode(current.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
+                try BoardStore.encode(target.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
                 return
             }
             // APFS clones avoid copying unchanged attachment bytes.
@@ -378,7 +378,7 @@ final class Library: ObservableObject {
 
     @discardableResult
     func restore(_ entry: History) throws -> Notebook {
-        guard entry.boardID == current.id, entry.folder == historyFolder,
+        guard entry.boardID == current.id, entry.folder == historyFolder(for: current),
               try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
         let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
         return try appendRemote(BoardStore.decode(raw), title: "恢复副本 · " + current.name)
@@ -392,12 +392,12 @@ final class Library: ObservableObject {
         problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
     }
 
-    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String) throws {
-        guard !locked, !workspace.isEmpty, current == expected, !title.isEmpty,
-              let index = books.firstIndex(of: current) else { throw CocoaError(.fileWriteNoPermission) }
+    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String, active: Bool = true) throws {
+        guard !locked, !workspace.isEmpty, (current.id == expected.id) == active, !title.isEmpty,
+              let index = books.firstIndex(of: expected) else { throw CocoaError(.fileWriteNoPermission) }
         let encoded = try BoardStore.encode(changed)
         _ = try BoardStore.decode(encoded)
-        try snapshotHistory(reason: reason)
+        try snapshotHistory(reason: reason, book: expected)
         let old = books
         var updated = books
         updated[index].name = String(title.prefix(100))
@@ -411,7 +411,7 @@ final class Library: ObservableObject {
             if old != updated { try? persist(old) }
             throw error
         }
-        reload = UUID()
+        if active { reload = UUID() }
     }
 
     func open(_ item: Notebook) throws {

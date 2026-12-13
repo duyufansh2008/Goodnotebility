@@ -2,27 +2,16 @@ import SwiftUI
 
 struct AccountPanel: View {
     @ObservedObject var account: CloudAccount
-    var exportBoard: (() throws -> (String, Data))? = nil
-    var importBoard: ((String, Data) throws -> Void)? = nil
-    @Environment(\.dismiss) private var dismiss
     @State private var username = ""
     @State private var password = ""
-    @State private var copies: [CloudCopy] = []
-    @State private var owner = ""
-    @State private var cursor = ""
-    @State private var selected: CloudCopy?
-    @State private var confirmingLink = false
-    @State private var confirming = false
     @State private var disconnecting = false
-    @State private var confirmBackup = false
     @State private var showingJournal = false
 
     private enum Detail: String, Identifiable {
-        case guest, history, preferences
+        case guest, history
         var id: String { rawValue }
     }
     @State private var detail: Detail?
-    @AppStorage("lowPower") private var lowPower = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -32,16 +21,13 @@ struct AccountPanel: View {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
-            SettingsCard("这台设备") {
-                drillDown("当前画板的历史版本", icon: "clock.arrow.circlepath", target: .history)
-                    .accessibilityIdentifier("board-history")
-            }
-            .disabled(account.working)
-            SettingsCard("数据说明") {
-                Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
-                    .font(.subheadline)
+            if account.subject.isEmpty {
+                SettingsCard("这台设备") {
+                    Button("当前画板的历史版本") { detail = .history }
+                        .accessibilityIdentifier("board-history")
+                    Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
+                }
+                .disabled(account.working)
             }
         }
         .buttonStyle(CloudRowButtonStyle())
@@ -51,7 +37,6 @@ struct AccountPanel: View {
                     switch page {
                     case .guest: GuestBoardPicker(account: account)
                     case .history: BoardHistoryPanel(account: account)
-                    case .preferences: DriveSettingsPanel(account: account)
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
@@ -67,26 +52,15 @@ struct AccountPanel: View {
         .onAppear { account.accountPanelVisible = true }
         .onDisappear { account.accountPanelVisible = false }
         .task { await account.perform { try await account.refresh() } }
-        .onChange(of: account.subject) { _, _ in resetList(); detail = nil }
-        .onChange(of: account.drive) { _, _ in resetList() }
-        .onChange(of: account.visitingGuest) { _, _ in resetList(); detail = nil }
+        .onChange(of: account.subject) { _, _ in detail = nil }
+        .onChange(of: account.visitingGuest) { _, _ in detail = nil }
         .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
-    }
-
-    private func drillDown(_ label: LocalizedStringKey, icon: String, target: Detail) -> some View {
-        Button { detail = target } label: {
-            HStack {
-                Label(label, systemImage: icon)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
-            }.frame(minHeight: 44).contentShape(Rectangle())
-        }
     }
 
     @ViewBuilder private var signIn: some View {
         SettingsCard("账户") {
             googleButton
-            Text("在系统浏览器中登录 Google，可选择授权访问 Goodnotebility 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。")
+            Text("使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {
@@ -110,172 +84,77 @@ struct AccountPanel: View {
     }
 
     @ViewBuilder private var signedIn: some View {
-        SettingsCard("账户") {
-            Label(account.isAdmin ? String(localized: "管理员已登录") : String(localized: "已登录"), systemImage: "person.crop.circle.badge.checkmark")
-            Button("共享更新日志") { showingJournal = true }
-            Button(account.visitingGuest ? String(localized: "返回账号画板") : String(localized: "切换到游客画板")) {
-                do { try account.changeWorkspace(guest: !account.visitingGuest) }
-                catch { account.message = error.localizedDescription }
-            }.accessibilityIdentifier("workspace-switch")
-        }
-        if account.inAccountWorkspace {
-            SettingsCard("游客画板") {
-                drillDown("从游客空间复制画板", icon: "doc.on.doc", target: .guest)
-                    .accessibilityIdentifier("guest-copy-open")
-                Text("选择本机游客画板，复制到当前账号的书架。原件仍在游客空间，副本默认不上传。")
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        if account.subject != "admin", account.inAccountWorkspace {
-            SettingsCard("Google Drive") {
-                if account.drive {
-                    if account.hasSource {
-                        LabeledContent("当前画板", value: account.sourceTitle)
-                        Toggle("同步这块画板", isOn: Binding(
-                            get: { account.backupEnabled },
-                            set: { on in
-                                if on { confirmBackup = true }
-                                else { account.enableBackup(false) }
-                            }
-                        ))
-                        .confirmationDialog("将“\(account.sourceTitle)”的笔迹、文字和附件与当前 Drive 双向同步？合并前的本机版本可从历史恢复。", isPresented: $confirmBackup, titleVisibility: .visible) {
-                            if account.canResume {
-                                Button("恢复原关联并双向同步") { account.resumeSync() }
-                            }
-                            Button("新建云端画板并开启同步") { account.enableBackup(true) }
-                        }
-                        if !account.backupMessage.isEmpty {
-                            Text(account.backupMessage).font(.footnote)
-                        }
-                        if account.backupEnabled {
-                            if let remote = account.remoteBoard {
-                                Button("查看远端版本", systemImage: "arrow.triangle.2.circlepath") { refresh(only: remote) }
-                                if account.conflictingItems > 0 { ConflictPicker(account: account) }
-                            } else {
-                                if account.syncing {
-                                    Button("暂停同步") { account.cancelSync() }
-                                } else if account.syncPaused {
-                                    Button("重试") { account.retrySync() }
-                                } else {
-                                    Button("立即检查两端改动") { account.retrySync() }
-                                }
-                                CloudRemoval(account: account)
-                            }
-                        }
-                    }
-                    if exportBoard != nil {
-                        Button("上传当前画板副本", systemImage: "icloud.and.arrow.up") { confirming = true }
-                            .confirmationDialog("上传笔迹、文字和附件到当前 Google Drive？", isPresented: $confirming, titleVisibility: .visible) {
-                                Button("上传副本") { upload() }
-                            }
-                    }
-                    if importBoard != nil {
-                        Button("读取云端画板", systemImage: "icloud.and.arrow.down") { refresh() }
-                    }
-                    Divider()
-                    drillDown("同步原生版偏好", icon: "slider.horizontal.3", target: .preferences)
-                    Button("断开 Drive", role: .destructive) { disconnecting = true }
-                        .confirmationDialog("这也会断开网页版同步，已上传的画板将保留。", isPresented: $disconnecting, titleVisibility: .visible) {
-                            Button("断开连接", role: .destructive) {
-                                Task { await account.perform { try await account.disconnect(); copies = [] } }
-                            }
-                        }
-                } else {
-                    googleButton
-                    Text("重新登录并授予 Drive 权限可传输画板。").font(.caption)
-                }
-                Text("手动上传会新建副本。开启同步后，当前画板会在前台检查和上传改动。结束书写后，不同对象的改动会自动合并，冲突时可选择保留哪个版本。合并前的原件可从本机历史恢复。关闭同步、退出或切换账号会保留画板，重新登录后需再次确认同步。")
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if account.drive, !copies.isEmpty, owner == account.subject {
-                SettingsCard("云端画板") {
-                    ForEach(copies) { copy in
-                        Menu {
-                            Button("仅另存本机副本", systemImage: "arrow.down.doc") {
-                                guard owner == account.subject, account.drive, account.hasSource, let importBoard else { return }
-                                do {
-                                    try importBoard(copy.title, copy.data)
-                                    dismiss()
-                                } catch { account.message = error.localizedDescription }
-                            }
-                            if account.hasSource {
-                                Button("另存并同步新副本", systemImage: "arrow.triangle.2.circlepath") {
-                                    selected = copy
-                                    confirmingLink = true
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text(copy.title)
-                                Spacer()
-                                Image(systemName: "ellipsis.circle")
-                            }
-                        }
-                    }
-                }
-                .confirmationDialog("打开新副本后，将持续向此 Drive 画板上传新编辑。当前本机画板会保留。", isPresented: $confirmingLink, titleVisibility: .visible) {
-                    Button("另存并开启同步") {
-                        guard let selected, owner == account.subject else { return }
-                        Task {
-                            await account.perform {
-                                try await account.link(selected, cursor: cursor, owner: owner)
-                                resetList()
-                            }
-                        }
-                    }
-                }
-            }
-        }
         SettingsCard {
-            Button("退出登录", role: .destructive) {
-                Task { await account.perform { try await account.logout() } }
+            HStack {
+                Label(account.subject == "admin" ? String(localized: "管理员已登录") : "Google Drive",
+                      systemImage: "person.crop.circle.badge.checkmark")
+                    .font(.headline)
+                Spacer()
+                Menu {
+                    Button("当前画板的历史版本", systemImage: "clock.arrow.circlepath") { detail = .history }
+                    if account.inAccountWorkspace {
+                        Button("从游客空间复制画板", systemImage: "doc.on.doc") { detail = .guest }
+                    }
+                    Button(account.visitingGuest ? String(localized: "返回账号画板") : String(localized: "切换到游客画板")) {
+                        do { try account.changeWorkspace(guest: !account.visitingGuest) }
+                        catch { account.message = error.localizedDescription }
+                    }.accessibilityIdentifier("workspace-switch")
+                    Button("共享更新日志") { showingJournal = true }
+                    Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
+                    if account.drive { Button("断开 Google Drive", role: .destructive) { disconnecting = true } }
+                    Button("退出登录", role: .destructive) {
+                        Task { await account.perform { try await account.logout() } }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
+                }.accessibilityLabel("账户操作")
             }
+            if account.subject != "admin" && account.inAccountWorkspace {
+                Divider()
+                Toggle("同步所有画板", isOn: binding(.boards))
+                    .accessibilityIdentifier("sync-all-boards")
+                Divider()
+                Toggle("同步所有设置", isOn: binding(.settings))
+                    .accessibilityIdentifier("sync-all-settings")
+                if account.conflictingItems > 0 { ConflictPicker(account: account) }
+                else if account.syncPaused {
+                    Button(account.backupMessage) { account.retrySync() }.font(.footnote)
+                } else if account.remoteBoard != nil || account.backupEnabled || !account.backupMessage.isEmpty {
+                    Text(account.backupMessage).font(.footnote)
+                }
+                if !account.shelfIssue.isEmpty { Text(account.shelfIssue).font(.footnote) }
+                if !account.preferenceIssue.isEmpty { Text(account.preferenceIssue).font(.footnote) }
+            } else if account.visitingGuest {
+                Button("返回账号画板") { do { try account.changeWorkspace(guest: false) } catch { account.message = error.localizedDescription } }
+            }
+        }
+        .confirmationDialog("断开 Google Drive", isPresented: $disconnecting) {
+            Button("断开 Google Drive", role: .destructive) {
+                Task { await account.perform { try await account.disconnect() } }
+            }
+            Button("取消", role: .cancel) {}
         }
     }
 
-    private func resetList() {
-        owner = ""
-        cursor = ""
-        copies.removeAll()
-        selected = nil
-        confirmingLink = false
-    }
-
-    private func refresh(only id: String? = nil) {
-        Task {
-            await account.perform {
-                resetList()
-                owner = account.subject
-                let client = try await account.driveClient()
-                // Start before listing to detect edits concurrent with this download.
-                let start = try await client.checkedCursor(CloudCheckpoint())
-                let result = try await client.pull()
-                guard owner == account.subject, account.drive else { throw CloudFailure.identity }
-                cursor = start
-                copies = result.filter { id == nil || $0.id == id }
-                if copies.isEmpty {
-                    account.message = id == nil ? String(localized: "暂时没有云端画板") : String(localized: "找不到此云端画板。本机内容已保留，可关闭同步后另建云端副本。")
-                } else {
-                    account.message = String(localized: "点按下方画板，选择另存方式。")
+    private func binding(_ kind: CloudAccount.SyncKind) -> Binding<Bool> {
+        Binding(get: { account.isEnabled(kind) }, set: { enabled in
+            if !enabled || account.drive {
+                account.setSync(kind, enabled: enabled)
+            } else {
+                let owner = account.subject
+                Task {
+                    await account.perform {
+                        try await account.google()
+                        guard owner == account.subject, account.drive, account.inAccountWorkspace else {
+                            throw CloudFailure.identity
+                        }
+                        account.setSync(kind, enabled: true)
+                    }
                 }
             }
-        }
-    }
-
-    private func upload() {
-        guard let exportBoard, account.hasSource else { return }
-        Task {
-            await account.perform {
-                let (title, data) = try exportBoard()
-                let client = try await account.driveClient()
-                try await client.push(title: title, board: data)
-                account.message = String(localized: "副本已上传")
-                copies = []
-            }
-        }
+        })
     }
 }
-
 
 private struct GuestBoardPicker: View {
     @ObservedObject var account: CloudAccount
@@ -309,7 +188,9 @@ private struct GuestBoardPicker: View {
                     } header: {
                         Text("选择游客画板")
                     } footer: {
-                        Text("副本只保存到这台设备上的当前账号，游客原件不变。每份副本都需要单独开启 Drive 同步。")
+                        Text(account.allBoards
+                             ? String(localized: "副本会加入账号书架并参与同步。游客原件保留在本机。")
+                             : String(localized: "副本会加入本机账号书架。游客原件保留在本机。"))
                     }
                     Button("复制所选画板（\(selected.count)）") { confirmation = true }
                         .disabled(selected.isEmpty)
@@ -325,7 +206,7 @@ private struct GuestBoardPicker: View {
         }
         .confirmationDialog("将所选 \(selected.count) 块画板复制到当前账号的本机书架？",
                             isPresented: $confirmation, titleVisibility: .visible) {
-            Button("确认复制，不上传") { copySelection() }
+            Button(account.allBoards ? String(localized: "复制并同步画板") : String(localized: "确认复制，不上传")) { copySelection() }
             Button("取消", role: .cancel) {}
         }
         .onAppear {
@@ -402,24 +283,6 @@ private struct ConflictPicker: View {
     }
 }
 
-private struct CloudRemoval: View {
-    @ObservedObject var account: CloudAccount
-    @State private var confirming = false
-
-    var body: some View {
-        Button("删除当前画板的云端版本", role: .destructive) { confirming = true }
-            .disabled(account.syncing)
-            .confirmationDialog("删除“\(account.sourceTitle)”的云端版本？", isPresented: $confirming, titleVisibility: .visible) {
-                Button("停止同步并删除云端版本", role: .destructive) {
-                    Task { await account.perform { try await account.removeCloudBoard() } }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("网页端和其他同步设备将收到删除记录。本机原件会保留。再次开启同步会建立新的云端画板。")
-            }
-    }
-}
-
 private struct BoardHistoryPanel: View {
     @ObservedObject var account: CloudAccount
     @State private var history: [Library.History] = []
@@ -483,74 +346,6 @@ private struct BoardHistoryPanel: View {
         default: return String(localized: "手动保存")
         }
     }
-}
-
-private struct DriveSettingsPanel: View {
-    @ObservedObject var account: CloudAccount
-    @Environment(\.dismiss) private var dismiss
-    @State private var snapshot: DrivePreferences?
-    @State private var upload = false
-    @State private var download = false
-    @State private var owner: UInt64?
-
-    var body: some View {
-        Form {
-            Section {
-                Button("将当前偏好保存到 Drive") { upload = true }
-                Button("读取 Drive 偏好") {
-                    Task {
-                        await account.perform {
-                            let client = try await account.driveClient()
-                            let latest = try await client.preferences()
-                            guard owner == account.generation else { throw CloudFailure.identity }
-                            snapshot = latest
-                        }
-                    }
-                }
-            } footer: {
-                Text("只同步外观、单指书写、形状整理、悬停、轨迹预测和低功耗偏好。权限、账号信息、识别和助教设置不参与同步。")
-            }
-            .disabled(account.working)
-            if account.working { DriveProgress(account: account) }
-            if !account.message.isEmpty { Text(account.message) }
-            if let snapshot {
-                Section("来自 Drive 的偏好") {
-                    LabeledContent(String(localized: "外观"), value: snapshot.appearance == "system" ? String(localized: "跟随系统") : (snapshot.appearance == "dark" ? String(localized: "深色") : String(localized: "浅色")))
-                    LabeledContent("单指书写", value: status(snapshot.fingerDrawing))
-                    LabeledContent("形状整理", value: status(snapshot.shapes))
-                    LabeledContent("悬停", value: status(snapshot.hover))
-                    LabeledContent("轨迹预测", value: status(snapshot.prediction))
-                    LabeledContent("低功耗", value: status(snapshot.lowPower))
-                    Button("应用以上偏好") { download = true }
-                }
-            }
-        }
-        .navigationTitle("原生版偏好")
-        .onAppear { owner = account.generation }
-        .onChange(of: account.generation) { _, _ in snapshot = nil; dismiss() }
-        .confirmationDialog("将六项偏好上传到当前 Drive？", isPresented: $upload, titleVisibility: .visible) {
-            Button("上传偏好") {
-                Task {
-                    await account.perform {
-                        guard owner == account.generation else { throw CloudFailure.identity }
-                        let client = try await account.driveClient()
-                        try await client.uploadPreferences(DrivePreferences())
-                        account.message = String(localized: "偏好已上传。")
-                        snapshot = nil
-                    }
-                }
-            }
-        }
-        .confirmationDialog("将六项偏好应用于这台设备？", isPresented: $download, titleVisibility: .visible) {
-            Button("应用偏好") {
-                guard let snapshot, owner == account.generation, account.inAccountWorkspace else { return }
-                do { try snapshot.install(); account.message = String(localized: "已应用偏好。") }
-                catch { account.message = error.localizedDescription }
-            }
-        }
-    }
-
-    private func status(_ flag: Bool) -> String { flag ? String(localized: "开") : String(localized: "关") }
 }
 
 private struct DriveProgress: View {

@@ -86,6 +86,10 @@ struct CloudDrive {
     }
 
     func pull() async throws -> [CloudCopy] {
+        try await archive().copies()
+    }
+
+    func archive() async throws -> CloudArchive {
         struct Page: Decodable {
             struct File: Decodable {
                 let id: String
@@ -125,7 +129,7 @@ struct CloudDrive {
             token = page.nextPageToken
             if let token, !seen.insert(token).inserted { throw CloudFailure.invalid }
         } while token != nil
-        return try archive.copies()
+        return archive
     }
 
     func push(title: String, board: Data) async throws {
@@ -224,14 +228,19 @@ extension CloudDrive {
     }
 
     func changesSince(_ checkpoint: CloudCheckpoint) async throws -> CloudPull {
+        let (changes, cursor) = try await changes(after: checkpoint.cursor, only: checkpoint.board)
+        return try changes.incoming(checkpoint, cursor: cursor)
+    }
+
+    func changes(after cursor: String?, only board: String? = nil) async throws -> (CloudArchive, String) {
         var archive = CloudArchive()
         let changes = URL(string: "https://www.googleapis.com/drive/v3/changes")!
-        guard var token = checkpoint.cursor else {
+        guard var token = cursor else {
             let (data, _) = try await transfer(changes.appending(path: "startPageToken"))
             struct Initial: Decodable { let startPageToken: String? }
             guard let start = try JSONDecoder().decode(Initial.self, from: data).startPageToken,
                   !start.isEmpty else { throw CloudFailure.invalid }
-            return CloudPull(cursor: start, deleted: false, received: [:])
+            return (archive, start)
         }
         struct Page: Decodable {
             struct Change: Decodable {
@@ -271,14 +280,14 @@ extension CloudDrive {
                 let batch = try await media(url, size: size, hash: file.sha256Checksum)
                 // A shared changes feed includes every notebook. Do not
                 // accumulate other boards or charge them to this board's cap.
-                if try archive.apply(batch, only: checkpoint.board) {
+                if try archive.apply(batch, only: board) {
                     guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
                     bytes += size
                 }
             }
             if let next = page.nextPageToken { token = next }
             else if let start = page.newStartPageToken, !start.isEmpty {
-                return try archive.incoming(checkpoint, cursor: start)
+                return (archive, start)
             }
             else { throw CloudFailure.invalid }
         }
@@ -295,7 +304,7 @@ extension CloudDrive {
         try await postFile(name: Self.preferencesName, data: JSONEncoder().encode(prefs))
     }
 
-    func preferences() async throws -> DrivePreferences {
+    func preferences() async throws -> DrivePreferences? {
         struct Query: Decodable {
             struct File: Decodable { let id: String; let size: String; let sha256Checksum: String? }
             let files: [File]
@@ -311,7 +320,7 @@ extension CloudDrive {
         let (data, _) = try await transfer(url)
         let page = try JSONDecoder().decode(Query.self, from: data)
         guard page.incompleteSearch != true else { throw CloudFailure.invalid }
-        guard let file = page.files.first else { throw CloudFailure.service(String(localized: "Drive 中还没有原生版偏好。")) }
+        guard let file = page.files.first else { return nil }
         guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
               let size = Int(file.size), (1...4096).contains(size) else { throw CloudFailure.invalid }
         let source = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])

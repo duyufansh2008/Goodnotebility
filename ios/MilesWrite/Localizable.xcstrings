@@ -1,6 +1,150 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "同步所有画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync All Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步所有畫板"
+          }
+        }
+      }
+    },
+    "同步所有设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync All Settings"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步所有設定"
+          }
+        }
+      }
+    },
+    "账户操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶操作"
+          }
+        }
+      }
+    },
+    "使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Google in your browser to enable board and settings sync separately."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用系統瀏覽器登入 Google。登入後可分別開啟畫板和設定同步。"
+          }
+        }
+      }
+    },
+    "副本会加入账号书架并参与同步。游客原件保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies join your account library and sync. Guest originals stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本會加入帳戶書架並參與同步。訪客原件保留在此裝置。"
+          }
+        }
+      }
+    },
+    "副本会加入本机账号书架。游客原件保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies join your account library on this device. Guest originals stay here too."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本會加入此裝置的帳戶書架。訪客原件保留在此裝置。"
+          }
+        }
+      }
+    },
+    "复制并同步画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy and Sync Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製並同步畫板"
+          }
+        }
+      }
+    },
+    "云端已删除，本机原件已保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud board was deleted. The local original was kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端畫板已刪除，本機原件已保留。"
+          }
+        }
+      }
+    },
+    "已复制 %lld 块画板到账号书架。游客原件已保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied %lld boards to your account library. Guest originals were kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製 %lld 塊畫板到帳戶書架。訪客原件已保留。"
+          }
+        }
+      }
+    },
     "同步 Notability": {
       "localizations": {
         "en": {

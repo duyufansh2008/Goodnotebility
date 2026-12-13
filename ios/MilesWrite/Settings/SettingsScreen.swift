@@ -11,12 +11,7 @@ extension WritingDesk {
         NativeSettings(board: board, account: account, library: library, section: page,
                        save: saveCurrent,
                        open: { target in panel = target },
-                       suggest: nameFromContent,
-                       exportBoard: { (book.name, try exportWeb()) },
-                       importBoard: { name, data in
-                           let copy = try WebBoard.read(data, viewport: board.canvas.bounds.size)
-                           try create(copy, name)
-                       })
+                       suggest: nameFromContent)
     }
 }
 
@@ -65,8 +60,6 @@ private struct NativeSettings: View {
     let save: () -> Bool
     let open: (DeskPanel) -> Void
     let suggest: () -> Void
-    let exportBoard: () throws -> (String, Data)
-    let importBoard: (String, Data) throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -283,7 +276,7 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .search: searchSettings
                 case .account:
-                    AccountPanel(account: account, exportBoard: exportBoard, importBoard: importBoard)
+                    AccountPanel(account: account)
                 }
             }
             .padding(3)
