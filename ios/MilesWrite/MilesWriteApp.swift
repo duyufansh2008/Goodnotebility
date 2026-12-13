@@ -1,5 +1,6 @@
 import PencilKit
 import SwiftUI
+import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
 
@@ -13,7 +14,7 @@ struct MilesWriteApp: App {
     var body: some Scene {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
-                .id(library.current.id)
+                .id(library.canvasID)
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
                     showLibrary = true
@@ -34,10 +35,18 @@ struct Destination {
 
 private struct Canvas: UIViewControllerRepresentable {
     let controller: CanvasController
+    let workspace: String
+    @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
+    @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
+    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     let fingerDrawing: Bool
     let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
     func updateUIViewController(_ c: CanvasController, context: Context) {
+        c.inkWorkspace = workspace
+        c.tapChoice = tapChoice
+        c.squeezeChoice = squeezeChoice
+        c.trace.pressureCurve = pressure
         c.setFingerDrawing(fingerDrawing)
         c.trace.observePredictions = prediction && !lowPower
         c.cursor.hoverEnabled = hover && !lowPower
@@ -51,7 +60,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case library, recognition, journal, search, editor, account, assistant, share, scanner, help, assets
+    case importFile, recognition, journal, search, editor, share, scanner
     var id: String { rawValue }
 }
 
@@ -62,8 +71,11 @@ struct WritingDesk: View {
     @Binding var showLibrary: Bool
     @State var tutorVisible = false
     @State var tutorAuto = false
-    @State var tutorOffset = CGSize.zero
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Namespace var lens
     @State var showSettings = false
+    @State var accountSettings = false
+    @State var tutorPlacement = 0
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
@@ -76,7 +88,7 @@ struct WritingDesk: View {
     @AppStorage("holdToSendScreenshot") var gesture = false
     @AppStorage("summonAssistant") var summon = true
     @AppStorage("metalInk") var metal = false
-    @AppStorage("autoName") var autoName = false
+    @AppStorage("autoName") var autoName = true
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let book: Notebook
@@ -86,7 +98,10 @@ struct WritingDesk: View {
     @State var pending = BoardBlock(kind: .text)
     @State var sharing: URL?
     @State var reading = false
-    @State var importing = false
+    @State var pickingPhoto = false
+    @State var photo: PhotosPickerItem?
+    @AppStorage("focusMode") var focusMode = false
+    @State var focusedReader = false
     @State var busy = false
     @State var rename = false
     @State var title = ""
@@ -107,23 +122,36 @@ struct WritingDesk: View {
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
+    private var editorBusy: Bool {
+        panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
+        staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        account.workspaceLocked || phase != .active
+    }
+
     var body: some View {
         desk
+            .onChange(of: editorBusy, initial: true) { _, editing in
+                if library.current.id == book.id { account.editingSuspended = editing }
+            }
             .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
             .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .onChange(of: account.workspaceLocked) { _, locked in
-                if locked { panel = nil; reading = false; showSettings = false; sharing = nil; importing = false }
+                if locked { panel = nil; reading = false; showSettings = false; sharing = nil; pickingPhoto = false; photo = nil }
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
-            .fullScreenCover(isPresented: $reading, onDismiss: { board.endReading(pending) }) {
-                DocumentReader(block: $pending, drawing: board.canvas.drawing)
+            .fullScreenCover(isPresented: $reading, onDismiss: {
+                focusedReader = false
+                if library.current.id == book.id { board.endReading(pending) }
+            }) {
+                DocumentReader(block: $pending, drawing: board.drawing, focus: focusedReader)
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-                perform { load(try result.get()) }
+            .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
+            .onChange(of: photo) { _, item in
+                if let item { photo = nil; importPhoto(item) }
             }
             .onOpenURL { url in
                 if url.isFileURL && !account.workspaceLocked {
@@ -170,10 +198,21 @@ struct WritingDesk: View {
     }
 
     private var desk: some View {
-        Canvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
+        Canvas(controller: board, workspace: library.workspace, fingerDrawing: fingerDrawing, prediction: prediction,
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }
+        .overlay(alignment: .top) {
+            if focusMode && !editorBusy && !showLibrary && !board.palette && !filesOpen && !account.workspaceLocked {
+                FocusOffer(board: board) { file in
+                    perform {
+                        pending = try board.beginReading(file)
+                        focusedReader = true
+                        reading = true
+                    }
+                }
+            }
+        }
         .background { if !showLibrary && panel == nil && !reading && !showSettings &&
             editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts

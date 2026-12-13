@@ -73,3 +73,23 @@ final class SettingsTests: XCTestCase {
         }
     }
 }
+
+extension SettingsTests {
+    func testTutorPlacementResetsToCurrentViewportAfterZoom() throws {
+        let screen = CGSize(width: 820, height: 1180)
+        let viewport = CGRect(x: 150, y: 420, width: 410, height: 590)
+        let pose = TutorPose.placed(at: nil, viewport: viewport, zoom: 2, screen: screen)
+        XCTAssertTrue(pose.valid)
+        let first = pose.projected(viewport, zoom: 2)
+        XCTAssertEqual(first.width, 448)
+        XCTAssertEqual(first.minX, 12)
+        let larger = pose.scaled(1.5, anchor: .center, zoom: 2).projected(viewport, zoom: 2)
+        XCTAssertEqual(larger.midX, first.midX)
+        XCTAssertEqual(larger.midY, first.midY)
+        let moved = CGRect(x: 4800, y: 9200, width: screen.width / 8, height: screen.height / 8)
+        let reopened = TutorPose.placed(at: nil, viewport: moved, zoom: 8, screen: screen)
+        let projected = reopened.projected(moved, zoom: 8)
+        XCTAssertTrue(CGRect(origin: .zero, size: screen).contains(projected))
+        XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
+    }
+}

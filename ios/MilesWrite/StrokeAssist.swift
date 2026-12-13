@@ -30,7 +30,7 @@ extension InkModel {
         let footprint = shape?.path.copy(strokingWithWidth: shapeWidth, lineCap: .round,
                                          lineJoin: .round, miterLimit: 1) ?? path(points)
         let mask = UIBezierPath(cgPath: footprint.normalized(using: .winding))
-        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()), mask: mask)
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()), mask: mask, randomSeed: PKStroke.milesSolidSeed)
     }
 }
 
@@ -86,7 +86,12 @@ final class LiveInk {
     private let stride = 64
     private var color = UIColor.black
 
+    var metalAttached: Bool { metal != nil && canvas != nil }
+    var isActive: Bool { model != nil }
+
     func attach(to canvas: PKCanvasView) {
+        self.canvas = canvas
+        if preferMetal { metal = MetalInk(); metal?.attach(to: canvas) }
         canvas.layer.addSublayer(group)
         prompt.isHidden = true
         prompt.text = NSLocalizedString("继续按住，发送画布截图", comment: "")
@@ -198,7 +203,7 @@ final class LiveInk {
             forecast.fillColor = color.cgColor
             if board.askGesture, let last = recent, sample.time - last.time < 8,
                hypot(sample.point.x-last.knot.center.x, sample.point.y-last.knot.center.y) <= last.knot.radius + 6/zoom,
-               board.canvas.drawing.strokes.last?.path.creationDate == last.path.creationDate {
+               board.lastInkDate == last.path.creationDate {
                 pressed = (last.knot, last.path.creationDate)
                 armAssistant(sample, in: board)
             }
@@ -302,7 +307,7 @@ final class LiveInk {
                 current.chunks.forEach { $0.isHidden = true }
                 current.outline.path = nil
                 if let pressed = current.pressed {
-                    var drawing = board.canvas.drawing
+                    var drawing = board.drawing
                     guard drawing.strokes.last?.path.creationDate == pressed.date else { return }
                     _ = drawing.strokes.popLast()
                     board.replaceInk(drawing)
@@ -330,11 +335,87 @@ final class LiveInk {
         // never snap a freehand stroke or adjust the preview after the fact.
         let shape = previewShape
         guard let stroke = model.stroke(color: color, shape: shape) else { return }
-        var drawing = board.canvas.drawing
-        drawing.strokes.append(stroke)
+        board.appendInk(stroke)
+        if shape == nil, let workspace = board.inkWorkspace {
+            let samples = trace.samples
+            Task { await BoardSearchIndex.shared.sampleMotion(samples, workspace: workspace) }
+        }
         if board.askGesture, let knot = model.inkKnot() {
             recent = (knot, end.time, stroke.path)
         }
-        board.replaceInk(drawing)
+    }
+}
+
+/// One input adapter for the demo canvas and the document reader. Eraser,
+/// selection and ruler continue to operate on editable PKDrawing data.
+@MainActor
+final class EmbeddedInk {
+    private let trace = PencilTrace()
+    private let preview = CAShapeLayer()
+    private weak var canvas: PKCanvasView?
+    private var tool: PKInkingTool?
+    private var model: InkModel?
+
+    func configure(_ view: PKCanvasView) {
+        if canvas !== view {
+            canvas?.removeGestureRecognizer(trace)
+            canvas = view
+            view.addGestureRecognizer(trace)
+            view.layer.addSublayer(preview)
+            trace.onUpdate = { [weak self] in self?.draw($0, ending: false) }
+            trace.onEnd = { [weak self] trace, _ in self?.draw(trace, ending: true) }
+        }
+        let next = view.isRulerActive ? nil : view.tool as? PKInkingTool
+        if next?.inkType != tool?.inkType || next?.width != tool?.width {
+            preview.path = nil
+            model = nil
+        }
+        tool = next
+        trace.includeFinger = view.drawingPolicy == .anyInput
+        trace.zoom = max(0.01, view.zoomScale)
+        let defaults = UserDefaults.standard
+        trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !defaults.bool(forKey: "lowPower")
+        trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
+        if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }
+        else { view.drawingGestureRecognizer.isEnabled = next == nil }
+    }
+
+    private func draw(_ packet: StrokeTrace, ending: Bool) {
+        guard let view = canvas, let tool, !packet.samples.isEmpty else { preview.path = nil; model = nil; return }
+        if model == nil {
+            let instrument: Instrument = tool.inkType == .marker ? .marker : .pen
+            model = InkModel(zoom: trace.zoom, size: tool.width, angle: 0, instrument: instrument)
+            model?.frameDuration = 1 / Double(view.window?.screen.maximumFramesPerSecond ?? 60)
+        }
+        model?.update(packet.samples, predictions: packet.preview, ending: ending,
+                      changedFrom: packet.dirtyIndex, trackMotion: trace.observePredictions)
+        guard let model else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if ending {
+            self.model = nil
+            preview.path = nil
+            guard let stroke = model.stroke(color: tool.color) else { return }
+            var drawing = view.drawing
+            drawing.strokes.append(stroke)
+            replace(view, with: drawing)
+        } else {
+            preview.setAffineTransform(.init(scaleX: model.zoom, y: model.zoom))
+            preview.fillColor = tool.color.cgColor
+            preview.opacity = model.instrument == .marker ? 0.46 : 1
+            preview.path = model.path(model.points)
+        }
+    }
+
+    private func replace(_ view: PKCanvasView, with drawing: PKDrawing) {
+        let prior = view.drawing
+        let undo = view.undoManager
+        undo?.disableUndoRegistration()
+        view.drawing = drawing
+        undo?.enableUndoRegistration()
+        undo?.registerUndo(withTarget: self) { [weak view] engine in
+            if let view { engine.replace(view, with: prior) }
+        }
     }
 }

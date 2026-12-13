@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 import Metal
 @testable import MilesWrite
@@ -74,5 +75,61 @@ final class PencilTests: XCTestCase {
         trace.finish()
         XCTAssertEqual(trace.samples, [corrected])
         XCTAssertTrue(trace.preview.isEmpty)
+    }
+}
+
+extension PencilTests {
+    func testGridRejectsOffscreenInkAtOneHundredThousandStrokes() {
+        var grid = InkGrid()
+        for n in 0..<100_000 {
+            grid.insert(CGRect(x: (n % 500) * 64 - 16000, y: (n / 500) * 64 - 6400, width: 50, height: 50))
+        }
+        let rect = CGRect(x: -384, y: -384, width: 768, height: 768)
+        let visible = grid.visible(rect)
+        XCTAssertEqual(visible.count, 144)
+        XCTAssertEqual(visible.sorted(), visible)
+        grid.insert(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+        XCTAssertEqual(grid.visible(rect).last, 100000)
+        grid.pop()
+        XCTAssertEqual(grid.visible(rect), visible)
+    }
+
+    @MainActor
+    func testQuickActionsPressureAndRealCanvasBinding() throws {
+        for curve in PencilPressure.allCases {
+            XCTAssertEqual(curve.convert(0), 0)
+            XCTAssertEqual(curve.convert(1), 1)
+        }
+        XCTAssertGreaterThan(PencilPressure.soft.convert(0.3), PencilPressure.firm.convert(0.3))
+        XCTAssertEqual(PencilChoice.system.resolved(.switchEraser, squeeze: false), .eraser)
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.liveInk.preferMetal = true
+        XCTAssertEqual(c.liveInk.metalAttached, MTLCreateSystemDefaultDevice() != nil)
+        c.squeezeChoice = .quick
+        c.cursor.onAction?(.switchPrevious, CGPoint(x: 120, y: 120), true)
+        XCTAssertNotNil(c.pencilMenu)
+        var ink = InkModel(zoom: 1, size: 3, angle: 0, instrument: .pen)
+        let point = c.boardCenter
+        ink.update([InkSample(point: point, time: 0, force: 0.5, altitude: 1, azimuth: 0, roll: 0)])
+        let stroke = try XCTUnwrap(ink.stroke(color: .black))
+        c.appendInk(stroke)
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty)
+        c.undo()
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.redo()
+        c.instrument = .eraser
+        XCTAssertEqual(c.canvas.drawing.strokes.count, 1)
+        c.instrument = .pen
+        c.save()
+        let decoded = try BoardStore(url: path).load()
+        let reopened = try XCTUnwrap(decoded.drawing.strokes.first)
+        XCTAssertTrue(reopened.hasMilesFootprint, "seed=\(reopened.randomSeed) mask=\(reopened.mask != nil) pen=\(reopened.ink.inkType.rawValue) live=\(stroke.hasMilesFootprint) beforeSave=\(c.drawing.strokes.first?.hasMilesFootprint == true)")
+        XCTAssertEqual(c.drawing.strokes.count, 1)
     }
 }

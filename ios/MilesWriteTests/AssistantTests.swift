@@ -46,11 +46,13 @@ final class AssistantTests: XCTestCase {
     }
 
     func testNoRequestBeforeSendAndServerSchema() throws {
-        let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"])
-        XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/ask")
+        let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"], admin: "fixture-admin")
+        XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/admin/ask")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Write-Subject"), "fixture-admin")
+        XCTAssertThrowsError(try Tutor.request("ask", [:], admin: ""))
         XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://miles.bar")
-        XCTAssertThrowsError(try Tutor.request("ask", ["text": String(repeating: "A", count: 5_242_880)]))
+        XCTAssertThrowsError(try Tutor.request("ask", ["text": String(repeating: "A", count: 5_242_880)], admin: "fixture-admin"))
     }
 
     @MainActor
@@ -196,5 +198,271 @@ extension AssistantTests {
         } catch { XCTAssertTrue(error is DocumentError) }
         XCTAssertTrue(catalog.reads.isEmpty)
         XCTAssertTrue(catalog.references.isEmpty)
+    }
+}
+
+extension AssistantTests {
+    func testSheetFormulasRecalculateAndRoundTripWithoutExecutingStrings() throws {
+        var block = BoardBlock(kind: .sheet, rows: [["2", "", "004"], ["6", "", "=CMD('!')"]])
+        SheetFormula.edit("=ROUND(AVERAGE(A1:$A$2)*1.25,2)", row: 0, column: 1, block: &block)
+        SheetFormula.edit("=B1+SUM(A1:A2)*2^2", row: 1, column: 1, block: &block)
+        XCTAssertTrue(block.needsNativeArchive)
+        XCTAssertEqual(block.rows[0][1], "5")
+        XCTAssertEqual(block.rows[1][1], "37")
+        SheetFormula.edit("10", row: 1, column: 0, block: &block)
+        XCTAssertEqual(block.rows[1][1], "55.5")
+        let file = try TutorWorkbook.write(block, excel: true)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let archive = try DocumentPackage(Data(contentsOf: file))
+        let xml = String(decoding: try archive.read("xl/worksheets/sheet1.xml"), as: UTF8.self)
+        XCTAssertTrue(xml.contains("<f>B1+SUM(A1:A2)*2^2</f>"))
+        XCTAssertFalse(xml.contains("<f>CMD"))
+        let copy = try archive.workbook()
+        XCTAssertEqual(copy.rows, block.rows)
+        XCTAssertEqual(copy.formulaCells, block.formulaCells)
+        let cell: TutorJSON = ["row": 1, "column": 2, "value": "20"]
+        let edited = try Tutor.edit(copy, change: ["action": "cells", "cells": [cell]]).result
+        XCTAssertNil(edited.formulaCells?[1])
+        XCTAssertEqual(edited.rows[1][1], "68")
+    }
+
+    func testSheetFormulaRejectsExternalReferencesAndCycles() throws {
+        var block = BoardBlock(kind: .sheet, rows: [["", "", ""]])
+        for value in ["=WEBSERVICE(\"https://invalid.test\")", "=cmd|' !A0", "=['a']!A1", "=HYPERLINK(B1)", "=2/0", "=2^1024"] {
+            SheetFormula.edit(value, row: 0, column: 0, block: &block)
+            XCTAssertTrue(block.rows[0][0].hasPrefix("#"))
+            XCTAssertNil(block.numberCells?[0])
+        }
+        SheetFormula.edit("=B1", row: 0, column: 0, block: &block)
+        SheetFormula.edit("=A1", row: 0, column: 1, block: &block)
+        XCTAssertEqual(block.rows[0][0], "#CYCLE!")
+        SheetFormula.edit("=2+PRODUCT(2,3)", row: 0, column: 1, block: &block)
+        XCTAssertEqual(block.rows[0][0], "8")
+    }
+}
+
+extension AssistantTests {
+    func testSelectionFormattingRespectsUTF16AndCanBeReversed() throws {
+        let source = "🧮 \(String(repeating: "汉字", count: 2))"
+        let selection = NSRange(location: 3, length: 4)
+        let edit = try XCTUnwrap(RichSelection.bold.edit(in: source, selected: selection))
+        let formatted = (source as NSString).replacingCharacters(in: edit.range, with: edit.text)
+        XCTAssertEqual(formatted, "🧮 **汉字汉字**")
+        let reverse = try XCTUnwrap(RichSelection.bold.edit(in: formatted, selected: edit.selection))
+        XCTAssertEqual((formatted as NSString).replacingCharacters(in: reverse.range, with: reverse.text), source)
+        let numbered = try XCTUnwrap(RichSelection.number.edit(in: "a\nb\n", selected: NSRange(location: 0, length: 4)))
+        XCTAssertEqual(numbered.text, "1. a\n2. b\n")
+        XCTAssertNil(RichSelection.math.edit(in: source, selected: NSRange(location: 1, length: 0)))
+    }
+
+    func testInteractiveArithmeticAndUnsupportedCalls() throws {
+        let source = #"""
+        root = Col([Title("运动"), Slider($a, 1, 12, 1, "速度"), Text("距离 = " + ($a * $b + 3) + " 米"), Badge("练习")])
+        $a = 2
+        $b = 4
+        """#
+        let ui = try XCTUnwrap(TutorExercise.parse(source))
+        XCTAssertEqual(ui.controls.count, 4)
+        guard case .expression(let label, let formula, let unit) = ui.controls[2] else { return XCTFail("missing live expression") }
+        XCTAssertEqual(label, "距离 = ")
+        XCTAssertEqual(unit, " 米")
+        XCTAssertEqual(TutorExercise.evaluate(formula, values: ui.values), 11)
+        XCTAssertNil(TutorExercise.evaluate("$a / 0", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate("fetch(3)", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate("$x+1", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate(String(repeating: "(", count: 30) + "1" + String(repeating: ")", count: 30), values: [:]))
+    }
+
+    @MainActor
+    func testCatalogIncludesOnlyRequestedOfficePageAndSourceValues() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let page = DocumentPreviewPage(width: 320, height: 240, image: image, png: true)
+        let item = BoardBlock(kind: .presentation, title: "课件.pptx",
+                              text: "第一页\u{c}第二页", webPages: [page, page])
+        var catalog = TutorCatalog([item])
+        try catalog.inspect(["ref": 1, "page": 2], current: [item])
+        XCTAssertEqual(catalog.reads.first?["text"] as? String, "第二页")
+        XCTAssertTrue((catalog.reads.first?["image"] as? String)?.hasPrefix("data:image/jpeg;base64,") == true)
+        XCTAssertEqual(catalog.references.first?.page, 1)
+        XCTAssertThrowsError(try catalog.inspect(["ref": 1, "page": 2], current: [item]))
+    }
+}
+
+extension AssistantTests {
+    func testTutorMarkdownPreservesEscapedCellAndCodeFence() {
+        let fence = String(repeating: "\u{60}", count: 3)
+        let content = "说明\n|名称|值|\n|:---|---:|\n|A\\|B|$3$|\n\(fence)js\nalert(1)\n\(fence)"
+        XCTAssertEqual(TutorMarkdown.parts(content), [
+            .paragraph("说明"), .table([["名称", "值"], ["A|B", "$3$"]]), .code("alert(1)")
+        ])
+    }
+}
+
+extension AssistantTests {
+    func testProviderAddressDiscoveryAndRequestPrivacy() throws {
+        let key = UUID().uuidString
+        for input in ["", "http://provider.invalid/api", "https://a:b@provider.invalid",
+                      "https://provider.invalid/?secret=test", "https://provider.invalid/#fragment",
+                      "https://provider.invalid/../private", "https://a.invalid/%2e%2e/other", "https://bad host"] {
+            XCTAssertThrowsError(try TutorProvider.endpoint(input))
+        }
+        XCTAssertThrowsError(try TutorProvider.credential("a\r\nb"))
+        XCTAssertThrowsError(try TutorProvider.credential("  "))
+        let base = try TutorProvider.endpoint("https://provider.invalid/tenant/v2/chat/completions/")
+        XCTAssertEqual(base.absoluteString, "https://provider.invalid/tenant/v2")
+        let list = try TutorProvider.request(base: base, key: key, body: nil)
+        XCTAssertEqual(list.url?.absoluteString, "https://provider.invalid/tenant/v2/models")
+        XCTAssertEqual(list.httpMethod, "GET")
+        XCTAssertFalse(list.httpShouldHandleCookies)
+        XCTAssertNil(list.httpBody)
+        XCTAssertNil(list.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(list.value(forHTTPHeaderField: "X-Write-Subject"))
+        XCTAssertNil(list.value(forHTTPHeaderField: "Origin"))
+        XCTAssertEqual(list.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+        let data = Data(#"{"data":[{"id":"z"},{"id":"a"},{"id":"a"},{"id":" "},{"name":"x"}]}"#.utf8)
+        XCTAssertEqual(try TutorProvider.models(data), ["a", "z"])
+        XCTAssertThrowsError(try TutorProvider.models(Data(#"{"data":[]}"#.utf8)))
+    }
+
+    func testProviderRoutingSeparatesModelsAndDoesNotLeakHistory() throws {
+        let key = UUID().uuidString
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: key,
+                                       assistant: "my-assistant", naming: "my-namer")
+        var thread = TutorThread()
+        thread.turns = [TutorTurn(question: "legacy", answer: "private", sources: [], output: nil),
+                        TutorTurn(question: "changed", answer: "old account", sources: [], output: nil, providerID: "before")]
+        XCTAssertTrue(thread.history(for: profile.id.uuidString).isEmpty)
+        thread.turns.append(TutorTurn(question: "new question", answer: "answer", sources: [], output: nil, providerID: profile.id.uuidString))
+        let body: TutorJSON = ["history": thread.history(for: profile.id.uuidString), "question": "explain",
+                                "threadId": "local thread", "pages": ["data:image/jpeg;base64,AAAA"],
+                                "board": ["items": [["ref": 1, "name": "mock file"]]]]
+        for naming in [true, false] {
+            let payload = try TutorProvider.payload(profile, naming: naming, body: body)
+            XCTAssertEqual(payload["model"] as? String, naming ? "my-namer" : "my-assistant")
+            let request = try TutorProvider.request(base: profile.base, key: key, body: payload)
+            XCTAssertEqual(request.url?.absoluteString, "https://provider.invalid/v1/chat/completions")
+            let text = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            for secret in ["local thread", "legacy", "old account", key] { XCTAssertFalse(text.contains(secret)) }
+            XCTAssertEqual(text.contains("new question"), !naming)
+            XCTAssertEqual(text.contains("mock file"), !naming)
+        }
+        XCTAssertThrowsError(try TutorProvider.title("a\nb"))
+        XCTAssertEqual(try TutorProvider.title("“新画板”"), "新画板")
+    }
+
+    func testUntrustedModelCannotAutoInsertOrRequestDisabledSources() throws {
+        func parse(_ content: String, enabled: Bool) throws -> TutorStream {
+            let bytes = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+            return try TutorProvider.parse(bytes, naming: false, catalogEnabled: enabled)
+        }
+        let inspect = #"{"kind":"inspect","ref":1,"page":1}"#
+        XCTAssertThrowsError(try parse(inspect, enabled: false))
+        XCTAssertEqual(try parse(inspect, enabled: true).proposal?["kind"] as? String, "inspect")
+        let suggestion = try parse(#"{"kind":"text","text":"draft","place":true}"#, enabled: false)
+        XCTAssertEqual(suggestion.proposal?["place"] as? Bool, false)
+        XCTAssertEqual(try parse("普通回答", enabled: false).answer, "普通回答")
+    }
+
+    func testVaultKeysSeparateGuestAndAccounts() {
+        let one = TutorVault.scope(subject: "alpha", personal: true)
+        let guest = TutorVault.scope(subject: "", personal: false)
+        XCTAssertNotEqual(one, guest)
+        XCTAssertNotEqual(one, TutorVault.scope(subject: "beta", personal: true))
+        XCTAssertEqual(guest, TutorVault.scope(subject: "alpha", personal: false))
+        XCTAssertFalse(one.contains("alpha"))
+    }
+}
+
+extension AssistantTests {
+    func testDeliveryClaimsQuestionOnceRetainsRetryAndKeepsNewDraft() throws {
+        let outgoing = TutorInput(text: "  题目  ", name: "one.pdf", pages: ["first", "second"])
+        var delivery = TutorDelivery()
+        XCTAssertFalse(delivery.begin(TutorInput(text: "  ")))
+        XCTAssertTrue(delivery.begin(outgoing))
+        XCTAssertEqual(delivery.pending?.question, "题目")
+        XCTAssertFalse(delivery.begin(outgoing))
+        delivery.fail()
+        XCTAssertNil(delivery.pending)
+        let retry = try XCTUnwrap(delivery.retry)
+        XCTAssertEqual(retry, outgoing)
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertNil(delivery.retry)
+        delivery.complete(UUID())
+        XCTAssertNotNil(delivery.pending)
+        XCTAssertNil(delivery.cancel(hasDraft: true))
+        XCTAssertEqual(delivery.retry?.pages, ["first", "second"])
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertEqual(delivery.cancel(hasDraft: false), outgoing)
+        XCTAssertNil(delivery.pending)
+        XCTAssertTrue(delivery.begin(retry))
+        delivery.complete(outgoing.id)
+        XCTAssertNil(delivery.pending)
+        XCTAssertNil(delivery.retry)
+    }
+
+    @MainActor
+    func testDraftCacheIsWorkspaceScopedAndConsumedOnce() {
+        let input = TutorInput(text: "draft", name: "document", pages: ["preview"])
+        TutorDraftCache.put(input, boardID: "alpha:board")
+        XCTAssertNil(TutorDraftCache.take("beta:board"))
+        XCTAssertEqual(TutorDraftCache.take("alpha:board"), input)
+        XCTAssertNil(TutorDraftCache.take("alpha:board"))
+        TutorDraftCache.put(input, boardID: "alpha:board")
+        TutorDraftCache.clear()
+        XCTAssertNil(TutorDraftCache.take("alpha:board"))
+    }
+
+    func testRetrievalOmitsUnrelatedCatalogAndSecretMaterial() {
+        let document = BoardBlock(kind: .pdf, title: "Private notes.pdf")
+        let secret = BoardBlock(kind: .text, title: "credentials", text: "API_KEY=fixture-only")
+        let video = BoardBlock(kind: .video, title: "Movie")
+        let blocks = [document, secret, video]
+        XCTAssertTrue(TutorWorkspace.terms("请帮我理解当前画布上的内容").isEmpty)
+        XCTAssertTrue(TutorWorkspace.terms("Please explain this question").isEmpty)
+        XCTAssertTrue(TutorWorkspace.eligible(blocks, question: "What is math?", selected: nil, video: nil).isEmpty)
+        XCTAssertTrue(TutorWorkspace.eligible(blocks, question: "编辑 credentials", selected: secret.id, video: nil).isEmpty)
+        XCTAssertEqual(TutorWorkspace.eligible(blocks, question: "Read Private notes", selected: nil, video: nil), [document])
+        XCTAssertEqual(TutorWorkspace.eligible(blocks, question: "Movie", selected: nil, video: video), [video])
+        XCTAssertFalse(TutorWorkspace.safe("Bearer sample-only"))
+        XCTAssertFalse(TutorWorkspace.safe("api_key: placeholder"))
+        XCTAssertFalse(TutorWorkspace.safe("笔记 密码：placeholder"))
+        XCTAssertTrue(TutorWorkspace.safe("linear algebra"))
+    }
+
+    @MainActor
+    func testWorkspaceLookupRespectsDirectoryAndArchiveBoundaries() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func book(_ title: String, archived: Bool = false, foreign: Bool = false) throws -> Notebook {
+            let id = UUID()
+            let directory = root.appending(path: foreign ? "other" : "mine")
+            let result = Notebook(id: id, name: title, filename: id.uuidString + ".mwpk", archived: archived, directory: directory)
+            try result.store.save(Board(blocks: [BoardBlock(kind: .text, title: "摘要", text: "牛顿定律 " + title)]))
+            return result
+        }
+        let current = try book("当前")
+        let reference = try book("物理复习")
+        let hidden = try book("已移除", archived: true)
+        let other = try book("另一账号", foreign: true)
+        let results = try await TutorWorkspace.lookup("查找「牛顿定律」", books: [current, hidden, other, reference],
+                                                       current: current, blocks: [], recognize: false, model: .vision, limit: 2)
+        let first = try XCTUnwrap(results.first)
+        XCTAssertEqual(first.bookID, reference.id)
+        XCTAssertEqual(first.hit(in: [reference])?.book.id, reference.id)
+        XCTAssertNil(first.hit(in: [other]))
+        var catalog = TutorCatalog([])
+        catalog.include(results)
+        let payload = String(decoding: try JSONSerialization.data(withJSONObject: catalog.json), as: UTF8.self)
+        XCTAssertTrue(payload.contains("牛顿定律"))
+        XCTAssertFalse(payload.contains(first.bookID.uuidString))
+        XCTAssertFalse(payload.contains("已移除"))
+        XCTAssertFalse(payload.contains("另一账号"))
+        XCTAssertThrowsError(try catalog.edit(["ref": 1, "change": ["action": "rename", "name": "x"]], current: []))
+        let none = try await TutorWorkspace.lookup("请帮我理解当前画布上的内容", books: [current, reference],
+                                                   current: current, blocks: [], recognize: false, model: .vision, limit: 2)
+        XCTAssertTrue(none.isEmpty)
     }
 }

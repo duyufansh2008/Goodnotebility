@@ -38,14 +38,9 @@ enum Documents {
         switch ext {
         case "pdf":
             block.kind = .pdf
-            let pdf = try document(data)
-            for index in 0..<pdf.pageCount {
-                guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
-                let bounds = pageSize(page)
-                guard bounds.width >= 0.01, bounds.height >= 0.01,
-                      bounds.width <= 32768, bounds.height <= 32768 else { throw DocumentError.pdf }
-                if index == 0 { dimensions = bounds }
-            }
+            block.pdfSizes = try pageSizes(document(data))
+            block.updatePDFFrame()
+            return block
         case "txt", "md":
             block.kind = .text
             guard data.count <= 1_200_000 else { throw DocumentError.text }
@@ -57,7 +52,10 @@ enum Documents {
         case "xlsx", "csv", "tsv":
             block.kind = .sheet
             if ext == "xlsx" {
-                block.rows = try DocumentPackage(data).sheet()
+                let sheet = try DocumentPackage(data).workbook()
+                block.rows = sheet.rows
+                block.formulaCells = sheet.formulaCells
+                block.numberCells = sheet.numberCells
             } else {
                 block.rows = try delimited(data, separator: ext == "csv" ? "," : "\t")
             }
@@ -68,17 +66,23 @@ enum Documents {
             let book = try DocumentPackage(data).book()
             block.text = book.pages.joined(separator: "\u{c}")
             block.thumbnail = book.cover
+            block.chapterNames = book.chapters
         case "ppt", "pptx", "doc", "docx":
             block.kind = ext.hasPrefix("ppt") ? .presentation : .word
             if ext.hasSuffix("x") {
                 let package = try DocumentPackage(data)
                 try package.validateOffice(slides: block.kind == .presentation)
-                if let pages = try? package.officeText(slides: block.kind == .presentation) {
+                if let layout = try? package.officePages(slides: block.kind == .presentation) {
+                    block.webPages = layout.map(\.preview)
+                    block.text = layout.map(\.text).joined(separator: "\u{c}")
+                    if let first = layout.first { dimensions = CGSize(width: first.preview.width, height: first.preview.height) }
+                } else if let pages = try? package.officeText(slides: block.kind == .presentation) {
                     block.text = pages.joined(separator: "\u{c}")
                 }
             } else if !data.starts(with: [0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]) {
                 throw DocumentError.invalid
             }
+            if block.webPages != nil { break }
             if block.kind == .presentation { dimensions = CGSize(width: 800, height: 450) }
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1080, height: 1440),
                                                        scale: 1, representationTypes: .thumbnail)
@@ -88,7 +92,7 @@ enum Documents {
         case "mp4", "m4v", "mov", "webm", "ogv":
             block.kind = .video
             block.videoType = ["webm": "video/webm", "mov": "video/quicktime", "ogv": "video/ogg"][ext] ?? "video/mp4"
-            let asset = AVURLAsset(url: url)
+            let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
             let tracks = try await asset.loadTracks(withMediaType: .video)
             guard !tracks.isEmpty, try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
             let generator = AVAssetImageGenerator(asset: asset)
@@ -178,9 +182,20 @@ enum Documents {
         return page.rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
     }
 
+    static func pageSizes(_ pdf: PDFDocument) throws -> [CGSize] {
+        try (0..<pdf.pageCount).map { index in
+            try Task.checkCancellation()
+            guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
+            let size = pageSize(page)
+            guard (0.01...32768).contains(size.width), (0.01...32768).contains(size.height)
+            else { throw DocumentError.pdf }
+            return size
+        }
+    }
+
     static func pageCount(_ block: BoardBlock) -> Int {
         switch block.kind {
-        case .pdf: return (try? document(block.data).pageCount) ?? 0
+        case .pdf: return block.pdfSizes?.count ?? (try? document(block.data).pageCount) ?? 0
         case .word, .presentation, .epub:
             if let pages = block.webPages { return pages.count }
             return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }

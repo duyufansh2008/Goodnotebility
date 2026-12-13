@@ -42,6 +42,7 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(chatClose.waitForNonExistence(timeout: 4), app.debugDescription)
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
+        XCTAssertTrue(button("photo-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)
         capture("File panel")
         button("tool-file").tap()

@@ -295,3 +295,19 @@ Dictionary converted to JSON with blank and space entries.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Optional local handwriting recognition
+Make Me a Hanzi graphics.txt, https://github.com/skishore/makemeahanzi.
+The derived, separately distributed hanzi-v1.mwt model is subject to the
+Arphic Public License. Copyright (C) 1999 Arphic Technology Co., Ltd.
+Modifications on 2026-12-13 by Miles Write include resampled stroke medians,
+feature quantization and grouping by stroke count.
+https://miles.bar/write/search-v1/hanzi-v1.mwt
+https://miles.bar/write/search-v1/ARPHICPL.TXT
+
+The notation model uses CC BY 4.0 training data from the UCI Repository.
+Pen-Based Recognition of Handwritten Digits, E. Alpaydin and F. Alimoglu.
+https://doi.org/10.24432/C5MG6K
+Character Trajectories, Ben Williams, https://doi.org/10.24432/C58G7V
+https://creativecommons.org/licenses/by/4.0/
+Changes include temporal resampling, normalization and model fitting.

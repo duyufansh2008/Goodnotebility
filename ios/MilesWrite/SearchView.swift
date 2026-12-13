@@ -7,7 +7,7 @@ struct BoardSearch: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var recognize = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.initial
+    @AppStorage("searchOCRModel") private var model = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
     @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
@@ -114,11 +114,7 @@ struct BoardSearch: View {
                 Label("本机手写与图片识别", systemImage: "text.viewfinder")
             }
             if recognize {
-                Picker(searchText("识别模型"), selection: $model) {
-                    ForEach(SearchModel.allCases, id: \.self) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
+                RecognitionChoice(model: $model)
                 if let loading {
                     SearchTransferView(transfer: loading)
                 }
@@ -150,6 +146,8 @@ struct BoardSearch: View {
                 Text("开启后，查询时使用设备上的 Vision 识别手写、图片和扫描件。识别结果只在内存中缓存，关闭开关可清除缓存。")
             } else if model == .quality {
                 Text(searchText("增强模式使用 Medium 检测器和两套本机识别模型，耗时和内存占用更高。仅下载缺少的文件，画板不会上传。"))
+            } else if model == .temporal {
+                Text(searchText("笔迹融合结合笔顺、采样时间和图片识别。已下载 Small 时只需补充约 1.4 MB。识别与纠错仅在本机进行。"))
             } else {
                 Text(searchText("首次搜索时下载与网页版相同的模型。识别在设备上进行，画板与附件不会上传。"))
             }

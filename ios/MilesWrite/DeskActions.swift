@@ -1,8 +1,10 @@
 import PencilKit
 import SwiftUI
+import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
 import PDFKit
 import VisionKit
-import UniformTypeIdentifiers
 
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
@@ -25,11 +27,13 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            board.save()
+            if board.status != .saved { board.save() }
             return board.status == .saved || board.status == .unreadable
-        }) { [weak board, weak library] in
-            guard let board, board.ready, library?.current.id == id else { throw WebBoardError.invalid }
-            return try WebBoard.export(board.scene, visible: board.visible)
+        }, mayReload: { [weak board] in board?.mayReload == true }) { [weak board, weak library] in
+            guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
+            // Compare the same PencilKit representation after its on-disk quantization.
+            let snapshot = board.status == .saved ? try library.current.store.load() : board.scene
+            return try WebBoard.export(snapshot, visible: board.visible)
         }
     }
 
@@ -39,12 +43,22 @@ extension WritingDesk {
     }
 
     func navigate(_ target: Destination) {
-        board.go(to: target.point)
-        if let id = target.block, var item = board.blocks.first(where: { $0.id == id }) {
-            if let page = target.page { item.page = page; board.apply(item, centerNew: false) }
-            board.instrument = .move
-            board.selected = id
+        guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
+            board.go(to: target.point)
+            return
         }
+        if let page = target.page, (0..<Documents.pageCount(item)).contains(page), item.page != page {
+            item.page = page
+            board.apply(item, centerNew: false)
+        }
+        board.instrument = .move
+        board.selected = id
+        if item.pdfSizes != nil, let actual = board.activeBlock {
+            board.tools.selectedPDF = item.id
+            let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
+            let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
+            board.go(to: destination, animated: false)
+        } else { board.go(to: target.point) }
     }
 
     func editNew(_ kind: BlockKind) {
@@ -71,17 +85,24 @@ extension WritingDesk {
             Button(action: openBlock) { icon(item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
                 .accessibilityLabel("打开或编辑")
             if [.pdf, .epub, .word, .presentation].contains(item.kind) {
+                let count = Documents.pageCount(item)
+                let range = Documents.spreadRange(item.page, count: count, mode: item.mode)
                 Button { page(item, -1) } label: { icon("chevron.left") }
-                    .accessibilityLabel("上一页").disabled(item.page == 0)
+                    .accessibilityLabel("上一页").disabled(range.lowerBound == 0)
                 Text("\(item.page + 1)").monospacedDigit()
-                Button { page(item, 1) } label: { icon("chevron.right") }.accessibilityLabel("下一页")
+                Button { page(item, 1) } label: { icon("chevron.right") }
+                    .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
-            Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
-            Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+            if !item.continuousPDF {
+                Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
+                Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+            }
             Menu {
-                Button("向左旋转 15°") { rotate(item, -.pi/12) }
-                Button("向右旋转 15°") { rotate(item, .pi/12) }
-                Button("转正") { rotate(item, -item.rotation) }
+                if !item.continuousPDF {
+                    Button("向左旋转 15°") { rotate(item, -.pi/12) }
+                    Button("向右旋转 15°") { rotate(item, .pi/12) }
+                    Button("转正") { rotate(item, -item.rotation) }
+                }
                 Button("复制") {
                     var copy = item
                     copy.id = UUID().uuidString
@@ -90,11 +111,15 @@ extension WritingDesk {
                 }
                 if item.supportsMarkup {
                     Button(item.mode == "double" ? "单页" : "双页") {
-                        var copy = item
-                        copy.mode = item.mode == "double" ? "single" : "double"
-                        board.apply(copy, centerNew: false)
+                        let mode = item.mode == "double" ? "single" : "double"
+                        if item.kind == .pdf { changeMode(of: item, to: mode) }
+                        else {
+                            var copy = item
+                            copy.mode = mode
+                            board.apply(copy, centerNew: false)
+                        }
                     }
-                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.canvas.drawing) } }
+                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.drawing) } }
                 }
                 Button("移除", role: .destructive) { board.change(item.id, to: nil) }
             } label: { icon("ellipsis") }.accessibilityLabel("更多操作")
@@ -103,7 +128,8 @@ extension WritingDesk {
 
     func page(_ original: BoardBlock, _ step: Int) {
         var item = original
-        let next = item.page + step * (item.mode == "double" ? 2 : 1)
+        let stride = Documents.paired(item.mode) ? 2 : 1
+        let next = item.page - item.page % stride + step * stride
         guard next >= 0, next < Documents.pageCount(item) else { return }
         item.page = next
         board.apply(item)
@@ -171,19 +197,56 @@ extension WritingDesk {
     }
 
     func placePDF(_ data: Data) {
-        perform {
-            guard data.count <= Documents.maxBytes, let first = try Documents.document(data).page(at: 0)
-            else { throw DocumentError.invalid }
-            let size = Documents.fit(first.bounds(for: .cropBox).size, in: CGSize(width: 680, height: 860))
-            staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: size), data: data)
-        }
-    }
-
-    func load(_ url: URL) {
-        guard url.isFileURL, !busy else { return }
+        guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
+            do {
+                let sizes = try await Task.detached(priority: .userInitiated) {
+                    guard data.count <= Documents.maxBytes else { throw DocumentError.large }
+                    return try Documents.pageSizes(Documents.document(data))
+                }.value
+                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
+                      let first = sizes.first else { return }
+                staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
+                                    data: data, pdfSizes: sizes)
+            } catch { board.issue = error.localizedDescription }
+        }
+    }
+
+    func importPhoto(_ item: PhotosPickerItem) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { throw DocumentError.invalid }
+                guard data.count <= Documents.maxBytes else { throw DocumentError.large }
+                let block = try await Task.detached(priority: .userInitiated) {
+                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let type = CGImageSourceGetType(source),
+                          let ext = UTType(type as String)?.preferredFilenameExtension,
+                          let image = Documents.thumbnail(data, maxPixel: 1600) else { throw DocumentError.invalid }
+                    let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
+                    return BoardBlock(kind: .image, title: String(localized: "照片") + "." + ext,
+                                      frame: CGRect(origin: .zero, size: size), data: data)
+                }.value
+                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+                staged = block
+            } catch { board.issue = error.localizedDescription }
+        }
+    }
+
+    func load(_ url: URL, importedCopy: Bool = false) {
+        guard url.isFileURL, !busy else { return }
+        busy = true
+        Task {
+            defer {
+                busy = false
+                if importedCopy && url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             do {
                 let ext = url.pathExtension.lowercased()
                 if ["mwpk", "mileswrite", "json"].contains(ext) {
@@ -198,9 +261,12 @@ extension WritingDesk {
                         if ext == "mwpk" { return try BoardStore.decode(data) }
                         return try WebBoard.read(data, viewport: viewport)
                     }.value
+                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
                     try create(new, url.deletingPathExtension().lastPathComponent)
                 } else {
-                    staged = try await Documents.load(url)
+                    let file = try await Documents.load(url)
+                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+                    staged = file
                 }
             } catch { board.issue = error.localizedDescription }
         }
@@ -214,10 +280,10 @@ extension WritingDesk {
     func exportPDF() throws -> Data {
         let files = board.blocks.filter { $0.kind == .pdf }
         if let item = board.activeBlock, item.supportsMarkup {
-            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+            return try Documents.annotatedPDF(item, drawing: board.drawing)
         }
         if files.count == 1, let item = files.first {
-            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+            return try Documents.annotatedPDF(item, drawing: board.drawing)
         }
         let image = board.snapshot()
         let bounds = CGRect(origin: .zero, size: image.size)
@@ -252,7 +318,7 @@ extension WritingDesk {
         Task {
             defer { busy = false }
             do {
-                let title = try await Tutor.name(session: account.session,
+                let title = try await Tutor.name(account: account,
                     context: "",
                     snapshot: board.snapshot())
                 guard library.current.id == id else { return }
@@ -288,5 +354,28 @@ struct ScanCamera: UIViewControllerRepresentable {
             guard let data = document.dataRepresentation() else { finished(.failure(DocumentError.invalid)); return }
             finished(.success(data))
         }
+    }
+}
+
+
+/// Import a provider-owned copy, including cloud files and custom notebook extensions.
+/// Presented through the desk's single sheet so an earlier hidden picker cannot consume the event.
+struct BoardFilePicker: UIViewControllerRepresentable {
+    let finish: (URL?) -> Void
+    func makeCoordinator() -> Delegate { Delegate(finish) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .content], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    final class Delegate: NSObject, UIDocumentPickerDelegate {
+        let finish: (URL?) -> Void
+        init(_ finish: @escaping (URL?) -> Void) { self.finish = finish }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(urls.first)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
     }
 }

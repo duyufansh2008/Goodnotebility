@@ -61,7 +61,9 @@ extension WritingDesk {
                 history.offset(x: max(16, geo.safeAreaInsets.leading), y: size.height - 48 - max(16, geo.safeAreaInsets.bottom))
                 statusBar(width: max(100, size.width - 224))
                     .position(x: size.width / 2, y: size.height - max(8, geo.safeAreaInsets.bottom) - 10)
-                toolbar(step: step).position(x: size.width - edge - 28, y: size.height / 2)
+                toolbar(step: step)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: board.instrument)
+                    .position(x: size.width - edge - 28, y: size.height / 2)
                 if board.palette {
                     let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
                     let y = top + max(0, min(145, CGFloat(slot) * step - 18))
@@ -70,10 +72,13 @@ extension WritingDesk {
                         .offset(y: y)
                 }
                 if filesOpen {
-                    webFiles.frame(maxHeight: size.height - 60)
+                    webFiles.transition(.scale(scale: 0.93, anchor: .trailing).combined(with: .opacity)).frame(maxHeight: size.height - 60)
                         .position(x: size.width - edge - 64 - 128, y: size.height / 2)
                 }
                 if let staged { placement(staged, size: size) }
+                if let point = board.pencilMenu {
+                    pencilWheel(point, size: size)
+                }
                 if board.instrument == .lasso, let ink = board.inkSelection {
                     LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
                 }
@@ -104,10 +109,9 @@ extension WritingDesk {
     }
 
     func showTutor(auto: Bool) {
-        guard !tutorVisible else { return }
+        tutorPlacement &+= 1
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
-        tutorOffset = .zero
         if let point = board.summonCenter {
             tutorAnchor = point
             board.summonCenter = nil
@@ -116,40 +120,22 @@ extension WritingDesk {
     }
 
     private func tutor(in size: CGSize) -> some View {
-        let origin = tutorAnchor.map { CGPoint(x: ($0.x - board.visible.minX) * board.canvas.zoomScale,
-                                                y: ($0.y - board.visible.minY) * board.canvas.zoomScale) }
-            ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-        let w = min(448, max(1, size.width - 28)), h = min(500, max(1, size.height - 78))
-        let left = origin.x + w + 30 <= size.width ? origin.x + 18 : origin.x - w - 18
-        let x = max(12, min(size.width-w-12, left + tutorOffset.width))
-        let y = max(64, min(size.height-h-14, origin.y-h*0.4 + tutorOffset.height))
-        return AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
+        TutorFrame(board: board, screen: size, anchor: tutorAnchor,
+                   placement: tutorPlacement) {
+            AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
-                              locate: { id, index in
+                              locate: { id, page in
                                   guard let block = board.blocks.first(where: { $0.id == id }) else { return }
-                                  if index >= 0 && index != block.page && index < Documents.pageCount(block) {
-                                      var destination = block
-                                      destination.page = index
-                                      board.apply(destination, centerNew: false)
-                                  }
-                                  board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
-                                  board.instrument = .move
-                                  board.selected = id
+                                  navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
+                                                       block: id, page: page))
                                   tutorVisible = false
-                              }, visible: board.visible, selectedID: board.selected)
-            .id(account.subject)
-            .frame(width: w, height: h)
-            .overlay(alignment: .top) {
-                Capsule().fill(.secondary.opacity(0.55)).frame(width: 36, height: 4)
-                    .frame(width: 88, height: 24).contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace: .global).onEnded { value in
-                        tutorOffset.width = x - left + value.translation.width
-                        tutorOffset.height = y - (origin.y-h*0.4) + value.translation.height
-                    })
-            }
-            .offset(x: x, y: y)
+                              }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
+                                  tutorVisible = false
+                                  openResult(hit.book, point: hit.point, id: hit.block, page: hit.page)
+                              })
+        }.id(account.subject)
     }
 
     func beginText(at point: CGPoint) {
@@ -172,18 +158,8 @@ extension WritingDesk {
                 }
             }
             Divider()
-            Button("新建画板", systemImage: "plus") { perform { try create(Board()) } }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
             fileExtras
-            Button("所有画板", systemImage: "rectangle.stack") { if saveCurrent() { panel = .library } }
-            Button("账户与云端", systemImage: "person.crop.circle") { panel = .account }
-            Button("最新更新", systemImage: "clock") { panel = .journal }
-            Button("使用教程", systemImage: "questionmark.circle") { panel = .help }
-            Menu("缩放") {
-                ForEach([25, 50, 100, 200, 400, 800], id: \.self) { scale in
-                    Button("\(scale)%") { board.setZoom(CGFloat(scale) / 100) }
-                }
-            }
         } label: {
             HStack {
                 Text(verbatim: book.name).lineLimit(1).font(.system(size: 15))
@@ -224,6 +200,9 @@ extension WritingDesk {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
+                if FileManager.default.fileExists(atPath: book.store.previousURL.path) {
+                    Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
+                }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         } else if let staged {
             HStack {
@@ -276,9 +255,9 @@ extension WritingDesk {
             }
             dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
-                if tutorVisible { tutorVisible = false } else { showTutor(auto: false) }
+                showTutor(auto: false)
             }
-            dockButton("settings", "设置", step, false) { closePopups(); showSettings = true }
+            dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
         }.padding(4).deskMaterial()
     }
 
@@ -288,7 +267,7 @@ extension WritingDesk {
             DeskIcon(name).frame(width: 48, height: step).contentShape(Rectangle())
                 .foregroundStyle(active ? Color(UIColor(inkHex: "#20569b")) : Color.primary.opacity(0.84))
                 .background {
-                    if active { Lens() }
+                    if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
                 }
         }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
@@ -312,7 +291,6 @@ private struct InlineEditor: View {
     let viewport: CGRect
     let zoom: CGFloat
     let commit: (BoardBlock?) -> Void
-    @FocusState private var focused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -320,10 +298,8 @@ private struct InlineEditor: View {
             let h = min(geo.size.height * 0.7, max(92, block.frame.height * zoom + 44))
             Color.clear.contentShape(Rectangle()).onTapGesture { save() }
             VStack(spacing: 0) {
-                TextEditor(text: $block.text).focused($focused)
-                    .font(.system(size: min(80, max(10, block.size * zoom))))
-                    .foregroundStyle(Color(UIColor(inkHex: block.color))).scrollContentBackground(.hidden)
-                    .accessibilityLabel("编辑画布文字").accessibilityIdentifier("canvas-editor")
+                NativeRichEditor(text: $block.text, size: min(80, max(10, block.size * zoom)),
+                                 color: UIColor(inkHex: block.color), autofocus: true)
                 HStack {
                     Button("取消") { commit(nil) }.accessibilityIdentifier("text-cancel")
                     Spacer()
@@ -333,10 +309,6 @@ private struct InlineEditor: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
                 .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
                         y: max(8, min(geo.size.height-h-8, (block.frame.minY-viewport.minY)*zoom)))
-                .task {
-                    await Task.yield()
-                    if !Task.isCancelled { focused = true }
-                }
         }
     }
 
@@ -352,6 +324,34 @@ private struct InlineEditor: View {
 }
 
 extension WritingDesk {
+    private func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
+        let p = CGPoint(x: min(size.width - 110, max(110, point.x - board.canvas.bounds.minX)),
+                        y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
+        let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
+        return ZStack {
+            Color.clear.contentShape(Rectangle()).onTapGesture { board.pencilMenu = nil }
+            ZStack {
+                Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
+                ForEach(items.indices, id: \.self) { i in
+                    let tool = items[i]
+                    let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    Button {
+                        board.pencilMenu = nil
+                        if tool == board.instrument { board.palette = true }
+                        else { board.instrument = tool }
+                        board.cursor.confirmShape(at: point)
+                    } label: {
+                        DeskIcon(tool.web).frame(width: 50, height: 50)
+                            .background(board.instrument == tool ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                    }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                        .offset(x: 69 * cos(angle), y: 69 * sin(angle))
+                }
+                Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
+                    .accessibilityLabel("撤销").disabled(!board.canUndo)
+            }.buttonStyle(.plain).position(p)
+        }
+    }
+
     private func placement(_ item: BoardBlock, size: CGSize) -> some View {
         let zoom = board.canvas.zoomScale
         let center = placementPoint ?? CGPoint(x: size.width / 2, y: size.height / 2)
@@ -405,8 +405,8 @@ extension WritingDesk {
         let index = items.firstIndex(where: { $0.id == board.selected }) ?? (offset > 0 ? -1 : 0)
         let item = items[(index + offset + items.count) % items.count]
         board.selected = item.id
-        if !board.visible.intersects(item.frame) {
-            board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY))
+        if !item.isVisible(in: board.visible) {
+            board.go(to: item.focusCenter)
         }
     }
 }

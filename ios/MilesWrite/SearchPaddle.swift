@@ -11,6 +11,7 @@ final class PaddleSearch {
     private let options: ORTSessionOptions
     private let recognizer: ORTSession
     private let reviewer: ORTSession?
+    private let temporal: SearchTemporal?
     private let dictionary: [String]
     private let environment: ORTEnv
     private let lineCache = NSCache<NSData, Reading>()
@@ -42,8 +43,10 @@ final class PaddleSearch {
 
     init(_ model: SearchModel) throws {
         let files = SearchAsset.suite(model)
-        guard files.count == (model == .quality ? 4 : 3) else { throw SearchModelError.invalid }
+        let needed = model == .temporal ? 5 : (model == .quality ? 4 : 3)
+        guard files.count == needed else { throw SearchModelError.invalid }
         self.model = model
+        temporal = model == .temporal ? try SearchTemporal(hanzi: files[3].url, notation: files[4].url) : nil
         let env = try ORTEnv(loggingLevel: .error)
         environment = env
         let options = try ORTSessionOptions()
@@ -229,7 +232,7 @@ final class PaddleSearch {
         var last: TimeInterval
     }
 
-    static func lines(_ drawing: PKDrawing) throws -> [Line] {
+    static func lines(_ drawing: PKDrawing, notation: Bool = false) throws -> [Line] {
         var rows = [Line]()
         for stroke in drawing.strokes {
             try SearchModel.checkPower()
@@ -243,8 +246,12 @@ final class PaddleSearch {
                 let gap = max(0, b.minX - a.maxX, a.minX - b.maxX)
                 let dy = abs(b.midY - a.midY)
                 let recent = abs(time - rows[i].last) < 1.3
-                if dy > h * 0.53 || gap > h * (recent ? 1.1 : 0.52) { continue }
-                if a.union(b).width > h * 18 { continue }
+                // Two horizontal bars of an equals sign or 二 can be only a
+                // pen width high. Use their common width to join that pair.
+                let bars = notation && recent && gap == 0 && dy < min(a.width, b.width) * 0.75
+                    && a.width > a.height && b.width > b.height && a.width < b.width * 2
+                if !bars && (dy > h * 0.53 || gap > h * (recent ? 1.1 : 0.52)) { continue }
+                if !bars && a.union(b).width > h * 18 { continue }
                 let score = (dy + gap) / h + (recent ? 0 : 0.12)
                 if score < cost { best = i; cost = score }
                 if score < 0.1 { break }
@@ -257,14 +264,30 @@ final class PaddleSearch {
                 rows.append(Line(bounds: b, strokes: [stroke], last: last))
             }
         }
+        if notation {
+            // Partition rows into horizontal bands before ordering expressions
+            // inside a band from left to right (ascenders may differ).
+            let sorted = rows.sorted { $0.bounds.midY < $1.bounds.midY }
+            var ordered = [Line](), band = [Line]()
+            for row in sorted {
+                if let anchor = band.first,
+                   row.bounds.midY - anchor.bounds.midY > 0.45 * max(anchor.bounds.height, row.bounds.height) {
+                    ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
+                    band.removeAll(keepingCapacity: true)
+                }
+                band.append(row)
+            }
+            return ordered + band.sorted { $0.bounds.minX < $1.bounds.minX }
+        }
         return rows.sorted {
             $0.bounds.minY == $1.bounds.minY ? $0.bounds.minX < $1.bounds.minX : $0.bounds.minY < $1.bounds.minY
         }
     }
 
-    func recognizeInk(_ drawing: PKDrawing) throws -> [BoardSearchIndex.Entry] {
+    func recognizeInk(_ drawing: PKDrawing, mode: SearchTemporal.Mode = .mixed,
+                      trainer: InkTrainer? = nil, editing: Bool = false) throws -> [BoardSearchIndex.Entry] {
         var output = [BoardSearchIndex.Entry]()
-        for row in try Self.lines(drawing) {
+        for row in try Self.lines(drawing, notation: temporal != nil) {
             try SearchModel.checkPower()
             let line: Reading? = try autoreleasepool {
                 let ink = PKDrawing(strokes: row.strokes)
@@ -278,8 +301,17 @@ final class PaddleSearch {
                 lineCache.setObject(reading, forKey: key)
                 return reading
             }
-            guard let line, !line.text.isEmpty else { continue }
             let point = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
+            if let temporal {
+                let fusion = try temporal.fuse(row, image: line?.text ?? "", confidence: line?.confidence ?? 0,
+                                               mode: mode, personal: trainer?.initial ?? InkCorrections(), trainer: trainer)
+                guard !fusion.text.isEmpty else { continue }
+                let choices = fusion.alternatives + (line?.alternatives ?? [])
+                output.append(.init(text: fusion.text, label: searchText("手写"), point: point,
+                                    alternatives: choices, signatures: editing ? fusion.signatures : []))
+                continue
+            }
+            guard let line, !line.text.isEmpty else { continue }
             output.append(.init(text: line.text, label: searchText("手写"), point: point, alternatives: line.alternatives))
         }
         return output
