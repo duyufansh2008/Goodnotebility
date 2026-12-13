@@ -46,6 +46,7 @@ try{
           assert.equal(await page.locator('html').getAttribute('lang'),language);
           const manifest=await page.locator('link[rel=manifest]').getAttribute('href');
           assert.equal((await (await page.request.get(new URL(manifest,url).href)).json()).lang,language);
+          await page.addInitScript(()=>localStorage.setItem('miles-write-ai-naming:fixture-person','yes'));
           await enter(page,url);
           await page.getByRole('button',{name:pencil,exact:true}).waitFor();
           const picker=page.getByRole('combobox');
