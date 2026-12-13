@@ -96,7 +96,7 @@ struct AssistantPanel: View {
                         Text("发送问题会附上当前画面。选择附件时只上传预览，PDF 最多取前两页。")
                             .font(.subheadline).foregroundStyle(.secondary)
                         ForEach(["逐步讲解这道题", "整理成可编辑表格", "根据画面出三道练习题"], id: \.self) { prompt in
-                            Button(prompt) { message = prompt }.buttonStyle(.bordered)
+                            Button(LocalizedStringKey(prompt)) { message = NSLocalizedString(prompt, comment: "") }.buttonStyle(.bordered)
                         }
                     }
                     ForEach(thread.turns) { turn in
@@ -116,7 +116,7 @@ struct AssistantPanel: View {
                         actions(turn)
                     }
                     if !partial.isEmpty { Text(verbatim: partial).textSelection(.enabled) }
-                    if !status.isEmpty { HStack { ProgressView(); Text(status).foregroundStyle(.secondary) } }
+                    if !status.isEmpty { HStack { ProgressView(); Text(LocalizedStringKey(status)).foregroundStyle(.secondary) } }
                     if let edit {
                         GroupBox("待确认的修改") {
                             VStack(alignment: .leading, spacing: 10) {
@@ -140,7 +140,7 @@ struct AssistantPanel: View {
 
     private func actions(_ turn: TutorTurn) -> some View {
         HStack {
-            Button(added.contains(turn.id) ? "已加入" : "加入画板", systemImage: "plus.square.on.square") {
+            Button(LocalizedStringKey(added.contains(turn.id) ? "已加入" : "加入画板"), systemImage: "plus.square.on.square") {
                 do {
                     var item = try turn.output ?? Tutor.textBlock(TutorAnswer.split(turn.answer).body)
                     item.id = UUID().uuidString
@@ -241,7 +241,7 @@ struct AssistantPanel: View {
     }
 
     private func send() {
-        let question = message.tutorTrim.isEmpty ? "请总结附件内容" : message.tutorTrim
+        let question = message.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : message.tutorTrim
         partial = ""
         edit = nil
         start("正在读取当前画面") {

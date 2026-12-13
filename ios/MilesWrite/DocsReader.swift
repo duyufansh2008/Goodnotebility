@@ -134,16 +134,24 @@ struct DocumentReader: View {
                 .disabled(block.page >= count - 1)
         }
         .labelStyle(.iconOnly).padding(.horizontal, 20).frame(height: 54)
-        .frame(maxWidth: 640).background(.regularMaterial, in: Capsule()).padding()
+        .frame(maxWidth: 640)
+        .modifier(ReaderGlass())
+        .padding()
     }
 
     private func open() async {
-        guard source == nil, let bytes = block.data else { return }
+        guard source == nil else { return }
+        guard let bytes = block.data else {
+            if ![BlockKind.text, .sheet].contains(block.kind) { error = DocumentError.invalid.localizedDescription }
+            return
+        }
         do {
             let folder = directory.url
             let name = (block.title as NSString).lastPathComponent
             guard !name.isEmpty, !name.contains("/"), ![".", ".."].contains(name) else { throw DocumentError.invalid }
-            let file = folder.appendingPathComponent(name)
+            let extensionName = (name as NSString).pathExtension
+            let stem = String((name as NSString).deletingPathExtension.prefix(60))
+            let file = folder.appendingPathComponent(stem + "." + String(extensionName.prefix(8)))
             try await Task.detached {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try bytes.write(to: file, options: [.atomic, .completeFileProtection])
@@ -183,6 +191,17 @@ struct DocumentReader: View {
                 try bytes.write(to: output, options: [.atomic, .completeFileProtection])
                 annotated = output
             } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct ReaderGlass: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(.regularMaterial, in: Capsule())
         }
     }
 }

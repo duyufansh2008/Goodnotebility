@@ -3,6 +3,12 @@ import ZIPFoundation
 @testable import MilesWrite
 
 final class AssistantTests: XCTestCase {
+    func testNamingUsesBoardAndSkipsEmptySuggestions() throws {
+        let response = #"{"board":"矩形面积","file":"示例","summary":"测试"}"#
+        XCTAssertEqual(try Tutor.boardName(Data(response.utf8)), "矩形面积")
+        XCTAssertThrowsError(try Tutor.boardName(Data(#"{"board":"","file":"文件名"}"#.utf8)))
+    }
+
     func testChatKitAccumulatesAndDeduplicates() throws {
         var stream = TutorStream()
         let update = #"data: {"type":"thread.item.updated","item_id":"n","update":{"type":"assistant_message.content_part.text_delta","delta":"你好"}}"#

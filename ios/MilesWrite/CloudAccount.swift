@@ -261,9 +261,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             var delay = 2
             while self.dirty && !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .seconds(delay))
+                    // Wait for a quiet window before asking PencilKit for an
+                    // export. A save during this wait postpones the snapshot.
                     self.dirty = false
+                    try await Task.sleep(for: .seconds(delay))
                     try Task.checkCancellation()
+                    if self.dirty { continue }
                     let snapshot = try source.export()
                     let stored = try Data(contentsOf: url)
                     let (staged, packs) = try await CloudAccount.prepare(stored, source.title, snapshot)
@@ -281,7 +284,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         try self.persist(checkpoint, url: url)
                     }
                     delay = 2
-                    self.backupMessage = "已备份到 Drive"
+                    self.backupMessage = packs.isEmpty ? "本机没有新改动" : "已备份到 Drive"
                 } catch {
                     if Task.isCancelled { return }
                     self.backupMessage = error.localizedDescription

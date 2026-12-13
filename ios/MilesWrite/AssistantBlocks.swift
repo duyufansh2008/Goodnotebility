@@ -238,7 +238,7 @@ struct BlockEditor: View {
             }), supportsOpacity: false).labelsHidden()
             Stepper("\(Int(block.size)) pt", value: $block.size, in: 8...96, step: 1)
             Spacer()
-            Button(preview ? "编辑" : "预览") { preview.toggle() }
+            Button(LocalizedStringKey(preview ? "编辑" : "预览")) { preview.toggle() }
         }
     }
 }

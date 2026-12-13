@@ -136,6 +136,18 @@ extension Documents {
     }
 }
 
+/// Avoid keeping a detached rasterization task alive for every off-screen file on a fast pan.
+/// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
+private actor DocumentRasterizer {
+    static let shared = DocumentRasterizer()
+
+    func image(_ block: BoardBlock) -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        let edge = min(2048, max(512, max(block.frame.width, block.frame.height) * 2.5))
+        return autoreleasepool { Documents.preview(block, maxSize: CGSize(width: edge, height: edge)) }
+    }
+}
+
 struct DocumentView: View {
     let block: BoardBlock
     @State private var image: UIImage?
@@ -160,10 +172,7 @@ struct DocumentView: View {
         .task(id: RenderKey(block)) {
             image = nil
             loaded = false
-            let snapshot = block
-            let rendered = await Task.detached(priority: .userInitiated) {
-                Documents.preview(snapshot, maxSize: CGSize(width: 2048, height: 2048))
-            }.value
+            let rendered = await DocumentRasterizer.shared.image(block)
             if !Task.isCancelled {
                 image = rendered
                 loaded = true
@@ -173,14 +182,14 @@ struct DocumentView: View {
 
     private struct RenderKey: Equatable {
         let id: String, page: Int, mode: String
-        let bytes: Int
+        let original: Data?
         let pageInk: [Int: Data]?
         init(_ block: BoardBlock) {
             id = block.id
             page = block.page
             mode = block.mode
             pageInk = block.pageInk
-            bytes = block.data?.count ?? 0
+            original = block.data
         }
     }
 }

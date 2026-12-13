@@ -1,0 +1,143 @@
+import SwiftUI
+
+struct BoardSearch: View {
+    let books: [Notebook]
+    let navigate: (Notebook, CGPoint, String?, Int?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("localOCR") private var recognize = false
+    @AppStorage("lowPower") private var lowPower = false
+    @State private var restricted = BoardSearch.restrictedByOS
+    @State private var query = ""
+    @State private var hits: [SearchHit] = []
+    @State private var progress = ""
+    @State private var incomplete = false
+    @State private var revision = 0
+
+    private static var restrictedByOS: Bool {
+        let process = ProcessInfo.processInfo
+        return process.isLowPowerModeEnabled || [.serious, .critical].contains(process.thermalState)
+    }
+
+    private struct Request: Equatable {
+        let text: String
+        let recognize: Bool
+        let paused: Bool
+        let revision: Int
+    }
+    private var request: Request {
+        Request(text: query, recognize: recognize, paused: restricted || lowPower || phase != .active, revision: revision)
+    }
+    private var enabled: Bool { recognize && !restricted && !lowPower }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle(isOn: $recognize) {
+                        Label("本机手写与图片识别", systemImage: "text.viewfinder")
+                    }
+                } footer: {
+                    if recognize && !enabled {
+                        Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
+                    } else {
+                        Text("开启后，查询时使用设备上的 Vision 识别手写、图片和扫描件。识别结果只在内存中缓存，关闭开关可清除缓存。")
+                    }
+                }
+                if !progress.isEmpty {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(progress).font(.subheadline).lineLimit(2)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if !hits.isEmpty {
+                    Section {
+                        ForEach(hits) { row in
+                            Button {
+                                dismiss()
+                                navigate(row.book, row.point, row.block, row.page)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(row.snippet).font(.body).lineLimit(3).foregroundStyle(.primary)
+                                    HStack {
+                                        Text(row.book.name).lineLimit(1)
+                                        Spacer()
+                                        Text(row.label)
+                                        if let page = row.page { Text("第 \(page + 1) 页") }
+                                    }
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                }.padding(.vertical, 3).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text(hits.count >= BoardSearchIndex.resultLimit ? "仅显示前 100 条结果" : "找到 \(hits.count) 条")
+                    }
+                } else if progress.isEmpty {
+                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
+                                               description: Text("可查找名称、文字、表格、笔记和文档内容。"))
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
+                if incomplete {
+                    Button("部分资料未能读取，重新搜索") { revision += 1 }
+                }
+            }
+            .navigationTitle("搜索画板")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                restricted = Self.restrictedByOS
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                restricted = Self.restrictedByOS
+            }
+            .onChange(of: recognize) { _, newValue in
+                if !newValue { Task { await BoardSearchIndex.shared.clear() } }
+            }
+            .task(id: request) { await run(request) }
+        }
+    }
+
+    @MainActor
+    private func run(_ key: Request) async {
+        hits.removeAll()
+        incomplete = false
+        progress = ""
+        let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
+        guard !text.isEmpty, phase == .active else { return }
+        progress = "正在搜索"
+        do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+        let active = books.filter { !$0.archived }
+        let term = BoardSearchIndex.fold(text)
+        let modes = key.recognize && !key.paused ? [false, true] : [false]
+        let worker = BoardSearchIndex.shared
+        for ink in modes {
+            for (index, book) in active.enumerated() {
+                guard !Task.isCancelled else { return }
+                let limit = BoardSearchIndex.resultLimit - hits.count
+                if limit == 0 { break }
+                let title = ink ? "正在本机识别" : "正在搜索"
+                progress = "\(title) · \(index + 1)/\(active.count)  \(book.name)"
+                do {
+                    let rows = try await worker.search(book, query: term, recognize: ink, limit: limit)
+                    guard !Task.isCancelled else { return }
+                    hits.append(contentsOf: rows)
+                } catch is CancellationError {
+                    if !Task.isCancelled {
+                        restricted = Self.restrictedByOS
+                        progress = ""
+                    }
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    incomplete = true
+                }
+            }
+        }
+        if !Task.isCancelled { progress = "" }
+    }
+}

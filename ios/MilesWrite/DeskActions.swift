@@ -1,0 +1,250 @@
+import PencilKit
+import SwiftUI
+import PDFKit
+import VisionKit
+
+extension WritingDesk {
+    func perform(_ action: () throws -> Void) {
+        do { try action() } catch { board.issue = error.localizedDescription }
+    }
+
+    func saveCurrent() -> Bool {
+        guard board.ready else { return board.status == .unreadable }
+        let dirty = board.status != .saved
+        board.save()
+        if board.status == .failed {
+            board.issue = "画板还没有保存，已取消切换。请检查设备剩余空间。"
+            return false
+        }
+        if dirty { account.didSave() }
+        return true
+    }
+
+    func bindSync() {
+        let id = book.id
+        account.configureSync(id: id, title: book.name) { [weak board, weak library] in
+            guard let board, board.ready, library?.current.id == id else { throw WebBoardError.invalid }
+            return try WebBoard.export(board.scene, visible: board.visible)
+        }
+    }
+
+    func create(_ scene: Board, _ name: String = "") throws {
+        guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
+        try library.create(scene, title: name)
+    }
+
+    func navigate(_ target: Destination) {
+        board.go(to: target.point)
+        if let id = target.block, var item = board.blocks.first(where: { $0.id == id }) {
+            if let page = target.page { item.page = page; board.apply(item, centerNew: false) }
+            board.instrument = .move
+            board.selected = id
+        }
+    }
+
+    func editNew(_ kind: BlockKind) {
+        var block = BoardBlock(kind: kind, title: kind == .text ? "文字" : "表格")
+        if kind == .sheet {
+            block.rows = Array(repeating: Array(repeating: "", count: 4), count: 5)
+            block.frame.size = CGSize(width: 480, height: 210)
+        }
+        block.center(at: board.boardCenter)
+        pending = block
+        panel = .editor
+    }
+
+    func openBlock() {
+        guard let item = board.activeBlock else { return }
+        pending = item
+        if item.kind == .text || item.kind == .sheet { panel = .editor }
+        else { reading = true }
+    }
+
+    func selection(_ item: BoardBlock) -> some View {
+        HStack(spacing: 0) {
+            Button(action: openBlock) { icon(item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
+                .accessibilityLabel("打开或编辑")
+            if item.kind == .pdf || item.kind == .epub {
+                Button { page(item, -1) } label: { icon("chevron.left") }
+                    .accessibilityLabel("上一页").disabled(item.page == 0)
+                Text("\(item.page + 1)").monospacedDigit()
+                Button { page(item, 1) } label: { icon("chevron.right") }.accessibilityLabel("下一页")
+            }
+            Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
+            Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+            Menu {
+                Button("向左旋转 15°") { rotate(item, -.pi/12) }
+                Button("向右旋转 15°") { rotate(item, .pi/12) }
+                Button("转正") { rotate(item, -item.rotation) }
+                Button("复制") {
+                    var copy = item
+                    copy.id = UUID().uuidString
+                    copy.frame = copy.frame.offsetBy(dx: 32, dy: 32)
+                    board.apply(copy, centerNew: false)
+                }
+                if item.kind == .pdf {
+                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.canvas.drawing) } }
+                }
+                Button("移除", role: .destructive) { board.change(item.id, to: nil) }
+            } label: { icon("ellipsis") }.accessibilityLabel("更多操作")
+        }.padding(3).deskMaterial()
+    }
+
+    func page(_ original: BoardBlock, _ step: Int) {
+        var item = original
+        let next = item.page + step * (item.mode == "double" ? 2 : 1)
+        guard next >= 0, next < Documents.pageCount(item) else { return }
+        item.page = next
+        board.apply(item)
+    }
+
+    func resize(_ original: BoardBlock, _ ratio: CGFloat) {
+        var item = original
+        let width = original.frame.width * ratio, height = original.frame.height * ratio
+        guard min(width, height) >= 24, max(width, height) <= 8192 else { return }
+        item.frame.size = CGSize(width: width, height: height)
+        item.center(at: CGPoint(x: original.frame.midX, y: original.frame.midY))
+        if item.kind == .text { item.size = min(96, max(8, item.size * ratio)) }
+        board.apply(item)
+    }
+
+    func rotate(_ original: BoardBlock, _ radians: CGFloat) {
+        var item = original
+        let angle = item.rotation + radians
+        item.rotation = atan2(sin(angle), cos(angle))
+        board.apply(item)
+    }
+
+    func paste() {
+        let clipboard = UIPasteboard.general
+        if let data = clipboard.data(forPasteboardType: "com.adobe.pdf") {
+            placePDF(data)
+        } else if let image = clipboard.image, let data = image.pngData(), data.count <= Documents.maxBytes {
+            let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
+            staged = BoardBlock(kind: .image, title: "粘贴的图片", frame: CGRect(origin: .zero, size: size), data: data)
+        } else if let text = clipboard.string {
+            guard text.utf16.count <= 16000 else { board.issue = WebBoardError.large.localizedDescription; return }
+            board.apply(BoardBlock(kind: .text, title: "粘贴的文字", text: text))
+        } else { board.issue = "剪贴板里没有可用的文字、图片或 PDF。" }
+    }
+
+    func placePDF(_ data: Data) {
+        perform {
+            guard data.count <= Documents.maxBytes, let first = try Documents.document(data).page(at: 0)
+            else { throw DocumentError.invalid }
+            let size = Documents.fit(first.bounds(for: .cropBox).size, in: CGSize(width: 680, height: 860))
+            staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: size), data: data)
+        }
+    }
+
+    func load(_ url: URL) {
+        guard url.isFileURL, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let ext = url.pathExtension.lowercased()
+                if ["mwpk", "mileswrite", "json"].contains(ext) {
+                    let viewport = board.canvas.bounds.size
+                    let new = try await Task.detached(priority: .userInitiated) {
+                        let scope = url.startAccessingSecurityScopedResource()
+                        defer { if scope { url.stopAccessingSecurityScopedResource() } }
+                        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                        guard info.isRegularFile == true, info.isSymbolicLink != true,
+                              let size = info.fileSize, size <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }
+                        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                        if ext == "mwpk" { return try BoardStore.decode(data) }
+                        return try WebBoard.read(data, viewport: viewport)
+                    }.value
+                    try create(new, url.deletingPathExtension().lastPathComponent)
+                } else {
+                    staged = try await Documents.load(url)
+                }
+            } catch { board.issue = error.localizedDescription }
+        }
+    }
+
+    func exportWeb() throws -> Data {
+        guard board.ready else { throw WebBoardError.invalid }
+        return try WebBoard.export(board.scene, visible: board.visible)
+    }
+
+    func exportPDF() throws -> Data {
+        let files = board.blocks.filter { $0.kind == .pdf }
+        if let item = board.activeBlock, item.kind == .pdf {
+            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+        }
+        if files.count == 1, let item = files.first {
+            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+        }
+        let image = board.snapshot()
+        let bounds = CGRect(origin: .zero, size: image.size)
+        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            image.draw(in: bounds)
+        }
+    }
+
+    func share(_ ext: String, _ create: () throws -> Data) {
+        guard board.ready else { return }
+        perform {
+            let data = try create()
+            let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+            let root = FileManager.default.temporaryDirectory.appending(path: sharingFolder)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let url = root.appending(path: String(name.prefix(50)) + "." + ext)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            sharing = url
+            panel = .share
+        }
+    }
+    func cleanShare() {
+        guard let url = sharing, url.deletingLastPathComponent().lastPathComponent == sharingFolder else { return }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        sharing = nil
+    }
+
+    func nameFromContent() {
+        let id = book.id
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let title = try await Tutor.name(session: account.session,
+                    context: board.blocks.prefix(8).map { $0.title + " " + String($0.text.prefix(100)) }.joined(separator: "\n"),
+                    snapshot: board.snapshot())
+                guard library.current.id == id else { return }
+                self.title = title
+                rename = true
+            } catch { board.issue = error.localizedDescription }
+        }
+    }
+}
+
+struct ScanCamera: UIViewControllerRepresentable {
+    let finished: (Result<Data, Error>?) -> Void
+    func makeCoordinator() -> Delegate { Delegate(finished: finished) }
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let scan = VNDocumentCameraViewController()
+        scan.delegate = context.coordinator
+        return scan
+    }
+    func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
+    final class Delegate: NSObject, VNDocumentCameraViewControllerDelegate {
+        let finished: (Result<Data, Error>?) -> Void
+        init(finished: @escaping (Result<Data, Error>?) -> Void) { self.finished = finished }
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { finished(nil) }
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+            finished(.failure(error))
+        }
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            let document = PDFDocument()
+            for i in 0..<scan.pageCount {
+                guard let page = PDFPage(image: scan.imageOfPage(at: i)) else { finished(.failure(DocumentError.invalid)); return }
+                document.insert(page, at: i)
+            }
+            guard let data = document.dataRepresentation() else { finished(.failure(DocumentError.invalid)); return }
+            finished(.success(data))
+        }
+    }
+}

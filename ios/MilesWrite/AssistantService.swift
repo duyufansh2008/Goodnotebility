@@ -172,9 +172,15 @@ enum Tutor {
         let body: TutorJSON = ["language": language, "context": context.tutorLimit(2400), "pages": pages]
         let (data, response) = try await session.data(for: request("name", body))
         try check(response, type: "application/json")
-        let result = try JSONDecoder().decode([String: String].self, from: data)
-        guard let title = result["title"]?.tutorTrim, !title.isEmpty else { throw TutorError() }
-        return title.tutorLimit(80)
+        return try boardName(data)
+    }
+
+    static func boardName(_ data: Data) throws -> String {
+        let names = try JSONDecoder().decode([String: String].self, from: data)
+        guard let title = names["board"]?.tutorTrim, !title.isEmpty else {
+            throw TutorError("暂时无法判断画板主题，原标题已保留。")
+        }
+        return title.tutorLimit(64)
     }
 
     @MainActor

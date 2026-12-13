@@ -23,15 +23,25 @@ actor BoardSearchIndex {
         let point: CGPoint
         var block: String?
         var page: Int?
+        var folded: String?
     }
     private final class Snapshot {
         let entries: [Entry]
         let center: CGPoint
         var cost = 0
         init(entries: [Entry], center: CGPoint) {
-            self.entries = entries
+            self.entries = entries.map { entry in
+                var indexed = entry
+                // Bound secondary strings even for exceptionally long OCR results.
+                if !Task.isCancelled && entry.text.utf8.count <= 65536 {
+                    indexed.folded = BoardSearchIndex.fold(entry.text)
+                }
+                return indexed
+            }
             self.center = center
-            cost = entries.reduce(0) { $0 + $1.text.utf8.count + 160 }
+            for entry in self.entries {
+                cost += entry.text.utf8.count + (entry.folded?.utf8.count ?? 0) + 192
+            }
         }
     }
     private let cache = NSCache<NSString, Snapshot>()
@@ -64,6 +74,7 @@ actor BoardSearchIndex {
             let board = try book.store.load()
             let rows = try recognize ? Self.inkEntries(board) : Self.entries(board)
             snapshot = Snapshot(entries: rows, center: board.center)
+            try Task.checkCancellation()
             if snapshot.cost < cache.totalCostLimit { cache.setObject(snapshot, forKey: cacheKey, cost: snapshot.cost) }
         }
         var hits: [SearchHit] = []
@@ -73,6 +84,7 @@ actor BoardSearchIndex {
         for row in snapshot.entries {
             try Task.checkCancellation()
             if hits.count >= limit { break }
+            if let indexed = row.folded, !indexed.contains(query) { continue }
             if let snippet = Self.excerpt(row.text, matching: query) {
                 hits.append(SearchHit(book: book, snippet: snippet, label: row.label,
                                       point: row.point, block: row.block, page: row.page))
@@ -141,7 +153,8 @@ actor BoardSearchIndex {
                 }
             case .word, .presentation:
                 if let data = item.data, let package = try? DocumentPackage(data) {
-                    let pages = try package.officeText(slides: item.kind == .presentation)
+                    let pages = (try? package.officeText(slides: item.kind == .presentation)) ?? []
+                    try Task.checkCancellation()
                     for (index, page) in pages.enumerated() { add(page, item.kind == .word ? "Word" : "幻灯片 \(index + 1)") }
                 }
             default: break
