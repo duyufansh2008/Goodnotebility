@@ -213,6 +213,9 @@ extension WritingDesk {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
+                if FileManager.default.fileExists(atPath: book.store.previousURL.path) {
+                    Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
+                }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         } else if let staged {
             HStack {

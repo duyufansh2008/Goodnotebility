@@ -1,4 +1,5 @@
 import SwiftUI
+import PencilKit
 
 /// A local dwell timer. No camera, screenshots, content analysis or persistent log.
 struct FocusOffer: View {
@@ -82,7 +83,7 @@ struct FocusPinch: UIViewRepresentable {
             window?.addGestureRecognizer(pinch)
         }
         func detach() { pinch.view?.removeGestureRecognizer(pinch) }
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let root = window?.rootViewController else { return false }
             var presented = root
             while let next = presented.presentedViewController { presented = next }
