@@ -189,7 +189,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func enterFocus(_ file: BoardBlock) {
         guard ready, !isFocused, !liveInk.isActive, !trace.trackingInput, !zoomingBoard,
-              moving == nil, transformSource == nil,
+              canvas.drawingGestureRecognizer.state == .possible, moving == nil, transformSource == nil,
               let index = blocks.firstIndex(where: { $0.id == file.id }) else { return }
         let original = scene
         let item = blocks[index]
@@ -230,7 +230,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func setContents(_ items: [BoardBlock], drawing: PKDrawing) {
         inkSelection = nil
         selected = nil
-        for id in Set(hosts.keys).union(pdfViews.keys) { unload(id) }
+        // Keep unchanged tiles mounted so the current document never flashes blank.
+        let retained = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for item in blocks where retained[item.id] != item { unload(item.id) }
         blocks = items
         install(drawing)
         positionObjects()
