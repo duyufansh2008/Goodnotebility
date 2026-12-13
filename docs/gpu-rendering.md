@@ -98,14 +98,14 @@ WebGPU 和 WebGL2 波纹在 0.12、0.34、0.52、0.74 四个动画阶段的像�
 使用基线发行目录的绝对路径复现对照。各浏览器性能用例串行运行。
 
 ```sh
-WRITE_BASE_DIST=/path/to/e5bb629/dist WRITE_ENGINES=chromium node tests/fast-pan.mjs
-WRITE_ENGINES=chromium node tests/fast-pan.mjs
-WRITE_ENGINES=chromium WRITE_GLASS_BACKEND=webgpu node tests/fast-pan.mjs
-WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/renderers.mjs
-WRITE_BROWSER=webkit WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/renderers.mjs
-node tests/glass-transition-pixels.mjs
-WRITE_GLASS_BACKEND=webgpu node tests/glass-transitions.mjs
-WRITE_GLASS_FALLBACK=1 node tests/glass-transitions.mjs
+WRITE_BASE_DIST=/path/to/e5bb629/dist WRITE_ENGINES=chromium node tests/canvas/fast-pan.mjs
+WRITE_ENGINES=chromium node tests/canvas/fast-pan.mjs
+WRITE_ENGINES=chromium WRITE_GLASS_BACKEND=webgpu node tests/canvas/fast-pan.mjs
+WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/render/renderers.mjs
+WRITE_BROWSER=webkit WRITE_BASE_DIST=/path/to/e5bb629/dist node tests/render/renderers.mjs
+node tests/render/glass-transition-pixels.mjs
+WRITE_GLASS_BACKEND=webgpu node tests/render/glass-transitions.mjs
+WRITE_GLASS_FALLBACK=1 node tests/render/glass-transitions.mjs
 ```
 
 ## iPad 实机对照
@@ -120,23 +120,23 @@ WRITE_GLASS_FALLBACK=1 node tests/glass-transitions.mjs
 
 ## 快速缩放与交互帧率
 
-文档和导航笔迹共用一个 CSS 变换。图块直接用文档坐标定位，放大和缩小时只换栅格精度，视野倍率始终连续。新版由主线程维护视野版本。快速反向缩放或改变窗口大小后，旧版本的位图会直接释放。当前版本的位图写入可见表面后，同步撤下导航图块。兼容版本沿用延迟切换。运行 `node tests/pinch-handoff.mjs` 导入合成的 45 页 PDF，检查反向缩放、松手、延迟交接和最终画面的笔迹像素。
+文档和导航笔迹共用一个 CSS 变换。图块直接用文档坐标定位，放大和缩小时只换栅格精度，视野倍率始终连续。新版由主线程维护视野版本。快速反向缩放或改变窗口大小后，旧版本的位图会直接释放。当前版本的位图写入可见表面后，同步撤下导航图块。兼容版本沿用延迟切换。运行 `node tests/canvas/pinch-handoff.mjs` 导入合成的 45 页 PDF，检查反向缩放、松手、延迟交接和最终画面的笔迹像素。
 
-连续交互期间使用浏览器已经给出的较快回调节奏估算每帧预算。新的一轮交互重新估算。运行 `node tests/ink-stability.mjs` 可验证模拟的 120 Hz 与 60 Hz 回调切换和图集边缘纹理复用。
+连续交互期间使用浏览器已经给出的较快回调节奏估算每帧预算。新的一轮交互重新估算。运行 `node tests/ink/ink-stability.mjs` 可验证模拟的 120 Hz 与 60 Hz 回调切换和图集边缘纹理复用。
 
-省电模式在手机上默认开启，平板与电脑默认关闭。优先使用本机保存的布尔值，不用窗口宽度判断设备。切换时重新载入设置页以释放旧的渲染上下文。开启后不挂载玻璃控件、不创建折射图集、不监听玻璃样式变化，也不预热图块。纸面仍通过 requestAnimationFrame 提交，纸张、文档和笔迹分辨率不变。性能报告将三项玻璃后端标记为 off。运行 `node tests/power-saving.mjs` 检查两种控件和切换后的画板。
+省电模式在手机上默认开启，平板与电脑默认关闭。优先使用本机保存的布尔值，不用窗口宽度判断设备。切换时重新载入设置页以释放旧的渲染上下文。开启后不挂载玻璃控件、不创建折射图集、不监听玻璃样式变化，也不预热图块。纸面仍通过 requestAnimationFrame 提交，纸张、文档和笔迹分辨率不变。性能报告将三项玻璃后端标记为 off。运行 `node tests/ui/power-saving.mjs` 检查两种控件和切换后的画板。
 
-在设置的性能页开始采样后，画板显示最近一次浏览器动画回调、书写更新和平移缩放 FPS。浏览器读数在交互期间记录，另两项只数墨迹交付和视野更新，同一动画时间戳去重。每半秒发布一组，短手势结束时会保留跨两帧的读数。一次回调内多次输入只计算一帧。返回设置时写入本机记录，优先显示当前构建、模式和实际后端，省电模式独立分组。顶部对同构建、设备类别、渲染模式、纸面后端和电源设置的帧率合并计数，明细仍区分工具栏和其他玻璃控件的实际后端。新帧率数据以 1 FPS 为单位，超过 240 单列，旧的宽区间数据保留上界标记。运行 `node tests/short-fps.mjs` 检查短手势、界面跳转和历史版本选择。屏幕实际刷新率及端到端可见延迟需要独立测量。
+在设置的性能页开始采样后，画板显示最近一次浏览器动画回调、书写更新和平移缩放 FPS。浏览器读数在交互期间记录，另两项只数墨迹交付和视野更新，同一动画时间戳去重。每半秒发布一组，短手势结束时会保留跨两帧的读数。一次回调内多次输入只计算一帧。返回设置时写入本机记录，优先显示当前构建、模式和实际后端，省电模式独立分组。顶部对同构建、设备类别、渲染模式、纸面后端和电源设置的帧率合并计数，明细仍区分工具栏和其他玻璃控件的实际后端。新帧率数据以 1 FPS 为单位，超过 240 单列，旧的宽区间数据保留上界标记。运行 `node tests/render/short-fps.mjs` 检查短手势、界面跳转和历史版本选择。屏幕实际刷新率及端到端可见延迟需要独立测量。
 
 ## 缓存和交接
 
 - 同倍率、整像素且没有编辑的短距离平移可复用底图，只重画露出的边缘。其他情况走常规绘制。手势结束已有可用图块时跳过一次重复的导航栅格化。Worker 空闲时可预绘下一档缩小图块，场景变更后不接收旧结果。没有 Worker 时仅在浏览器明确给出空闲时间时预绘。
 - 每个 512 × 512 RGBA 图块约 1 MiB。主线程图块、Worker 图块、GPU 图块、PDF 页面像素各自的缓存目标在小内存设备上为 32、16、12、12 MiB，其他设备为 48、24、16、24 MiB。仍在显示的图块优先保留。这些数字不包含显示表面、临时合成、浏览器或 PDF.js 的内部开销。
 - PDF.js 在 Worker 解析，页面直接挂载绘制好的画布，附近页面延后加载。多页文档按可见区查找，离开视野可取消任务。导出和助教仍按需编码。工具栏复用上次测量的位置，尺寸、布局、滚动或动画改变时重新测量。
-- `node tests/render-paper-metrics.mjs` 验证跨图块合成、预绘后的擦除和局部上传。将 `WRITE_BASE_DIST` 设为另一版的静态目录，配合 `WRITE_BASE_VARIANT=current` 运行 `node tests/ipad-ink.mjs`，可与当前构建在相同浏览器中对照。另用 `node tests/render-cost.mjs` 测试可以读到画布像素的时间。软件渲染结果无法推算 iPad 真机显示帧率。
+- `node tests/render/render-paper-metrics.mjs` 验证跨图块合成、预绘后的擦除和局部上传。将 `WRITE_BASE_DIST` 设为另一版的静态目录，配合 `WRITE_BASE_VARIANT=current` 运行 `node tests/ink/ipad-ink.mjs`，可与当前构建在相同浏览器中对照。另用 `node tests/render/render-cost.mjs` 测试可以读到画布像素的时间。软件渲染结果无法推算 iPad 真机显示帧率。
 
 ## iPad 与高密度屏幕
 
 - WebGPU 路径在落笔事件中先绘制接触点。后续移动按浏览器动画回调合并笔尖绘制，抬笔时取消待执行的回调并立即提交剩余点。Canvas 2D 画面就绪时也同步显示首点。屏幕密度达到 2 倍时按原生密度绘制，沿用原有单边与面积上限。1024 × 768、DPR 2 的单层画布从 7077888 降为 3145728 像素。
 - 平移和缩放时，浏览器回调持续错过目标帧间隔会降低导航负荷。缩小时按半个倍频程调整图块密度，避免每次越过预留区都重建整张图。旧缩放级别的图块等再次使用时才补画新增笔迹。删除、替换或非顺序插入仍会使重叠图块失效。
-- 运行 `node tests/ipad-ink.mjs` 模拟桌面 UA 的 iPad 和 2 倍密度，覆盖每帧六个移动事件、帧前抬笔、292 个采样点的持久化、缩放前后笔尾像素。设置 `WRITE_BASE_DIST` 可与切换前的 iPad 自动模式对照。帧间隔取自浏览器回调，真实 Apple Pencil 和 ProMotion 需用实机验证。
+- 运行 `node tests/ink/ipad-ink.mjs` 模拟桌面 UA 的 iPad 和 2 倍密度，覆盖每帧六个移动事件、帧前抬笔、292 个采样点的持久化、缩放前后笔尾像素。设置 `WRITE_BASE_DIST` 可与切换前的 iPad 自动模式对照。帧间隔取自浏览器回调，真实 Apple Pencil 和 ProMotion 需用实机验证。

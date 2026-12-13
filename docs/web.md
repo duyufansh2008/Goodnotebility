@@ -20,7 +20,7 @@
 
 ### 画板文字支持 LaTeX
 
-文字框中可用 `$…$` 或 `\(…\)` 输入行内公式，用 `$$…$$` 或 `\[…\]` 输入独立公式。完成编辑后，手动输入和助教导入的公式都会在画板上排版显示。再次编辑可修改原始 LaTeX。画板备份保留公式源码，PDF 批注导出保留公式外观。运行 `node tests/canvas-math.mjs` 可验证画板和助教的公式导入。
+文字框中可用 `$…$` 或 `\(…\)` 输入行内公式，用 `$$…$$` 或 `\[…\]` 输入独立公式。完成编辑后，手动输入和助教导入的公式都会在画板上排版显示。再次编辑可修改原始 LaTeX。画板备份保留公式源码，PDF 批注导出保留公式外观。运行 `node tests/canvas/canvas-math.mjs` 可验证画板和助教的公式导入。
 
 ### 浏览器语言与试卷讲解
 
@@ -45,13 +45,13 @@ node scripts/export-icon.mjs
 
 ## 本地验证
 
-兼容渲染器需要完整的 Git 历史，包含基准提交 `18f22988ad5b`。浅克隆请先运行 `git fetch --unshallow`。使用 Bun 1.4.5 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/renderers.mjs` 比对笔迹和玻璃像素（设置 `WRITE_BASE_DIST` 可直接使用上一版发行包作参照），并验证书写途中丢失设备后的恢复。运行 `node tests/render-cost.mjs` 在同一份 300 笔画板上各测 64 次平移和连续书写，逐次等候目标墨迹像素出现，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
+兼容渲染器需要完整的 Git 历史，包含基准提交 `18f22988ad5b`。浅克隆请先运行 `git fetch --unshallow`。使用 Bun 1.4.5 安装锁定依赖，运行 `bun install --frozen-lockfile`、`bun run check` 和 `bun run build`。安装 Playwright 的 Chromium、WebKit 及宿主依赖后运行 `bun run test`。测试使用独立浏览器上下文；设置 `WRITE_URL` 可验证线上同一条路径。设置 `WRITE_WEBKIT` 可指定本地 WebKit 可执行文件。修改玻璃着色器后运行 `node scripts/compile-glass.mjs` 生成 WGSL 与布局。运行 `node tests/render/renderers.mjs` 比对笔迹和玻璃像素（设置 `WRITE_BASE_DIST` 可直接使用上一版发行包作参照），并验证书写途中丢失设备后的恢复。运行 `node tests/render/render-cost.mjs` 在同一份 300 笔画板上各测 64 次平移和连续书写，逐次等候目标墨迹像素出现，设置 `WRITE_BASE_DIST` 可对比旧版构建。自动测试使用合成 Pencil 采样，端到端延迟与真实手掌接触需在 iPad 上测量。
 
 ## 个人主页和本机搜索
 
 登录后从个人主页选择画板。设置中的「搜索」默认关闭，首次启用才加载独立的识别 Worker、OpenCC 转换表、ONNX Runtime Web 和用户选中的 PP-OCRv6 识别模型。模型由同源静态文件提供，常规离线安装不会下载它们。按账户隔离的 IndexedDB 索引不参与 Drive 同步或 AI 上下文。退出画板前保存笔迹，返回主页后可搜索和定位。套索识别的文字只有主动插入后才成为画板内容。
 
-首次构建需要 curl 和网络以获取 PaddlePaddle 的官方 ONNX 权重和字典，后续复用按 SHA-256 校验的缓存（可用 WRITE_MODEL_CACHE 指定目录）。部署时需带上 dist/search-v1 和 deploy/write.conf 中独立 Worker 的 WASM 策略。更换模型或运行时应升级静态目录和缓存版本。运行 node tests/local-search.mjs 验证识别、搜索和离线重开，WK=1 指定 WebKit。
+首次构建需要 curl 和网络以获取 PaddlePaddle 的官方 ONNX 权重和字典，后续复用按 SHA-256 校验的缓存（可用 WRITE_MODEL_CACHE 指定目录）。部署时需带上 dist/search-v1 和 deploy/write.conf 中独立 Worker 的 WASM 策略。更换模型或运行时应升级静态目录和缓存版本。运行 node tests/search/local-search.mjs 验证识别、搜索和离线重开，WK=1 指定 WebKit。
 
 - [PP-OCRv6 Small](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx)、[Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) 和 [PP-OCRv5 mobile 检测](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) 使用 Apache-2.0。由配置提取字典，权重保持原样。
 - [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 和 [OpenCC.js](https://github.com/nk2028/opencc-js) 的许可证随本机搜索静态资源提供。
@@ -62,7 +62,7 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 左上角用 Liquid Glass UI 的原版 GlassSelect 切换画板。原有笔记沿用画板 1，各画板分别保存内容与视角。导入 PDF 或图片时会询问目标画板。选当前画板后可以拖动占位框或用方向键微调，确认后显现资料。选新建画板会直接打开下一编号的画板。
 
-右侧「文档」可从本机打开 PDF、照片、视频、EPUB、DOCX、PowerPoint（.ppt、.pptx）或 UTF-8 TXT，菜单会列出当前画布的全部文件，点文件名可将首页或照片居中。PDF 进入视野时，右下角显示当前页码，拖动可翻页，轻点可展开页码滑轨。左下角保留撤销和重做，画布缩放使用双指或桌面触控板。每个文件作为画布背景，笔迹和输入的文字叠在上方。复制文件后，在画布按 ⌘V 或 Ctrl+V 即可导入。剪贴板同时包含链接、PDF 和其他文件时优先导入 PDF；有多个 PDF 时优先选择与链接文件名一致的 PDF。来源应用只提供链接或预览时可改用「导入本机文件」。新导入的 PDF 先读取页面尺寸和坐标；可见页优先绘制，停留时预取邻页。近期页图暂存在有上限的内存缓存，滚出视野时取消待绘制工作。原 PDF 在 IndexedDB 保留，可选择一份导出带页内批注的副本。「导出整个画布」直接下载一个可编辑的 `.mileswrite` 文件，保存画板上的全部对象、页图、原 PDF、工具设置和当前视图。清理网站数据后，在空画板使用「导入本机文件」或「导入画布备份」打开它即可接着写。已有内容的画板沿用按 ID 合并的规则。含按需 PDF 的备份使用版本 4，保存原 PDF 和每页坐标；既有版本 1–3 仍可读取。文件保存当前画布内容，撤销和重做的会话记录不写入文件。旧 JSON 文件仍支持 256 MiB。更大的画板会自动分段写入一个版本 5 文件，限制为 2 GiB、50 万个对象。版本 5 需要新版 Goodnotebility 读取，设备可用内存和存储空间仍会影响实际容量。照片格式取决于浏览器的解码支持，DOCX 的复杂版式可能与桌面 Word 有差异。个人画板的普通文件导入上限为 128 MB，PDF 最多 1,000 页，Office 和纯文本仍最多 120 页，页图超过浏览器内存预算时会提示拆分。PowerPoint 按幻灯片顺序铺在画板上并保存静态页图，可以继续在页图上批注。导入时只读取包内图片，使用 Web-PPT 的本地渲染器，其 MIT 许可随站点发布。文件解析、批注和导出全部在浏览器执行，Word 排版页限制网络资源。在设置的纸张页下载完整离线包后，断网也可以导入和导出。针对本地文件的回归可运行 `node tests/local-files.mjs`。
+右侧「文档」可从本机打开 PDF、照片、视频、EPUB、DOCX、PowerPoint（.ppt、.pptx）或 UTF-8 TXT，菜单会列出当前画布的全部文件，点文件名可将首页或照片居中。PDF 进入视野时，右下角显示当前页码，拖动可翻页，轻点可展开页码滑轨。左下角保留撤销和重做，画布缩放使用双指或桌面触控板。每个文件作为画布背景，笔迹和输入的文字叠在上方。复制文件后，在画布按 ⌘V 或 Ctrl+V 即可导入。剪贴板同时包含链接、PDF 和其他文件时优先导入 PDF；有多个 PDF 时优先选择与链接文件名一致的 PDF。来源应用只提供链接或预览时可改用「导入本机文件」。新导入的 PDF 先读取页面尺寸和坐标；可见页优先绘制，停留时预取邻页。近期页图暂存在有上限的内存缓存，滚出视野时取消待绘制工作。原 PDF 在 IndexedDB 保留，可选择一份导出带页内批注的副本。「导出整个画布」直接下载一个可编辑的 `.mileswrite` 文件，保存画板上的全部对象、页图、原 PDF、工具设置和当前视图。清理网站数据后，在空画板使用「导入本机文件」或「导入画布备份」打开它即可接着写。已有内容的画板沿用按 ID 合并的规则。含按需 PDF 的备份使用版本 4，保存原 PDF 和每页坐标；既有版本 1–3 仍可读取。文件保存当前画布内容，撤销和重做的会话记录不写入文件。旧 JSON 文件仍支持 256 MiB。更大的画板会自动分段写入一个版本 5 文件，限制为 2 GiB、50 万个对象。版本 5 需要新版 Goodnotebility 读取，设备可用内存和存储空间仍会影响实际容量。照片格式取决于浏览器的解码支持，DOCX 的复杂版式可能与桌面 Word 有差异。个人画板的普通文件导入上限为 128 MB，PDF 最多 1,000 页，Office 和纯文本仍最多 120 页，页图超过浏览器内存预算时会提示拆分。PowerPoint 按幻灯片顺序铺在画板上并保存静态页图，可以继续在页图上批注。导入时只读取包内图片，使用 Web-PPT 的本地渲染器，其 MIT 许可随站点发布。文件解析、批注和导出全部在浏览器执行，Word 排版页限制网络资源。在设置的纸张页下载完整离线包后，断网也可以导入和导出。针对本地文件的回归可运行 `node tests/documents/local-files.mjs`。
 
 放置照片、EPUB 或视频时，拖动调整位置，双指捏合缩放、转动调整角度，确认前也能用底部按钮微调。轻点照片、翻页 PDF、书籍或其他非 PDF 文件即可选中，当前工具不变。拖动手柄或把两指放在同一份文件上缩放和旋转。视频播放中也能双指调整，封面在夜间模式下保留原色。使用浏览器自带的播放控件暂停或拖动进度。能否播放 MP4、WebM、MOV 等文件取决于浏览器和视频编码。
 
@@ -88,7 +88,7 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 点「已查看」旁的来源可定位原件。助教可提交文字替换、表格单元格修改、文件改名和缩放旋转建议。点「应用到原件」才会写入，修改保留对象身份，可以撤销。预览期间原件发生变化会阻止覆盖。
 
-同源 POST 接口为 `/write/api/ask`。`Accept: text/event-stream` 请求返回 thinking、delta、done 或 failure 事件，旧页面仍可读取 JSON 答案。将构建好的 `dist-server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant.mjs`。
+同源 POST 接口为 `/write/api/ask`。`Accept: text/event-stream` 请求返回 thinking、delta、done 或 failure 事件，旧页面仍可读取 JSON 答案。将构建好的 `dist-server/assistant.mjs` 安装为 `/usr/local/lib/milesbar-write/assistant.mjs`，密钥以 0600 写入 `/etc/milesbar-write/ai-key`，由 `deploy/milesbar-write-ai.service` 通过 systemd credential 读取。Nginx 使用 `deploy/write.conf` 代理到回环地址。服务限制图片大小、提问频率和并发数。AI 手势及读图流程的浏览器测试为 `node tests/assistant/assistant.mjs`。
 
 ### 助教可以把回答放进个人画板
 
@@ -96,7 +96,7 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 - 助教回答后可以点「加入画板」，也可以直接说「把这段总结写到画板上」。文字会匹配视野内邻近文字的字号和颜色，另起位置自动换行，仍可编辑和撤销。
 - 可以让助教画带坐标轴的函数图、流程图或示意图，也可以生成 Excel。点「下载 Excel」可得到包含文字和数值单元格的 .xlsx 文件。把表格加入画板后，右侧「文档」仍能下载。图和表会随画板保存、导出和恢复。
 - 默认使用本机首行文字或文件名命名，启用 AI 命名后可根据内容自动取名。已有画板名称会保留。PDF 和图片只有缺少名称或使用相机、扫描仪等生成的名称时才按内容改名。命名最多发送两张缩小的页图和有限的文字，原文件保存在本机。命名接口通过 systemd 的独立凭据 `name-key` 调用 totokens.cc 的 `gpt-6.2-sol`。问答使用原有的 `ai-key`。
-- 新功能的浏览器回归使用 `node tests/assistant-objects.mjs`，支持 Chromium 和 WebKit。
+- 新功能的浏览器回归使用 `node tests/assistant/assistant-objects.mjs`，支持 Chromium 和 WebKit。
 
 ### 在画板上编辑文字与 Excel
 
@@ -118,11 +118,11 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 画板调度、GPU 资源预算、性能诊断与对照测试见 [GPU 渲染](gpu-rendering.md)。
 
-快速平移与双指缩放会合并同一帧内的输入，用浏览器合成器移动已绘制的文字和笔迹，并同步图片、网格及工具栏下方的画面。移动到缓存边缘时会补绘下一段。手势结束后，完整分辨率的画面就绪才切回常规渲染。跨屏急滑和反向移动的浏览器回归可运行 `node tests/fast-pan.mjs`。
+快速平移与双指缩放会合并同一帧内的输入，用浏览器合成器移动已绘制的文字和笔迹，并同步图片、网格及工具栏下方的画面。移动到缓存边缘时会补绘下一段。手势结束后，完整分辨率的画面就绪才切回常规渲染。跨屏急滑和反向移动的浏览器回归可运行 `node tests/canvas/fast-pan.mjs`。
 
 ### 滑动起步与实时玻璃折射
 
-导航画布跨手势复用，编辑只更新受影响的区域。玻璃工具栏从手势第一帧起使用当前画布坐标在 GPU 上采样文档、网格和笔迹。视野在缓存内移动时只更新采样坐标；移出缓存时补绘。运行 `node tests/fast-pan.mjs` 可分别测量首次拖动、重复拖动和写完一笔后的起步，并检查移动中的折射像素。
+导航画布跨手势复用，编辑只更新受影响的区域。玻璃工具栏从手势第一帧起使用当前画布坐标在 GPU 上采样文档、网格和笔迹。视野在缓存内移动时只更新采样坐标；移出缓存时补绘。运行 `node tests/canvas/fast-pan.mjs` 可分别测量首次拖动、重复拖动和写完一笔后的起步，并检查移动中的折射像素。
 
 ### 画板选择器连续展开
 
@@ -144,6 +144,6 @@ IndexedDB 按笔保存，备份可从右侧文档菜单导出和导入。荧光�
 
 拖动聊天框标题移动，拖动右下角缩放，也可在框内用两指捏合。键盘可聚焦这两个手柄并按方向键微调。聊天框和 PDF、图片共用画板坐标，笔迹可以横跨回答。拖动空白处或在聊天框上用触控板捏合时，聊天框与资料同步移动、缩放。点右侧助教按钮会把视野移回对话所在的位置。打开的对话跟随当前画板保存，关闭后仍可从历史记录查看。画布发生变化后，下次提问会使用新的截图。
 
-长按召唤时，花瓣散开、外框描边、内部分隔线和实际内容依次出现。启用减少动态效果时直接呈现内容。运行 `node tests/rich-assistant.mjs` 验证聊天框与画板的交互。
+长按召唤时，花瓣散开、外框描边、内部分隔线和实际内容依次出现。启用减少动态效果时直接呈现内容。运行 `node tests/assistant/rich-assistant.mjs` 验证聊天框与画板的交互。
 
 服务端依赖锁定在 `server/chatkit/requirements.txt`。将其安装在 `deploy/milesbar-write-chatkit.service` 指定的 Python 环境，部署 `server/chatkit/app.py` 并启动该服务后，Goodnotebility 后端通过私有 Unix socket 调用 ChatKit。它复用现有模型服务的凭据和画布身份验证。

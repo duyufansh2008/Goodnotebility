@@ -14,4 +14,4 @@
 
 开发服务器和生产构建都会准备静态识别资源。首次运行需联网，`scripts/search-assets.mjs` 校验下载内容。默认缓存路径是 `node_modules/.cache/write-ocr`，可设置 `WRITE_MODEL_CACHE` 指向已有缓存。不要提交下载缓存或构建目录。
 
-本机网页预览不提供真实 Google、Drive 或模型服务。浏览器回归使用 `tests/accounts.mjs` 创建隔离服务和身份。修改源码后先重建，避免测试旧的 `dist/`。
+本机网页预览不提供真实 Google、Drive 或模型服务。浏览器回归使用 `tests/fixtures/accounts.mjs` 创建隔离服务和身份。修改源码后先重建，避免测试旧的 `dist/`。
