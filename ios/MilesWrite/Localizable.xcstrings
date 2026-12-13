@@ -9181,19 +9181,19 @@
         }
       }
     },
-    "返回画板": {
+    "退出专注": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Return to Board"
+            "value": "Exit Focus"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回畫板"
+            "value": "退出專注"
           }
         }
       }

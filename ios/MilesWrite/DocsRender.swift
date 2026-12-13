@@ -244,6 +244,24 @@ extension Documents {
         }
     }
 
+    /// Match annotation export for rotated pages, continuous PDFs and page gutters.
+    static func focusInk(_ block: BoardBlock, in drawing: PKDrawing, contains: (CGPoint) -> Bool) -> IndexSet {
+        // The canvas already has an indexed PDF strip and knows which file is on top.
+        let layout = block.pdfSizes == nil && block.supportsMarkup ? (try? PageLayout(block)) : nil
+        var indices = IndexSet()
+        for (index, stroke) in drawing.strokes.enumerated() {
+            let point: CGPoint
+            if block.pdfSizes != nil, let start = stroke.path.first {
+                point = start.location.applying(stroke.transform)
+            } else {
+                let bounds = stroke.renderBounds
+                point = CGPoint(x: bounds.midX, y: bounds.midY)
+            }
+            if contains(point), layout == nil || layout?.owner(of: stroke) != nil { indices.insert(index) }
+        }
+        return indices
+    }
+
     /// Single and double layouts differ only by translations of the individual pages.
     /// Keep the existing PencilKit paths, masks, seeds and draw order without routing
     /// thousands of visible strokes through a per-page archive and back.
