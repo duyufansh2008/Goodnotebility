@@ -137,6 +137,7 @@ extension Documents {
     private static func plainPreview(_ block: BoardBlock, limit: CGSize) -> UIImage? {
         let dimension = Int(max(limit.width, limit.height))
         switch block.kind {
+        case .recording: return nil
         case .image:
             return block.data.flatMap { thumbnail($0, maxPixel: dimension) }
         case .video, .word, .presentation:

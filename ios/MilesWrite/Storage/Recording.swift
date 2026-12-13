@@ -1,0 +1,176 @@
+import AVFoundation
+import Foundation
+
+/// All times are seconds of captured audio. A pause never adds a gap.
+struct Recording: Codable, Equatable {
+    struct Clip: Codable, Equatable {
+        let duration: Double
+        let audio: Data
+    }
+    struct Cue: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var time: Double
+        var text: String
+        var edited: String?
+        var display: String { edited ?? text }
+    }
+    var clips: [Clip] = []
+    var peaks: [UInt8] = []
+    var marks: [Double] = []
+    var ink: [String: Double] = [:]
+    var transcript: [Cue] = []
+    var summary: [Cue] = []
+    var generated = false
+    var duration: Double { clips.reduce(0) { $0 + $1.duration } }
+    var valid: Bool {
+        let length = duration
+        let inRange: (Double) -> Bool = { (0...length).contains($0) }
+        guard !clips.isEmpty, clips.count <= 2048, length.isFinite, (0...86400).contains(length),
+              clips.allSatisfy({ $0.duration > 0 && $0.audio.count > 12 && $0.audio[4..<8].elementsEqual("ftyp".utf8) }),
+              clips.reduce(0, { $0 + $1.audio.count }) <= 512 * 1024 * 1024,
+              peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= 10000,
+              ink.allSatisfy({ $0.key.utf8.count <= 128 && inRange($0.value) }),
+              marks.allSatisfy(inRange) else { return false }
+        for rows in [transcript, summary] {
+            guard rows.count <= 100000, Set(rows.map(\.id)).count == rows.count,
+                  rows.allSatisfy({ inRange($0.time) && $0.text.utf8.count <= 65536 && $0.display.utf8.count <= 65536 })
+            else { return false }
+        }
+        return true
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let t = Int(min(86400, max(0, seconds)))
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t/3600, t/60%60, t%60)
+                         : String(format: "%02d:%02d", t/60, t%60)
+    }
+}
+
+struct RecordingError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// The input tap only copies a buffer. Conversion, AAC and file I/O run on the
+/// serial capture queue. Recognition has a separate, bounded consumer.
+final class AudioCapture: @unchecked Sendable {
+    static let rate = 16000.0
+    private let engine = AVAudioEngine()
+    private let queue = DispatchQueue(label: "bar.miles.record", qos: .userInitiated)
+    private let pending = DispatchSemaphore(value: 40)
+    private let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+    private var converter: AVAudioConverter?
+    private var file: AVAudioFile?
+    private var frames = 0
+    private var segmentStart = 0
+    private var index = 0
+    private var failed = false
+    private var tapped = false
+    let directory: URL
+    var meter: (@Sendable (Double, UInt8) -> Void)?
+    var onError: (@Sendable (String) -> Void)?
+    var speech: AsyncThrowingStream<[Float], Error>.Continuation?
+
+    init(directory: URL) { self.directory = directory }
+
+    func start() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let node = engine.inputNode
+        let format = node.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32,
+              let converter = AVAudioConverter(from: format, to: mono)
+        else { throw RecordingError("麦克风暂不可用") }
+        self.converter = converter
+        node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) { [weak self] buffer, _ in
+            guard let self else { return }
+            guard self.pending.wait(timeout: .now()) == .success else {
+                self.queue.async { self.fail("录音写入跟不上，已保留已录部分。") }
+                return
+            }
+            guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+                  let input = buffer.floatChannelData, let output = copy.floatChannelData else {
+                self.pending.signal()
+                self.queue.async { self.fail("无法读取麦克风") }
+                return
+            }
+            copy.frameLength = buffer.frameLength
+            for channel in 0..<Int(format.channelCount) {
+                output[channel].update(from: input[channel], count: Int(buffer.frameLength))
+            }
+            self.queue.async {
+                defer { self.pending.signal() }
+                do { try self.consume(copy) } catch { self.fail(error.localizedDescription) }
+            }
+        }
+        tapped = true
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func fail(_ message: String) {
+        if !failed { failed = true; onError?(message) }
+    }
+
+    private func consume(_ input: AVAudioPCMBuffer) throws {
+        guard !failed, let converter else { return }
+        let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * Self.rate / input.format.sampleRate)) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: capacity) else { throw CocoaError(.fileWriteUnknown) }
+        var sent = false
+        var error: NSError?
+        let result = converter.convert(to: output, error: &error) { _, state in
+            if sent { state.pointee = .noDataNow; return nil }
+            sent = true
+            state.pointee = .haveData
+            return input
+        }
+        if let error { throw error }
+        guard result != .error else { throw RecordingError("音频转换失败") }
+        guard output.frameLength > 0, let floats = output.floatChannelData else { return }
+        if file == nil {
+            let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
+            file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate,
+                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48000
+            ])
+            index += 1
+            segmentStart = frames
+        }
+        try file?.write(from: output)
+        let samples = Array(UnsafeBufferPointer(start: floats[0], count: Int(output.frameLength)))
+        frames += samples.count
+        if frames - segmentStart >= 60 * 16000 { file = nil }
+        let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+        meter?(Double(frames) / Self.rate, UInt8(min(255, sqrt(peak) * 255)))
+        if let speech, case .dropped = speech.yield(samples) {
+            speech.finish(throwing: RecordingError("实时转写暂时跟不上，录音仍在保存。结束后可重新转写。"))
+            self.speech = nil
+        }
+        if frames >= 12 * 3600 * 16000 { fail("已连续录制 12 小时，请开始下一条录音。") }
+    }
+
+    func pause() { engine.pause() }
+    func resume() throws { try engine.start() }
+    func stop() {
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        engine.stop()
+        queue.sync { file = nil; speech?.finish(); speech = nil }
+    }
+
+    static func clips(in folder: URL) throws -> [Recording.Clip] {
+        let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var result = [Recording.Clip]()
+        for url in urls {
+            // A terminated app can leave the last AAC container unfinished.
+            guard let file = try? AVAudioFile(forReading: url), file.length > 0 else {
+                if url == urls.last { break }
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            result.append(.init(duration: Double(file.length) / file.processingFormat.sampleRate, audio: data))
+        }
+        return result
+    }
+}

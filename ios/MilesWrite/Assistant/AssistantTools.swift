@@ -246,6 +246,7 @@ struct TutorCatalog {
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
+        case .recording: throw TutorError("录音仅供本机使用")
         case .video: throw TutorError("请先指定允许截取画面的视频。")
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
@@ -422,6 +423,7 @@ enum TutorWorkspace {
         }
         let matchingKind = kind.map { requested in blocks.filter { $0.kind == requested }.count } ?? 0
         return Array(blocks.lazy.filter { item in
+            if item.kind == .recording { return false }
             if item.kind == .video { return item == video && safe(item.title) }
             let relevant = mentions(item.title, in: question) || (item.id == selected && (explicit || editing)) ||
                 (listing && item.kind != .text) || (item.kind == kind && matchingKind == 1 && (explicit || editing)) ||
