@@ -308,16 +308,19 @@ extension CloudTests {
         defer { defaults.removePersistentDomain(forName: id) }
         defaults.set("dark", forKey: "writeAppearance")
         defaults.set(true, forKey: "shapeAssist")
-        for key in ["Drive.consent.fake", "localOCR", "autoName", "holdToSendScreenshot", "summonAssistant"] {
+        for key in ["Drive.consent.fake", "localOCR", "autoName", "holdToSendScreenshot"] {
             defaults.set(true, forKey: key)
         }
+        defaults.set(PencilPressure.soft.rawValue, forKey: "pencilPressure")
         let snapshot = DrivePreferences(defaults: defaults)
         let bytes = try JSONEncoder().encode(snapshot)
         let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        XCTAssertEqual(Set(doc.keys), ["appearance", "version", "hover", "shapes", "lowPower", "prediction", "fingerDrawing"])
+        XCTAssertEqual(Set(doc.keys), ["appearance", "version", "hover", "shapes", "lowPower", "prediction", "fingerDrawing", "writing"])
         defaults.set(false, forKey: "localOCR")
         defaults.set("system", forKey: "writeAppearance")
+        defaults.set(PencilPressure.standard.rawValue, forKey: "pencilPressure")
         try snapshot.install(defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: "pencilPressure"), PencilPressure.soft.rawValue)
         XCTAssertEqual(defaults.string(forKey: "writeAppearance"), "dark")
         XCTAssertFalse(defaults.bool(forKey: "localOCR"))
         var malformed = snapshot
