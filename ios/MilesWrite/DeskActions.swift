@@ -25,9 +25,9 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            board.save()
+            if board.status != .saved { board.save() }
             return board.status == .saved || board.status == .unreadable
-        }) { [weak board, weak library] in
+        }, mayReload: { [weak board] in board?.mayReload == true }) { [weak board, weak library] in
             guard let board, board.ready, library?.current.id == id else { throw WebBoardError.invalid }
             return try WebBoard.export(board.scene, visible: board.visible)
         }

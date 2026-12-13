@@ -304,3 +304,33 @@ extension BoardTests {
         XCTAssertEqual(library.books.count, 1)
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testSyncHistoryKeepsNativeInkRecoverableAndScoped() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        try library.activate(subject: "fixture-a")
+        let first = library.current
+        let original = Board(drawing: sample(), zoom: 3, inkGroups: ["sample": "group"])
+        try first.store.save(original)
+        let oldCanvas = library.canvasID
+        try library.installSync(Board(zoom: 2), title: "远端", expected: first, reason: "merge")
+        XCTAssertNotEqual(library.canvasID, oldCanvas)
+        XCTAssertEqual(library.current.id, first.id)
+        XCTAssertEqual(library.current.name, "远端")
+        XCTAssertEqual(try first.store.load().zoom, 2)
+        let entry = try XCTUnwrap(library.revisions().first)
+        let restore = try library.restore(entry)
+        XCTAssertNotEqual(restore.id, first.id)
+        XCTAssertEqual(try restore.store.load().drawing.strokes.count, 1)
+        XCTAssertEqual(try restore.store.load().inkGroups, original.inkGroups)
+        XCTAssertEqual(try restore.store.load().zoom, 3)
+        XCTAssertEqual(library.current.id, first.id)
+        XCTAssertThrowsError(try library.installSync(Board(), title: "过时", expected: first, reason: "merge"))
+        try library.activate(subject: "fixture-b")
+        XCTAssertTrue(try library.revisions().isEmpty)
+        XCTAssertThrowsError(try library.restore(entry))
+        XCTAssertEqual(try first.store.load().zoom, 2)
+    }
+}

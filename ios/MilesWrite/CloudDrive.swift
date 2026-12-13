@@ -1,3 +1,4 @@
+import PencilKit
 import CryptoKit
 import Foundation
 
@@ -7,6 +8,31 @@ struct CloudCopy: Identifiable {
     let title: String
     let data: Data
     let revision: Int
+    var versions: [String: CloudVersion]? = nil
+}
+
+struct CloudVersion: Codable, Equatable {
+    let n: Int
+    let writer: String
+    var manual: Bool? = nil
+
+    func wins(over old: CloudVersion?) -> Bool {
+        guard let old else { return true }
+        if let manual, let previous = old.manual, previous != manual { return manual }
+        return (n, writer) > (old.n, old.writer)
+    }
+}
+
+struct CloudChange {
+    let version: CloudVersion
+    let value: CloudArchive.Object?
+}
+
+struct CloudPull {
+    let cursor: String
+    let deleted: Bool
+    var received: [String: CloudChange]
+    var acknowledged: Set<String> = []
 }
 
 /// Interoperate with the append-only v1 files used by the web app. Index files
@@ -118,7 +144,15 @@ struct CloudArchive {
             checkpoint.pending.insert(key)
         }
         if !changes.isEmpty { try flush() }
-        if !result.isEmpty { checkpoint.clock += 1 }
+        if !result.isEmpty {
+            checkpoint.clock += 1
+            if var versions = checkpoint.versions {
+                for key in checkpoint.pending {
+                    versions[key] = CloudVersion(n: checkpoint.clock, writer: checkpoint.writer, manual: key.isEmpty ? true : nil)
+                }
+                checkpoint.versions = versions
+            }
+        }
         checkpoint.hashes = hashes
         return result
     }
@@ -165,7 +199,7 @@ struct CloudArchive {
         }
     }
 
-    private static func portable(_ records: [Object]) throws -> Data {
+    static func portable(_ records: [Object]) throws -> Data {
         guard records.count <= 500_000 else { throw CloudFailure.exceeded }
         func cost(_ item: Object) -> Int {
             let text = (item["text"] as? String)?.utf16.count ?? 0
@@ -203,6 +237,36 @@ struct CloudArchive {
         return result
     }
 
+    /// Resolve batches in any order, dropping our own confirmed uploads.
+    /// Remote deletion is permanent even if its timestamp precedes a local edit.
+    func incoming(_ checkpoint: CloudCheckpoint, cursor: String) throws -> CloudPull {
+        var pull = CloudPull(cursor: cursor, deleted: deleted.contains(checkpoint.board), received: [:])
+        for (key, entry) in values[checkpoint.board] ?? [:] {
+            let stamp = CloudVersion(n: entry.revision, writer: entry.writer, manual: entry.value?["manual"] as? Bool)
+            if entry.writer == checkpoint.writer {
+                guard entry.revision <= checkpoint.clock else { throw CloudFailure.conflict }
+                if checkpoint.pending.contains(key), checkpoint.versions?[key] == stamp {
+                    // An interrupted PUT may have succeeded. Never re-send an
+                    // attachment already acknowledged with the same bytes.
+                    let actual = try entry.value.map { item -> Data in
+                        let encoded = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys, .withoutEscapingSlashes])
+                        return Data(SHA256.hash(data: encoded))
+                    }
+                    guard actual == checkpoint.hashes[key] else { throw CloudFailure.conflict }
+                    pull.acknowledged.insert(key)
+                }
+                continue
+            }
+            // Older versions lack per-record baselines. Require manual
+            // reconciliation before accepting external edits to those copies.
+            guard let versions = checkpoint.versions else { throw CloudFailure.conflict }
+            let hasPending = checkpoint.pending.contains(key)
+            if !hasPending && !stamp.wins(over: versions[key]) { continue }
+            pull.received[key] = CloudChange(version: stamp, value: entry.value)
+        }
+        return pull
+    }
+
     func copies() throws -> [CloudCopy] {
         try values.keys.sorted().map { id in
             let entries = values[id] ?? [:]
@@ -212,7 +276,8 @@ struct CloudArchive {
             let fallback = id == "home" ? "主页" : "云端画板"
             let title = entries[""]?.value?["title"] as? String ?? ""
             let revision = entries.values.map(\.revision).max() ?? 0
-            return CloudCopy(id: id, title: title.isEmpty ? fallback : title, data: data, revision: revision)
+            let versions = entries.mapValues { CloudVersion(n: $0.revision, writer: $0.writer, manual: $0.value?["manual"] as? Bool) }
+            return CloudCopy(id: id, title: title.isEmpty ? fallback : title, data: data, revision: revision, versions: versions)
         }
     }
 }
@@ -261,6 +326,32 @@ struct CloudDrive {
         return (body, http)
     }
 
+    private func media(_ url: URL, size: Int, hash: String?) async throws -> Data {
+        let digest = hash?.lowercased()
+        if let digest, digest.range(of: "^[a-f0-9]{64}$", options: .regularExpression) == nil { throw CloudFailure.invalid }
+        let owner = SHA256.hash(data: Data(grant.subject.utf8)).map { String(format: "%02x", $0) }.joined()
+        let folder = URL.cachesDirectory.appending(path: "DriveBatches/" + owner, directoryHint: .isDirectory)
+        func checksum(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        if let digest, let stored = try? Data(contentsOf: folder.appending(path: digest), options: .mappedIfSafe),
+           stored.count == size, checksum(stored) == digest {
+            try Task.checkCancellation()
+            guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+            return stored
+        }
+        let (data, _) = try await transfer(url)
+        guard data.count == size else { throw CloudFailure.invalid }
+        if let digest {
+            guard checksum(data) == digest else { throw CloudFailure.invalid }
+            if size >= 96 * 1024 {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? data.write(to: folder.appending(path: digest), options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+        }
+        return data
+    }
+
     func pull() async throws -> [CloudCopy] {
         struct Page: Decodable {
             struct File: Decodable {
@@ -295,12 +386,7 @@ struct CloudDrive {
                 }
                 bytes += size
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
-                let (data, _) = try await transfer(url)
-                guard data.count == size else { throw CloudFailure.invalid }
-                if let hash = file.sha256Checksum {
-                    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                    guard digest == hash.lowercased() else { throw CloudFailure.invalid }
-                }
+                let data = try await media(url, size: size, hash: file.sha256Checksum)
                 try archive.apply(data)
             }
             token = page.nextPageToken
@@ -313,25 +399,31 @@ struct CloudDrive {
         try await upload(CloudArchive.packs(title: title, board: board))
     }
 
+    private func postFile(name: String, data pack: Data) async throws {
+        let metadata: [String: Any] = ["name": name, "parents": ["appDataFolder"], "mimeType": "application/json"]
+        let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
+        let (_, response) = try await transfer(url, method: "POST",
+            data: JSONSerialization.data(withJSONObject: metadata), contentSize: pack.count)
+        guard let value = response.value(forHTTPHeaderField: "Location"),
+              let destination = URL(string: value), destination.path == "/upload/drive/v3/files" else {
+            throw CloudFailure.invalid
+        }
+        let (data, _) = try await transfer(destination, method: "PUT", data: pack)
+        guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = file["id"] as? String, !id.isEmpty else { throw CloudFailure.invalid }
+    }
+
     func upload(_ packs: [Data]) async throws {
         var uploaded = 0
         do {
             for pack in packs {
                 let name = "miles-write-v1-" + UUID().uuidString.lowercased() + ".json"
-                let metadata: [String: Any] = ["name": name, "parents": ["appDataFolder"], "mimeType": "application/json"]
-                let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
-                let (_, response) = try await transfer(url, method: "POST",
-                    data: JSONSerialization.data(withJSONObject: metadata), contentSize: pack.count)
-                guard let value = response.value(forHTTPHeaderField: "Location"),
-                      let destination = URL(string: value), destination.path == "/upload/drive/v3/files" else {
-                    throw CloudFailure.invalid
-                }
-                let (data, _) = try await transfer(destination, method: "PUT", data: pack)
-                guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let id = file["id"] as? String, !id.isEmpty else { throw CloudFailure.invalid }
+                try await postFile(name: name, data: pack)
                 uploaded += 1
             }
         } catch {
+            if error is URLError || error is CancellationError { throw error }
+            if let reason = error as? CloudFailure, case .transient = reason { throw reason }
             if uploaded > 0 { throw CloudFailure.service("上传中断，云端可能有未完成的副本。本机画板已保留。") }
             throw error
         }
@@ -360,6 +452,7 @@ struct CloudCheckpoint: Codable {
     // Web ink uses persistent UUIDs, while PencilKit exports stable hashes.
     // Maintain the correspondence so an edit addresses the original object.
     var aliases: [String: String]?
+    var versions: [String: CloudVersion]? = [:]
 
     static func linked(_ remote: CloudCopy, native: Data, cursor: String) throws -> Self {
         guard !cursor.isEmpty, remote.revision > 0, remote.revision < 9_007_199_254_740_990,
@@ -414,6 +507,7 @@ struct CloudCheckpoint: Codable {
             throw CloudFailure.unmappable
         }
         checkpoint.pending = []
+        checkpoint.versions = remote.versions
         checkpoint.clock = remote.revision
         checkpoint.cursor = cursor
         return checkpoint
@@ -438,12 +532,20 @@ extension CloudDrive {
     /// Check every immutable v1 change since the last verified cursor before
     /// appending. An external edit, deletion, or missing record halts backup.
     func checkedCursor(_ checkpoint: CloudCheckpoint) async throws -> String {
+        let incoming = try await changesSince(checkpoint)
+        guard !incoming.deleted, incoming.received.isEmpty else { throw CloudFailure.conflict }
+        return incoming.cursor
+    }
+
+    func changesSince(_ checkpoint: CloudCheckpoint) async throws -> CloudPull {
+        var archive = CloudArchive()
         let changes = URL(string: "https://www.googleapis.com/drive/v3/changes")!
         guard var token = checkpoint.cursor else {
             let (data, _) = try await transfer(changes.appending(path: "startPageToken"))
-            guard let start = try JSONDecoder().decode([String: String].self, from: data)["startPageToken"],
+            struct Initial: Decodable { let startPageToken: String? }
+            guard let start = try JSONDecoder().decode(Initial.self, from: data).startPageToken,
                   !start.isEmpty else { throw CloudFailure.invalid }
-            return start
+            return CloudPull(cursor: start, deleted: false, received: [:])
         }
         struct Page: Decodable {
             struct Change: Decodable {
@@ -480,19 +582,271 @@ extension CloudDrive {
                     throw CloudFailure.exceeded
                 }
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
-                let (batch, _) = try await transfer(url)
-                guard batch.count == size else { throw CloudFailure.invalid }
+                let batch = try await media(url, size: size, hash: file.sha256Checksum)
                 bytes += size
-                if let hash = file.sha256Checksum {
-                    let digest = SHA256.hash(data: batch).map { String(format: "%02x", $0) }.joined()
-                    guard digest == hash.lowercased() else { throw CloudFailure.invalid }
-                }
-                try checkpoint.checkChanges(batch)
+                try archive.apply(batch)
             }
             if let next = page.nextPageToken { token = next }
-            else if let start = page.newStartPageToken, !start.isEmpty { return start }
+            else if let start = page.newStartPageToken, !start.isEmpty {
+                return try archive.incoming(checkpoint, cursor: start)
+            }
             else { throw CloudFailure.invalid }
         }
         throw CloudFailure.invalid
+    }
+}
+
+/// A three-way merge between the last verified local hashes, the current
+/// PencilKit export and the winning remote records since our cursor.
+struct CloudMerge {
+    typealias Object = CloudArchive.Object
+    struct Decision: Equatable {
+        let receipt: [String: CloudVersion]
+        let local: [String: Data]
+        let preferRemote: Bool
+    }
+
+    private var records: [String: Object] = [:]
+    private var order: [String] = []
+    private var title: String
+    private let pull: CloudPull
+    private let base: CloudCheckpoint
+    private let local: CloudCheckpoint
+    let conflicts: Set<String>
+
+    init(pull: CloudPull, base: CloudCheckpoint, title: String, snapshot: Data) throws {
+        guard !pull.deleted, !pull.cursor.isEmpty else { throw CloudFailure.conflict }
+        self.pull = pull
+        self.base = base
+        self.title = title
+        var staged = base
+        _ = try CloudArchive.delta(title: title, board: snapshot, checkpoint: &staged)
+        local = staged
+        var divergent = Set<String>()
+        for key in staged.pending.intersection(pull.received.keys) {
+            let remote = try pull.received[key]?.value.map { item -> Data in
+                let bytes = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys, .withoutEscapingSlashes])
+                return Data(SHA256.hash(data: bytes))
+            }
+            if staged.hashes[key] != remote { divergent.insert(key) }
+        }
+        conflicts = divergent
+        try CloudArchive.enumerate(snapshot) { items in
+            for var item in items {
+                guard let raw = item["id"] as? String else { throw CloudFailure.invalid }
+                let key = base.aliases?[raw] ?? raw
+                item["id"] = key
+                records[key] = item
+                order.append(key)
+            }
+        }
+    }
+
+    func decision(preferRemote: Bool) -> Decision {
+        Decision(receipt: pull.received.mapValues(\.version), local: local.hashes, preferRemote: preferRemote)
+    }
+
+    /// Local-only keys remain pending. The persisted cursor, clock and hashes
+    /// describe exactly the snapshot installed in the notebook.
+    func merged(_ choice: Decision?) throws -> (CloudCopy, Set<String>, Set<String>) {
+        if !conflicts.isEmpty {
+            guard let choice, choice == decision(preferRemote: choice.preferRemote) else { throw CloudFailure.conflict }
+        }
+        var pending = local.pending
+        var versions = base.versions ?? [:]
+        var incoming = Set<String>()
+        var next = records
+        var keys = order
+        var name = title
+        var clock = base.clock
+        for key in pull.received.keys.sorted() {
+            guard let change = pull.received[key] else { continue }
+            clock = max(clock, change.version.n)
+            versions[key] = change.version
+            if conflicts.contains(key) && choice?.preferRemote == false { continue }
+            pending.remove(key)
+            incoming.insert(key)
+            if key.isEmpty {
+                guard let raw = change.value?["title"] as? String, raw.utf16.count <= 100 else { throw CloudFailure.invalid }
+                name = raw.isEmpty ? (base.board == "home" ? "主页" : "云端画板") : raw
+            } else {
+                if next[key] == nil { keys.append(key) }
+                next[key] = change.value
+            }
+        }
+        let data = try CloudArchive.portable(keys.compactMap { next[$0] })
+        let copy = CloudCopy(id: base.board, title: name, data: data, revision: clock, versions: versions)
+        return (copy, pending, incoming)
+    }
+
+    /// Preserve untouched native brush samples rather than re-inking them from
+    /// web control points. Ambiguous eraser fragments need a separate copy.
+    private func preservingInk(_ converted: PKDrawing, original: PKDrawing, before: [String],
+                               after: [String], incoming: Set<String>) throws -> PKDrawing {
+        let previous = original.strokes
+        let updated = converted.strokes
+        guard before.count == previous.count, after.count == updated.count else { throw CloudFailure.unmappable }
+        let source = Dictionary(uniqueKeysWithValues: zip(before, previous))
+        let sorted = after.sorted {
+            let order = $0.compare($1, locale: Locale(identifier: "en_US"))
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }
+        let result = zip(sorted, updated).map { key, stroke in
+            !incoming.contains(key) ? (source[key] ?? stroke) : stroke
+        }
+        return PKDrawing(strokes: result)
+    }
+
+    @MainActor
+    func apply(to original: Board, choice: Decision?) throws -> (Board, String, CloudCheckpoint) {
+        let (copy, pending, incoming) = try merged(choice)
+        var board = try WebBoard.read(copy.data, viewport: .zero)
+        board.zoom = original.zoom
+        board.center = original.center
+        board.paper = original.paper
+        board.tools = original.tools
+        board.inkGroups.merge(original.inkGroups) { _, previous in previous }
+        func layer(_ record: Object) -> String? {
+            guard let tool = record["tool"] as? String, tool == "pencil" || tool == "marker" else { return nil }
+            guard let attachment = record["book"] as? Object,
+                  let id = attachment["id"] as? String, let page = attachment["page"] as? Int else { return "" }
+            return id + "/" + String(page - 1)
+        }
+        var before = [String: [String]](), after = [String: [String]]()
+        for key in order {
+            if let value = records[key], let page = layer(value) { before[page, default: []].append(key) }
+        }
+        try CloudArchive.enumerate(copy.data) { items in
+            for value in items {
+                if let page = layer(value), let id = value["id"] as? String { after[page, default: []].append(id) }
+            }
+        }
+        board.drawing = try preservingInk(board.drawing, original: original.drawing,
+                                          before: before[""] ?? [], after: after[""] ?? [], incoming: incoming)
+        let existing = Dictionary(uniqueKeysWithValues: original.blocks.map { ($0.id, $0) })
+        for i in board.blocks.indices {
+            let id = board.blocks[i].id
+            guard let previous = existing[id] else { continue }
+            var merged = board.blocks[i]
+            if !incoming.contains(id) {
+                let pages = merged.pageInk
+                merged = previous
+                merged.pageInk = pages
+            }
+            if let pages = merged.pageInk {
+                for (page, payload) in pages {
+                    let key = id + "/" + String(page)
+                    if let old = previous.pageInk?[page] {
+                        let drawing = try preservingInk(PKDrawing(data: payload), original: PKDrawing(data: old),
+                                                        before: before[key] ?? [], after: after[key] ?? [], incoming: incoming)
+                        merged.pageInk?[page] = drawing.dataRepresentation()
+                    }
+                }
+            }
+            board.blocks[i] = merged
+        }
+        let normalized = try BoardStore.decode(BoardStore.encode(board))
+        let encoded = try WebBoard.export(normalized, visible: .zero)
+        var checkpoint = try CloudCheckpoint.linked(copy, native: encoded, cursor: pull.cursor)
+        checkpoint.writer = base.writer
+        checkpoint.pending = pending
+        return (normalized, copy.title, checkpoint)
+    }
+}
+
+extension CloudCheckpoint {
+    static func keys(in data: Data, board: String) throws -> Set<String> {
+        struct Batch: Decodable {
+            struct Change: Decodable { var key: [String] }
+            let changes: [Change]
+        }
+        let batch = try JSONDecoder().decode(Batch.self, from: data)
+        return try Set(batch.changes.map { change in
+            guard change.key.count == 2, change.key[0] == board else { throw CloudFailure.invalid }
+            return change.key[1]
+        })
+    }
+}
+
+/// Separate from the web board namespace. Only explicit, non-sensitive UI
+/// settings may cross devices. Never serialize the full defaults dictionary.
+struct DrivePreferences: Codable, Equatable {
+    var version = 1
+    var appearance: String
+    var fingerDrawing: Bool
+    var shapes: Bool
+    var hover: Bool
+    var prediction: Bool
+    var lowPower: Bool
+
+    init(defaults: UserDefaults = .standard) {
+        appearance = defaults.string(forKey: "writeAppearance") ?? "system"
+        fingerDrawing = defaults.bool(forKey: "fingerDrawing")
+        shapes = defaults.object(forKey: "shapeAssist") as? Bool ?? true
+        hover = defaults.object(forKey: "hover") as? Bool ?? true
+        prediction = defaults.object(forKey: "prediction") as? Bool ?? true
+        lowPower = defaults.bool(forKey: "lowPower")
+    }
+
+    func validate() throws {
+        guard version == 1, ["light", "dark", "system"].contains(appearance) else { throw CloudFailure.invalid }
+    }
+
+    func install(defaults: UserDefaults = .standard) throws {
+        try validate()
+        defaults.set(appearance, forKey: "writeAppearance")
+        defaults.set(fingerDrawing, forKey: "fingerDrawing")
+        defaults.set(shapes, forKey: "shapeAssist")
+        defaults.set(hover, forKey: "hover")
+        defaults.set(prediction, forKey: "prediction")
+        defaults.set(lowPower, forKey: "lowPower")
+    }
+}
+
+extension CloudDrive {
+    private static let preferencesName = "miles-write-ios-preferences-v1.json"
+
+    func uploadPreferences(_ prefs: DrivePreferences) async throws {
+        try prefs.validate()
+        try await postFile(name: Self.preferencesName, data: JSONEncoder().encode(prefs))
+    }
+
+    func preferences() async throws -> DrivePreferences {
+        struct Query: Decodable {
+            struct File: Decodable { let id: String; let size: String; let sha256Checksum: String? }
+            let files: [File]
+            let incompleteSearch: Bool?
+        }
+        let url = root.appending(queryItems: [
+            URLQueryItem(name: "spaces", value: "appDataFolder"),
+            URLQueryItem(name: "q", value: "trashed = false and name = '" + Self.preferencesName + "'"),
+            URLQueryItem(name: "orderBy", value: "createdTime desc"),
+            URLQueryItem(name: "pageSize", value: "1"),
+            URLQueryItem(name: "fields", value: "incompleteSearch,files(id,size,sha256Checksum)")
+        ])
+        let (data, _) = try await transfer(url)
+        let page = try JSONDecoder().decode(Query.self, from: data)
+        guard page.incompleteSearch != true else { throw CloudFailure.invalid }
+        guard let file = page.files.first else { throw CloudFailure.service("Drive 中还没有原生版偏好。") }
+        guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
+              let size = Int(file.size), (1...4096).contains(size) else { throw CloudFailure.invalid }
+        let source = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
+        let prefs = try await media(source, size: size, hash: file.sha256Checksum)
+        let result = try JSONDecoder().decode(DrivePreferences.self, from: prefs)
+        try result.validate()
+        return result
+    }
+}
+
+extension CloudCheckpoint {
+    func tombstone() throws -> Data {
+        guard cursor != nil, clock > 0, clock < 9_007_199_254_740_990, pending.isEmpty else {
+            throw CloudFailure.service("请先完成同步，再删除云端画板。")
+        }
+        let record: CloudArchive.Object = ["title": "", "uuid": board, "manual": true, "deleted": true]
+        let stamp: CloudArchive.Object = ["writer": writer, "n": clock + 1]
+        let change: CloudArchive.Object = ["key": [board, ""], "stamp": stamp, "value": record]
+        let pack: CloudArchive.Object = ["format": "miles-write-drive", "version": 1, "changes": [change]]
+        return try JSONSerialization.data(withJSONObject: pack)
     }
 }

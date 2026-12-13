@@ -174,3 +174,154 @@ extension CloudTests {
         XCTAssertEqual(checkpoint.pending, ["b"])
     }
 }
+
+extension CloudTests {
+    private func textBoard(_ rows: [String: String]) throws -> Data {
+        let strokes: [[String: Any]] = rows.map { key, value in
+            ["id": key, "tool": "text", "text": value, "x": 40, "y": 60,
+             "width": 230, "size": 20, "color": "#000000"]
+        }
+        let file: [String: Any] = ["format": "miles-write", "version": 4, "strokes": strokes]
+        return try JSONSerialization.data(withJSONObject: file)
+    }
+
+    private func base(_ input: Data) throws -> CloudCheckpoint {
+        var checkpoint = CloudCheckpoint()
+        _ = try CloudArchive.delta(title: "本机", board: input, checkpoint: &checkpoint)
+        checkpoint.pending = []
+        checkpoint.cursor = "before"
+        return checkpoint
+    }
+
+    private func incoming(_ input: Data, original: CloudCheckpoint) throws -> CloudPull {
+        var second = original
+        second.writer = UUID().uuidString.lowercased()
+        let batches = try CloudArchive.delta(title: "本机", board: input, checkpoint: &second)
+        var archive = CloudArchive()
+        for pack in batches.reversed() { try archive.apply(pack) }
+        return try archive.incoming(original, cursor: "after")
+    }
+
+    private func texts(_ copy: CloudCopy) throws -> [String: String] {
+        var result: [String: String] = [:]
+        try CloudArchive.enumerate(copy.data) { items in
+            for item in items {
+                let id = try XCTUnwrap(item["id"] as? String)
+                result[id] = item["text"] as? String
+            }
+        }
+        return result
+    }
+
+    func testDisjointSyncKeepsOfflineEditsAndAppliesRemoteDelete() throws {
+        let original = try base(textBoard(["a": "old", "b": "old", "c": "remove"]))
+        let pull = try incoming(textBoard(["a": "old", "b": "web", "d": "new"]), original: original)
+        let local = try textBoard(["a": "offline", "b": "old", "c": "remove"])
+        let merge = try CloudMerge(pull: pull, base: original, title: "本机", snapshot: local)
+        XCTAssertTrue(merge.conflicts.isEmpty)
+        let result = try merge.merged(nil)
+        XCTAssertEqual(try texts(result.0), ["a": "offline", "b": "web", "d": "new"])
+        XCTAssertEqual(result.1, ["a"])
+        XCTAssertEqual(result.2, ["b", "c", "d"])
+        XCTAssertEqual(result.0.revision, 2)
+    }
+
+    @MainActor
+    func testNativeRemoteInstallPreservesCameraAndDoesNotEchoReceivedObjects() throws {
+        var scene = Board()
+        scene.blocks = [BoardBlock(id: "t", kind: .text, title: "本机", text: "old")]
+        scene.center = CGPoint(x: 100, y: 420)
+        scene.zoom = 2.5
+        let snapshot = try WebBoard.export(scene, visible: .zero)
+        let original = try base(snapshot)
+        let pull = try incoming(textBoard(["t": "updated"]), original: original)
+        let merge = try CloudMerge(pull: pull, base: original, title: "本机", snapshot: snapshot)
+        let applied = try merge.apply(to: scene, choice: nil)
+        XCTAssertEqual(applied.0.zoom, scene.zoom)
+        XCTAssertEqual(applied.0.center, scene.center)
+        XCTAssertEqual(applied.0.blocks.first?.text, "updated")
+        var checkpoint = applied.2
+        XCTAssertEqual(checkpoint.cursor, "after")
+        XCTAssertEqual(checkpoint.writer, original.writer)
+        let encoded = try WebBoard.export(applied.0, visible: .zero)
+        XCTAssertTrue(try CloudArchive.delta(title: applied.1, board: encoded, checkpoint: &checkpoint).isEmpty)
+    }
+
+    func testSimultaneousEditRequiresBoundExplicitDecision() throws {
+        let original = try base(textBoard(["a": "old"]))
+        let pull = try incoming(textBoard(["a": "web"]), original: original)
+        let local = try textBoard(["a": "local"])
+        let merge = try CloudMerge(pull: pull, base: original, title: "本机", snapshot: local)
+        XCTAssertEqual(merge.conflicts, ["a"])
+        XCTAssertThrowsError(try merge.merged(nil))
+        let keep = merge.decision(preferRemote: false)
+        let kept = try merge.merged(keep)
+        XCTAssertEqual(try texts(kept.0), ["a": "local"])
+        XCTAssertEqual(kept.1, ["a"])
+        let applied = try merge.merged(merge.decision(preferRemote: true))
+        XCTAssertEqual(try texts(applied.0), ["a": "web"])
+        XCTAssertTrue(applied.1.isEmpty)
+        let different = try CloudMerge(pull: pull, base: original, title: "本机", snapshot: textBoard(["a": "newer"]))
+        XCTAssertThrowsError(try different.merged(keep))
+        let later = try incoming(textBoard(["a": "later"]), original: original)
+        let stale = try CloudMerge(pull: later, base: original, title: "本机", snapshot: local)
+        XCTAssertThrowsError(try stale.merged(keep))
+    }
+
+    func testConfirmedAttachmentIsSkippedAfterInterruptedUpload() throws {
+        var checkpoint = CloudCheckpoint()
+        let doc = ["id": "file", "tool": "document", "original": "data:image/png;base64,AA=="]
+        let first = try board([doc, ["tool": "text", "id": "caption", "text": "first"]])
+        let packets = try CloudArchive.delta(title: "本机", board: first, checkpoint: &checkpoint)
+        XCTAssertEqual(packets.count, 3)
+        var archive = CloudArchive()
+        for packet in packets.prefix(2) { try archive.apply(packet) }
+        let pull = try archive.incoming(checkpoint, cursor: "resume")
+        XCTAssertEqual(pull.acknowledged, ["", "file"])
+        checkpoint.pending.subtract(pull.acknowledged)
+        let retry = try CloudArchive.delta(title: "本机", board: first, checkpoint: &checkpoint)
+        XCTAssertEqual(retry.count, 1)
+        XCTAssertEqual(try CloudCheckpoint.keys(in: retry[0], board: checkpoint.board), ["caption"])
+        checkpoint.pending = []
+        let later = try board([doc, ["tool": "text", "id": "caption", "text": "second"]])
+        let final = try CloudArchive.delta(title: "本机", board: later, checkpoint: &checkpoint)
+        XCTAssertEqual(final.count, 1)
+        XCTAssertEqual(try CloudCheckpoint.keys(in: final[0], board: checkpoint.board), ["caption"])
+    }
+
+    func testRemoteBoardDeletionStopsQueuedWrites() throws {
+        var original = try base(textBoard(["a": "old"]))
+        let tombstone = try original.tombstone()
+        var archive = CloudArchive()
+        try archive.apply(tombstone)
+        let pull = try archive.incoming(original, cursor: "deleted")
+        XCTAssertTrue(pull.deleted)
+        XCTAssertThrowsError(try CloudMerge(pull: pull, base: original, title: "本机", snapshot: textBoard(["a": "offline"])))
+        original.pending.insert("a")
+        XCTAssertThrowsError(try original.tombstone())
+        XCTAssertTrue(try archive.copies().isEmpty)
+    }
+
+    func testSettingsAllowlistExcludesConsentAndPrivateSwitches() throws {
+        let id = "DrivePreferences.fixture." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        defaults.set("dark", forKey: "writeAppearance")
+        defaults.set(true, forKey: "shapeAssist")
+        for key in ["Drive.consent.fake", "localOCR", "autoName", "holdToSendScreenshot", "summonAssistant"] {
+            defaults.set(true, forKey: key)
+        }
+        let snapshot = DrivePreferences(defaults: defaults)
+        let bytes = try JSONEncoder().encode(snapshot)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(Set(doc.keys), ["appearance", "version", "hover", "shapes", "lowPower", "prediction", "fingerDrawing"])
+        defaults.set(false, forKey: "localOCR")
+        defaults.set("system", forKey: "writeAppearance")
+        try snapshot.install(defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: "writeAppearance"), "dark")
+        XCTAssertFalse(defaults.bool(forKey: "localOCR"))
+        var malformed = snapshot
+        malformed.appearance = "unsupported"
+        XCTAssertThrowsError(try malformed.install(defaults: defaults))
+    }
+}
