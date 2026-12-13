@@ -53,6 +53,8 @@ open ios/MilesWrite.xcodeproj
 
 ## 参与贡献
 
+[开发入口](AGENTS.md) · [功能索引](docs/architecture.md) · [测试指南](docs/testing.md) · [开发者更新日志](CHANGELOG.md)
+
 1. Fork 仓库，从 `main` 创建分支。
 2. 为改动补上测试。网页改动可在仓库根目录运行以下命令，原生改动请按 [iOS 验证步骤](ios/README.md#验证)检查。
 3. 提交 Pull Request，说明改动前后的行为、验证方式和测试设备。界面改动请附截图。
