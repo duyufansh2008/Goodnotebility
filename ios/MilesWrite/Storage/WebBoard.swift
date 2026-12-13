@@ -8,6 +8,7 @@ enum WebBoardError: String, LocalizedError {
     case large = "内容超过跨端格式限制，请使用原生备份。"
     case erase = "笔迹蒙版无效，请导出原生备份。"
     case page = "文档包含独立的页面笔迹。请使用原生备份或导出带批注的 PDF。"
+    case recording = "含录音的画板仅保存在本机，请使用 .mwpk 原生备份。跨端同步已暂停。"
     case unsupported = "画板包含暂不支持的对象，原文件未更改。"
     var errorDescription: String? { rawValue }
 }
@@ -253,6 +254,7 @@ enum WebBoard {
             // Rasterised web documents differ from editable "text" tool objects.
             item.kind = .word
             item.webTextDocument = true
+        case .recording: throw WebBoardError.recording
         case .video:
             guard item.data != nil, pages.count == 1, let type = obj["videoType"] as? String,
                   ["video/mp4", "video/webm", "video/ogg", "video/quicktime"].contains(type)
@@ -274,6 +276,7 @@ enum WebBoard {
 
     @MainActor
     static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false) throws -> Data {
+        guard !scene.blocks.contains(where: { $0.kind == .recording }) else { throw WebBoardError.recording }
         var writer = ArchiveWriter()
         var identifiers = Set(scene.blocks.map(\.id))
         guard scene.blocks.count == identifiers.count else { throw WebBoardError.invalid }

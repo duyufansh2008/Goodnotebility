@@ -140,7 +140,7 @@ struct WritingDesk: View {
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .onChange(of: account.workspaceLocked) { _, locked in
-                if locked { panel = nil; reading = false; showSettings = false; sharing = nil; pickingPhoto = false; photo = nil }
+                if locked { board.voice.leave(); panel = nil; reading = false; showSettings = false; sharing = nil; pickingPhoto = false; photo = nil }
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
@@ -172,7 +172,7 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next != .active { board.liveInk.cancel(); board.save(); board.meter.stop() }
+                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save(); board.meter.stop() }
             }
             .onChange(of: board.status) { _, next in
                 if next == .saved && book.id == library.current.id {
@@ -215,6 +215,15 @@ struct WritingDesk: View {
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }
+        .overlay { RecordingPanel(voice: board.voice) }
+        .onChange(of: showLibrary) { _, showing in
+            if showing { board.voice.leave() }
+            else { board.voice.recover() }
+        }
+        .onDisappear { board.voice.leave() }
+        .onChange(of: board.blocks.map(\.id)) { _, ids in
+            if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
+        }
         .overlay(alignment: .top) {
             if focusMode && !board.isFocused && !editorBusy && !showLibrary && !board.palette {
                 FocusOffer(board: board)

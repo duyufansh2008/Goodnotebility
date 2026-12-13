@@ -1,0 +1,451 @@
+import SwiftUI
+import AVFoundation
+import PencilKit
+
+@MainActor
+final class RecordingSession: ObservableObject {
+    weak var board: CanvasController?
+    @Published var itemID: String?
+    @Published var capturing = false
+    @Published var paused = false
+    @Published var playing = false
+    @Published var elapsed = 0.0
+    @Published var peaks = [UInt8]()
+    @Published var marks = [Double]()
+    @Published var rate: Float = 1
+    @Published var caption = ""
+    @Published var busy = ""
+    @Published var error = ""
+    @Published var expanded = false
+    @Published var tab = 0
+    @Published var more = false
+    @Published var settings = false
+    @Published var preparing = false
+    @Published var followInk = true
+    @Published var skipSilence = false
+    @Published var progress: Double?
+    @Published var installed = XASR.installed
+    @Published var minimized = false
+    private var speech: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var download: Task<Void, Never>?
+    private var audio: AudioCapture?
+    private var player: AVAudioPlayer?
+    private var clipIndex = 0
+    private var clipBase = 0.0
+    private var ink = [String: Double]()
+    private var startPoint = CGPoint.zero
+    private var recordingRequest = UUID()
+    private var targetID = ""
+    private var appendID: String?
+    private var durationBefore = 0.0
+    private var lastInk: String?
+    private var timeline: [(key: String, value: Double)] = []
+    private var anchor: URL?
+    private var interruption: NSObjectProtocol?
+    var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
+    var note: Recording? { item?.recording }
+    var active: Bool { capturing || itemID != nil }
+    var locked: Bool { capturing || preparing || !busy.isEmpty }
+    var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
+    var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
+    var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }
+
+    func connect(_ owner: CanvasController, store: BoardStore) {
+        board = owner
+        anchor = store.url.appendingPathExtension("voice")
+        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+            object: nil, queue: .main) { [weak self] event in
+                guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+                Task { @MainActor in self?.interrupt() }
+            }
+    }
+
+    deinit {
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        timer?.cancel(); speech?.cancel(); download?.cancel()
+        audio?.stop()
+    }
+
+    func install() {
+        guard download == nil, !locked else { return }
+        progress = 0
+        download = Task { [weak self] in
+            defer { self?.installed = XASR.installed; self?.progress = nil; self?.download = nil }
+            do {
+                try await XASR.install { [weak self] p in
+                    Task { @MainActor in if self?.progress != nil { self?.progress = p } }
+                }
+            } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
+        }
+    }
+    func cancelDownload() { download?.cancel() }
+    func removeModel() {
+        guard !locked, download == nil else { return }
+        do { try FileManager.default.removeItem(at: XASR.folder); installed = false }
+        catch { self.error = error.localizedDescription }
+    }
+
+    // Only committed clips and the small timing manifest survive a crash.
+    private struct Draft: Codable {
+        var id: String
+        var append: String?
+        var point: CGPoint
+        var ink: [String: Double]
+        var marks: [Double]
+        var peaks: [UInt8]
+    }
+    private func checkpoint() throws {
+        guard let anchor else { throw CocoaError(.fileNoSuchFile) }
+        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks)
+        let bytes = try PropertyListEncoder().encode(draft)
+        try bytes.write(to: anchor.appending(path: "draft.plist"), options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    func recover() {
+        guard let board, board.ready, let anchor, !capturing, FileManager.default.fileExists(atPath: anchor.path) else { return }
+        do {
+            let data = try Data(contentsOf: anchor.appending(path: "draft.plist"))
+            let draft = try PropertyListDecoder().decode(Draft.self, from: data)
+            targetID = draft.id; startPoint = draft.point; appendID = draft.append
+            ink = draft.ink; marks = draft.marks; peaks = draft.peaks
+            if board.allBlocks.contains(where: { $0.recording?.take == targetID }) {
+                if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
+                else { self.error = "请先保存画板，再开始录音。" }
+                return
+            }
+            try commit(recovery: true)
+        } catch { self.error = "录音草稿恢复失败，文件已保留。 " + error.localizedDescription }
+    }
+
+    func begin(append: Bool = false) {
+        guard !locked, let board, board.ready, let anchor else { return }
+        if append, let data = note, data.duration >= 86398 {
+            error = "当前录音已达上限，请开始新录音。"
+            return
+        }
+        if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
+        preparing = true
+        let request = UUID()
+        recordingRequest = request
+        Task { [weak self, weak board] in
+            let granted = await AVAudioApplication.requestRecordPermission()
+            guard let self, let board, request == self.recordingRequest else { return }
+            defer { self.preparing = false }
+            guard granted else { self.error = "请在系统设置中允许 Goodnotebility 使用麦克风。"; return }
+            if UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(350)) }
+            guard request == self.recordingRequest, board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+            self.start(append: append, board: board, anchor: anchor)
+        }
+    }
+
+    private func start(append: Bool, board: CanvasController, anchor: URL) {
+        let old = append ? item : nil
+        close()
+        let capture = AudioCapture(directory: anchor)
+        targetID = UUID().uuidString
+        let token = targetID
+        startPoint = board.boardCenter
+        appendID = old?.id
+        durationBefore = old?.recording?.duration ?? 0
+        marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try session.setActive(true)
+            try FileManager.default.createDirectory(at: anchor, withIntermediateDirectories: true)
+            try checkpoint()
+            capture.onError = { [weak self] message in
+                Task { @MainActor in
+                    guard let self, self.targetID == token else { return }
+                    self.finish(); self.error = message
+                }
+            }
+            capture.meter = { [weak self] seconds, level in
+                Task { @MainActor in
+                    guard let self, self.capturing, self.targetID == token else { return }
+                    if Int(seconds / 10) != Int(self.elapsed / 10) { try? self.checkpoint() }
+                    self.elapsed = seconds
+                    self.peaks.append(level)
+                    if self.durationBefore + seconds >= 86400 { self.finish() }
+                }
+            }
+            if live {
+                let (samples, channel) = AsyncThrowingStream<[Float], Error>.makeStream(bufferingPolicy: .bufferingOldest(200))
+                capture.speech = channel
+                recognize(.microphone(samples), liveID: token)
+            }
+            audio = capture
+            try capture.start()
+            capturing = true; paused = false; minimized = false
+        } catch {
+            capture.stop(); audio = nil; speech?.cancel(); speech = nil
+            deactivate()
+            if (try? AudioCapture.clips(in: anchor).isEmpty) == true { try? FileManager.default.removeItem(at: anchor) }
+            self.error = error.localizedDescription
+        }
+    }
+
+    func cancelPendingStart() {
+        recordingRequest = UUID()
+        preparing = false
+    }
+
+    func togglePause() {
+        guard let audio else { return }
+        do {
+            if paused { try AVAudioSession.sharedInstance().setActive(true); try audio.resume() }
+            else { audio.pause(); try? checkpoint() }
+            paused.toggle()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func interrupt() {
+        if capturing && !paused { togglePause() }
+        pause()
+    }
+
+    func wrote(_ stroke: PKStroke) {
+        guard capturing, !paused else { return }
+        let time = max(0, elapsed - (stroke.path.last?.timeOffset ?? 0))
+        if ink[stroke.groupKey] == nil { ink[stroke.groupKey] = time }
+    }
+
+    func finish() {
+        guard capturing else { return }
+        audio?.stop(); audio = nil
+        capturing = false; paused = false; minimized = false
+        deactivate()
+        do {
+            try? checkpoint()
+            try commit(recovery: false)
+            if live && speech != nil && itemID != nil { busy = "正在完成转写…" }
+            else if itemID == nil { cancelTask() }
+        } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
+    }
+
+    private func commit(recovery: Bool) throws {
+        guard let board, let anchor else { return }
+        let clips = try AudioCapture.clips(in: anchor)
+        guard !clips.isEmpty else {
+            try FileManager.default.removeItem(at: anchor)
+            error = "没有可恢复的完整音频片段。"
+            return
+        }
+        var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
+            title: "录音 · " + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
+        if item.id == targetID { item.center(at: startPoint) }
+        var recording = item.recording ?? Recording()
+        let offset = recording.duration
+        recording.take = targetID
+        recording.clips += clips
+        recording.peaks += peaks
+        let total = recording.duration
+        recording.ink.merge(ink.mapValues { min(total, $0 + offset) }) { old, _ in old }
+        recording.marks += marks.map { min(total, $0 + offset) }
+        recording.summary = []
+        if offset > 0 && speech == nil { recording.partial = true }
+        guard recording.valid else { throw RecordingError("录音数据需要检查") }
+        item.recording = recording
+        guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
+        board.change(item.id, to: item)
+        board.save()
+        if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
+        else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
+        itemID = item.id; elapsed = offset
+        timeline = recording.ink.sorted { $0.value < $1.value }
+        if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
+        if !recovery && speech == nil && recording.transcript.isEmpty && UserDefaults.standard.bool(forKey: "recording.auto") {
+            transcribe()
+        }
+    }
+
+    func update(_ edit: (inout Recording) -> Void) {
+        guard var item, var data = item.recording else { return }
+        edit(&data)
+        guard data.valid else { error = "录音数据超出限制"; return }
+        item.recording = data
+        board?.change(item.id, to: item)
+    }
+
+    func mark() {
+        if capturing {
+            guard marks.count < 9999 else { return }
+            marks.append(elapsed); try? checkpoint()
+        } else {
+            update { $0.marks.append(elapsed); $0.marks.sort() }
+            tab = 2; expanded = true
+        }
+    }
+
+    func transcribe(summarize: Bool = false) {
+        guard !locked, let data = note else { return }
+        recognize(.files(data.clips), summarize: summarize)
+    }
+
+    private func recognize(_ input: SpeechSamples, liveID: String? = nil, summarize: Bool = false) {
+        let engine = VoiceEngine.current, locale = language
+        let id = itemID
+        if liveID == nil { busy = "正在本机转写…"; expanded = true; tab = 0 }
+        speech = Task { [weak self] in
+            do {
+                let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { [weak self] value in
+                    Task { @MainActor in self?.caption = value }
+                }
+                try Task.checkCancellation()
+                guard let self else { return }
+                guard let current = self.note, (liveID == nil ? self.itemID == id : current.take == liveID) else {
+                    self.cancelTask()
+                    return
+                }
+                guard !rows.isEmpty else { throw RecordingError("未识别到语音，原录音已保留。") }
+                self.busy = ""; self.speech = nil; self.caption = ""
+                let offset = liveID != nil ? self.durationBefore : 0
+                self.update { data in
+                    if liveID == nil { data.transcript = []; data.partial = false }
+                    else if offset > 0 { data.partial = data.transcript.isEmpty || data.partial }
+                    data.transcript += rows.map { .init(time: min(data.duration, $0.time + offset), text: $0.text) }
+                    data.summary = []
+                }
+                self.expanded = true; self.tab = 0
+                if summarize || UserDefaults.standard.bool(forKey: "recording.summary") { self.summarize() }
+            } catch {
+                if !Task.isCancelled {
+                    self?.busy = ""; self?.speech = nil; self?.caption = ""
+                    self?.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func summarize() {
+        guard !locked, let data = note else { return }
+        if data.transcript.isEmpty { transcribe(summarize: true); return }
+        if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
+        let id = itemID
+        expanded = true; tab = 1; busy = "正在本机总结…"
+        speech = Task { [weak self] in
+            do {
+                let (rows, generated) = try await SpeechNotes.summarize(data.transcript)
+                try Task.checkCancellation()
+                guard let self, self.itemID == id else { return }
+                self.update { $0.summary = rows; $0.generated = generated }
+            } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
+            if !Task.isCancelled { self?.busy = ""; self?.speech = nil }
+        }
+    }
+    func cancelTask() { speech?.cancel(); speech = nil; busy = ""; caption = "" }
+
+    func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
+        guard !locked, let note = item.recording else { return }
+        if item.id != itemID { close(); itemID = item.id; timeline = note.ink.sorted { $0.value < $1.value } }
+        minimized = false
+        if play { seek(time, start: true) }
+        else if !playing { elapsed = min(note.duration, max(0, time)) }
+    }
+
+    func close() {
+        guard !capturing else { return }
+        cancelTask(); pause(); player = nil; itemID = nil; elapsed = 0; lastInk = nil
+        expanded = false; minimized = false; more = false; tab = 0
+    }
+    func leave() {
+        cancelPendingStart()
+        finish(); close()
+    }
+    private func deactivate() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    func pause() {
+        timer?.cancel(); timer = nil
+        if playing { player?.pause(); playing = false; deactivate() }
+    }
+    func togglePlay() {
+        if playing { pause() }
+        else { seek(elapsed >= (note?.duration ?? 0) - 0.05 ? 0 : elapsed, start: true) }
+    }
+
+    func seek(_ time: Double, start: Bool = false) {
+        guard let note else { return }
+        let play = start || playing
+        elapsed = min(note.duration, max(0, time))
+        if elapsed >= note.duration { pause(); return }
+        if !play { return }
+        var base = 0.0
+        for (index, clip) in note.clips.enumerated() {
+            defer { base += clip.duration }
+            guard base + clip.duration > elapsed else { continue }
+            do {
+                if !playing {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.playback, mode: .spokenAudio)
+                    try session.setActive(true)
+                }
+                if player == nil || index != clipIndex {
+                    player = try AVAudioPlayer(data: clip.audio, fileTypeHint: AVFileType.m4a.rawValue)
+                    player?.enableRate = true
+                }
+                clipIndex = index; clipBase = base
+                player?.currentTime = elapsed - base
+                player?.rate = rate
+                guard player?.play() == true else { throw RecordingError("无法播放这一段录音") }
+                playing = true
+                if timer == nil {
+                    timer = Task { [weak self] in
+                        while !Task.isCancelled {
+                            do { try await Task.sleep(for: .milliseconds(90)) } catch { break }
+                            self?.tick()
+                        }
+                    }
+                }
+            } catch { pause(); deactivate(); self.error = error.localizedDescription }
+            return
+        }
+    }
+
+    func tick() {
+        guard let player, let note, note.clips.indices.contains(clipIndex) else { close(); return }
+        elapsed = clipBase + player.currentTime
+        if !player.isPlaying {
+            seek(clipBase + note.clips[clipIndex].duration, start: true)
+            return
+        }
+        if skipSilence && !note.peaks.isEmpty {
+            let scale = Double(note.peaks.count) / note.duration
+            let i = Int(elapsed * scale)
+            var j = i
+            while j < note.peaks.count && note.peaks[j] < 13 { j += 1 }
+            if Double(j-i)/scale > 0.9 { seek(Double(j)/scale - 0.12) }
+        }
+        guard followInk, let board else { return }
+        var lo = 0, hi = timeline.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if timeline[mid].value <= elapsed { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0, elapsed - timeline[lo-1].value < 0.5, lastInk != timeline[lo-1].key {
+            let key = timeline[lo-1].key
+            lastInk = key
+            if let stroke = board.drawing.strokes.first(where: { $0.groupKey == key }) { board.highlightSearch(stroke.renderBounds) }
+        }
+    }
+
+    func tapInk(_ location: CGPoint) -> Bool {
+        guard let board, let note, followInk, !capturing else { return false }
+        let margin = 12 / board.canvas.zoomScale
+        for stroke in board.drawing.strokes.reversed() where stroke.renderBounds.insetBy(dx: -margin, dy: -margin).contains(location) {
+            if let time = note.ink[stroke.groupKey] { seek(time - 3, start: true); return true }
+        }
+        return false
+    }
+
+    func reveal(_ time: Double) {
+        guard let board, let note else { return }
+        let candidates = note.ink.filter { abs($0.value - time) < 12 }
+        guard let stroke = board.drawing.strokes.filter({ candidates[$0.groupKey] != nil })
+            .min(by: { abs(candidates[$0.groupKey]! - time) < abs(candidates[$1.groupKey]! - time) })
+        else { error = "附近没有关联的笔迹。"; return }
+        let bounds = stroke.renderBounds
+        board.go(to: CGPoint(x: bounds.midX, y: bounds.midY), animated: false)
+        board.highlightSearch(bounds)
+        minimized = true
+    }
+}

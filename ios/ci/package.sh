@@ -30,6 +30,7 @@ plutil -lint "$app/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == bar.miles.MilesWrite ]]
 [[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]]
 xcrun lipo "$app/MilesWrite" -verify_arch arm64
+[[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]]
 if [[ $mode == unsigned ]]; then
   [[ ! -e "$app/_CodeSignature" && ! -e "$app/embedded.mobileprovision" ]]
   if codesign -d "$app" 2>/dev/null; then echo 'Unexpected signature' >&2; exit 1; fi

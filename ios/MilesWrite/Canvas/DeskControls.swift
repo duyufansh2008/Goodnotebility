@@ -55,7 +55,8 @@ extension WritingDesk {
                     } label: {
                         DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
-                    boardPicker(width: min(147, max(118, size.width * 0.18)))
+                    RecordButton(voice: board.voice)
+                    boardPicker(width: min(147, max(size.width < 420 ? 92 : 118, size.width * 0.18)))
                     if board.isFocused { exitFocusButton(width: size.width) }
                 }
                 .foregroundStyle(Color.primary).offset(x: max(14, geo.safeAreaInsets.leading), y: max(14, geo.safeAreaInsets.top))
@@ -128,7 +129,7 @@ extension WritingDesk {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
                    placement: tutorPlacement) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
+                              snapshot: { board.snapshot() }, blocks: { board.blocks.filter { $0.kind != .recording } }, apply: { board.apply($0) },
                               focus: $tutorFocus, inkContext: { TutorFocus.describe(board.drawing, within: board.visible) },
                               insert: { item, box in board.addLesson(item, beside: box) },
                               addInk: { diagram, box in try board.insertDiagram(diagram, beside: box) },

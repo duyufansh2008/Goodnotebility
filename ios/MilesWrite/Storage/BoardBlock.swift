@@ -1,7 +1,7 @@
 import Foundation
 
 enum BlockKind: String, Codable {
-    case text, sheet, image, pdf, word, presentation, epub, video
+    case text, sheet, image, pdf, word, presentation, epub, video, recording
 }
 
 /// Original browser thumbnails are often the only copy of a rendered office page.
@@ -33,6 +33,7 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var webPages: [DocumentPreviewPage]?
     var webTextDocument: Bool?
     var videoType: String?
+    var recording: Recording?
     var numberCells: [Int: Double]? = nil
     var thumbnail: Data? = nil
     // XLSX formulas use the same stable 12-column address space as numberCells.
@@ -67,6 +68,7 @@ extension BoardBlock {
     }
 
     var valid: Bool {
+        guard kind == .recording ? recording?.valid == true && data == nil : recording == nil else { return false }
         if let code = exerciseCode, kind != .text || code.utf8.count >= 16_000 { return false }
         if let sizes = pdfSizes {
             guard kind == .pdf, ["single", "double", "flip"].contains(mode),

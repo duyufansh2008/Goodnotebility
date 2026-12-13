@@ -50,9 +50,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-ONNX Runtime 1.24.2 (Microsoft)
+ONNX Runtime 1.28.2 (Microsoft)
 https://github.com/microsoft/onnxruntime
-Swift wrapper mirror https://github.com/Ixznixh/onnxruntime-swift-package-manager/tree/92eb129e6dda3c89a6194acceb42ce84d0ae52a8
+iOS binary https://github.com/csukuangfj/onnxruntime-libs/tree/1.28.2
 
     MIT License
 
@@ -78,6 +78,11 @@ Swift wrapper mirror https://github.com/Ixznixh/onnxruntime-swift-package-manage
 
 
 The assistant symbol is the OpenAI mark from Simple Icons (CC0), via the Miles Write web artwork.
+
+sherpa-onnx 2.0.4 and X-ASR-zh-en (optional model download), Apache-2.0
+https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
+https://github.com/Gilgamesh-J/X-ASR
+https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05
 
 PaddlePaddle PP-OCRv6 Small and Medium ONNX recognizers, dictionaries and PP-OCRv5 Mobile and PP-OCRv6 Medium detectors (optional downloads)
 https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx

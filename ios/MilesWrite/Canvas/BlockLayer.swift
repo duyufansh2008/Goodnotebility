@@ -5,7 +5,8 @@ struct BlockLayer: View {
     let selected: Bool
     var body: some View {
         Group {
-            if item.kind == .text || item.kind == .sheet { BlockContent(block: item) }
+            if let note = item.recording { RecordingBlock(item: item, note: note) }
+            else if item.kind == .text || item.kind == .sheet { BlockContent(block: item) }
             else { DocumentView(block: item) }
         }
         .frame(width: item.frame.width, height: item.frame.height)

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C715BB88D488990F8B713191; };
 		02655E02B83BA1FB49A7258E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		03C9819C15496AEC7117BFD5 /* AssistantInteractive.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF9131206935720780E97233 /* AssistantInteractive.swift */; };
 		059AD3987E5F49A3A6845651 /* HomeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B6F43337D82F5B6E9660A93 /* HomeCopy.swift */; };
@@ -46,6 +47,11 @@
 		7375B7861AF17C8A68174E23 /* JournalCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 295E1D70EB783C28A52F037B /* JournalCanvas.swift */; };
 		7D26BD856E25B6D7898728D9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F93A2E7D8BA79164EA4464 /* Assets.xcassets */; };
 		7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB8E89BE50210897FD429C /* BoardStore.swift */; };
+		C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200017C7D247D2CB773B75F7 /* RecordingPanel.swift */; };
+		44EEAB92FA34C5D08522AB19 /* VoiceFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */; };
+		E76A162D3B92B64DAE2EF989 /* RecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */; };
+		F82E61E5C84FD5A1394FAFA2 /* SpeechNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E118876795F42FD8746459 /* SpeechNotes.swift */; };
+		93E7DDF9AA678E91997A2502 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E53B06173C983A2FE93B885 /* Recording.swift */; };
 		8213CC3F5580E67662E8B321 /* HomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20762A6DA93C07F95BA90C4 /* HomeTests.swift */; };
 		83000E229C7E3437C23D908E /* DocsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3A3AC6E2A514AFC7EE145C /* DocsReader.swift */; };
 		858AF9F28F013F9FC1A68904 /* TutorModelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */; };
@@ -57,7 +63,7 @@
 		92F701BED8C11204F744CFF3 /* DocsRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9412826671E6762D6F3E61F /* DocsRender.swift */; };
 		953D8119708698AD0F63FB39 /* BlockLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F6C6D05A08C81B5CB9F6A8 /* BlockLayer.swift */; };
 		9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */; };
-		989754A068FDAE36F1938C9D /* onnxruntime in Frameworks */ = {isa = PBXBuildFile; productRef = CB2094850AD4AED05515CF78 /* onnxruntime */; };
+		989754A068FDAE36F1938C9D /* NoteOCR in Frameworks */ = {isa = PBXBuildFile; productRef = CB2094850AD4AED05515CF78 /* NoteOCR */; };
 		9AFDE8B4E061069958D6BC97 /* SearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A9C00DB0BF26B724B71AB5 /* SearchTests.swift */; };
 		9C4E5D25DB125C6D39E6EBC2 /* DrivePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D2ECC86BBFE70229018CE8 /* DrivePreferences.swift */; };
 		9C7613DDA0115E726B05C2FF /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2302B3FD2D7915DEEBFF30AB /* Foundation.framework */; };
@@ -148,6 +154,11 @@
 		71C07ADE0F375C451108FF02 /* NotabilityButton.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotabilityButton.swift; sourceTree = "<group>"; };
 		5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantWorkbook.swift; sourceTree = "<group>"; };
 		60BB8E89BE50210897FD429C /* BoardStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardStore.swift; sourceTree = "<group>"; };
+		200017C7D247D2CB773B75F7 /* RecordingPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingPanel.swift; sourceTree = "<group>"; };
+		900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceFiles.swift; sourceTree = "<group>"; };
+		1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingSession.swift; sourceTree = "<group>"; };
+		57E118876795F42FD8746459 /* SpeechNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechNotes.swift; sourceTree = "<group>"; };
+		4E53B06173C983A2FE93B885 /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		65654F4F929B53F4626A220F /* SettingsTutorial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsTutorial.swift; sourceTree = "<group>"; };
 		687EBB5536B044CF1B90B080 /* BrushPalette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrushPalette.swift; sourceTree = "<group>"; };
 		69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MilesWriteApp.swift; sourceTree = "<group>"; };
@@ -214,7 +225,8 @@
 				A1B3BF884CB2C8A14366D1D0 /* Foundation.framework in Frameworks */,
 				13B6C376AC25B0B27BF2BEC9 /* SwiftMath in Frameworks */,
 				9E273D229D9F6BA06B95AE14 /* ZIPFoundation in Frameworks */,
-				989754A068FDAE36F1938C9D /* onnxruntime in Frameworks */,
+				989754A068FDAE36F1938C9D /* NoteOCR in Frameworks */,
+				C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -319,6 +331,11 @@
 			children = (
 				065F3B943BF051C722E2C4C1 /* BoardBlock.swift */,
 				60BB8E89BE50210897FD429C /* BoardStore.swift */,
+				200017C7D247D2CB773B75F7 /* RecordingPanel.swift */,
+				900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */,
+				1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */,
+				57E118876795F42FD8746459 /* SpeechNotes.swift */,
+				4E53B06173C983A2FE93B885 /* Recording.swift */,
 				882E46EBA8F04C0F8BFD355C /* WebBoard.swift */,
 			);
 			name = Storage;
@@ -527,7 +544,8 @@
 			packageProductDependencies = (
 				8E9419243D184C511AC2D316 /* SwiftMath */,
 				F5FB84EB736E7F18304451FA /* ZIPFoundation */,
-				CB2094850AD4AED05515CF78 /* onnxruntime */,
+				CB2094850AD4AED05515CF78 /* NoteOCR */,
+				C715BB88D488990F8B713191 /* sherpa-onnx */,
 			);
 			productName = MilesWrite;
 			productReference = F9639B461954CB6797DD93EB /* MilesWrite.app */;
@@ -557,7 +575,8 @@
 			packageReferences = (
 				B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */,
 				BA5222E2AB7C12CD7A64D0A9 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
-				B66387AFBCABA07298BA45FB /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */,
+				B66387AFBCABA07298BA45FB /* NoteOCR */,
+				346238E252BC0F1EA077C351 /* sherpa-onnx */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 3C3FCA7C6A599E1140728F41 /* Products */;
@@ -638,6 +657,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */,
+				C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */,
+				44EEAB92FA34C5D08522AB19 /* VoiceFiles.swift in Sources */,
+				E76A162D3B92B64DAE2EF989 /* RecordingSession.swift in Sources */,
+				F82E61E5C84FD5A1394FAFA2 /* SpeechNotes.swift in Sources */,
+				93E7DDF9AA678E91997A2502 /* Recording.swift in Sources */,
 				C5DB06191170450FD3C5A460 /* CanvasController.swift in Sources */,
 				9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */,
 				693117AE4041D94A3AD53AC5 /* BoardBlock.swift in Sources */,
@@ -725,7 +749,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -809,7 +833,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -891,7 +915,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -909,7 +933,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -929,7 +953,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -957,7 +981,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1007,7 +1031,12 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		B66387AFBCABA07298BA45FB /* NoteOCR */ = {isa = XCLocalSwiftPackageReference; relativePath = NoteOCR; };
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
+		346238E252BC0F1EA077C351 /* sherpa-onnx */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/k2-fsa/sherpa-onnx.git"; requirement = {kind = exactVersion; version = 2.0.4; }; };
 		B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mgriebling/SwiftMath.git";
@@ -1016,14 +1045,7 @@
 				revision = cd11ac420d1f064cea4b76378c82a9733d830da0;
 			};
 		};
-		B66387AFBCABA07298BA45FB /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Ixznixh/onnxruntime-swift-package-manager.git";
-			requirement = {
-				kind = revision;
-				revision = 92eb129e6dda3c89a6194acceb42ce84d0ae52a8;
-			};
-		};
+
 		BA5222E2AB7C12CD7A64D0A9 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/weichsel/ZIPFoundation.git";
@@ -1035,15 +1057,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C715BB88D488990F8B713191 /* sherpa-onnx */ = {isa = XCSwiftPackageProductDependency; package = 346238E252BC0F1EA077C351; productName = "sherpa-onnx"; };
 		8E9419243D184C511AC2D316 /* SwiftMath */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */;
 			productName = SwiftMath;
 		};
-		CB2094850AD4AED05515CF78 /* onnxruntime */ = {
+		CB2094850AD4AED05515CF78 /* NoteOCR */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = B66387AFBCABA07298BA45FB /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */;
-			productName = onnxruntime;
+			package = B66387AFBCABA07298BA45FB /* NoteOCR */;
+			productName = NoteOCR;
 		};
 		F5FB84EB736E7F18304451FA /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;

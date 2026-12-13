@@ -246,6 +246,7 @@ struct TutorCatalog {
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
+        case .recording: throw TutorError("录音仅供本机使用")
         case .video: throw TutorError("请先指定允许截取画面的视频。")
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
@@ -422,6 +423,7 @@ enum TutorWorkspace {
         }
         let matchingKind = kind.map { requested in blocks.filter { $0.kind == requested }.count } ?? 0
         return Array(blocks.lazy.filter { item in
+            if item.kind == .recording { return false }
             if item.kind == .video { return item == video && safe(item.title) }
             let relevant = mentions(item.title, in: question) || (item.id == selected && (explicit || editing)) ||
                 (listing && item.kind != .text) || (item.kind == kind && matchingKind == 1 && (explicit || editing)) ||
@@ -487,7 +489,7 @@ enum TutorWorkspace {
                                           block: item.id, page: index))
                     }
                 }
-                for row in rows {
+                for row in rows where row.localRecording != true {
                     try Task.checkCancellation()
                     guard safe(row.text) else { continue }
                     let folded = BoardSearchIndex.fold(row.text)
@@ -500,7 +502,7 @@ enum TutorWorkspace {
             } else {
                 do {
                     for token in tokens {
-                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)
+                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6, includeRecordings: false)
                         for hit in hits {
                             let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
                             append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
@@ -519,7 +521,7 @@ enum TutorWorkspace {
                 guard (try? SearchModel.checkPower()) != nil else { break }
                 do {
                     for token in tokens {
-                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2)
+                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, includeRecordings: false)
                         for hit in hits where !hit.approximate {
                             append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
                         }

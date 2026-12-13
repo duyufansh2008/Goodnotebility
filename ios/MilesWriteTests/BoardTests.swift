@@ -7,6 +7,28 @@ final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
     @MainActor
+    func testRecordingArchiveIsPortableAndCloudSafe() throws {
+        let audio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 0x10, count: 32000)
+        var note = Recording()
+        note.clips = [.init(duration: 12, audio: audio)]
+        note.marks = [2.5]
+        note.ink = ["a": 3]
+        note.transcript = [.init(time: 2, text: "original", edited: "corrected")]
+        let scene = Board(blocks: [BoardBlock(kind: .recording, recording: note)])
+        try store.save(scene)
+        XCTAssertEqual(try store.load().blocks.first?.recording, note)
+        let local = try Data(contentsOf: store.url)
+        XCTAssertNil(local.range(of: audio))
+        XCTAssertThrowsError(try BoardStore.decode(local))
+        let portable = try BoardStore.encode(scene)
+        XCTAssertEqual(try BoardStore.decode(portable).blocks.first?.recording?.clips.first?.audio, audio)
+        XCTAssertThrowsError(try WebBoard.export(scene, visible: .zero))
+        XCTAssertTrue(try BoardSearchIndex.entries(scene).contains { $0.localRecording == true && $0.text == "corrected" })
+        note.marks = [13]
+        XCTAssertFalse(note.valid)
+    }
+
+    @MainActor
     func testNotabilityImportsEditableInkAndKeepsPreviousRevision() throws {
         // Same two-point curve as the web import test, wrapped in a .note ZIP.
         let data = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAR2VvbWV0cnkvU2Vzc2lvbi5wbGlzdGJwbGlzdDAw0QECWCRvYmplY3RzoQPUBAUGBwgJCgtcY3VydmVzY29sb3JzXxAPY3VydmVzbnVtcG9pbnRzXGN1cnZlc3BvaW50c1tjdXJ2ZXN3aWR0aEQyHhT/RAIAAABPEBAAAEBBAACIQQAA4EEAAAxCRAAAQEAICxQWHyw+S1dcYXQAAAAAAAABAQAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAeVBLAQIUAxQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAAAAAAAAAAACAAQAAAABHZW9tZXRyeS9TZXNzaW9uLnBsaXN0UEsFBgAAAAABAAEARAAAANkAAAAAAA=="))

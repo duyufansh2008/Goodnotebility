@@ -24,6 +24,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
+    let voice = RecordingSession()
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
@@ -56,7 +57,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         (tiles.strokes.last ?? canvas.drawing.strokes.last)?.path.creationDate
     }
     var mayReload: Bool {
-        ready && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
+        ready && !voice.locked && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -204,6 +205,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     init(store: BoardStore) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
+        voice.connect(self, store: store)
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
@@ -345,6 +347,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             zoomPercent = Int((board.zoom * 100).rounded())
             ready = true
             status = .saved
+            voice.recover()
             canvas.delegate = self
             history.removeAllActions()
             positionObjects()
@@ -366,7 +369,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         fingerDrawing = enabled
         trace.includeFinger = enabled && instrument != .move && instrument != .text
         let editing = instrument == .move || instrument == .text
-        let canSelect = editing || !enabled
+        let canSelect = editing || !enabled || voice.itemID != nil
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
@@ -432,7 +435,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
         }
-        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF else { return nil }
+        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF, targets[0].recording?.locked != true else { return nil }
         return targets[0]
     }
 
@@ -600,6 +603,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func appendInk(_ stroke: PKStroke) {
+        voice.wrote(stroke)
         guard usesWebInk && stroke.hasMilesFootprint else {
             var next = drawing
             next.strokes.append(stroke)
@@ -639,6 +643,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         inkSelection = nil
+        if voice.capturing, !usesWebInk, let stroke = canvasView.drawing.strokes.last { voice.wrote(stroke) }
         canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
         changed()
         updateHistory()
@@ -808,7 +813,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
-        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false }
+        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false && hit(point(drag))?.recording?.locked != true }
         return true
     }
 
@@ -832,7 +837,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         if instrument == .text { textPoint = point(gesture); return }
-        let touched = hit(point(gesture))
+        let position = point(gesture)
+        if gesture === pick, voice.tapInk(position) { return }
+        let touched = hit(position)
+        if let item = touched, let note = item.recording, !voice.locked {
+            selected = item.id
+            let delta = CGPoint(x: position.x-item.frame.midX, y: position.y-item.frame.midY)
+                .applying(CGAffineTransform(rotationAngle: -item.rotation))
+            let x = delta.x / item.frame.width + 0.5, y = delta.y / item.frame.height + 0.5
+            let wasActive = voice.itemID == item.id
+            voice.open(item, at: wasActive ? voice.elapsed : 0)
+            if y < 0.35 && x > 0.76 { voice.more = true }
+            else if y > 0.67 {
+                if x > 0.78 { voice.expanded.toggle() }
+                else if x < 0.42 { voice.seek(voice.elapsed-15) }
+                else if x > 0.58 { voice.seek(voice.elapsed+15) }
+                else { voice.togglePlay() }
+            } else if y >= 0.35 { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
+            else { voice.expanded = true }
+            return
+        }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
             blocks[index].page = touched.page
@@ -849,6 +873,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))
+            if moving?.recording?.locked == true { moving = nil }
             selected = moving?.id
         case .changed:
             guard let original = activeBlock else { return }
@@ -991,7 +1016,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         format.scale = min(2, 1400 / max(1, bounds.width, bounds.height))
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            // A remote assistant may receive this snapshot. Never include a recording thumbnail or title.
+            let privateViews = blocks.filter { $0.recording != nil }.compactMap { hosts[$0.id]?.viewIfLoaded }.filter { !$0.isHidden }
+            for view in privateViews { view.isHidden = true }
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            for view in privateViews { view.isHidden = false }
             if let surface = activeSurface, surface.host is UIHostingController<BlockContent>,
                let content = surface.host.view {
                 let context = UIGraphicsGetCurrentContext()!

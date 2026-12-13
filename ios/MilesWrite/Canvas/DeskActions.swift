@@ -12,6 +12,8 @@ extension WritingDesk {
     }
 
     func saveCurrent() -> Bool {
+        board.voice.cancelPendingStart()
+        board.voice.finish()
         guard board.ready else { return board.status == .unreadable }
         let dirty = board.status != .saved
         board.save()
@@ -57,6 +59,12 @@ extension WritingDesk {
         }
         board.instrument = .move
         board.selected = id
+        if item.kind == .recording {
+            board.go(to: target.point)
+            board.voice.open(item, at: Double(target.page ?? 0))
+            board.voice.expanded = true
+            return
+        }
         if item.pdfSizes != nil, let actual = board.activeBlock {
             board.tools.selectedPDF = item.id
             let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
@@ -78,6 +86,7 @@ extension WritingDesk {
 
     func openBlock() {
         guard let item = board.activeBlock else { return }
+        if item.kind == .recording { board.voice.open(item); return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
         else if item.kind == .text { editingInPlace = item }
@@ -86,7 +95,7 @@ extension WritingDesk {
 
     func selection(_ item: BoardBlock) -> some View {
         HStack(spacing: 0) {
-            Button(action: openBlock) { icon(item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
+            Button(action: openBlock) { icon(item.kind == .recording ? "waveform" : item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
                 .accessibilityLabel("打开或编辑")
             if [.pdf, .epub, .word, .presentation].contains(item.kind) {
                 let count = Documents.pageCount(item)
@@ -97,12 +106,12 @@ extension WritingDesk {
                 Button { page(item, 1) } label: { icon("chevron.right") }
                     .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
-            if !item.continuousPDF {
+            if !item.continuousPDF && item.recording?.locked != true {
                 Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
                 Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
             }
             Menu {
-                if !item.continuousPDF {
+                if !item.continuousPDF && item.recording?.locked != true {
                     Button("向左旋转 15°") { rotate(item, -.pi/12) }
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
