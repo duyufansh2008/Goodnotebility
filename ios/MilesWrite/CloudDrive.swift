@@ -158,28 +158,47 @@ struct CloudArchive {
     }
 
     private static func validKey(_ key: String) -> Bool {
-        key.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil
+        (1...96).contains(key.utf8.count) && key.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }
     }
 
-    mutating func apply(_ data: Data) throws {
+    private static func validUUID(_ key: String) -> Bool {
+        guard let parsed = UUID(uuidString: key) else { return false }
+        return parsed.uuid.6 >> 4 == 4 && parsed.uuid.8 >> 6 == 2
+    }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    @discardableResult
+    mutating func apply(_ data: Data, only boardID: String? = nil) throws -> Bool {
         guard let pack = try JSONSerialization.jsonObject(with: data) as? Object,
-              pack["format"] as? String == "miles-write-drive", pack["version"] as? Int == 1,
+              pack["format"] as? String == "miles-write-drive", Self.boolean(pack["version"]) == nil,
+              pack["version"] as? Int == 1,
               let edits = pack["changes"] as? [Object], edits.count <= 48 else { throw CloudFailure.invalid }
+        var relevant = false
         for edit in edits {
             guard let key = edit["key"] as? [String], key.count == 2,
-                  key[0] == "home" || UUID(uuidString: key[0]) != nil,
+                  key[0] == "home" || Self.validUUID(key[0]),
                   key[1].isEmpty || Self.validKey(key[1]),
-                  let stamp = edit["stamp"] as? Object, let revision = stamp["n"] as? Int,
+                  let stamp = edit["stamp"] as? Object, Self.boolean(stamp["n"]) == nil,
+                  let revision = stamp["n"] as? Int,
                   (1..<9_007_199_254_740_991).contains(revision),
-                  let writer = stamp["writer"] as? String, UUID(uuidString: writer) != nil else {
+                  let writer = stamp["writer"] as? String, Self.validUUID(writer) else {
                 throw CloudFailure.invalid
             }
             let board = key[0], item = key[1]
+            if let boardID, boardID != board { continue }
+            relevant = true
             guard !deleted.contains(board) else { continue }
             let value = edit["value"] as? Object
             if item.isEmpty {
-                guard value?["uuid"] as? String == board, value?["title"] is String,
-                      value?["manual"] is Bool, value?["recovery"] == nil else { throw CloudFailure.invalid }
+                guard value?["uuid"] as? String == board, let title = value?["title"] as? String,
+                      title.utf16.count <= 100, Self.boolean(value?["manual"]) != nil, value?["recovery"] == nil,
+                      value?["deleted"] == nil || Self.boolean(value?["deleted"]) == true else { throw CloudFailure.invalid }
                 if value?["deleted"] as? Bool == true {
                     deleted.insert(board)
                     values[board] = nil
@@ -197,6 +216,7 @@ struct CloudArchive {
             }
             values[board, default: [:]][item] = Entry(revision: revision, writer: writer, value: value)
         }
+        return relevant
     }
 
     static func portable(_ records: [Object]) throws -> Data {
@@ -577,14 +597,18 @@ extension CloudDrive {
                 guard event.removed != true, let file = event.file else { throw CloudFailure.conflict }
                 guard file.name.hasPrefix("miles-write-v1-") else { continue }
                 guard file.trashed != true else { throw CloudFailure.conflict }
-                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit - bytes,
+                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,
                       file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
                     throw CloudFailure.exceeded
                 }
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
                 let batch = try await media(url, size: size, hash: file.sha256Checksum)
-                bytes += size
-                try archive.apply(batch)
+                // A shared changes feed includes every notebook. Do not
+                // accumulate other boards or charge them to this board's cap.
+                if try archive.apply(batch, only: checkpoint.board) {
+                    guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
+                    bytes += size
+                }
             }
             if let next = page.nextPageToken { token = next }
             else if let start = page.newStartPageToken, !start.isEmpty {
@@ -640,6 +664,12 @@ struct CloudMerge {
                 order.append(key)
             }
         }
+    }
+
+    func matchesSaved(_ snapshot: Data) throws -> Bool {
+        var saved = local
+        saved.pending.removeAll()
+        return try CloudArchive.delta(title: title, board: snapshot, checkpoint: &saved).isEmpty
     }
 
     func decision(preferRemote: Bool) -> Decision {

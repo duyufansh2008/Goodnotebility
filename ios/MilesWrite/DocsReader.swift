@@ -22,6 +22,8 @@ struct DocumentReader: View {
     @State private var confirmPreviewExport = false
 
     @State private var showOriginal = false
+    @State private var navigator = false
+    @AppStorage("readerFontSize") private var readerFontSize = 19.0
     private var count: Int { pdf?.pageCount ?? block.webPages?.count ?? chapters.count }
     private var paired: Bool { Documents.paired(block.mode) }
     private var visiblePages: Range<Int> { Documents.spreadRange(block.page, count: count, mode: block.mode) }
@@ -36,7 +38,7 @@ struct DocumentReader: View {
                     PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:])
                         .id(block.mode + revision.uuidString)
                 } else if let player {
-                    VideoPlayer(player: player)
+                    DocumentVideo(player: player)
                 } else if !showOriginal && block.supportsMarkup && fixedPage && count > 0 {
                     DocumentView(block: block).padding(.horizontal, 12)
                 } else if !showOriginal && chapters.indices.contains(block.page) {
@@ -46,7 +48,7 @@ struct DocumentReader: View {
                     } else {
                         ScrollView {
                             Text(content).textSelection(.enabled)
-                                .font(.system(.title3, design: .serif)).lineSpacing(8)
+                                .font(.system(size: readerFontSize, design: .serif)).lineSpacing(8)
                                 .frame(maxWidth: 660, alignment: .leading).padding(24)
                         }
                         .frame(maxWidth: .infinity)
@@ -79,6 +81,10 @@ struct DocumentReader: View {
                                 Text("单页").tag("single")
                                 Text("双页").tag("double")
                                 Text("翻页").tag("flip")
+                            }
+                            if block.kind == .epub && !fixedPage {
+                                Button("A−", systemImage: "textformat.size.smaller") { readerFontSize = max(12, readerFontSize - 2) }
+                                Button("A+", systemImage: "textformat.size.larger") { readerFontSize = min(36, readerFontSize + 2) }
                             }
                             if paired {
                                 ForEach(Array(visiblePages), id: \.self) { index in
@@ -113,6 +119,9 @@ struct DocumentReader: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if count > 1 && !showOriginal { rail }
+            }
+            .sheet(isPresented: $navigator) {
+                DocumentNavigator(block: $block, count: count, chapters: chapters, pdf: pdf)
             }
             .sheet(isPresented: $takingNote) {
                 NavigationStack {
@@ -160,7 +169,13 @@ struct DocumentReader: View {
     }
 
     private var rail: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
+            Button { navigator = true } label: { Label("目录", systemImage: "list.bullet") }
+            Button {
+                var bookmarks = block.bookmarks ?? []
+                if !bookmarks.insert(block.page).inserted { bookmarks.remove(block.page) }
+                block.bookmarks = bookmarks.isEmpty ? nil : bookmarks
+            } label: { Label("书签", systemImage: block.bookmarks?.contains(block.page) == true ? "bookmark.fill" : "bookmark") }
             Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
                 .disabled(visiblePages.lowerBound == 0)
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
@@ -202,15 +217,15 @@ struct DocumentReader: View {
             case .pdf:
                 pdf = try Documents.document(bytes)
             case .epub:
-                if block.text.isEmpty {
-                    block.text = try await Task.detached {
-                        try DocumentPackage(bytes).book().pages.joined(separator: "\u{c}")
-                    }.value
+                if block.text.isEmpty || block.chapterNames == nil {
+                    let book = try await Task.detached { try DocumentPackage(bytes).book() }.value
+                    if block.text.isEmpty { block.text = book.pages.joined(separator: "\u{c}") }
+                    block.chapterNames = book.chapters
                 }
                 chapters = block.text.components(separatedBy: "\u{c}")
             case .word, .presentation:
+                chapters = block.text.components(separatedBy: "\u{c}")
                 if block.webPages == nil {
-                    chapters = block.text.components(separatedBy: "\u{c}")
                     showOriginal = !paired && block.markupInk == nil && QLPreviewController.canPreview(file as NSURL)
                 }
             case .video:
@@ -436,8 +451,12 @@ private struct MarkupCanvas: UIViewRepresentable {
             view.drawing = view.drawing.transformed(using: CGAffineTransform(scaleX: ratio, y: ratio))
         }
         context.coordinator.scale = scale
+        context.coordinator.inkEngine.configure(view)
     }
-    final class Coordinator { var scale: CGFloat = 0 }
+    @MainActor final class Coordinator {
+        var scale: CGFloat = 0
+        let inkEngine = EmbeddedInk()
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
@@ -454,7 +473,7 @@ struct BoardVideoPlayer: View {
     var body: some View {
         Group {
             if let player {
-                VideoPlayer(player: player)
+                DocumentVideo(player: player)
             } else if loading {
                 ProgressView().controlSize(.large)
             } else {
@@ -514,5 +533,125 @@ extension Documents {
         try Task.checkCancellation()
         try data.write(to: file, options: [.atomic, .completeFileProtection])
         return file
+    }
+}
+
+private struct DocumentVideo: View {
+    let player: AVPlayer
+    @State private var rate: Float = 1
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 14) {
+                    Button { shift(-10) } label: { Image(systemName: "gobackward.10") }
+                    Menu {
+                        ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { value in
+                            Button {
+                                rate = Float(value)
+                                player.defaultRate = rate
+                                if player.rate != 0 { player.rate = rate }
+                            } label: { Text(verbatim: value.formatted() + "×") }
+                        }
+                    } label: { Text(verbatim: rate.formatted() + "×").monospacedDigit() }
+                    Button { shift(10) } label: { Image(systemName: "goforward.10") }
+                }
+                .padding(10).background(.ultraThinMaterial, in: Capsule()).padding(8)
+            }
+            .onAppear { rate = player.defaultRate }
+    }
+
+    private func shift(_ increment: Double) {
+        let time = player.currentTime().seconds
+        guard time.isFinite else { return }
+        let duration = player.currentItem?.duration.seconds ?? .infinity
+        let target = min(duration.isFinite ? duration : .infinity, max(0, time + increment))
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+    }
+}
+
+private struct DocumentNavigator: View {
+    @Binding var block: BoardBlock
+    let count: Int
+    let chapters: [String]
+    let pdf: PDFDocument?
+    @Environment(\.dismiss) private var dismiss
+    @State private var filter = 0
+    @State private var query = ""
+    @State private var hits: [Int]?
+    @State private var searching = false
+
+    private var indices: [Int] {
+        let pages = hits ?? Array(0..<count)
+        if filter == 1 { return pages.filter { block.bookmarks?.contains($0) == true } }
+        if filter == 2 { return pages.filter { block.notes[$0] != nil || block.markupInk?[$0] != nil } }
+        if filter == 3 { return pages.filter { block.chapterNames?[$0] != nil } }
+        return pages
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("目录", selection: $filter) {
+                    Text("页码").tag(0)
+                    Text("书签").tag(1)
+                    Text("批注").tag(2)
+                    if block.chapterNames?.isEmpty == false { Text("章节").tag(3) }
+                }.pickerStyle(.segmented)
+                if searching { ProgressView() }
+                ForEach(indices, id: \.self) { index in
+                    Button {
+                        block.page = index
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text("第 \(index + 1) 页").monospacedDigit()
+                            if let title = block.chapterNames?[index] { Text(title).fontWeight(.medium).lineLimit(1) }
+                            else if let note = block.notes[index], !note.isEmpty { Text(note).foregroundStyle(.secondary).lineLimit(1) }
+                            else if chapters.indices.contains(index), !chapters[index].hasPrefix("\u{2}") {
+                                Text(String(chapters[index].prefix(90))).foregroundStyle(.secondary).lineLimit(1)
+                            } else if let page = pdf?.page(at: index) {
+                                Text(String((page.string ?? "").prefix(90))).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
+                            if block.bookmarks?.contains(index) == true { Image(systemName: "bookmark.fill") }
+                            if block.page == index { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .searchable(text: $query, prompt: "搜索")
+            .task(id: query) { await search() }
+        }
+    }
+
+    private func search() async {
+        let term = query.tutorTrim
+        guard !term.isEmpty else { hits = nil; searching = false; return }
+        searching = true
+        do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
+        let source = block
+        let text = chapters
+        let count = count
+        let task = Task.detached(priority: .userInitiated) { () -> [Int] in
+            let document = source.kind == .pdf ? try? Documents.document(source.data) : nil
+            var results: [Int] = []
+            for index in 0..<count {
+                if Task.isCancelled { return [] }
+                let found = autoreleasepool {
+                    let content = text.indices.contains(index) ? text[index] : document?.page(at: index)?.string ?? ""
+                    return content.localizedStandardContains(term) ||
+                        source.notes[index]?.localizedStandardContains(term) == true ||
+                        source.chapterNames?[index]?.localizedStandardContains(term) == true
+                }
+                if found { results.append(index) }
+            }
+            return results
+        }
+        let results = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if !Task.isCancelled { hits = results; searching = false }
     }
 }

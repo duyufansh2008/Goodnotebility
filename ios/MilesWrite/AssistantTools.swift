@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import PDFKit
 
 struct TutorEdit {
     let original: BoardBlock
@@ -44,11 +45,13 @@ extension Tutor {
                 summary += "\(UnicodeScalar(64 + c)!)\(r)  \(result.rows[r-1][c-1]) → \(text)\n"
                 result.rows[r-1][c-1] = text
                 let index = (r - 1) * 12 + c - 1
+                result.formulaCells?[index] = nil
                 if let number = value["value"] as? NSNumber {
                     if result.numberCells == nil { result.numberCells = [:] }
                     result.numberCells?[index] = number.doubleValue
                 } else { result.numberCells?[index] = nil }
             }
+            SheetFormula.recalculate(&result)
         case "transform":
             guard let scale = change["scale"] as? Double, (0.1...10).contains(scale),
                   let degrees = change["degrees"] as? Double, abs(degrees) <= 360 else { throw TutorError() }
@@ -224,7 +227,7 @@ struct TutorCatalog {
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
             let content = item.text.components(separatedBy: "\u{c}")[page - 1]
-            if content.hasPrefix("\u{2}") {
+            if content.hasPrefix("\u{2}") || item.markupInk?[page - 1] != nil {
                 read["image"] = try Tutor.preview(item, page: page)
             } else {
                 read["text"] = content.tutorLimit(27_000)
@@ -233,14 +236,28 @@ struct TutorCatalog {
                 read["text"] = (read["text"] as? String ?? "") + "\n" + note.tutorLimit(4000)
             }
         case .sheet:
-            let text = String(decoding: try JSONEncoder().encode(item.rows), as: UTF8.self)
+            var sheet = item.rows
+            for (index, formula) in item.formulaCells ?? [:] where (0..<720).contains(index) {
+                let row = index / 12, column = index % 12
+                if sheet.indices.contains(row), sheet[row].indices.contains(column) {
+                    sheet[row][column] += " (" + formula + ")"
+                }
+            }
+            let text = String(decoding: try JSONEncoder().encode(sheet), as: UTF8.self)
             if text.utf16.count <= 32_000 { read["text"] = text }
             else { read["image"] = try Tutor.preview(item, page: page) }
+        case .pdf:
+            guard let selected = try Documents.document(item.data).page(at: page - 1) else { throw DocumentError.pdf }
+            if let text = selected.string?.tutorTrim, !text.isEmpty { read["text"] = text.tutorLimit(32_000) }
+            read["image"] = try Tutor.preview(item, page: page)
         case .word, .presentation:
             let pages = item.text.components(separatedBy: "\u{c}")
             if pages.indices.contains(page - 1), !pages[page - 1].tutorTrim.isEmpty {
                 read["text"] = pages[page - 1].tutorLimit(32_000)
-            } else { read["image"] = try Tutor.preview(item, page: page) }
+            }
+            if read["text"] == nil || item.webPages != nil || item.markupInk?[page - 1] != nil {
+                read["image"] = try Tutor.preview(item, page: page)
+            }
         default: read["image"] = try Tutor.preview(item, page: page)
         }
         reads.append(read)

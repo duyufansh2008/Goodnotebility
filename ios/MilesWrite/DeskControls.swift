@@ -301,7 +301,6 @@ private struct InlineEditor: View {
     let viewport: CGRect
     let zoom: CGFloat
     let commit: (BoardBlock?) -> Void
-    @FocusState private var focused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -309,10 +308,8 @@ private struct InlineEditor: View {
             let h = min(geo.size.height * 0.7, max(92, block.frame.height * zoom + 44))
             Color.clear.contentShape(Rectangle()).onTapGesture { save() }
             VStack(spacing: 0) {
-                TextEditor(text: $block.text).focused($focused)
-                    .font(.system(size: min(80, max(10, block.size * zoom))))
-                    .foregroundStyle(Color(UIColor(inkHex: block.color))).scrollContentBackground(.hidden)
-                    .accessibilityLabel("编辑画布文字").accessibilityIdentifier("canvas-editor")
+                NativeRichEditor(text: $block.text, size: min(80, max(10, block.size * zoom)),
+                                 color: UIColor(inkHex: block.color), autofocus: true)
                 HStack {
                     Button("取消") { commit(nil) }.accessibilityIdentifier("text-cancel")
                     Spacer()
@@ -322,10 +319,6 @@ private struct InlineEditor: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
                 .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
                         y: max(8, min(geo.size.height-h-8, (block.frame.minY-viewport.minY)*zoom)))
-                .task {
-                    await Task.yield()
-                    if !Task.isCancelled { focused = true }
-                }
         }
     }
 

@@ -198,3 +198,103 @@ extension AssistantTests {
         XCTAssertTrue(catalog.references.isEmpty)
     }
 }
+
+extension AssistantTests {
+    func testSheetFormulasRecalculateAndRoundTripWithoutExecutingStrings() throws {
+        var block = BoardBlock(kind: .sheet, rows: [["2", "", "004"], ["6", "", "=CMD('!')"]])
+        SheetFormula.edit("=ROUND(AVERAGE(A1:$A$2)*1.25,2)", row: 0, column: 1, block: &block)
+        SheetFormula.edit("=B1+SUM(A1:A2)*2^2", row: 1, column: 1, block: &block)
+        XCTAssertTrue(block.needsNativeArchive)
+        XCTAssertEqual(block.rows[0][1], "5")
+        XCTAssertEqual(block.rows[1][1], "37")
+        SheetFormula.edit("10", row: 1, column: 0, block: &block)
+        XCTAssertEqual(block.rows[1][1], "55.5")
+        let file = try TutorWorkbook.write(block, excel: true)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let archive = try DocumentPackage(Data(contentsOf: file))
+        let xml = String(decoding: try archive.read("xl/worksheets/sheet1.xml"), as: UTF8.self)
+        XCTAssertTrue(xml.contains("<f>B1+SUM(A1:A2)*2^2</f>"))
+        XCTAssertFalse(xml.contains("<f>CMD"))
+        let copy = try archive.workbook()
+        XCTAssertEqual(copy.rows, block.rows)
+        XCTAssertEqual(copy.formulaCells, block.formulaCells)
+        let cell: TutorJSON = ["row": 1, "column": 2, "value": "20"]
+        let edited = try Tutor.edit(copy, change: ["action": "cells", "cells": [cell]]).result
+        XCTAssertNil(edited.formulaCells?[1])
+        XCTAssertEqual(edited.rows[1][1], "68")
+    }
+
+    func testSheetFormulaRejectsExternalReferencesAndCycles() throws {
+        var block = BoardBlock(kind: .sheet, rows: [["", "", ""]])
+        for value in ["=WEBSERVICE(\"https://invalid.test\")", "=cmd|' !A0", "=['a']!A1", "=HYPERLINK(B1)", "=2/0", "=2^1024"] {
+            SheetFormula.edit(value, row: 0, column: 0, block: &block)
+            XCTAssertTrue(block.rows[0][0].hasPrefix("#"))
+            XCTAssertNil(block.numberCells?[0])
+        }
+        SheetFormula.edit("=B1", row: 0, column: 0, block: &block)
+        SheetFormula.edit("=A1", row: 0, column: 1, block: &block)
+        XCTAssertEqual(block.rows[0][0], "#CYCLE!")
+        SheetFormula.edit("=2+PRODUCT(2,3)", row: 0, column: 1, block: &block)
+        XCTAssertEqual(block.rows[0][0], "8")
+    }
+}
+
+extension AssistantTests {
+    func testSelectionFormattingRespectsUTF16AndCanBeReversed() throws {
+        let source = "🧮 \(String(repeating: "汉字", count: 2))"
+        let selection = NSRange(location: 3, length: 4)
+        let edit = try XCTUnwrap(RichSelection.bold.edit(in: source, selected: selection))
+        let formatted = (source as NSString).replacingCharacters(in: edit.range, with: edit.text)
+        XCTAssertEqual(formatted, "🧮 **汉字汉字**")
+        let reverse = try XCTUnwrap(RichSelection.bold.edit(in: formatted, selected: edit.selection))
+        XCTAssertEqual((formatted as NSString).replacingCharacters(in: reverse.range, with: reverse.text), source)
+        let numbered = try XCTUnwrap(RichSelection.number.edit(in: "a\nb\n", selected: NSRange(location: 0, length: 4)))
+        XCTAssertEqual(numbered.text, "1. a\n2. b\n")
+        XCTAssertNil(RichSelection.math.edit(in: source, selected: NSRange(location: 1, length: 0)))
+    }
+
+    func testInteractiveArithmeticAndUnsupportedCalls() throws {
+        let source = #"""
+        root = Col([Title("运动"), Slider($a, 1, 12, 1, "速度"), Text("距离 = " + ($a * $b + 3) + " 米"), Badge("练习")])
+        $a = 2
+        $b = 4
+        """#
+        let ui = try XCTUnwrap(TutorExercise.parse(source))
+        XCTAssertEqual(ui.controls.count, 4)
+        guard case .expression(let label, let formula, let unit) = ui.controls[2] else { return XCTFail("missing live expression") }
+        XCTAssertEqual(label, "距离 = ")
+        XCTAssertEqual(unit, " 米")
+        XCTAssertEqual(TutorExercise.evaluate(formula, values: ui.values), 11)
+        XCTAssertNil(TutorExercise.evaluate("$a / 0", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate("fetch(3)", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate("$x+1", values: ui.values))
+        XCTAssertNil(TutorExercise.evaluate(String(repeating: "(", count: 30) + "1" + String(repeating: ")", count: 30), values: [:]))
+    }
+
+    @MainActor
+    func testCatalogIncludesOnlyRequestedOfficePageAndSourceValues() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let page = DocumentPreviewPage(width: 320, height: 240, image: image, png: true)
+        let item = BoardBlock(kind: .presentation, title: "课件.pptx",
+                              text: "第一页\u{c}第二页", webPages: [page, page])
+        var catalog = TutorCatalog([item])
+        try catalog.inspect(["ref": 1, "page": 2], current: [item])
+        XCTAssertEqual(catalog.reads.first?["text"] as? String, "第二页")
+        XCTAssertTrue((catalog.reads.first?["image"] as? String)?.hasPrefix("data:image/jpeg;base64,") == true)
+        XCTAssertEqual(catalog.references.first?.page, 1)
+        XCTAssertThrowsError(try catalog.inspect(["ref": 1, "page": 2], current: [item]))
+    }
+}
+
+extension AssistantTests {
+    func testTutorMarkdownPreservesEscapedCellAndCodeFence() {
+        let fence = String(repeating: "\u{60}", count: 3)
+        let content = "说明\n|名称|值|\n|:---|---:|\n|A\\|B|$3$|\n\(fence)js\nalert(1)\n\(fence)"
+        XCTAssertEqual(TutorMarkdown.parts(content), [
+            .paragraph("说明"), .table([["名称", "值"], ["A|B", "$3$"]]), .code("alert(1)")
+        ])
+    }
+}

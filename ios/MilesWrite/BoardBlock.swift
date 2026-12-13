@@ -35,9 +35,18 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var videoType: String?
     var numberCells: [Int: Double]? = nil
     var thumbnail: Data? = nil
+    // XLSX formulas use the same stable 12-column address space as numberCells.
+    // rows always contains the last displayed value for older readers.
+    var formulaCells: [Int: String]? = nil
+    var chapterNames: [Int: String]? = nil
+    var bookmarks: Set<Int>? = nil
 }
 
 extension BoardBlock {
+    var needsNativeArchive: Bool {
+        documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
+    }
+
     var supportsMarkup: Bool {
         switch kind {
         case .pdf, .word, .presentation, .epub: return true
@@ -59,6 +68,7 @@ extension BoardBlock {
         (0.01...32768).contains(frame.width) && (0.01...32768).contains(frame.height) &&
         rotation.isFinite && (1...512).contains(size) && page >= 0 && page < 100000 &&
         rows.count <= 10000 && rows.allSatisfy { $0.count <= 256 } &&
+        (formulaCells?.allSatisfy { (0..<720).contains($0.key) && $0.value.utf16.count <= 240 } ?? true) &&
         (webPages?.count ?? 0) <= 120 && (numberCells?.count ?? 0) <= 720 &&
         (webPages?.allSatisfy { (0.01...32768).contains($0.width) && (0.01...32768).contains($0.height) &&
             !$0.image.isEmpty && $0.image.count <= 54 * 1024 * 1024 } ?? true) &&

@@ -23,6 +23,8 @@ enum TutorWorkbook {
     static func write(_ block: BoardBlock, excel: Bool) throws -> URL {
         guard block.kind == .sheet, !block.rows.isEmpty, block.rows.count <= 60,
               block.rows.allSatisfy({ !$0.isEmpty && $0.count <= 12 }) else { throw TutorError("表格数据无效") }
+        var block = block
+        SheetFormula.recalculate(&block)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let stem = (block.title as NSString).deletingPathExtension.replacingOccurrences(of: #"[/\\:*?"<>|\x00-\x1f]"#, with: "_", options: .regularExpression)
@@ -55,10 +57,14 @@ enum TutorWorkbook {
             content += #"<row r="\#(r + 1)">"#
             for (c, value) in row.enumerated() {
                 let ref = "\(UnicodeScalar(65 + c)!)\(r + 1)"
-                if let typed = block.numberCells, let number = typed[r * 12 + c], Double(value) == number, number.isFinite {
-                    content += #"<c r="\#(ref)"><v>\#(number)</v></c>"#
+                let position = r * 12 + c
+                if let formula = block.formulaCells?[position], let number = block.numberCells?[position], number.isFinite {
+                    // Only successfully parsed, recalculated expressions reach a real XLSX formula.
+                    content += #"<c r="\#(ref)"><f>\#(xml(String(formula.dropFirst())))</f><v>\#(xml(value))</v></c>"#
+                } else if let typed = block.numberCells, let number = typed[position], Double(value) == number, number.isFinite {
+                    content += #"<c r="\#(ref)"><v>\#(xml(value))</v></c>"#
                 } else if block.numberCells == nil, let number = Double(value), number.isFinite, value.range(of: #"^-?(0|[1-9]\d{0,13})(\.\d+)?$"#, options: .regularExpression) != nil {
-                    content += #"<c r="\#(ref)"><v>\#(number)</v></c>"#
+                    content += #"<c r="\#(ref)"><v>\#(xml(value))</v></c>"#
                 } else {
                     content += #"<c r="\#(ref)" t="inlineStr"><is><t xml:space="preserve">\#(xml(value))</t></is></c>"#
                 }
@@ -67,5 +73,250 @@ enum TutorWorkbook {
         }
         try add("xl/worksheets/sheet1.xml", content + "</sheetData></worksheet>")
         return url
+    }
+}
+
+/// Local, side-effect-free spreadsheet expressions. There is no scripting engine,
+/// named range lookup, cross-sheet access, URL, string literal or command execution.
+enum SheetFormula {
+    enum Failure: String, Error {
+        case invalid = "#VALUE!", zero = "#DIV/0!", cycle = "#CYCLE!", ref = "#REF!", limit = "#NUM!"
+    }
+
+    private final class Evaluation {
+        let rows: [[String]]
+        let formulas: [Int: String]
+        private var active = Set<Int>()
+        private var results: [Int: Result<Double, Failure>] = [:]
+        private var steps = 120_000
+
+        init(_ block: BoardBlock) {
+            rows = block.rows
+            formulas = block.formulaCells ?? [:]
+        }
+
+        func value(_ index: Int, range: Bool = false) throws -> Double? {
+            steps -= 1
+            guard steps >= 0, active.count < 48 else { throw Failure.limit }
+            let row = index / 12, column = index % 12
+            guard (0..<720).contains(index), rows.indices.contains(row), rows[row].indices.contains(column)
+            else { throw Failure.ref }
+            if let cached = results[index] { return try cached.get() }
+            guard let formula = formulas[index] else {
+                let text = rows[row][column].tutorTrim
+                if text.isEmpty { return range ? nil : 0 }
+                guard let value = Double(text), value.isFinite else {
+                    if range { return nil }
+                    throw Failure.invalid
+                }
+                return value
+            }
+            guard active.insert(index).inserted else { throw Failure.cycle }
+            defer { active.remove(index) }
+            do {
+                var parser = try Parser(formula, evaluator: self)
+                let value = try parser.read()
+                results[index] = .success(value)
+                return value
+            } catch {
+                let reason = error as? Failure ?? .invalid
+                results[index] = .failure(reason)
+                throw reason
+            }
+        }
+    }
+
+    private struct Parser {
+        let tokens: [UInt8]
+        let evaluator: Evaluation
+        var index = 0
+        var current: UInt8 { index < tokens.count ? tokens[index] : 0 }
+
+        init(_ text: String, evaluator: Evaluation) throws {
+            guard text.first == "=", (2...240).contains(text.utf8.count),
+                  text.utf8.allSatisfy({ (32...126).contains($0) }) else { throw Failure.invalid }
+            tokens = Array(text.dropFirst().uppercased().utf8)
+            self.evaluator = evaluator
+        }
+
+        mutating func spaces() { while current == 32 { index += 1 } }
+        mutating func take(_ symbol: UInt8) -> Bool {
+            spaces()
+            guard current == symbol else { return false }
+            index += 1
+            return true
+        }
+
+        mutating func read() throws -> Double {
+            let result = try expression(0, 0)
+            spaces()
+            guard index == tokens.count, result.isFinite else { throw Failure.invalid }
+            return result
+        }
+
+        mutating func expression(_ precedence: Int, _ depth: Int) throws -> Double {
+            guard depth < 24 else { throw Failure.limit }
+            var value: Double
+            if take(45) { value = try -expression(4, depth + 1) }
+            else if take(43) { value = try expression(4, depth + 1) }
+            else if take(40) {
+                value = try expression(0, depth + 1)
+                guard take(41) else { throw Failure.invalid }
+            } else if (48...57).contains(current) || current == 46 {
+                let first = index
+                while (48...57).contains(current) || current == 46 { index += 1 }
+                guard let number = Double(String(decoding: tokens[first..<index], as: UTF8.self)), number.isFinite
+                else { throw Failure.invalid }
+                value = number
+            } else if let address = try reference() {
+                value = try evaluator.value(address) ?? 0
+            } else {
+                value = try function(depth + 1)
+            }
+            if take(37) { value /= 100 }
+            while true {
+                spaces()
+                let op = current
+                let rank: Int
+                switch op {
+                case 43, 45: rank = 1
+                case 42, 47: rank = 2
+                case 94: rank = 3
+                default: return value
+                }
+                guard rank >= precedence else { return value }
+                index += 1
+                let rhs = try expression(rank + 1, depth + 1)
+                switch op {
+                case 43: value += rhs
+                case 45: value -= rhs
+                case 42: value *= rhs
+                case 47:
+                    guard rhs != 0 else { throw Failure.zero }
+                    value /= rhs
+                default: value = pow(value, rhs)
+                }
+                guard value.isFinite else { throw Failure.limit }
+            }
+        }
+
+        mutating func reference() throws -> Int? {
+            let start = index
+            _ = take(36)
+            guard (65...76).contains(current) else { index = start; return nil }
+            let column = Int(current - 65)
+            index += 1
+            if current == 36 { index += 1 }
+            let first = index
+            while (48...57).contains(current) { index += 1 }
+            guard first != index else { index = start; return nil }
+            guard let row = Int(String(decoding: tokens[first..<index], as: UTF8.self)), (1...60).contains(row)
+            else { throw Failure.ref }
+            return (row - 1) * 12 + column
+        }
+
+        mutating func function(_ depth: Int) throws -> Double {
+            let start = index
+            while (65...90).contains(current) { index += 1 }
+            let name = String(decoding: tokens[start..<index], as: UTF8.self)
+            guard ["SUM", "AVERAGE", "COUNT", "MIN", "MAX", "ABS", "ROUND", "SQRT", "PRODUCT"].contains(name),
+                  take(40) else { throw Failure.invalid }
+            var values: [Double] = []
+            repeat {
+                let start = index
+                if let first = try reference(), take(58) {
+                    guard let last = try reference() else { throw Failure.ref }
+                    let r1 = first / 12, r2 = last / 12, c1 = first % 12, c2 = last % 12
+                    for row in min(r1, r2)...max(r1, r2) {
+                        for column in min(c1, c2)...max(c1, c2) {
+                            if let number = try evaluator.value(row * 12 + column, range: true) { values.append(number) }
+                        }
+                    }
+                } else {
+                    index = start
+                    values.append(try expression(0, depth))
+                }
+                guard values.count <= 1440 else { throw Failure.limit }
+            } while take(44)
+            guard take(41) else { throw Failure.invalid }
+            let result: Double
+            switch name {
+            case "SUM": result = values.reduce(0, +)
+            case "AVERAGE":
+                guard !values.isEmpty else { throw Failure.zero }
+                result = values.reduce(0, +) / Double(values.count)
+            case "MIN": result = values.min() ?? 0
+            case "MAX": result = values.max() ?? 0
+            case "COUNT": result = Double(values.count)
+            case "PRODUCT": result = values.isEmpty ? 0 : values.reduce(1, *)
+            case "ABS" where values.count == 1: result = abs(values[0])
+            case "SQRT" where values.count == 1: result = sqrt(values[0])
+            case "ROUND" where values.count == 2 && abs(values[1]) <= 12:
+                let unit = pow(10, values[1].rounded(.towardZero))
+                result = (values[0] * unit).rounded() / unit
+            default: throw Failure.invalid
+            }
+            guard result.isFinite else { throw Failure.limit }
+            return result
+        }
+    }
+
+    static func arithmetic(_ source: String) -> Double? {
+        guard source.utf8.count <= 238,
+              source.utf8.allSatisfy({ (48...57).contains($0) || [32, 37, 40, 41, 42, 43, 45, 46, 47, 94].contains($0) })
+        else { return nil }
+        var parser = try? Parser("=" + source, evaluator: Evaluation(BoardBlock(kind: .sheet)))
+        return try? parser?.read()
+    }
+
+    static func recalculate(_ block: inout BoardBlock) {
+        guard block.kind == .sheet else { return }
+        let rows = block.rows
+        func valid(_ index: Int) -> Bool {
+            (0..<720).contains(index) && rows.indices.contains(index / 12) && rows[index / 12].indices.contains(index % 12)
+        }
+        block.formulaCells = block.formulaCells?.filter { valid($0.key) }
+        block.numberCells = block.numberCells?.filter { valid($0.key) }
+        guard let formulas = block.formulaCells, !formulas.isEmpty else { return }
+        if block.numberCells == nil { block.numberCells = [:] }
+        let engine = Evaluation(block)
+        for index in formulas.keys.sorted() {
+            do {
+                let result = try engine.value(index) ?? 0
+                block.rows[index / 12][index % 12] = String(format: "%.15g", locale: Locale(identifier: "en_US_POSIX"), result)
+                block.numberCells?[index] = result
+            } catch {
+                block.rows[index / 12][index % 12] = (error as? Failure ?? .invalid).rawValue
+                block.numberCells?[index] = nil
+            }
+        }
+    }
+
+    static func edit(_ text: String, row: Int, column: Int, block: inout BoardBlock) {
+        guard row >= 0, row < 60, block.rows.indices.contains(row), (0..<12).contains(column) else { return }
+        while block.rows[row].count <= column { block.rows[row].append("") }
+        let index = row * 12 + column
+        if block.numberCells == nil {
+            var numbers = [Int: Double]()
+            for (r, values) in block.rows.enumerated() {
+                for (c, cell) in values.enumerated() {
+                    if cell.range(of: #"^-?(0|[1-9]\d{0,13})(\.\d+)?$"#, options: .regularExpression) != nil,
+                       let number = Double(cell), number.isFinite { numbers[r * 12 + c] = number }
+                }
+            }
+            block.numberCells = numbers
+        }
+        let entry = text.tutorLimit(240)
+        block.rows[row][column] = entry
+        if entry.hasPrefix("=") {
+            if block.formulaCells == nil { block.formulaCells = [:] }
+            block.formulaCells?[index] = entry
+        } else {
+            block.formulaCells?[index] = nil
+            let numeric = entry.range(of: #"^-?(0|[1-9]\d{0,13})(\.\d+)?$"#, options: .regularExpression) != nil
+            if block.numberCells == nil { block.numberCells = [:] }
+            block.numberCells?[index] = numeric ? Double(entry) : nil
+        }
+        recalculate(&block)
     }
 }
