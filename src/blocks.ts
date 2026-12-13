@@ -1,17 +1,17 @@
-import {isMedia,pageFrames,type MediaItem} from './documents';
+import {canTransformFile,visibleFrames,type FileItem} from './documents';
 import {union,type Box,type Item} from './ink';
-import {isSheet,sheetLayout,type Sheet} from './sheet';
+import {spreadFrame} from './book-spread';
+import {isSheet,sheetLayout} from './sheet';
 import {layoutText,type TextItem} from './text';
 import {rotatePoint,rotatedBounds} from './rotation';
 
-export type Transformable=TextItem|MediaItem;
-export type Block=Transformable|Sheet;
-export const transformable=(block:Block):block is Transformable=>block.tool==='text' || isMedia(block);
-export const editableBlock=(item:Item|undefined):item is Block=>item?.tool==='text' || (item?.tool==='document' && (isMedia(item) || isSheet(item)));
+export type Block=TextItem|FileItem;
+export const editableBlock=(item:Item|undefined):item is Block=>item?.tool==='text' || (item?.tool==='document' && canTransformFile(item));
 export const contains=(box:Box,x:number,y:number,pad=0)=>x>=box.x-pad && x<=box.right+pad && y>=box.y-pad && y<=box.bottom+pad;
-export function blockRect(block:Block):Box{
+export function blockRect(block:Block,page?:number):Box{
   if(block.tool==='text')return layoutText(block).box;
-  return pageFrames(block).reduce<Box|undefined>((box,frame)=>union(box,frame.rect),undefined)!;
+  if(block.kind==='epub' && page!==undefined)return spreadFrame(block).rect;
+  return visibleFrames(block,page).reduce<Box|undefined>((box,frame)=>union(box,frame.rect),undefined)!;
 }
 export function blockBox(block:Block):Box{
   return rotatedBounds(block,blockRect(block));
@@ -20,19 +20,19 @@ export function containsBlock(block:Block,x:number,y:number,pad=0){
   const point=rotatePoint(block,x,y,-(block.rotation??0));
   return contains(blockRect(block),point.x,point.y,pad);
 }
-export function blockCenter(block:Block){
-  const b=blockRect(block);
+export function blockCenter(block:Block,page?:number){
+  const b=blockRect(block,page);
   return rotatePoint(block,(b.x+b.right)/2,(b.y+b.bottom)/2);
 }
-export function moveBlock(block:Transformable,dx:number,dy:number):Transformable{
+export function moveBlock(block:Block,dx:number,dy:number):Block{
   return dx || dy?{...block,x:block.x+dx,y:block.y+dy}:block;
 }
-export function rotateBlock(block:Transformable,angle:number):Transformable{
+export function rotateBlock(block:Block,angle:number,page?:number):Block{
   const rotation=Math.atan2(Math.sin(angle),Math.cos(angle));
   if(Math.abs(rotation-(block.rotation??0))<1e-8)return block;
-  const center=blockCenter(block);
+  const center=blockCenter(block,page);
   const rotated={...block,rotation};
-  const next=blockCenter(rotated);
+  const next=blockCenter(rotated,page);
   return moveBlock(rotated,center.x-next.x,center.y-next.y);
 }
 export function resizeBlock(block:Block,factor:number):Block{
@@ -51,12 +51,12 @@ export function resizeBlock(block:Block,factor:number):Block{
 }
 
 type Position={x:number;y:number};
-export function mediaTransform(image:MediaItem,a:Position,b:Position){
+export function mediaTransform(image:FileItem,a:Position,b:Position){
   const angle=Math.atan2(b.y-a.y,b.x-a.x);
   const distance=Math.max(.001,Math.hypot(b.x-a.x,b.y-a.y));
-  return (first:Position,second:Position):MediaItem=>{
+  return (first:Position,second:Position):FileItem=>{
     const dx=second.x-first.x,dy=second.y-first.y;
-    const resized=resizeBlock(image,Math.hypot(dx,dy)/distance) as MediaItem;
+    const resized=resizeBlock(image,Math.hypot(dx,dy)/distance) as FileItem;
     const scale=resized.pages[0].width/image.pages[0].width;
     const delta=Math.atan2(dy,dx)-angle;
     const rotation=(image.rotation??0)+delta;

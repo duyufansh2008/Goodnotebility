@@ -82,6 +82,35 @@ final class DocsTests: XCTestCase {
         XCTAssertFalse(try Documents.restorePageInk(&item, drawing: &ink))
     }
 
+    @MainActor
+    func testTypedSheetRangesAndUnsupportedRotation() throws {
+        var sheet = BoardBlock(kind: .sheet, rows: [["001", "2", ""]])
+        sheet.numberCells = [1: 2]
+        SheetFormula.edit("=SUM(A1:B1)", row: 0, column: 2, block: &sheet)
+        XCTAssertEqual(sheet.rows[0][2], "2")
+        let rotated = BoardBlock(kind: .sheet, rotation: .pi / 12, rows: [["text"]])
+        XCTAssertThrowsError(try WebBoard.export(Board(blocks: [rotated]), visible: .zero))
+    }
+
+    @MainActor
+    func testPortableInkRetainsOverlappingStrokeOrder() throws {
+        let points = (0...6).map { n in
+            PKStrokePoint(location: CGPoint(x: 50 + 10 * n, y: 40), timeOffset: Double(n) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let strokes = (0..<12).map { i in
+            PKStroke(ink: PKInk(.pen, color: i.isMultiple(of: 2) ? .red : .blue),
+                     path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(100 - i))))
+        }
+        let board = Board(drawing: PKDrawing(strokes: strokes))
+        let wire = try WebBoard.export(board, visible: .zero)
+        var keys = [String]()
+        try CloudArchive.enumerate(wire) { items in keys += items.compactMap { $0["id"] as? String } }
+        XCTAssertEqual(keys.count, 12)
+        XCTAssertEqual(keys, keys.sorted())
+        XCTAssertEqual(Set(keys).count, 12)
+    }
+
     func testWorkbookRoundTrip() async throws {
         let rows = [["名称", "数值"], ["多行\nA&B", "12.5"], ["=text()", "003"]]
         let file = try TutorWorkbook.write(BoardBlock(kind: .sheet, title: "测试表格", rows: rows), excel: true)

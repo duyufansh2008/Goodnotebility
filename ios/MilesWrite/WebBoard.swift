@@ -264,17 +264,22 @@ enum WebBoard {
     }
 
     @MainActor
+    static func partitionPDFInk(_ scene: Board) throws -> Board {
+        var copy = scene
+        for i in copy.blocks.indices.reversed() where copy.blocks[i].kind == .pdf {
+            try Documents.collectPageInk(&copy.blocks[i], drawing: &copy.drawing)
+        }
+        return copy
+    }
+
+    @MainActor
     static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false) throws -> Data {
         var writer = ArchiveWriter()
         var identifiers = Set(scene.blocks.map(\.id))
         guard scene.blocks.count == identifiers.count else { throw WebBoardError.invalid }
-        var blocks = scene.blocks
-        var drawing = scene.drawing
-        // Attach live ink to the topmost visible page in a snapshot only. Off-page
-        // ink stays in the board layer, and saved annotations remain page-local.
-        for i in blocks.indices.reversed() where blocks[i].kind == .pdf {
-            try Documents.collectPageInk(&blocks[i], drawing: &drawing)
-        }
+        let snapshot = try partitionPDFInk(scene)
+        let blocks = snapshot.blocks
+        let drawing = snapshot.drawing
         for block in blocks {
             // Web v5 cannot restore embedded page ink, formulae or reader bookmarks.
             guard !block.needsNativeArchive else { throw WebBoardError.page }
@@ -284,6 +289,9 @@ enum WebBoard {
             }
         }
         func appendInk(_ drawing: PKDrawing, book: Object? = nil) throws {
+            // Lexical paint order on both clients. A timestamp normally stays
+            // stable across deletions. Clamp ties and reordered/pasted paths.
+            var lastOrder: UInt64 = 0
             for stroke in drawing.strokes {
                 let marker = stroke.ink.inkType == .marker
                 guard !stroke.path.isEmpty else { throw WebBoardError.invalid }
@@ -320,8 +328,12 @@ enum WebBoard {
                     }
                     let seed = try JSONSerialization.data(withJSONObject: points, options: [.sortedKeys])
                     let digest = SHA256.hash(data: seed).prefix(16).map { String(format: "%02x", $0) }.joined()
-                    var id = digest, suffix = 0
-                    while !identifiers.insert(id).inserted { suffix += 1; id = digest + "-\(suffix)" }
+                    let ms = stroke.path.creationDate.timeIntervalSince1970 * 1000
+                    guard ms.isFinite else { throw WebBoardError.invalid }
+                    lastOrder = max(lastOrder + 1, UInt64(max(0, min(ms.rounded(), 1e15))) * 1000)
+                    let prefix = String(format: "mw%019llu-", lastOrder)
+                    var id = prefix + digest, suffix = 0
+                    while !identifiers.insert(id).inserted { suffix += 1; id = prefix + digest + "-\(suffix)" }
                     let unit = InkModel(zoom: 1, size: 1, angle: 0, instrument: marker ? .marker : .pen)
                     let first = samples[0]
                     let tip = unit.nib(InkSample(point: first.location, time: 0, force: first.force,

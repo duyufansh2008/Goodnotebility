@@ -1,9 +1,9 @@
 import {tr} from './i18n.ts';
 import {drawPageMarks,pageMarks} from './pdf-ink';
 import {Scene} from './scene';
-import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item } from './ink';
+import { comparePaint, drawStroke, overlap, strokeBounds, type Box, type Item, type Stroke } from './ink';
 import { textBounds, paintText } from './text';
-import { pageFrames, type DocumentItem } from './documents';
+import { pageFrames, type PageFrame, type DocumentItem } from './documents';
 import { bitmap,fileBytes } from './local-media';
 import { prepareMath } from './canvas-math';
 
@@ -21,6 +21,23 @@ function inkLayer(box:Box,ink:Ink) {
   }
   return c;
 }
+export function pageInkLayer(scene:Scene,item:DocumentItem,frame:PageFrame,strokes?:Stroke[]){
+  const {box}=frame;
+  const ink=item.pdfMode==='flip'?[]:inkEntries(scene.inBox(box).map(e=>e.stroke));
+  if(!strokes?.length && !ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))return;
+  const layer=ink.length?inkLayer(box,ink):document.createElement('canvas');
+  if(strokes?.length){
+    const overlay=ink.length?document.createElement('canvas'):layer;
+    drawPageMarks(overlay,frame,strokes,2.5);
+    if(overlay!==layer){
+      const ctx=layer.getContext('2d')!;
+      ctx.resetTransform();
+      ctx.drawImage(overlay,0,0,layer.width,layer.height);
+      overlay.width=overlay.height=1;
+    }
+  }
+  return layer;
+}
 async function encoded(c:HTMLCanvasElement):Promise<Uint8Array<ArrayBuffer>> {
   const blob=await new Promise<Blob>((resolve,reject)=>c.toBlob(blob=>blob?resolve(blob):reject(Error(tr("无法生成页面"))),'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
@@ -36,20 +53,10 @@ export async function annotatedPdf(item:DocumentItem,items:Item[],progress:Progr
   if(pages.length!==item.pages.length)throw Error(tr("保存的页数与原 PDF 不符"));
   const marks=pageMarks(scene.bookInk.values());
   for(const frame of pageFrames(item)){
-    const {index:i,box,page}=frame;
+    const {index:i,page}=frame;
     progress(tr("正在导出 PDF · ")+(i+1)+' / '+pages.length);
-    const ink=item.pdfMode==='flip'?[]:inkEntries(scene.inBox(box).map(e=>e.stroke));
-    const strokes=marks.get(item.id+'-'+i);
-    if(!strokes && !ink.some(entry=>entry.s.tool!=='eraser' && overlap(entry.box,box)))continue;
-    const layer=ink.length?inkLayer(box,ink):document.createElement('canvas');
-    if(strokes){
-      const overlay=ink.length?document.createElement('canvas'):layer;
-      drawPageMarks(overlay,frame,strokes,2.5);
-      if(overlay!==layer){
-        layer.getContext('2d')!.drawImage(overlay,0,0,layer.width,layer.height);
-        overlay.width=overlay.height=1;
-      }
-    }
+    const layer=pageInkLayer(scene,item,frame,marks.get(item.id+'-'+i));
+    if(!layer)continue;
     try{
       const image=await pdf.embedPng(await encoded(layer));
       pages[i].pushOperators(pushGraphicsState(),concatTransformationMatrix(...page.pdfMatrix!));

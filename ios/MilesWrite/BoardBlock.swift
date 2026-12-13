@@ -47,6 +47,7 @@ struct BoardBlock: Identifiable, Codable, Equatable {
 
 extension BoardBlock {
     var needsNativeArchive: Bool {
+        (rotation != 0 && [.sheet, .word, .presentation].contains(kind)) ||
         exerciseCode != nil || documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
     }
 

@@ -81,7 +81,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
     private let rulerTap = UITapGestureRecognizer()
-    var inkWorkspace: String?
     let liveInk = LiveInk()
     private let tiles = InkTiles()
     var drawing: PKDrawing {
@@ -184,13 +183,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         tiles.attach(canvas)
         liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
-            guard let self, self.ready, self.usesWebInk else { return }
+            guard let self, self.ready else { return }
+            if self.instrument == .eraser {
+                self.erase(samples, commit: false)
+                return
+            }
+            guard self.usesWebInk else { return }
             self.cursor.hideTip()
             self.meter.tick(lowPower: self.lowPower, action: .writing)
             self.liveInk.update(samples, in: self)
         }
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
+            if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
             guard self.usesWebInk else { return }
             self.liveInk.finish(samples, in: self)
@@ -322,10 +327,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         !canvas.isRulerActive && (instrument == .marker || (instrument == .pen && tools.style == "铅笔"))
     }
 
+    // PencilKit continues to own native strokes and the single eraser cursor.
+    // Never transfer the visible Miles masks to its asynchronous renderer on tap.
+    private var displaysTiles: Bool { usesWebInk || instrument == .eraser }
+
+    private func erase(_ samples: StrokeTrace, commit: Bool) {
+        guard !tiles.strokes.isEmpty else { return }
+        tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
+        if commit, let strokes = tiles.erasedStrokes() {
+            replaceInk(PKDrawing(strokes: canvas.drawing.strokes + strokes))
+        } else {
+            if commit { tiles.cancelErase() }
+            tiles.position(canvas)
+        }
+    }
+
     func configureTool() {
+        cursor.hideTip()
+        tiles.cancelErase()
+        tiles.position(canvas)
         liveInk.cancel()
         trace.requestsLowLatency = usesWebInk && !lowPower
-        let swapMode = ready && (usesWebInk ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
+        let swapMode = ready && (displaysTiles ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.settings = tools
         cursor.tool = instrument
@@ -427,6 +450,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    func highlightSearch(_ bounds: CGRect) {
+        let highlight = UIView(frame: bounds.insetBy(dx: -4, dy: -3).applying(
+            CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale)))
+        highlight.isUserInteractionEnabled = false
+        highlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.38)
+        highlight.layer.cornerRadius = 5
+        canvas.addSubview(highlight)
+        UIView.animate(withDuration: 0.45, delay: 1.6, options: [.allowUserInteraction],
+                       animations: { highlight.alpha = 0 }, completion: { _ in highlight.removeFromSuperview() })
+    }
+
     func go(to center: CGPoint, animated: Bool = true) {
         canvas.setContentOffset(CGPoint(x: center.x * canvas.zoomScale - canvas.bounds.width / 2,
                                          y: center.y * canvas.zoomScale - canvas.bounds.height / 2), animated: animated)
@@ -495,7 +529,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         tiles.reset()
         let strokes = drawing.strokes
         var split = strokes.endIndex
-        if usesWebInk {
+        if displaysTiles {
             while split > 0 && strokes[split - 1].hasMilesFootprint { split -= 1 }
             for stroke in strokes[split...] { tiles.push(stroke) }
         }
@@ -941,6 +975,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            if let surface = activeSurface, surface.host is UIHostingController<BlockContent>,
+               let content = surface.host.view {
+                let context = UIGraphicsGetCurrentContext()!
+                context.saveGState()
+                context.translateBy(x: content.center.x, y: content.center.y)
+                context.concatenate(content.transform)
+                content.drawHierarchy(in: content.bounds.offsetBy(dx: -content.bounds.midX, dy: -content.bounds.midY),
+                                      afterScreenUpdates: true)
+                context.restoreGState()
+            }
             drawing.image(from: visible, scale: format.scale * canvas.zoomScale).draw(in: bounds)
         }
     }

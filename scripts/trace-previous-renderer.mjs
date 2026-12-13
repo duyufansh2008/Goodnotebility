@@ -36,7 +36,7 @@ export function tracePreviousRenderer(source) {
   replace('    navigationPainted(this.camera,mapping);','    navigationPainted(this.camera,mapping);\n    navigationDelivered();');
   replace('    this.interactiveNavigation=this.navigating=false;',
     '    this.interactiveNavigation=this.navigating=false;\n    resetNavigationFps();\n    this.moved({...this.camera});');
-  return source;
+  return source.replaceAll(/pigment\(\w+,s\.tool,s\.color\)/g,'pigment(s)');
 }
 
 export function tracePreviousGPU(path,source) {
@@ -72,7 +72,19 @@ type Draw=`);
       edit('post({output,language}', 'post({output,language,detailed:recording}');
       edit('await renderPaper(canvas,lost);','await renderPaper(canvas,lost,recording,reportPaperGPU);');
       break;
+    case 'src/render/pencil-preview.ts':
+      edit("pigment(target,'pencil',s.color)",'pigment(s)');
+      break;
     case 'src/render/paper.ts':
+      // The pinned renderer uses a full-size background, so its base origin is (0, 0).
+      edit('graphitePixels, nib','pigment, nib');
+      edit(',grain:GPUTexture|undefined','');
+      edit('grain?.destroy();','');
+      edit(/    grain=texture[\s\S]*?let graphiteColor='';/,'');
+      edit(',{binding:6,resource:grain!.createView()},{binding:7,resource:repeat}','');
+      edit(/const hex=stroke\.color[^;]+;/,'const hex=pigment(stroke);');
+      edit(/      if\(tool===1 && graphiteColor!==hex\)\{[\s\S]*?\n      \}/,'');
+      edit('camera.x%32,camera.y%32,x,y','x,y,0,0');
       edit("import { raster,", "import {gpuWork,type GPUStats} from './gpu-work';\nimport { raster,");
       edit("output:Raster,onLost:()=>void)", "output:Raster,onLost:()=>void,detailed=false,completed?:(timing:GPUStats)=>void)");
       edit("await acquireDevice(onLost);", "await acquireDevice(onLost,detailed);\n  const telemetry=detailed?gpuWork(device,true,completed!):undefined;");
@@ -87,10 +99,9 @@ type Draw=`);
       edit("            if(cached.revision!==tile.revision){","            if(cached.revision!==tile.revision){\n              misses++;");
       edit("              cached.revision=tile.revision;\n            }","              cached.revision=tile.revision;\n            }else hits++;");
       edit("const pass=encoder.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});","const pass=passOf({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]},true);");
-      edit("device.queue.writeTexture({texture:grain!}", "if(detailed)uploads+=32*32*4;device.queue.writeTexture({texture:grain!}");
       edit("      device.queue.submit([encoder.finish()]);", `      if(tracked){
         let resident=0;
-        for(const t of [blank,base,mask,tip,grain])if(t)resident+=t.width*t.height*(t.format==='r8unorm'?1:4);
+        for(const t of [blank,base,mask,tip])if(t)resident+=t.width*t.height*(t.format==='r8unorm'?1:4);
         for(const {texture:t} of tiles.values())resident+=t.width*t.height*4;
         tracked.submit({pending:telemetry!.pending+1,uploads,resident,hits,misses});
       }else device.queue.submit([encoder.finish()]);`);

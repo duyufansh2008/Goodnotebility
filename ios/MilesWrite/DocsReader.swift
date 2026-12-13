@@ -9,6 +9,7 @@ struct DocumentReader: View {
     @State private var leaveFocus = false
     var drawing = PKDrawing()
     var focus = false
+    var commitMarkup: ((BoardBlock) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
     @State private var annotated: URL?
@@ -129,7 +130,11 @@ struct DocumentReader: View {
                 NavigationStack {
                     TextEditor(text: Binding(
                         get: { block.notes[block.page] ?? "" },
-                        set: { block.notes[block.page] = $0.isEmpty ? nil : String($0.prefix(4000)) }
+                        set: { text in
+                            var note = String(text.prefix(4000))
+                            while note.utf16.count > 4000 { note.removeLast() }
+                            block.notes[block.page] = note.isEmpty ? nil : note
+                        }
                     ))
                     .padding().navigationTitle("第 \(block.page + 1) 页笔记")
                     .toolbar { Button("完成") { takingNote = false } }
@@ -140,6 +145,7 @@ struct DocumentReader: View {
                     var map = block.markupInk ?? [:]
                     map[target.page] = bytes
                     block.markupInk = map.isEmpty ? nil : map
+                    commitMarkup?(block)
                     revision = UUID()
                 }
             }

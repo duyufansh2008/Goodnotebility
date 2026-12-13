@@ -50,7 +50,6 @@ struct AssistantPanel: View {
     @State private var share: TutorShare?
     @AppStorage("tutorSearchWorkspace") private var inspect = false
     @AppStorage("localOCR") private var localOCR = false
-    @AppStorage("searchOCRModel") private var ocrModel = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
     @State private var delivery = TutorDelivery()
     @State private var draftID = ""
@@ -653,9 +652,7 @@ struct AssistantPanel: View {
             if let selection, localOCR, !lowPower {
                 do {
                     let worker = BoardSearchIndex.shared
-                    let chosen = try await worker.prepareForTutor(ocrModel)
-                    let text = try await worker.transcript(selection.ink, rect: selection.ink.bounds, model: chosen,
-                                                           mode: .mixed, workspace: context).text
+                    let text = try await worker.transcribe(selection.ink, rect: selection.ink.bounds)
                     if !text.isEmpty && TutorWorkspace.safe(text) { recognition = "圈选识别（请核对）" + text.tutorLimit(1600) }
                 } catch is CancellationError { throw CancellationError() }
                 catch { errorText = String(localized: "本机识别暂不可用，本次仅使用圈选图像。") }
@@ -671,7 +668,7 @@ struct AssistantPanel: View {
                 status = "正在查看资料"
                 let budget = eligible.isEmpty ? limit : 0
                 let snippets = try await TutorWorkspace.lookup(question, books: books, current: current, blocks: available,
-                                                               recognize: localOCR && !lowPower, model: ocrModel, limit: budget)
+                                                               recognize: localOCR && !lowPower, limit: budget)
                 try Task.checkCancellation()
                 try route.check(account)
                 if !snippets.isEmpty || !catalog.items.isEmpty {
@@ -723,7 +720,9 @@ struct AssistantPanel: View {
                         let prior = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0 : nil }
                         output = try Tutor.output(value, previous: prior)
                         if reply.proposal?["kind"] as? String == "text" || answer.isEmpty {
-                            answer = output?.kind == .text ? (output?.text ?? "") : (output?.title ?? "")
+                            if let output, output.kind == .text {
+                                answer = value["text"] as? String ?? prior?.answer ?? output.text
+                            } else { answer = output?.title ?? "" }
                         }
                     }
                 }

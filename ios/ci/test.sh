@@ -19,10 +19,19 @@ bundle="build/Tests-$(uuidgen).xcresult"
 checks=()
 if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
   checks=(
+    -only-testing:MilesWriteTests/PencilTests
+    -only-testing:MilesWriteTests/WebInkTests
+    -only-testing:MilesWriteTests/CloudTests/testLinkedDrawingDoesNotReuploadConvertedInkAndKeepsRemoteKeys
     -only-testing:MilesWriteTests/InkModelTests
     -only-testing:MilesWriteTests/AssistantTests/testDirectTutorStreamsAndRejectsTruncatedTools
     -only-testing:MilesWriteTests/AssistantTests/testLessonNotesIsolatedAndBounded
     -only-testing:MilesWriteTests/AssistantTests/testLessonExerciseAndEditableGeometry
+    -only-testing:MilesWriteTests/SearchTests/testDurableChineseIndexAndRevisionChanges
+    -only-testing:MilesWriteTests/SearchTests/testCacheReplacedOnAtomicSave
+    -only-testing:MilesWriteTests/SearchTests/testLassoKeepsOnlySelectedInkAndPreservesSource
+    -only-testing:MilesWriteTests/SearchTests/testPaddleCTCAndDetectorEdges
+    -only-testing:MilesWriteTests/SearchTests/testPaddleSmallRealDetectionAndRecognition
+    -only-testing:MilesWriteTests/SearchTests/testPinnedPaddleOriginsAndRedirectBoundaries
     -only-testing:MilesWriteTests/AssistantTests/testDeliveryClaimsQuestionOnceRetainsRetryAndKeepsNewDraft
     -only-testing:MilesWriteTests/AssistantTests/testWorkspaceLookupRespectsDirectoryAndArchiveBoundaries
     -only-testing:MilesWriteTests/DocsTests

@@ -73,7 +73,7 @@
   function protectDraft(e:BeforeUnloadEvent){
     if(panel==='notes' && draft!==baseNote){e.preventDefault();e.returnValue='';}
   }
-  function go(index:number){
+  export function go(index:number){
     if(index<1 || index>count || !Number.isInteger(index) || !save())return;
     coverNote=false;page=index;remember(page);
     if(panel==='notes')baseNote=draft=readNote(page);

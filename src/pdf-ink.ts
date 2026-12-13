@@ -7,14 +7,6 @@ export function pdfAnchor(frame:PageFrame):BookAnchor{
   return {id:doc.id,page:index+1,...rotatePoint(doc,rect.x,rect.y),rotation:doc.rotation??0,scale:page.width/640};
 }
 
-export function pdfHit(frames:PageFrame[],point:{x:number;y:number}){
-  const first=frames[0];
-  if(!first)return;
-  const {doc}=first;
-  const p=rotatePoint(doc,point.x,point.y,-(doc.rotation??0));
-  return frames.find(({rect:r})=>r.x<=p.x && p.x<=r.right && r.y<=p.y && p.y<=r.bottom);
-}
-
 export function pageMarks(strokes:Iterable<Stroke>){
   const groups=new Map<string,Stroke[]>();
   for(const s of strokes){

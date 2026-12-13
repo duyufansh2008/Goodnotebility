@@ -141,7 +141,7 @@
         style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
         style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`${f.doc.x-f.rect.x}px ${f.doc.y-f.rect.y}px`}></div>
     {:else}
-    <img class="document-page" class:arriving={f.doc.id===arriving} use:glassPage={f} src={f.page.image} alt={f.label} draggable="false"
+    <img class="document-page" class:video-cover={f.doc.kind==='video'} class:arriving={f.doc.id===arriving} use:glassPage={f} src={f.page.image} alt={f.label} draggable="false"
       style:left={f.rect.x+'px'} style:top={f.rect.y+'px'} style:width={f.page.width+'px'} style:height={f.page.height+'px'}
       style:transform={f.doc.rotation?`rotate(${f.doc.rotation}rad)`:null} style:transform-origin={`${f.doc.x-f.rect.x}px ${f.doc.y-f.rect.y}px`}/>
     {/if}

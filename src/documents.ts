@@ -1,6 +1,6 @@
 import {validRows,type Rows} from './assistant-artifacts.ts';
 import type { Box } from './ink';
-import { rotatedBounds } from './rotation.ts';
+import { rotatedBounds,rotatePoint } from './rotation.ts';
 
 export type DocumentPage = {
   width:number; height:number; image?:string;
@@ -18,6 +18,8 @@ export type DocumentItem = {
 };
 export type MediaItem=DocumentItem & ({kind:'image'|'video'|'epub'}|{kind:'pdf';pdfMode:'flip'});
 export const isMedia=(doc:DocumentItem|undefined):doc is MediaItem=>doc?.kind==='image' || doc?.kind==='epub' || doc?.kind==='video' || doc?.kind==='pdf' && doc.pdfMode==='flip';
+export type FileItem=DocumentItem & ({kind:Exclude<DocumentItem['kind'],'pdf'>}|{kind:'pdf';pdfMode:'flip'});
+export const canTransformFile=(doc:DocumentItem):doc is FileItem=>doc.kind!=='pdf' || doc.pdfMode==='flip';
 export type ImageItem=DocumentItem & {kind:'image'};
 export const isImage=(doc:DocumentItem|undefined):doc is ImageItem=>doc?.kind==='image';
 export const pdfPageLimit=1000, pageLimit=120, previewLimit=72*1024*1024;
@@ -40,6 +42,14 @@ export function pageFrames(item:DocumentItem) {
   });
 }
 export type PageFrame=ReturnType<typeof pageFrames>[number];
+export function pageHit(frames:PageFrame[],point:{x:number;y:number}){
+  const first=frames[0];
+  if(!first)return;
+  const {doc}=first;
+  const p=rotatePoint(doc,point.x,point.y,-(doc.rotation??0));
+  return frames.find(({rect:r})=>r.x<=p.x && p.x<=r.right && r.y<=p.y && p.y<=r.bottom);
+}
+
 export function visibleFrames(doc:DocumentItem,index=0){
   const frames=pageFrames(doc);
   if(doc.pdfMode!=='flip')return frames;
@@ -62,7 +72,7 @@ export function validDocument(d:DocumentItem,lazyPdf=true) {
       pages.add(note.page);
     }
   }
-  if(d.rotation!==undefined && (!isMedia(d) || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
+  if(d.rotation!==undefined && (!canTransformFile(d) || !inRange(d.rotation,-Math.PI,Math.PI)))return false;
   if(d.kind==='sheet' && !validRows(d.rows))return false;
   if(d.kind!=='pdf' && d.original!==undefined && !(typeof d.original==='string' && d.original.length<=pdfDataLimit+100 &&
     /^data:application\/octet-stream;base64,[A-Za-z0-9+/]+=*$/.test(d.original)))return false;

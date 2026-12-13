@@ -95,6 +95,56 @@ extension PencilTests {
     }
 
     @MainActor
+    func testEraserUsesVisibleInkDuringSwitchDragCancelUndoAndReload() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.canvas.zoomScale = 2
+        let center = c.boardCenter
+        func sample(_ x: CGFloat, _ y: CGFloat, _ t: Double = 0) -> InkSample {
+            InkSample(point: CGPoint(x: center.x + x, y: center.y + y), time: t,
+                      force: 0.5, altitude: .pi/2, azimuth: 0, roll: 0)
+        }
+        var ink = InkModel(zoom: 2, size: 4, angle: 0, instrument: .pen)
+        ink.update((-40...40).map { sample(CGFloat($0), 0, Double($0 + 40) / 120) }, ending: true)
+        c.replaceInk(PKDrawing(strokes: [try XCTUnwrap(ink.stroke(color: .black))]))
+        c.undoManager?.removeAllActions()
+        c.instrument = .eraser
+        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
+        var trace = StrokeTrace()
+        trace.append(sample(0, -24))
+        trace.predict([sample(-32, 0)])
+        c.trace.onUpdate?(trace)
+        c.trace.onUpdate?(StrokeTrace())
+        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
+        c.trace.onUpdate?(trace)
+        trace.append(sample(0, 24, 0.1))
+        c.trace.onEnd?(trace, false)
+        let cut = try XCTUnwrap(c.drawing.strokes.first?.mask)
+        XCTAssertFalse(cut.contains(center))
+        XCTAssertTrue(cut.contains(sample(-32, 0).point))
+        XCTAssertTrue(cut.contains(sample(32, 0).point))
+        c.undo()
+        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
+        c.redo()
+        c.save()
+        let saved = try BoardStore(url: path).load()
+        XCTAssertFalse(try XCTUnwrap(saved.drawing.strokes.first?.mask).contains(center))
+        c.tools.byStroke = true
+        var tap = StrokeTrace()
+        tap.append(sample(32, 0))
+        c.trace.onUpdate?(tap)
+        c.trace.onEnd?(tap, false)
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.undo()
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+    }
+
+    @MainActor
     func testQuickActionsPressureAndRealCanvasBinding() throws {
         for curve in PencilPressure.allCases {
             XCTAssertEqual(curve.convert(0), 0)
@@ -124,7 +174,8 @@ extension PencilTests {
         XCTAssertTrue(c.drawing.strokes.isEmpty)
         c.redo()
         c.instrument = .eraser
-        XCTAssertEqual(c.canvas.drawing.strokes.count, 1)
+        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty, "Do not hand visible ink to another renderer on tool switch")
+        XCTAssertEqual(c.drawing.strokes.count, 1)
         c.instrument = .pen
         c.save()
         let decoded = try BoardStore(url: path).load()

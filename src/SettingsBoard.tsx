@@ -11,7 +11,11 @@ import { policies } from './policies';
 import './board-glass.css';
 import './settings.css';
 
+import type {LocalSearch,Status} from './search/types';
 type Props = {
+  search?:LocalSearch;
+  searchStatus:Status;
+  fromHome:boolean;
   online: boolean;
   autoNaming:boolean;
   setNaming:(value:boolean)=>void;
@@ -39,6 +43,7 @@ const sections = [
   {id:'paper', label:tr('纸张'), icon:'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 0v18M12 7a5 5 0 0 1 0 10'},
   {id:'performance', label:tr('性能'), icon:'M4 18a9.5 9.5 0 1 1 16 0M12 14l4-6M6 12H5m14 0h-1M8 8l-1-1M12 6V5M10 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0'},
   {id:'boards', label:tr('画板'), icon:'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v18m4-13h4'},
+  {id:'search', label:tr('搜索'), icon:'M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z'},
   {id:'account', label:tr('账户'), icon:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0Z'},
 ] as const;
 type Section=typeof sections[number]['id'];
@@ -94,6 +99,36 @@ function PreferenceSelect({name,label,options,value}: {
 
 type Action = '' | 'drive' | 'legacy';
 
+function SearchSettings({search,searchStatus:s}:Props){
+  const [error,setError]=useState('');
+  const apply=(enabled:boolean,model=s.model,clear=false)=>{
+    try{setError('');search?.settings(enabled,model,clear);}
+    catch{setError(tr('无法保存设置'));}
+  };
+  return <section className="settings-section" aria-labelledby="search-title">
+    <h2 id="search-title">{tr('手写识别与全局搜索')}</h2>
+    <div className="settings-drive">
+      <Switch size="lg" labelSide="left" label={tr('本机搜索')} checked={s.enabled}
+        disabled={!search} onChange={value=>apply(value)}/>
+      <p>{tr('开启后才下载识别文件。笔迹识别、索引和搜索都在这台设备上完成，索引不随画板同步。')}</p>
+      <p>{tr('标准版约 39–52 MB，高精度版约 94–107 MB。建议使用无线局域网。')}</p>
+    </div>
+    {s.enabled && <>
+      <Choice value={s.model} label={tr('识别模型')} options={[{value:'small',label:tr('标准')},{value:'medium',label:tr('高精度')}]}
+        onValueChange={v=>{if(v==='small'||v==='medium')apply(true,v);}}/>
+      <div className="settings-drive">
+        <p role="status">{s.note}{s.backend?' · '+s.backend:''}</p>
+        {s.stage!=='failed' && <progress className="model-progress" max={100} value={s.stage==='load'?undefined:s.progress} aria-label={tr('搜索准备进度')}/>}
+      </div>
+      <div className="settings-actions">
+        <Button size="lg" onClick={()=>apply(true,s.model,s.stage!=='failed')}>{tr(s.stage==='failed'?'重试':'重建索引')}</Button>
+      </div>
+    </>}
+    {!s.enabled && s.note && <p role="status">{s.note}</p>}
+    {!s.enabled && <Button size="lg" onClick={()=>apply(false,s.model,true)}>{tr('清除本机搜索索引')}</Button>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
 function SettingsBoard(p: Props) {
   const [section, setSection]=useState<Section>(()=>sections.find(item=>item.id===location.hash.slice(1))?.id ??
     (p.boards.length ? 'paper' : 'boards'));
@@ -137,7 +172,7 @@ function SettingsBoard(p: Props) {
       <h1 ref={heading} tabIndex={-1}>{tr('设置')}</h1>
       {p.back && <Button size="lg" disabled={busy} onClick={p.back} iconPosition="start"
         icon={<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none"/></svg>}>
-        {tr('返回画板')}
+        {tr(p.fromHome?'返回主页':'返回画板')}
       </Button>}
     </header>
     <nav className="settings-navigation" aria-label={tr('设置')}>
@@ -165,6 +200,7 @@ function SettingsBoard(p: Props) {
         <Button size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</Button>
       </section>
     </>}
+    {section==='search' && <SearchSettings {...p}/>}
     {section==='performance' && <RenderSettings/>}
     {section==='boards' &&
     <section className="settings-section" aria-labelledby="settings-boards-title">
