@@ -31,6 +31,8 @@
   import { documentAccept, download, isMedia, canTransformFile, type FileItem, pageHit, pageFrames, visibleFrames, type PdfMode, type DocumentItem } from './documents';
   import Icon from './Icon.svelte';
   import TextFormats from './TextFormats.svelte';
+  import type {BoardView as AssistantView,PendingEdit,Target} from './assistant-board';
+  import type {Source} from './assistant-history';
   import AssistantCue from './AssistantCue.svelte';
   const loadAssistant=()=>import('./AssistantPanel.svelte');
   import { snapshot } from './ai-snapshot';
@@ -161,7 +163,7 @@
   const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
   let cue=$state.raw<InkCue|null>(null);
   let assistantPanel=$state.raw<ReturnType<typeof import('./AssistantPanel.svelte').default>>();
-  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<{image:string;version:string}>|undefined;auto:boolean;restore:boolean}|null>(null);
+  let assistant=$state.raw<{object:BoardChat;origin:Anchor & {scale:number};capture:Promise<{image:string;version:string}>|undefined;auto:boolean;restore:boolean;focusId?:string}|null>(null);
   // A new or recalled chat must leave its close and resize controls clear of the toolbar.
   function boardViewport(){
     const toolbar=assistButton?.closest('aside');
@@ -186,6 +188,48 @@
     const version=captureVersion();
     const image=await snapshot(engine.scene,{...engine.camera},canvas.clientWidth,canvas.clientHeight,reader?.capture(),turns);
     return {image,version};
+  }
+  function assistantView(focusId?:string):AssistantView{
+    const {x,y,zoom}=engine.camera,activeBoard=board,thread=assistant?.object.id;
+    return {scene:engine.scene,turns,reading,page:reader?.currentPage(),selected:selected?.id??focusId,
+      view:{x,y,right:x+canvas.clientWidth/zoom,bottom:y+canvas.clientHeight/zoom},
+      current:()=>loaded && !log && !disposed && !switching && board===activeBoard && assistant?.object.id===thread};
+  }
+  function locate({id,page}:Source){
+    const item=engine.scene.get(id);
+    if(!item || !assistant || !loaded || switching || log || disposed || placement || engine.active || previewing)return false;
+    let box:import('./ink').Box;
+    if(item.tool==='document'){
+      if(item.kind==='epub'){
+        if(reader && !reader.save())return false;
+        if(reading===id)reader?.go(page);
+        else{rememberPage(id,page);openBook(item);}
+        box=spreadFrame(item).box;
+      }else{
+        const frame=pageFrames(item)[item.kind==='video'?0:page-1];
+        if(!frame)return false;
+        if(item.pdfMode==='flip')goToPage(item,page-1);
+        box=frame.box;
+      }
+    }else if(item.tool==='text')box=blockBox(item);
+    else return false;
+    // Bring the conversation with the source. On narrow screens put the page above it.
+    const chat=assistant.object,{width,height}=boardViewport();
+    const stacked=width<chat.width+290;
+    const size=Math.max(.42,Math.min(1,(width-28)/chat.width,(height-76)*(stacked ? .55 : 1)/chat.height));
+    const left=width-chat.width*size-14,top=height-chat.height*size-14;
+    const w=Math.max(64,(stacked?width:left)-28),h=Math.max(64,(stacked?top:height)-76);
+    const zoom=Math.max(.125,Math.min(1.25,w/(box.right-box.x),h/(box.bottom-box.y)));
+    const x=(box.x+box.right-(w+28)/zoom)/2,y=(box.y+box.bottom-(h+124)/zoom)/2;
+    engine.camera={x,y,zoom};
+    positionChat({...chat,x:x+(stacked?(width-chat.width*size)/2:left)/zoom,y:y+(stacked?top:Math.max(64,top/2))/zoom,scale:size/zoom},true);
+    engine.changed();
+    return true;
+  }
+  function applyEdit({before,after}:PendingEdit){
+    if(!assistant || temporary || readonly || log || switching || busy || placement || editing || previewing || engine.active ||
+      before.id!==after.id || before.tool!==after.tool || (reading===before.id && reader && !reader.save()))return false;
+    return changeBlock(before,after);
   }
   function chooseSelection(){
     finishText();closePanels();leaveLasso();engine.finish();engine.hide();flushSync(()=>{selecting=true;});
@@ -254,7 +298,7 @@
     if(before.tool==='document')refreshDocuments();
     if(!after && remotePending)queueMicrotask(()=>{if(!disposed)void sync().catch(()=>{});});
   }
-  function changeBlock(before:Block,after:Block|null){
+  function changeBlock(before:Target,after:Target|null){
     if(log || !loaded || disposed || engine.scene.get(before.id)!==before){message(tr("这个块已更新，请重新选择"));return false;}
     const put=after?[after]:[];
     const remove:Item[]=[before];
@@ -270,6 +314,7 @@
   }
   function openAssistant(anchor:Anchor,auto:boolean,mark?:Stroke,existing?:BoardChat){
     if(temporary || !loaded || assistant || busy || placement || switching || previewing)return;
+    const focusId=selected?.id;
     finishText();clearSelection();leaveLasso();closePanels();engine.hide();cue=null;
     if(mark && engine.scene.get(mark.id)){
       const last=history.at(-1);
@@ -281,7 +326,7 @@
     void capture?.catch(()=>{}); // The panel handles capture errors after its module loads.
     const c=engine.camera;
     const object=existing ?? placeChat(c,anchor,boardViewport());
-    assistant={object,origin:{x:c.x+anchor.x/c.zoom,y:c.y+anchor.y/c.zoom,scale:1/c.zoom},auto,capture,restore:!!existing};
+    assistant={object,focusId,origin:{x:c.x+anchor.x/c.zoom,y:c.y+anchor.y/c.zoom,scale:1/c.zoom},auto,capture,restore:!!existing};
     if(!existing)saveChat(board,object);
   }
   async function insertOutput(output:string|DocumentItem){
@@ -1061,7 +1106,7 @@
     style:transform={'translate3d('+((-camera.x%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,'+((-camera.y%24)*camera.zoom+(gridZoom-camera.zoom)*24)+'px,0) scale('+camera.zoom/gridZoom+')'}></div>
   <DocumentLayer documents={paperDocuments} {turns} ink={bookInk} {camera} {arriving} jump={goToPage}>
     {#if assistant}
-      {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {insertOutput} closed={closeAssistant}/>
+      {#await loadAssistant() then module}<module.default bind:this={assistantPanel} {...assistant} {positionChat} panPaper={(x,y)=>engine.panBy(x,y)} {camera} historyOnly={log} {captureBoard} {captureVersion} {assistantView} {locate} {applyEdit} {insertOutput} closed={closeAssistant}/>
       {:catch}<button class="material" style:position="absolute" style:pointer-events="auto" style:left={assistant.object.x+'px'} style:top={assistant.object.y+'px'} onclick={closeAssistant}>{tr("助教未能载入，点此返回画布")}</button>{/await}
     {/if}
   </DocumentLayer>

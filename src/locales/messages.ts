@@ -1,5 +1,17 @@
 // Simplified Chinese source → Traditional Chinese and English.
 export const messages:Record<string,readonly [string,string]>={
+  "提问时发送本画板目录，按需查看资料":["提問時傳送本畫板目錄，按需查看資料","Share this board’s index and let the tutor inspect relevant items"],
+  "视频时间超出范围":["影片時間超出範圍","Time outside the video"],
+  "第 {0} 页":["第 {0} 頁","Page {0}"],
+  "已查看":["已查看","Viewed"],
+  "预览修改":["預覽修改","Proposed change"],
+  "应用到原件":["套用至原件","Apply to original"],
+  "已修改，可在画板撤销":["已修改，可在畫板復原","Applied. Use Undo on the board to revert."],
+  "正在查看画板资料…":["正在查看畫板資料…","Reading board items…"],
+  "画板内容已变化，请重新提问":["畫板內容已變更，請重新提問","The board changed. Ask again."],
+  "原件已变化，请重新提问":["原件已變更，請重新提問","The original changed. Ask again."],
+  "没有找到对应的画板资料或页码":["找不到對應的畫板資料或頁碼","Could not find this board item or page"],
+  "无法按此要求修改，请指定文件和改动":["無法按此要求修改，請指定檔案和變更","Specify the file and the change to make"],
   "书中没有可显示的正文":["書中沒有可顯示的正文","No readable pages in this book"],
   "跳到书页":["跳至書頁","Go to page"],
   "双指缩放、旋转":["雙指縮放、旋轉","Pinch or twist to resize and rotate"],
