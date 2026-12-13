@@ -81,7 +81,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
     private let rulerTap = UITapGestureRecognizer()
-    var inkWorkspace: String?
     let liveInk = LiveInk()
     private let tiles = InkTiles()
     var drawing: PKDrawing {
@@ -425,6 +424,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             scrollViewDidZoom(canvas)
         default: break
         }
+    }
+
+    func highlightSearch(_ bounds: CGRect) {
+        let highlight = UIView(frame: bounds.insetBy(dx: -4, dy: -3).applying(
+            CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale)))
+        highlight.isUserInteractionEnabled = false
+        highlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.38)
+        highlight.layer.cornerRadius = 5
+        canvas.addSubview(highlight)
+        UIView.animate(withDuration: 0.45, delay: 1.6, options: [.allowUserInteraction],
+                       animations: { highlight.alpha = 0 }, completion: { _ in highlight.removeFromSuperview() })
     }
 
     func go(to center: CGPoint, animated: Bool = true) {

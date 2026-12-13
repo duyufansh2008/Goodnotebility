@@ -82,6 +82,7 @@ private struct NativeSettings: View {
     @AppStorage("hover") private var hover = true
     @AppStorage("prediction") private var prediction = true
     @AppStorage("localOCR") private var ocr = false
+    @ObservedObject private var documents = DocumentOCR.shared
     @AppStorage("meter") private var meter = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("summonAssistant") private var summon = true
@@ -98,16 +99,13 @@ private struct NativeSettings: View {
     @State private var journal = false
     @State private var tutorial = false
     @State private var measuring = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.temporal
     @State private var rebuilding: Task<Void, Never>?
     @State private var scanProgress: Double = 0
-    @State private var transfer: SearchTransfer?
     @State private var scanStatus = ""
     @State private var energyRestricted = false
     @State private var confirmRemoval = false
     @AppStorage("focusMode") private var focusMode = false
     @AppStorage("tutorSearchWorkspace") private var tutorSearchWorkspace = false
-    @AppStorage("inkSampling") private var inkSampling = true
     @State private var showTrace = false
     @State private var navigateAfterDismiss: DeskPanel?
 
@@ -470,34 +468,30 @@ private struct NativeSettings: View {
                 .onChange(of: ocr) { _, enabled in
                     stopRebuilding()
                     scanStatus = ""
-                    if !enabled { Task { await BoardSearchIndex.shared.clear() } }
                 }
-            if !ocr { note("关闭后仍能搜画板名、输入的文字和文件名。") }
             if ocr {
-                RecognitionChoice(model: $model)
-                    .onChange(of: model) { _, _ in
-                        stopRebuilding()
-                        scanStatus = ""
-                    }
+                DocumentOCRStatus()
+                note("手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。")
                 if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
                 if rebuilding != nil {
-                    if let transfer {
-                        SearchTransferView(transfer: transfer)
-                    } else {
-                        ProgressView(value: scanProgress)
-                    }
+                    ProgressView(value: scanProgress)
                     action("停止") { stopRebuilding() }
                 } else {
                     HStack {
-                        action("重建索引", primary: true) { rebuild() }.disabled(lowPower || energyRestricted)
+                        action("重建索引", primary: true) { rebuild() }.disabled(lowPower || energyRestricted || !documents.ready)
                         action("清除缓存") {
-                            Task { await BoardSearchIndex.shared.clear(); scanStatus = settingText("缓存已清除，下次查询会重新识别。") }
+                            Task {
+                                do { try await BoardSearchIndex.shared.clearIndex()
+                                    scanStatus = settingText("缓存已清除，下次查询会重新识别。")
+                                } catch { scanStatus = error.localizedDescription }
+                            }
                         }
                     }
                 }
                 if !scanStatus.isEmpty { Text(scanStatus).font(.footnote).foregroundStyle(.secondary) }
             } else {
                 note("关闭后仍可查找画板名称、文字和文档内容。")
+                if let issue = documents.error { Text(issue) }
             }
             action("搜索画板") { leave(.search) }.disabled(rebuilding != nil)
             if SearchModel.allCases.flatMap(SearchAsset.suite).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
@@ -505,21 +499,18 @@ private struct NativeSettings: View {
                     .disabled(rebuilding != nil)
                     .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
                         Button(settingText("删除识别文件"), role: .destructive) {
+                            ocr = false
                             Task {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
-                                    ocr = false
-                                    model = .temporal
                                 } catch { self.error = error.localizedDescription }
                             }
                         }
                     }
             }
         }
-        card("本机笔迹采样") {
-            toggle("自动学习手写样本", $inkSampling)
-                .accessibilityIdentifier("settings-ink-sampling")
-            note("仅本机保存书写节奏和纠正过的字。关闭后停止新增，清除样本不影响原笔迹。")
+        card("旧版手写样本") {
+            note("此版本已停止采样。清除旧版纠错和书写节奏不会删除笔迹。")
             Button(settingText("清除本机手写样本"), role: .destructive) { clearSamples = true }
                 .frame(minHeight: 44)
                 .disabled(clearingSamples || rebuilding != nil)
@@ -544,7 +535,6 @@ private struct NativeSettings: View {
         guard let task = rebuilding else { return }
         task.cancel()
         rebuilding = nil
-        transfer = nil
         scanStatus = ""
     }
 
@@ -552,26 +542,17 @@ private struct NativeSettings: View {
         guard save() else { error = board.issue ?? settingText("保存失败"); return }
         guard ocr, !lowPower, !energyRestricted, rebuilding == nil else { return }
         let items = candidates
-        let chosen = model
         scanProgress = 0
-        transfer = chosen == .vision ? nil : SearchTransfer(phase: .checking)
         scanStatus = ""
         rebuilding = Task { @MainActor in
-            defer { if !Task.isCancelled { rebuilding = nil; transfer = nil } }
+            defer { if !Task.isCancelled { rebuilding = nil } }
             let worker = BoardSearchIndex.shared
             do {
-                await worker.clear()
-                try await worker.prepare(chosen) { value in
-                    Task { @MainActor in
-                        if rebuilding != nil && model == chosen && transfer != nil { transfer = value }
-                    }
-                }
                 try Task.checkCancellation()
-                transfer = nil
                 for (i, book) in items.enumerated() {
                     try Task.checkCancellation()
                     scanStatus = settingText("正在建立索引") + " · " + String(i + 1) + "/" + String(items.count)
-                    try await worker.rebuild(book, model: chosen)
+                    try await worker.rebuild(book)
                     try Task.checkCancellation()
                     scanProgress = Double(i + 1) / Double(items.count)
                 }
@@ -732,46 +713,3 @@ private struct SettingsPaperPreview: View {
 
 /// Two presentation choices over the existing engines. Legacy selections
 /// remain active until the user explicitly switches.
-struct RecognitionChoice: View {
-    @Binding var model: SearchModel
-    @State private var help = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button { help = true } label: {
-                HStack(spacing: 6) {
-                    Text(settingText("识别方式")).foregroundStyle(.primary)
-                    Image(systemName: "questionmark.circle").foregroundStyle(Color.accentColor)
-                }.frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(settingText("两种识别方式有什么区别？"))
-            .accessibilityIdentifier("recognition-help")
-            .popover(isPresented: $help) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(settingText("轻量版 · 27.5 MB")).font(.headline)
-                    Text(settingText("适合手写笔记。结合笔顺和字形，支持本机纠错。"))
-                    Text(settingText("增强版 · 160 MB")).font(.headline)
-                    Text(settingText("适合截图和扫描件。两个图像模型交叉识别，处理更慢，不使用笔顺。"))
-                    Text(settingText("只影响搜索和转文字，不改变笔迹或书写速度。")).foregroundStyle(.secondary)
-                }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    .padding(20).frame(idealWidth: 320, maxWidth: 350)
-            }
-            Spacer(minLength: 0)
-            if model == .temporal || model == .quality {
-                Picker(settingText("识别方式"), selection: $model) {
-                    Text(settingText("轻量版")).tag(SearchModel.temporal)
-                    Text(settingText("增强版")).tag(SearchModel.quality)
-                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 210)
-            } else {
-                Menu {
-                    Button(settingText("轻量版")) { model = .temporal }
-                    Button(settingText("增强版")) { model = .quality }
-                } label: {
-                    Text(model.title).font(.subheadline)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
-            }
-        }
-    }
-}

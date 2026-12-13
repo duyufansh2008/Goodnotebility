@@ -3112,6 +3112,57 @@
         }
       }
     },
+    "手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting is recognized on this device. Turn this on to download PaddleOCR for images and scans. The index stays on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫由系統在本機辨識。開啟後下載 PaddleOCR 辨識圖片和掃描檔，索引僅儲存在這台裝置上。"
+          }
+        }
+      }
+    },
+    "旧版手写样本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legacy handwriting samples"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舊版手寫樣本"
+          }
+        }
+      }
+    },
+    "此版本已停止采样。清除旧版纠错和书写节奏不会删除笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sample collection has stopped. Clearing old corrections and timing data leaves your handwriting intact."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本已停止採樣。清除舊版更正和書寫節奏不會刪除筆跡。"
+          }
+        }
+      }
+    },
     "在当前工作区本机检索，发送前可核对摘录和按需查看的文件。圈选提问只使用选中笔迹，不检索其他画板。": {
       "extractionState": "manual",
       "localizations": {

@@ -436,7 +436,7 @@ enum TutorWorkspace {
     /// Use existing local OCR caches/engines only. Never initiate a download or a
     /// cloud request from the tutor's local search pass.
     static func lookup(_ query: String, books: [Notebook], current: Notebook,
-                       blocks: [BoardBlock], recognize: Bool, model: SearchModel, limit: Int) async throws -> [TutorExcerpt] {
+                       blocks: [BoardBlock], recognize: Bool, limit: Int) async throws -> [TutorExcerpt] {
         guard limit > 0, !current.archived, !autoPrompt(query), safe(query) else { return [] }
         let tokens = terms(query)
         let available = books.filter { book in
@@ -509,12 +509,12 @@ enum TutorWorkspace {
             }
         }
         if recognize && ranking.count < limit && !tokens.isEmpty {
-            let chosen = try await BoardSearchIndex.shared.prepareForTutor(model)
+            try await BoardSearchIndex.shared.prepareForTutor()
             for book in candidates {
                 try Task.checkCancellation()
                 try SearchModel.checkPower()
                 for token in tokens {
-                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, model: chosen)
+                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2)
                     for hit in hits where !hit.approximate {
                         append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
                     }
