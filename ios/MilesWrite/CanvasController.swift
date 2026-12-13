@@ -100,6 +100,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet {
             if oldValue != instrument {
                 inkSelection = nil
+                if instrument != .move { stopVideo() }
                 previous = oldValue
                 palette = false
                 if ready && instrument != .move && instrument != .lasso {
@@ -113,7 +114,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var inkGroups = [String: String]()
     var shapeAssist = true
     var lowPower = false
-    var askGesture = false
+    var askGesture = true
+    var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
     var scene: Board {
         Board(drawing: canvas.drawing, zoom: canvas.zoomScale, center: boardCenter,
@@ -158,7 +160,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready, self.usesWebInk else { return }
             self.cursor.hideTip()
-            self.meter.tick(lowPower: self.lowPower)
+            self.meter.tick(lowPower: self.lowPower, action: .writing)
             self.liveInk.update(samples, in: self)
         }
         trace.onEnd = { [weak self] samples, _ in
@@ -482,11 +484,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         positionObjects()
-        meter.tick(lowPower: lowPower)
+        meter.tick(lowPower: lowPower, action: zoomingBoard ? .zoom : .pan)
         changed()
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        meter.tick(lowPower: lowPower, action: .zoom)
         trace.zoom = canvas.zoomScale
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }

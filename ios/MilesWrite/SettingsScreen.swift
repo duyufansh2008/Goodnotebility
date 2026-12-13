@@ -57,6 +57,8 @@ private struct NativeSettings: View {
     @AppStorage("localOCR") private var ocr = false
     @AppStorage("meter") private var meter = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
+    @AppStorage("summonAssistant") private var summon = true
+    @AppStorage("metalInk") private var metal = false
     @AppStorage("autoName") private var autoName = false
     @State private var section = PreferencePage.paper
     @State private var error = ""
@@ -316,6 +318,9 @@ private struct NativeSettings: View {
             toggle("悬停笔尖", $hover).disabled(lowPower)
             toggle("预测轨迹预览", $prediction).disabled(lowPower)
             note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+            note("笔迹追踪只用本机采样预测短暂的笔尖位置，不会修改已保存的笔迹。")
+            toggle("Metal 实时笔迹", $metal).disabled(lowPower)
+            note("设备不支持时自动使用系统图层。省电模式下暂停 Metal。")
             action("采样与笔迹追踪") { showTrace = true }
         }
         card("屏幕刷新率采样") {
@@ -334,6 +339,20 @@ private struct NativeSettings: View {
                 VStack(spacing: 10) {
                     LabeledContent(settingText("采样点"), value: String(report.frames))
                     LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
+                    ForEach(FrameMonitor.Activity.allCases, id: \.self) { activity in
+                        let sample = SettingsSample(board.meter.history(for: activity))
+                        if sample.frames > 0 {
+                            LabeledContent(settingText(activity.rawValue),
+                                value: "\(sample.fps) fps · P95 " + String(format: "%.1f ms", sample.p95 * 1000))
+                        }
+                    }
+                    ForEach(board.meter.distribution, id: \.label) { bin in
+                        HStack {
+                            Text(verbatim: bin.label).font(.caption.monospacedDigit()).frame(width: 80, alignment: .leading)
+                            ProgressView(value: Double(bin.count), total: Double(report.frames))
+                            Text(verbatim: String(bin.count)).font(.caption.monospacedDigit())
+                        }
+                    }
                     LabeledContent(settingText("第 95 百分位帧间隔"), value: String(format: "%.1f ms", report.p95 * 1000))
                 }
                 .id(measuring)
@@ -349,7 +368,10 @@ private struct NativeSettings: View {
             if autoName {
                 action("根据当前画面建议名称") { dismiss(); suggest() }
             }
-            toggle("画小团团打开助教", $gesture)
+            toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
+                if !on { gesture = false }
+            }
+            toggle("继续按住，发送画布截图", $gesture).disabled(!summon)
             note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
         }
         card("画板列表") {

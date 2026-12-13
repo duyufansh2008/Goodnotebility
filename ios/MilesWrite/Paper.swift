@@ -215,11 +215,26 @@ final class FrameMonitor: NSObject {
     private(set) var worst: TimeInterval = 0
     // Fixed-size ring of real display callback intervals during canvas activity.
     private(set) var intervals: [TimeInterval] = []
+    enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放" }
+    private var actions = [Activity]()
+    private var action = Activity.writing
+    func history(for action: Activity) -> [TimeInterval] {
+        zip(intervals, actions).compactMap { $0.1 == action ? $0.0 : nil }
+    }
+    struct Bin { let label: String; let count: Int }
+    var distribution: [Bin] {
+        let labels = ["≤ 9 ms", "9–17 ms", "17–34 ms", "34–67 ms", "> 67 ms"]
+        let limits = [0.009, 0.017, 0.034, 0.067]
+        var counts = Array(repeating: 0, count: labels.count)
+        for value in intervals { counts[limits.firstIndex { value <= $0 } ?? limits.count] += 1 }
+        return labels.indices.map { Bin(label: labels[$0], count: counts[$0]) }
+    }
     private var slot = 0
     func reset() {
         stop()
         intervals.removeAll(keepingCapacity: true)
         slot = 0
+        actions.removeAll(keepingCapacity: true)
         fps = 0
         worst = 0
     }
@@ -228,8 +243,9 @@ final class FrameMonitor: NSObject {
     private var activity: TimeInterval = 0
     var enabled = false { didSet { if !enabled { stop() } } }
 
-    func tick(lowPower: Bool) {
+    func tick(lowPower: Bool, action: Activity = .writing) {
         guard enabled else { return }
+        self.action = action
         activity = CACurrentMediaTime()
         guard link == nil else { return }
         let driver = CADisplayLink(target: self, selector: #selector(frame))
@@ -248,8 +264,10 @@ final class FrameMonitor: NSObject {
             let interval = driver.timestamp - previous
             if intervals.count < 1200 {
                 intervals.append(interval)
+                actions.append(action)
             } else {
                 intervals[slot] = interval
+                actions[slot] = action
                 slot = (slot + 1) % intervals.count
             }
             worst = max(worst, interval)

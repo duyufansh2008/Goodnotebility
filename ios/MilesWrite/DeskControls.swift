@@ -105,12 +105,12 @@ extension WritingDesk {
 
     func showTutor(auto: Bool) {
         guard !tutorVisible else { return }
-        board.selected = nil
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
         tutorOffset = .zero
-        if auto, let point = board.summonCenter {
+        if let point = board.summonCenter {
             tutorAnchor = point
+            board.summonCenter = nil
         } else { tutorAnchor = nil }
         tutorVisible = true
     }

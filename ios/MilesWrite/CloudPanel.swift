@@ -90,6 +90,17 @@ struct AccountPanel: View {
                 catch { account.message = error.localizedDescription }
             }.accessibilityIdentifier("workspace-switch")
         }
+        if account.inAccountWorkspace {
+            Section {
+                NavigationLink {
+                    GuestBoardPicker(account: account)
+                } label: {
+                    Label("从游客空间复制画板", systemImage: "doc.on.doc")
+                }.accessibilityIdentifier("guest-copy-open")
+            } footer: {
+                Text("选择本机游客画板，复制到当前账号的书架。原件仍在游客空间，副本默认不上传。")
+            }
+        }
         if account.subject != "admin", account.inAccountWorkspace {
             Section {
                 if account.drive {
@@ -229,6 +240,97 @@ struct AccountPanel: View {
     }
 }
 
+
+private struct GuestBoardPicker: View {
+    @ObservedObject var account: CloudAccount
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidates: [Notebook] = []
+    @State private var selected = Set<UUID>()
+    @State private var opened: UInt64?
+    @State private var confirmation = false
+    @State private var job: Task<Void, Never>?
+    @State private var failure = ""
+
+    var body: some View {
+        List {
+            if let opened, account.inAccountWorkspace, account.generation == opened {
+                if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+                if candidates.isEmpty && failure.isEmpty {
+                    Text("游客空间里还没有已保存的画板。").foregroundStyle(.secondary)
+                } else if !candidates.isEmpty {
+                    Section {
+                        ForEach(candidates) { book in
+                            Button {
+                                if !selected.insert(book.id).inserted { selected.remove(book.id) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                                    Text(book.name).foregroundStyle(.primary)
+                                }.frame(minHeight: 36)
+                            }
+                            .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+                        }
+                    } header: {
+                        Text("选择游客画板")
+                    } footer: {
+                        Text("副本只保存到这台设备上的当前账号，游客原件不变。每份副本都需要单独开启 Drive 同步。")
+                    }
+                    Button("复制所选画板（\(selected.count)）") { confirmation = true }
+                        .disabled(selected.isEmpty)
+                        .accessibilityIdentifier("guest-copy-request")
+                }
+            }
+        }
+        .disabled(job != nil)
+        .navigationTitle("复制游客画板")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay {
+            if job != nil { ProgressView("正在复制…").padding().deskMaterial() }
+        }
+        .confirmationDialog("将所选 \(selected.count) 块画板复制到当前账号的本机书架？",
+                            isPresented: $confirmation, titleVisibility: .visible) {
+            Button("确认复制，不上传") { copySelection() }
+            Button("取消", role: .cancel) {}
+        }
+        .onAppear {
+            guard opened == nil else { return }
+            opened = account.generation
+            do {
+                candidates = try account.guestCandidates()
+                account.dismissGuestHint()
+            } catch { failure = error.localizedDescription }
+        }
+        .onChange(of: account.generation) { _, _ in
+            cancel()
+            dismiss()
+        }
+        .onDisappear { cancel() }
+    }
+
+    private func cancel() {
+        confirmation = false
+        job?.cancel()
+        job = nil
+        candidates = []
+        selected.removeAll()
+        opened = nil
+    }
+
+    private func copySelection() {
+        guard job == nil, let opened, !selected.isEmpty else { return }
+        let ids = selected
+        failure = ""
+        job = Task {
+            defer { job = nil }
+            do {
+                try await account.copyGuests(ids, generation: opened)
+                dismiss()
+            } catch is CancellationError {
+                return
+            } catch { failure = error.localizedDescription }
+        }
+    }
+}
 
 struct WorkspaceRecovery: View {
     @ObservedObject var account: CloudAccount

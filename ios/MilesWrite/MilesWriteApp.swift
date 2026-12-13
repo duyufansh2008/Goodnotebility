@@ -35,7 +35,7 @@ struct Destination {
 private struct Canvas: UIViewControllerRepresentable {
     let controller: CanvasController
     let fingerDrawing: Bool
-    let prediction, hover, lowPower, meter, shapes, gesture: Bool
+    let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
     func updateUIViewController(_ c: CanvasController, context: Context) {
         c.setFingerDrawing(fingerDrawing)
@@ -44,7 +44,9 @@ private struct Canvas: UIViewControllerRepresentable {
         c.lowPower = lowPower
         c.meter.enabled = meter
         c.shapeAssist = shapes
-        c.askGesture = gesture
+        c.askGesture = summon
+        c.allowGestureScreenshot = summon && gesture
+        c.liveInk.preferMetal = metal && !lowPower
     }
 }
 
@@ -72,6 +74,8 @@ struct WritingDesk: View {
     @AppStorage("localOCR") var localOCR = false
     @AppStorage("meter") var meter = false
     @AppStorage("holdToSendScreenshot") var gesture = false
+    @AppStorage("summonAssistant") var summon = true
+    @AppStorage("metalInk") var metal = false
     @AppStorage("autoName") var autoName = false
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
@@ -121,7 +125,12 @@ struct WritingDesk: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
                 perform { load(try result.get()) }
             }
-            .onOpenURL { url in if url.isFileURL { load(url) } }
+            .onOpenURL { url in
+                if url.isFileURL && !account.workspaceLocked {
+                    showLibrary = false
+                    load(url)
+                }
+            }
             .alert("重命名画板", isPresented: $rename) {
                 TextField("名称", text: $title)
                 Button("取消", role: .cancel) {}
@@ -145,7 +154,7 @@ struct WritingDesk: View {
                 if let point { beginText(at: point); board.textPoint = nil }
             }
             .onChange(of: board.ask) { _, go in
-                if go { board.ask = false; showTutor(auto: true) }
+                if go { board.ask = false; showTutor(auto: summon && gesture) }
             }
             .task {
                 bindSync()
@@ -159,7 +168,7 @@ struct WritingDesk: View {
 
     private var desk: some View {
         Canvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
-               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture)
+               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }
         .background { if !showLibrary && panel == nil && !reading && !showSettings &&

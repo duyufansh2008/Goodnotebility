@@ -304,6 +304,34 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         visitingGuest = guest && !subject.isEmpty
         workspaceLocked = false
         if !backupEnabled { restoreBackup() }
+        if inAccountWorkspace, !backupEnabled, !UserDefaults.standard.bool(forKey: guestHintKey),
+           (try? library.guestCandidates().isEmpty) == false {
+            backupMessage = "点按选择要复制到账号的游客画板"
+        }
+    }
+
+    private var guestHintKey: String { "GuestCopy.hint." + Library.key(subject) }
+
+    func dismissGuestHint() {
+        guard inAccountWorkspace else { return }
+        UserDefaults.standard.set(true, forKey: guestHintKey)
+        if !backupEnabled { backupMessage = "" }
+    }
+
+    func guestCandidates() throws -> [Notebook] {
+        guard inAccountWorkspace, let library else { throw CloudFailure.identity }
+        return try library.guestCandidates()
+    }
+
+    func copyGuests(_ ids: Set<UUID>, generation expected: UInt64) async throws {
+        guard generation == expected, inAccountWorkspace, let library else { throw CloudFailure.identity }
+        let workspace = Library.key(subject)
+        try await library.copyGuests(ids, into: workspace) {
+            self.generation == expected && self.inAccountWorkspace
+        }
+        // The copies have new UUIDs with no Drive approval or checkpoint.
+        dismissGuestHint()
+        message = "已复制 \(ids.count) 块画板到本机账号书架。游客原件已保留，未上传。"
     }
 
     private func stopBackup() {

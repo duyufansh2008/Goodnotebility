@@ -42,6 +42,22 @@ final class LiveInk {
     private let forecast = CAShapeLayer()
     private let outline = CAShapeLayer()
     private var chunks = [CAShapeLayer]()
+    private var metal: MetalInk?
+    private var drawingOnMetal = false
+    private weak var canvas: PKCanvasView?
+    var preferMetal = false {
+        didSet {
+            guard preferMetal != oldValue else { return }
+            if preferMetal, let canvas {
+                metal = MetalInk()
+                metal?.attach(to: canvas)
+            } else {
+                metal?.hide()
+                drawingOnMetal = false
+                metal = nil
+            }
+        }
+    }
     private var model: InkModel?
     private var previewShape: InkModel.Shape?
     private var snapped: (InkModel.Shape, CGPoint)?
@@ -144,6 +160,8 @@ final class LiveInk {
     }
 
     func cancel() {
+        metal?.hide()
+        drawingOnMetal = false
         hold?.invalidate()
         hold = nil
         cue?.invalidate()
@@ -165,10 +183,12 @@ final class LiveInk {
     func update(_ trace: StrokeTrace, in board: CanvasController) {
         guard let sample = trace.samples.last else { cancel(); return }
         guard !consumed else { return }
+        guard !consumed else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if model == nil {
+            drawingOnMetal = preferMetal && metal != nil && !board.lowPower
             let zoom = board.canvas.zoomScale
             model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
             let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
@@ -199,20 +219,10 @@ final class LiveInk {
                                   now: ProcessInfo.processInfo.systemUptime,
                                   changedFrom: trace.dirtyIndex, trackMotion: board.trace.observePredictions) ?? 0
         guard let model, !model.points.isEmpty else { return }
-        let count = (model.points.count + stride - 1) / stride
-        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
-        let start = min(chunks.count, dirty / stride)
-        for index in start..<count {
-            if index == chunks.count {
-                let layer = CAShapeLayer()
-                layer.fillColor = color.cgColor
-                group.addSublayer(layer)
-                chunks.append(layer)
-            }
-            let lower = max(0, index * stride - 1)
-            let upper = min((index + 1) * stride, model.points.count)
-            chunks[index].path = model.path(model.points[lower..<upper])
+        if drawingOnMetal {
+            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
         }
+        if !drawingOnMetal { renderLayers(model, dirty: dirty) }
         expiry?.invalidate()
         if !model.predicted.isEmpty {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
@@ -234,6 +244,7 @@ final class LiveInk {
                 hold = schedule(deadline) { [weak board] live in
                     guard let board, let model = live.model, let tip = model.raw.last?.point,
                           let shape = model.fittedShape() else { return }
+                    live.metal?.hide()
                     live.snapped = (shape, tip)
                     live.previewShape = shape
                     live.chunks.forEach { $0.isHidden = true }
@@ -247,6 +258,23 @@ final class LiveInk {
         }
     }
 
+    private func renderLayers(_ model: InkModel, dirty: Int) {
+        let count = (model.points.count + stride - 1) / stride
+        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
+        let start = min(chunks.count, dirty / stride)
+        for index in start..<count {
+            if index == chunks.count {
+                let layer = CAShapeLayer()
+                layer.fillColor = color.cgColor
+                group.addSublayer(layer)
+                chunks.append(layer)
+            }
+            let lower = max(0, index * stride - 1)
+            let upper = min((index + 1) * stride, model.points.count)
+            chunks[index].path = model.path(model.points[lower..<upper])
+        }
+    }
+
     private func moved(_ p: CGPoint, _ q: CGPoint, zoom: CGFloat) -> Bool {
         hypot(p.x-q.x, p.y-q.y) * zoom > 3
     }
@@ -257,11 +285,20 @@ final class LiveInk {
         cue = schedule(sample.time + wait) { [weak board] live in
             guard let board, board.askGesture, let model = live.model,
                   let knot = live.pressed?.knot ?? model.inkKnot() else { return }
+            if live.drawingOnMetal {
+                live.metal?.hide()
+                live.drawingOnMetal = false
+                live.renderLayers(model, dirty: 0)
+            }
+            live.prompt.text = board.allowGestureScreenshot
+                ? NSLocalizedString("继续按住，发送画布截图", comment: "")
+                : NSLocalizedString("继续按住，打开助教", comment: "")
             live.showCue(knot, in: board.canvas)
             live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
                 guard let board, board.askGesture, board.view.window != nil,
                       board.view.window?.windowScene?.activationState == .foregroundActive else { return }
                 current.consumed = true
+                current.metal?.hide()
                 current.hideCue()
                 current.chunks.forEach { $0.isHidden = true }
                 current.outline.path = nil

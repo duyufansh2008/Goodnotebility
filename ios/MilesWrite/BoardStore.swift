@@ -122,16 +122,9 @@ final class Library: ObservableObject {
         if key == workspace, !locked, !books.isEmpty { return }
         let destination = key.isEmpty ? root :
             root.appending(path: "Workspaces", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
-        let index = destination.appending(path: "Library.json")
         var next: [Notebook]
         do {
-            let data = try Data(contentsOf: index)
-            next = try JSONDecoder().decode([Notebook].self, from: data)
-            guard Set(next.map(\.id)).count == next.count,
-                  Set(next.map(\.filename)).count == next.count,
-                  next.allSatisfy({ $0.filename == "Notebook.mwpk" || $0.filename == $0.id.uuidString + ".mwpk" })
-            else { throw CocoaError(.fileReadCorruptFile) }
-            for i in next.indices { next[i].directory = destination }
+            next = try Self.index(at: destination)
         } catch CocoaError.fileReadNoSuchFile {
             let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1",
                                  filename: "Notebook.mwpk", directory: destination)
@@ -148,6 +141,68 @@ final class Library: ObservableObject {
         current = active
         workspace = key
         Task { await BoardSearchIndex.shared.clear() }
+    }
+
+    private static func index(at directory: URL) throws -> [Notebook] {
+        let data = try Data(contentsOf: directory.appending(path: "Library.json"))
+        var result = try JSONDecoder().decode([Notebook].self, from: data)
+        guard Set(result.map(\.id)).count == result.count,
+              Set(result.map(\.filename)).count == result.count,
+              result.allSatisfy({ $0.filename == "Notebook.mwpk" || $0.filename == $0.id.uuidString + ".mwpk" })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        for i in result.indices { result[i].directory = directory }
+        return result
+    }
+
+    // Only offer saved, non-archived guest notebooks. Do not create a missing
+    // guest library or mistake the unsaved default blank page for user data.
+    func guestCandidates() throws -> [Notebook] {
+        guard !workspace.isEmpty, !locked else { throw CocoaError(.fileReadNoPermission) }
+        return try Self.index(at: root).filter {
+            !$0.archived && FileManager.default.fileExists(atPath: $0.store.url.path)
+        }
+    }
+
+    private nonisolated static func stageGuest(_ original: Notebook, as copy: Notebook) async throws {
+        try Task.checkCancellation()
+        let url = original.store.url
+        let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let raw = try Data(contentsOf: url, options: .mappedIfSafe)
+        _ = try BoardStore.decode(raw)
+        try Task.checkCancellation()
+        // Preserve unknown fields, native ink, groups and embedded files
+        // byte-for-byte. No index entry exists until all copies are ready.
+        try raw.write(to: copy.store.url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+    }
+
+    @discardableResult
+    func copyGuests(_ ids: Set<UUID>, into expected: String, stillCurrent: () -> Bool) async throws -> [Notebook] {
+        guard !ids.isEmpty, !expected.isEmpty, workspace == expected, stillCurrent() else {
+            throw CancellationError()
+        }
+        let originals = try guestCandidates().filter { ids.contains($0.id) }
+        guard originals.count == ids.count else { throw CocoaError(.fileReadNoSuchFile) }
+        var staged: [Notebook] = []
+        do {
+            for original in originals {
+                try Task.checkCancellation()
+                guard workspace == expected, stillCurrent() else { throw CancellationError() }
+                let id = UUID()
+                let copy = Notebook(id: id, name: original.name, filename: id.uuidString + ".mwpk", directory: directory)
+                try await Self.stageGuest(original, as: copy)
+                staged.append(copy)
+            }
+            try Task.checkCancellation()
+            guard workspace == expected, stillCurrent() else { throw CancellationError() }
+            try persist(books + staged)
+            return staged
+        } catch {
+            for copy in staged { try? FileManager.default.removeItem(at: copy.store.url) }
+            throw error
+        }
     }
 
     private static func write(_ next: [Notebook], to directory: URL) throws {
