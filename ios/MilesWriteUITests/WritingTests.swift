@@ -30,7 +30,12 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(ink.value as? String, "1")
         let undo = app.buttons["undo-action"].firstMatch
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        let written = XCTAttachment(screenshot: app.screenshot())
+        written.name = "Stroke"
+        written.lifetime = .keepAlways
+        add(written)
         undo.tap()
+        XCTAssertEqual(ink.value as? String, "0", app.debugDescription)
         let redo = app.buttons["redo-action"].firstMatch
         XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         redo.tap()

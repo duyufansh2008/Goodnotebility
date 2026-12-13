@@ -183,8 +183,9 @@ final class PaperView: UIView {
               paper.pattern != .blank else { return }
         var step = 24 * zoom
         while step < 12 { step *= 2 }
-        let xs = stride(from: -origin.x.truncatingRemainder(dividingBy: step), through: bounds.width, by: step)
-        let ys = stride(from: -origin.y.truncatingRemainder(dividingBy: step), through: bounds.height, by: step)
+        let offset = paper.pattern == .dots ? step / 2 : 0
+        let xs = stride(from: offset - origin.x.truncatingRemainder(dividingBy: step), through: bounds.width, by: step)
+        let ys = stride(from: offset - origin.y.truncatingRemainder(dividingBy: step), through: bounds.height, by: step)
         let ink = paper.marks.resolvedColor(with: traitCollection)
         context.setStrokeColor(ink.cgColor)
         context.setFillColor(ink.cgColor)

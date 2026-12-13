@@ -43,6 +43,7 @@ struct WebJournal: View {
             .overlay(alignment: .bottomLeading) { if writable { edits } }
             .tint(Color(UIColor(inkHex: "#164b8a")))
             .preferredColorScheme(.light)
+            .statusBarHidden(true)
             .interactiveDismissDisabled(model.canUndo || model.saving)
             .task(id: account.subject) {
                 if let language = JournalLanguage(rawValue: preferred), model.language != language {
@@ -71,7 +72,7 @@ struct WebJournal: View {
 
     private var leading: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 control("home", "返回主页") {
                     if model.canUndo { leaving = true } else { dismiss() }
                 }.deskMaterial().disabled(model.saving)
@@ -84,7 +85,7 @@ struct WebJournal: View {
                     }
                 } label: {
                     HStack {
-                        Text("更新日志").lineLimit(1)
+                        Text("设置").lineLimit(1)
                         Spacer()
                         Image(systemName: "chevron.down").font(.system(size: 12))
                     }
@@ -96,7 +97,7 @@ struct WebJournal: View {
             Text(model.status).font(.system(size: 12)).foregroundStyle(Color(UIColor(inkHex: "#455567")))
                 .accessibilityIdentifier("journal-status").allowsHitTesting(false)
         }
-        .padding(.leading, 16).padding(.top, 14)
+        .padding(.leading, 14).padding(.top, 14)
     }
 
     private var trailing: some View {

@@ -162,7 +162,7 @@ private struct TutorialIllustration: View {
                     .frame(width: 36, height: 36)
                     .offset(x: CGFloat(sign) * (44 + phase * 75), y: CGFloat(sign) * (10 + phase * 47))
             }
-            HStack { Image(systemName: "arrow.up.left.and.arrow.down.right"); Text("\(Int(85 + phase * 60))%") }
+            HStack { Image(systemName: "arrow.up.left.and.arrow.down.right"); TutorialZoom(value: 85 + phase * 60) }
                 .font(.callout.monospacedDigit()).padding(9).background(.white, in: Capsule()).offset(y: 88)
         }
     }
@@ -215,5 +215,19 @@ private struct TutorialIllustration: View {
                 .offset(x: offset * phase * 95, y: abs(offset) * 8)
             }
         }
+    }
+}
+
+// Draw a single value for each frame instead of cross-fading overlapping percentage labels.
+private struct TutorialZoom: View, Animatable {
+    var value: CGFloat
+    var animatableData: CGFloat {
+        get { value }
+        set { value = newValue }
+    }
+    var body: some View {
+        Text(verbatim: "\(Int(value.rounded()))%")
+            .contentTransition(.identity)
+            .transaction { $0.animation = nil }
     }
 }

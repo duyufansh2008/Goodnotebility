@@ -109,4 +109,27 @@ final class BoardTests: XCTestCase {
         controller.save()
         XCTAssertEqual(try Data(contentsOf: store.url), damaged)
     }
+
+    @MainActor
+    func testHistoryKeepsEditsAndRedoAfterReplacingDrawing() throws {
+        let controller = CanvasController(store: store)
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        controller.view.layoutIfNeeded()
+        controller.restore()
+        controller.replaceInk(sample())
+        XCTAssertEqual(controller.canvas.drawing.strokes.count, 1)
+        controller.undo()
+        XCTAssertTrue(controller.canvas.drawing.strokes.isEmpty)
+        controller.redo()
+        XCTAssertEqual(controller.canvas.drawing.strokes.count, 1)
+        controller.undo()
+        controller.apply(BoardBlock(kind: .text, frame: CGRect(x: 0, y: 0, width: 180, height: 64), text: "test"))
+        XCTAssertFalse(try XCTUnwrap(controller.undoManager).canRedo)
+        controller.undo()
+        XCTAssertTrue(controller.blocks.isEmpty)
+        controller.redo()
+        XCTAssertEqual(controller.blocks.first?.text, "test")
+        controller.save()
+    }
 }

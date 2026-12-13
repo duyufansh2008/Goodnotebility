@@ -44,7 +44,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case library, journal, search, editor, account, assistant, summoned, share, scanner, help, assets
+    case library, recognition, journal, search, editor, account, assistant, summoned, share, scanner, help, assets
     var id: String { rawValue }
 }
 
@@ -144,6 +144,7 @@ struct WritingDesk: View {
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture)
         .ignoresSafeArea()
         .overlay { deskControls }
+        .statusBarHidden(true)
         .overlay {
             if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
         }
@@ -162,7 +163,7 @@ struct WritingDesk: View {
 extension View {
     @ViewBuilder func deskMaterial() -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: .capsule)
+            glassEffect(.regular.tint(.indigo.opacity(0.055)), in: .capsule).edgeLight(Capsule())
         } else {
             background(.regularMaterial, in: Capsule())
         }

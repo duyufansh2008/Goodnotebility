@@ -45,7 +45,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
         case unreadable = "无法读取画板，原文件已保留"
     }
-    private let history = UndoManager()
+    private let history: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = 100
+        return manager
+    }()
     override var undoManager: UndoManager? { history }
     let canvas = PKCanvasView()
     let trace = PencilTrace()
@@ -78,6 +82,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var palette = false
     @Published var openSelected = false
     @Published var ask = false
+    @Published var inkSelection: PKDrawing?
     @Published var textPoint: CGPoint?
     @Published var issue: String?
     @Published var paper = Paper.plain {
@@ -87,6 +92,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var instrument = Instrument.pen {
         didSet {
             if oldValue != instrument {
+                inkSelection = nil
                 previous = oldValue
                 palette = false
                 if ready && instrument != .move && instrument != .lasso {
@@ -144,7 +150,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             self.liveInk.update(samples, in: self)
         }
         trace.onEnd = { [weak self] samples, _ in
-            guard let self, self.ready, self.usesWebInk else { return }
+            guard let self, self.ready else { return }
+            if self.instrument == .lasso { self.selectInk(samples.samples); return }
+            guard self.usesWebInk else { return }
             self.liveInk.finish(samples, in: self)
         }
         canvas.addGestureRecognizer(trace)
@@ -203,18 +211,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             tools = board.tools
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
             blocks = board.blocks
-            canvas.drawing = board.drawing
+            install(board.drawing)
             canvas.accessibilityValue = String(board.drawing.strokes.count)
             canvas.zoomScale = board.zoom
             trace.zoom = board.zoom
             updateMargins()
             canvas.contentOffset = CGPoint(x: board.center.x * board.zoom - canvas.bounds.width / 2,
                                            y: board.center.y * board.zoom - canvas.bounds.height / 2)
+            if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
+               board.center == Board().center, board.zoom == 1 {
+                let gap: CGFloat = 24
+                canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
+                                               y: (canvas.contentOffset.y/gap).rounded()*gap)
+            }
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
             ready = true
             status = .saved
             canvas.delegate = self
+            history.removeAllActions()
             positionObjects()
         } catch {
             canvas.isUserInteractionEnabled = false
@@ -303,28 +318,53 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.bounds.applying(CGAffineTransform(scaleX: 1 / canvas.zoomScale, y: 1 / canvas.zoomScale))
     }
 
+    func selectInk(_ samples: [InkSample]) {
+        guard let first = samples.first, samples.count > 2 else { inkSelection = nil; return }
+        let path = CGMutablePath()
+        path.move(to: first.point)
+        for point in samples.dropFirst() { path.addLine(to: point.point) }
+        path.closeSubpath()
+        let bounds = path.boundingBoxOfPath
+        let selected = canvas.drawing.strokes.filter { stroke in
+            guard bounds.intersects(stroke.renderBounds) else { return false }
+            return stroke.path.contains { path.contains($0.location.applying(stroke.transform), using: .evenOdd) }
+        }
+        inkSelection = selected.isEmpty ? nil : PKDrawing(strokes: selected)
+    }
+
+    private func install(_ drawing: PKDrawing) {
+        let registrar = canvas.undoManager
+        registrar?.disableUndoRegistration()
+        canvas.drawing = drawing
+        registrar?.enableUndoRegistration()
+        canvas.accessibilityValue = String(drawing.strokes.count)
+    }
+
     func replaceInk(_ next: PKDrawing) {
         let previous = canvas.drawing
-        canvas.undoManager?.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
-        canvas.drawing = next
-        canvas.accessibilityValue = String(next.strokes.count)
+        install(next)
+        history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
         changed()
         updateHistory()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        inkSelection = nil
         canvas.accessibilityValue = String(canvasView.drawing.strokes.count)
         changed()
         updateHistory()
     }
+
+    func undo() { history.undo(); updateHistory() }
+    func redo() { history.redo(); updateHistory() }
 
     @objc private func historyEvent() { updateHistory() }
 
     func updateHistory() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let undo = self.canvas.undoManager?.canUndo ?? false
-            let redo = self.canvas.undoManager?.canRedo ?? false
+            let undo = self.history.canUndo
+            let redo = self.history.canRedo
             if self.canUndo != undo { self.canUndo = undo }
             if self.canRedo != redo { self.canRedo = redo }
         }
@@ -481,8 +521,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
         let before = drawing == nil ? nil : canvas.drawing
-        canvas.undoManager?.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
-        if let drawing { canvas.drawing = drawing }
+        if let drawing { install(drawing) }
+        history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
             if let block { blocks[i] = block }
             else { blocks.remove(at: i); unload(id); selected = nil }

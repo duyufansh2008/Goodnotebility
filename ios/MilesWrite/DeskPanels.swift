@@ -7,6 +7,17 @@ extension WritingDesk {
         switch target {
         case .library: booksPanel
         case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .recognition:
+            if let selected = board.inkSelection {
+                let box = selected.bounds
+                InkRecognition(drawing: selected, rect: box) { text in
+                    let rect = CGRect(x: box.minX, y: box.maxY + 14,
+                                      width: max(220, min(760, box.width)), height: max(60, box.height))
+                    board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
+                                           text: text, color: board.tools.textColor ?? "#282828",
+                                           size: board.tools.textSize ?? 20), centerNew: false)
+                }
+            }
         case .search:
             BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page in
                 let focus = Destination(point: point, block: id, page: page)

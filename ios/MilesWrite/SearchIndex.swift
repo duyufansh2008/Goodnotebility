@@ -105,6 +105,28 @@ actor BoardSearchIndex {
         return compact.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? compact
     }
 
+    static func selection(_ drawing: PKDrawing, rect: CGRect) -> PKDrawing {
+        let box = rect.standardized.insetBy(dx: -0.001, dy: -0.001)
+        return PKDrawing(strokes: drawing.strokes.filter {
+            let bounds = $0.renderBounds
+            return box.contains(CGPoint(x: bounds.midX, y: bounds.midY))
+        })
+    }
+
+    func transcribe(_ drawing: PKDrawing, rect: CGRect, model: SearchModel) throws -> String {
+        try SearchModel.checkPower()
+        let selected = Self.selection(drawing, rect: rect)
+        guard !selected.strokes.isEmpty else { return "" }
+        let entries: [Entry]
+        if model == .vision {
+            entries = try Self.recognizeInk(selected)
+        } else {
+            guard let engine, engine.model == model else { throw SearchModelError.unavailable }
+            entries = try engine.recognizeInk(selected)
+        }
+        return entries.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     func rebuild(_ book: Notebook, model: SearchModel) throws {
         guard !book.archived else { return }
         try SearchModel.checkPower()

@@ -56,7 +56,7 @@ extension WritingDesk {
 
     private func fileSections(_ items: [BoardBlock], _ pdfs: [BoardBlock],
                               _ pdf: BoardBlock?, _ height: CGFloat, expanded: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
                 if expanded { fileRows(items) }
                 else {
@@ -125,44 +125,45 @@ extension WritingDesk {
                 share("mileswrite", exportWeb)
             }
             .accessibilityIdentifier("file-export-board")
-
-            Divider().padding(.horizontal, 6)
-            Menu {
-                Button(fileLabel("从剪贴板粘贴"), systemImage: "doc.on.clipboard") {
-                    filesOpen = false
-                    paste()
-                }
-                if VNDocumentCameraViewController.isSupported {
-                    Button(fileLabel("扫描文档"), systemImage: "doc.viewfinder") {
-                        filesOpen = false
-                        panel = .scanner
-                    }
-                }
-                Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
-                Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
-                Divider()
-                Button(fileLabel("原生备份"), systemImage: "externaldrive") {
-                    filesOpen = false
-                    share("mwpk") { try BoardStore.encode(board.scene) }
-                }
-                Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
-                    filesOpen = false
-                    share("png") {
-                        guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
-                        return data
-                    }
-                }
-                Button(fileLabel("导出 PDF"), systemImage: "doc.richtext") {
-                    filesOpen = false
-                    share("pdf", exportPDF)
-                }
-            } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .disabled(busy)
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var fileExtras: some View {
+        Menu {
+            Button(fileLabel("从剪贴板粘贴"), systemImage: "doc.on.clipboard") {
+                filesOpen = false
+                paste()
+            }
+            if VNDocumentCameraViewController.isSupported {
+                Button(fileLabel("扫描文档"), systemImage: "doc.viewfinder") {
+                    filesOpen = false
+                    panel = .scanner
+                }
+            }
+            Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
+            Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
+            Divider()
+            Button(fileLabel("原生备份"), systemImage: "externaldrive") {
+                filesOpen = false
+                share("mwpk") { try BoardStore.encode(board.scene) }
+            }
+            Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
+                filesOpen = false
+                share("png") {
+                    guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
+                    return data
+                }
+            }
+            Button(fileLabel("导出 PDF"), systemImage: "doc.richtext") {
+                filesOpen = false
+                share("pdf", exportPDF)
+            }
+        } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .disabled(busy)
     }
 
     private func fileRows(_ items: [BoardBlock]) -> some View {
@@ -191,11 +192,13 @@ extension WritingDesk {
 
     private func fileLabelRow(_ title: String, _ icon: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 16)).frame(width: 18)
+            if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
+            else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
+            else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
             Text(title).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 44)
+        .frame(height: 44)
         .padding(.horizontal, 14)
         .foregroundStyle(Color.primary)
         .contentShape(Rectangle())

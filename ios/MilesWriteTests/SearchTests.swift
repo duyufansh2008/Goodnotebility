@@ -73,6 +73,26 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(try ref.verified(file))
     }
 
+    func testLassoKeepsOnlySelectedInkAndPreservesSource() async throws {
+        func stroke(_ x: Int) -> PKStroke {
+            let points = (0...4).map { n -> PKStrokePoint in
+                let p = CGPoint(x: x + n, y: n + 4)
+                return PKStrokePoint(location: p, timeOffset: Double(n) / 120,
+                    size: CGSize(width: 2, height: 2), opacity: 1, force: 0.5, azimuth: 0, altitude: 1.2)
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date())
+            return PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        }
+        let drawing = PKDrawing(strokes: [stroke(10), stroke(300)])
+        let box = CGRect(x: 0, y: 0, width: 80, height: 50)
+        let selected = BoardSearchIndex.selection(drawing, rect: box)
+        XCTAssertEqual(selected.strokes.count, 1)
+        XCTAssertTrue(selected.bounds.midX < 20)
+        XCTAssertEqual(drawing.strokes.count, 2)
+        let empty = try await BoardSearchIndex.shared.transcribe(drawing, rect: box.offsetBy(dx: 90, dy: 0), model: .small)
+        XCTAssertEqual(empty, "")
+    }
+
     func testFirstSearchUsesSmallAndInactiveSearchIsTextOnly() {
         XCTAssertEqual(SearchModel.initial, .small)
         XCTAssertEqual(SearchModel.passes(enabled: false, paused: false), [false])

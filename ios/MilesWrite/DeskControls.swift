@@ -14,10 +14,20 @@ struct DeskIcon: View {
 }
 
 extension View {
+    func edgeLight<S: InsettableShape>(_ shape: S) -> some View {
+        overlay {
+            shape.strokeBorder(LinearGradient(colors: [.black.opacity(0.20), .white.opacity(0.68)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 6)
+                .blur(radius: 4).clipShape(shape).allowsHitTesting(false)
+        }
+        .overlay(shape.strokeBorder(LinearGradient(colors: [.black.opacity(0.11), .white.opacity(0.93)],
+                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1.25).allowsHitTesting(false))
+    }
+
     @ViewBuilder func deskGlass(radius: CGFloat) -> some View {
         let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: outline)
+            glassEffect(.regular.tint(.indigo.opacity(0.045)), in: outline).edgeLight(outline)
         } else {
             background(.regularMaterial, in: outline)
                 .overlay(outline.stroke(.white.opacity(0.55), lineWidth: 1))
@@ -104,6 +114,7 @@ extension WritingDesk {
             Divider()
             Button("新建画板", systemImage: "plus") { perform { try create(Board()) } }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
+            fileExtras
             Button("所有画板", systemImage: "rectangle.stack") { if saveCurrent() { panel = .library } }
             Button("账户与云端", systemImage: "person.crop.circle") { panel = .account }
             Button("最新更新", systemImage: "clock") { panel = .journal }
@@ -131,19 +142,19 @@ extension WritingDesk {
                 if board.status == .saved && !account.backupEnabled { Text("已存本机 · 同步已关闭") }
                 else if board.status == .saved { Text(verbatim: account.backupMessage) }
                 else { Text(LocalizedStringKey(board.status.rawValue)) }
-            }.foregroundStyle(board.status == .failed ? Color.red : Color.secondary)
+            }.foregroundStyle(board.status == .failed ? Color.red : Color(UIColor(inkHex: "#40566a")))
                 .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 5))
+                .background(.background.opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
                 .frame(maxWidth: width)
         }.accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
     }
 
     private var history: some View {
         HStack(spacing: 0) {
-            Button { board.canvas.undoManager?.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44) }
+            Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44) }
                 .disabled(!board.canUndo).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
-            Button { board.canvas.undoManager?.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44) }
+            Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44) }
                 .disabled(!board.canRedo).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
         }.padding(2).deskMaterial()
     }
@@ -160,6 +171,10 @@ extension WritingDesk {
                 Text(verbatim: staged.title).lineLimit(1).font(.footnote)
                 Button("放在当前视野") { board.apply(staged); self.staged = nil }
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
+        } else if board.instrument == .lasso, board.inkSelection != nil {
+            Button { panel = .recognition } label: {
+                Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 18).frame(height: 44)
+            }.deskMaterial().accessibilityIdentifier("ink-recognize")
         } else if let item = board.activeBlock { selection(item) }
     }
 
@@ -196,7 +211,7 @@ extension WritingDesk {
                             _ active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             DeskIcon(name).frame(width: 48, height: step).contentShape(Rectangle())
-                .foregroundStyle(active ? Color(UIColor(inkHex: "#20569b")) : Color.primary)
+                .foregroundStyle(active ? Color(UIColor(inkHex: "#20569b")) : Color.primary.opacity(0.84))
                 .background {
                     if active { Lens() }
                 }
@@ -208,7 +223,9 @@ extension WritingDesk {
 struct Lens: View {
     var body: some View {
         if #available(iOS 26, *) {
-            Color.clear.glassEffect(.regular.tint(.blue.opacity(0.23)).interactive(), in: .capsule)
+            Color.clear.glassEffect(.regular.tint(.blue.opacity(0.18)).interactive(), in: .capsule)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.72), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(.blue.opacity(0.18), lineWidth: 5).blur(radius: 4).clipShape(Capsule()))
         } else {
             Capsule().fill(.blue.opacity(0.18)).overlay(Capsule().stroke(.white.opacity(0.8)))
         }
