@@ -118,7 +118,8 @@ struct CloudDrive {
             guard page.incompleteSearch != true else { throw CloudFailure.invalid }
             for file in page.files where file.name.hasPrefix("miles-write-v1-") {
                 guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
-                      let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit else {
+                      let size = Int(file.size ?? ""), size > 0,
+                      size <= (board == nil ? CloudArchive.limit - bytes : CloudArchive.limit) else {
                     throw CloudFailure.exceeded
                 }
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])

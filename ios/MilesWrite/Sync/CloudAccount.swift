@@ -593,6 +593,42 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private func syncShelf() async throws {
         guard let library else { return }
         let client = try await driveClient(interactive: false)
+        var issue: String
+        do {
+            issue = try await discoverRemoteBoards(in: library, client: client)
+        } catch {
+            try Task.checkCancellation()
+            // Discovery scans the shared archive. Its size limit or an
+            // invalid remote board must not stall unrelated local sync.
+            issue = error.localizedDescription
+        }
+        try Task.checkCancellation()
+        if !backupEnabled { restoreBackup() }
+        for book in library.books where !book.archived {
+            try Task.checkCancellation()
+            let current = library.current.id
+            guard book.id != current, library.books.contains(book),
+                  !UserDefaults.standard.bool(forKey: exclusionKey(book.id)),
+                  FileManager.default.fileExists(atPath: book.store.url.path) else { continue }
+            do {
+                backgroundBoard = book.id
+                defer {
+                    if !Task.isCancelled {
+                        backgroundBoard = nil
+                        if !backupEnabled && library.current.id == book.id { restoreBackup() }
+                    }
+                }
+                try await syncInactive(book, library: library, client: client)
+            } catch {
+                try Task.checkCancellation()
+                issue = book.name + " · " + error.localizedDescription
+            }
+        }
+        try Task.checkCancellation()
+        shelfIssue = issue
+    }
+
+    private func discoverRemoteBoards(in library: Library, client: CloudDrive) async throws -> String {
         let (incremental, cursor) = try await client.changes(after: shelfCursor)
         try Task.checkCancellation()
         var issue = ""
@@ -618,29 +654,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         try Task.checkCancellation()
         if issue.isEmpty { shelfCursor = cursor }
-        if !backupEnabled { restoreBackup() }
-        for book in library.books where !book.archived {
-            try Task.checkCancellation()
-            let current = library.current.id
-            guard book.id != current, library.books.contains(book),
-                  !UserDefaults.standard.bool(forKey: exclusionKey(book.id)),
-                  FileManager.default.fileExists(atPath: book.store.url.path) else { continue }
-            do {
-                backgroundBoard = book.id
-                defer {
-                    if !Task.isCancelled {
-                        backgroundBoard = nil
-                        if !backupEnabled && library.current.id == book.id { restoreBackup() }
-                    }
-                }
-                try await syncInactive(book, library: library, client: client)
-            } catch {
-                try Task.checkCancellation()
-                issue = book.name + " · " + error.localizedDescription
-            }
-        }
-        try Task.checkCancellation()
-        shelfIssue = issue
+        return issue
     }
 
     private func linkedBoards(in library: Library) -> Set<String> {
@@ -730,18 +744,21 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let remote = try await client.preferences()
         try Task.checkCancellation()
         guard DrivePreferences() == local else { return }
+        let confirmed: DrivePreferences
         if var remote, previous == nil || local == previous {
-            if remote.writing == nil { remote.writing = local.writing }
+            let needsMigration = remote.writing == nil
+            if needsMigration { remote.writing = local.writing }
             if local != remote { try remote.install() }
-        } else if remote != local {
-            try await client.uploadPreferences(local)
-            try Task.checkCancellation()
-            // Record the snapshot that actually reached Drive. Any edits
-            // made while the upload was in flight are sent on the next pass.
-            UserDefaults.standard.set(try JSONEncoder().encode(local), forKey: key)
-            return
+            if needsMigration { try await client.uploadPreferences(remote) }
+            confirmed = remote
+        } else {
+            if remote != local { try await client.uploadPreferences(local) }
+            confirmed = local
         }
-        UserDefaults.standard.set(try JSONEncoder().encode(DrivePreferences()), forKey: key)
+        try Task.checkCancellation()
+        // A settings change made during upload remains different from the
+        // confirmed snapshot and will be published on the next pass.
+        UserDefaults.standard.set(try JSONEncoder().encode(confirmed), forKey: key)
     }
 
     private func upload(_ packs: [Data], checkpoint original: CloudCheckpoint, client: CloudDrive,
