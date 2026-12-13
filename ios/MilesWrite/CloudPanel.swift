@@ -12,6 +12,7 @@ struct AccountPanel: View {
     @State private var confirming = false
     @State private var disconnecting = false
     @State private var confirmBackup = false
+    @State private var showingJournal = false
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,7 @@ struct AccountPanel: View {
             }
             .disabled(account.working)
             .interactiveDismissDisabled(account.working)
+            .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
             .task { await account.perform { try await account.refresh() } }
             .onChange(of: account.subject) { _, _ in copies.removeAll() }
         }
@@ -76,7 +78,7 @@ struct AccountPanel: View {
     @ViewBuilder private var signedIn: some View {
         Section {
             Label(account.isAdmin ? "管理员已登录" : "已登录", systemImage: "person.crop.circle.badge.checkmark")
-            NavigationLink("共享更新日志") { CloudJournal(account: account) }
+            Button("共享更新日志") { showingJournal = true }
         }
         if account.subject != "admin" {
             Section {
@@ -166,89 +168,6 @@ struct AccountPanel: View {
                 account.message = "副本已上传"
                 copies = []
             }
-        }
-    }
-}
-
-private struct CloudJournal: View {
-    struct Note: Identifiable {
-        let id: String
-        let revision: Int
-        var value: [String: Any]
-        var text: String { value["text"] as? String ?? "" }
-        var y: Double { value["y"] as? Double ?? 0 }
-    }
-
-    @ObservedObject var account: CloudAccount
-    @State private var notes: [Note] = []
-    @State private var editing: Note?
-    @State private var draft = ""
-    @State private var errorMessage = ""
-    @State private var saving = false
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red) }
-                ForEach(notes) { note in
-                    HStack(alignment: .top) {
-                        Text(note.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        if account.isAdmin {
-                            Button("编辑") { draft = note.text; editing = note }.font(.callout)
-                        }
-                    }
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("共享更新日志")
-        .task { await load() }
-        .refreshable { await load() }
-        .sheet(item: $editing) { note in
-            NavigationStack {
-                TextEditor(text: $draft).padding()
-                    .navigationTitle("修改共享文字")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("取消") { editing = nil } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("保存") { Task { await save(note) } }
-                                .disabled(draft == note.text || draft.utf16.count > 16_000 || draft.isEmpty)
-                        }
-                    }
-                    .disabled(saving)
-                    .interactiveDismissDisabled(saving)
-            }
-        }
-    }
-
-    private func load() async {
-        do {
-            let data = try await account.request("journal?since=0")
-            guard let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let changes = response["changes"] as? [[Any]] else { throw CloudFailure.invalid }
-            notes = changes.compactMap { row -> Note? in
-                guard row.count == 3, let id = row[0] as? String, let item = row[1] as? [String: Any],
-                      item["tool"] as? String == "text", let revision = row[2] as? Int else { return nil }
-                return Note(id: id, revision: revision, value: item)
-            }.sorted { ($0.y, $0.id) < ($1.y, $1.id) }
-            errorMessage = ""
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    private func save(_ note: Note) async {
-        saving = true
-        defer { saving = false }
-        do {
-            var item = note.value
-            item["text"] = draft
-            let changes: [[Any]] = [[note.id, item, note.revision]]
-            let body = try JSONSerialization.data(withJSONObject: ["changes": changes])
-            _ = try await account.request("journal", method: "PATCH", payload: body)
-            editing = nil
-            await load()
-        } catch {
-            errorMessage = error.localizedDescription
-            editing = nil
         }
     }
 }

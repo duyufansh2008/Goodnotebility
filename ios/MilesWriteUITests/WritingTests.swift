@@ -7,7 +7,12 @@ final class WritingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
-        let finger = app.buttons["finger-input"].firstMatch
+        let start = app.buttons["home-start"].firstMatch
+        if start.waitForExistence(timeout: 4) { start.tap() }
+        let pencil = app.buttons["tool-pencil"].firstMatch
+        XCTAssertTrue(pencil.waitForExistence(timeout: 8))
+        pencil.tap()
+        let finger = app.switches["finger-input"].firstMatch
         XCTAssertTrue(finger.waitForExistence(timeout: 12))
         if (finger.value as? String) != "已开启" { finger.tap() }
         XCTAssertEqual(finger.value as? String, "已开启")

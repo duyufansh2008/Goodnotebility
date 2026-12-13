@@ -1,29 +1,103 @@
 import SwiftUI
 import PencilKit
 
-enum Paper: String, Codable, CaseIterable {
-    case plain = "白纸", lined = "横线", grid = "方格", dots = "点阵", warm = "护眼纸", dark = "深色纸"
-    var background: UIColor {
-        switch self {
-        case .dark: return UIColor(white: 0.115, alpha: 1)
-        case .warm: return UIColor(red: 1, green: 0.973, blue: 0.90, alpha: 1)
-        default: return UIColor(red: 0.976, green: 0.977, blue: 0.969, alpha: 1)
+struct Paper: Codable, Hashable, CaseIterable {
+    enum Pattern: String, CaseIterable, Codable {
+        case dots = "点", lines = "线", blank = "空白", grid = "方格"
+    }
+
+    enum Tone: String, CaseIterable, Codable {
+        case auto = "跟随外观", white = "白色", black = "黑色", cream = "奶黄护眼色"
+    }
+
+    let pattern: Pattern
+    let tone: Tone
+
+    // Keep the original six names for files saved before the two options were independent.
+    static let plain = Paper(pattern: .blank, tone: .white)
+    static let lined = Paper(pattern: .lines, tone: .auto)
+    static let grid = Paper(pattern: .grid, tone: .auto)
+    static let dots = Paper(pattern: .dots, tone: .auto)
+    static let warm = Paper(pattern: .blank, tone: .cream)
+    static let dark = Paper(pattern: .blank, tone: .black)
+    static let allCases: [Paper] = [.plain, .lined, .grid, .dots, .warm, .dark]
+    private static let names = ["白纸", "横线", "方格", "点阵", "护眼纸", "深色纸"]
+    var rawValue: String {
+        if let index = Self.allCases.firstIndex(of: self) { return Self.names[index] }
+        return pattern.rawValue + " · " + tone.rawValue
+    }
+
+    init(pattern: Pattern, tone: Tone) {
+        self.pattern = pattern
+        self.tone = tone
+    }
+
+    init(from decoder: Decoder) throws {
+        if let name = try? decoder.singleValueContainer().decode(String.self),
+           let index = Self.names.firstIndex(of: name) {
+            self = Self.allCases[index]
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pattern = try container.decode(Pattern.self, forKey: .pattern)
+        tone = try container.decode(Tone.self, forKey: .tone)
+    }
+
+    private enum CodingKeys: String, CodingKey { case pattern, tone }
+
+    func encode(to encoder: Encoder) throws {
+        if let index = Self.allCases.firstIndex(of: self) {
+            var container = encoder.singleValueContainer()
+            try container.encode(Self.names[index])
+        } else {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(pattern, forKey: .pattern)
+            try container.encode(tone, forKey: .tone)
+        }
+    }
+
+    static func appearanceScheme(_ name: String) -> ColorScheme? {
+        switch name {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    var background: UIColor { palette(day: "#f6f7f9", white: "#ffffff", night: "#252528", cream: "#fbf0d1") }
+    var marks: UIColor { palette(day: "#c9cdd3", white: "#c6cbd3", night: "#47484d", cream: "#cabe9f") }
+    var foreground: UIColor { palette(day: "#151716", white: "#151716", night: "#f5f7fc", cream: "#151716") }
+
+    private func palette(day: String, white: String, night: String, cream: String) -> UIColor {
+        switch tone {
+        case .white: return UIColor(inkHex: white)
+        case .black: return UIColor(inkHex: night)
+        case .cream: return UIColor(inkHex: cream)
+        case .auto:
+            let light = UIColor(inkHex: day)
+            let dark = UIColor(inkHex: night)
+            return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
         }
     }
 }
 
 struct ToolSettings: Codable {
-    var pen: CGFloat = 2.5
-    var marker: CGFloat = 18
+    var pen: CGFloat = 3
+    var marker: CGFloat = 15
     var eraser: CGFloat = 26
-    var penColor = "#151716"
-    var markerColor = "#F4CB37"
-    var angle: CGFloat = 30
-    var style = "钢笔"
+    var penColor = "#000000"
+    var markerColor = "#f1d53c"
+    var angle: CGFloat = 35
+    var style = "铅笔"
+    var textSize: CGFloat? = 20
+    var textColor: String? = "#282828"
+    var lastTool: String? = "pencil"
+    var selectedPDF: String?
     var byStroke = false
     var valid: Bool {
         (0.6...18).contains(pen) && (3...48).contains(marker) && (4...80).contains(eraser)
-            && (0...180).contains(angle) && [penColor, markerColor].allSatisfy {
+            && (0...180).contains(angle) && (10...72).contains(textSize ?? 20)
+            && [penColor, markerColor, textColor ?? "#282828"].allSatisfy {
                 $0.range(of: "^#[0-9A-Fa-f]{6}$", options: .regularExpression) != nil
             }
     }
@@ -31,16 +105,22 @@ struct ToolSettings: Codable {
         switch item {
         case .marker: return marker
         case .eraser: return eraser
+        case .text: return textSize ?? 20
         default: return pen
         }
     }
     func color(_ item: Instrument, on paper: Paper) -> UIColor {
-        let hex = item == .marker ? markerColor : penColor
-        return paper == .dark && hex == "#151716" ? .white : UIColor(inkHex: hex)
+        let hex = item == .marker ? markerColor : (item == .text ? (textColor ?? "#282828") : penColor)
+        if hex == "#000000" || hex == "#151716" {
+            let black = UIColor(inkHex: hex)
+            if paper.tone == .black { return .white }
+            if paper.tone == .auto { return UIColor { $0.userInterfaceStyle == .dark ? .white : black } }
+        }
+        return UIColor(inkHex: hex)
     }
     func tool(_ item: Instrument, on paper: Paper) -> PKTool {
         switch item {
-        case .lasso, .move: return PKLassoTool()
+        case .lasso, .move, .text: return PKLassoTool()
         case .eraser: return byStroke ? PKEraserTool(.vector) : PKEraserTool(.bitmap, width: eraser)
         case .pen, .marker:
             var type: PKInkingTool.InkType = .pen
@@ -80,10 +160,19 @@ final class PaperView: UIView {
     var paper = Paper.plain {
         didSet { backgroundColor = paper.background; setNeedsDisplay() }
     }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PaperView, _: UITraitCollection) in
+            view.setNeedsDisplay()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("No storyboard") }
+
     private var origin = CGPoint.zero
     private var zoom: CGFloat = 1
     func position(_ canvas: PKCanvasView) {
-        guard paper == .dots || paper == .grid || paper == .lined else { return }
+        guard paper.pattern != .blank else { return }
         origin = canvas.contentOffset
         zoom = canvas.zoomScale
         setNeedsDisplay()
@@ -91,22 +180,22 @@ final class PaperView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(),
-              paper == .dots || paper == .grid || paper == .lined else { return }
-        var step = 28 * zoom
+              paper.pattern != .blank else { return }
+        var step = 24 * zoom
         while step < 12 { step *= 2 }
         let xs = stride(from: -origin.x.truncatingRemainder(dividingBy: step), through: bounds.width, by: step)
         let ys = stride(from: -origin.y.truncatingRemainder(dividingBy: step), through: bounds.height, by: step)
-        let ink = UIColor(red: 0.33, green: 0.47, blue: 0.69, alpha: paper == .dots ? 0.40 : 0.22)
+        let ink = paper.marks.resolvedColor(with: traitCollection)
         context.setStrokeColor(ink.cgColor)
         context.setFillColor(ink.cgColor)
-        context.setLineWidth(0.6)
-        if paper == .dots {
+        context.setLineWidth(1.1)
+        if paper.pattern == .dots {
             for x in xs {
                 for y in ys { context.fillEllipse(in: CGRect(x: x-1, y: y-1, width: 2, height: 2)) }
             }
             return
         }
-        if paper == .grid {
+        if paper.pattern == .grid {
             for x in xs { context.move(to: CGPoint(x: x, y: 0)); context.addLine(to: CGPoint(x: x, y: bounds.height)) }
         }
         for y in ys { context.move(to: CGPoint(x: 0, y: y)); context.addLine(to: CGPoint(x: bounds.width, y: y)) }
@@ -121,6 +210,17 @@ final class FrameMonitor: NSObject {
     private var frames = 0
     private(set) var fps = 0
     private(set) var worst: TimeInterval = 0
+    // Fixed-size ring of real display callback intervals during canvas activity.
+    private(set) var intervals: [TimeInterval] = []
+    private var slot = 0
+    func reset() {
+        stop()
+        intervals.removeAll(keepingCapacity: true)
+        slot = 0
+        fps = 0
+        worst = 0
+    }
+
     private var previous: TimeInterval = 0
     private var activity: TimeInterval = 0
     var enabled = false { didSet { if !enabled { stop() } } }
@@ -142,7 +242,14 @@ final class FrameMonitor: NSObject {
     @objc private func frame(_ driver: CADisplayLink) {
         if driver.timestamp - activity > 0.2 { stop(); return }
         if previous > 0 {
-            worst = max(worst, driver.timestamp - previous)
+            let interval = driver.timestamp - previous
+            if intervals.count < 1200 {
+                intervals.append(interval)
+            } else {
+                intervals[slot] = interval
+                slot = (slot + 1) % intervals.count
+            }
+            worst = max(worst, interval)
             frames += 1
             let elapsed = driver.timestamp - start
             if elapsed > 0 { fps = Int((Double(frames) / elapsed).rounded()) }

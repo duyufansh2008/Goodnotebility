@@ -1,0 +1,563 @@
+import SwiftUI
+
+func settingText(_ key: String) -> String {
+    NSLocalizedString(key, tableName: "Settings", comment: "")
+}
+
+extension WritingDesk {
+    var webSettings: some View {
+        NativeSettings(board: board, account: account, library: library,
+                       save: saveCurrent, create: { try create(Board()) },
+                       home: { showLibrary = true },
+                       open: { target in panel = target },
+                       suggest: nameFromContent,
+                       exportBoard: { (book.name, try exportWeb()) },
+                       importBoard: { name, data in
+                           let copy = try WebBoard.read(data, viewport: board.canvas.bounds.size)
+                           try create(copy, name)
+                       })
+    }
+}
+
+private enum PreferencePage: String, CaseIterable {
+    case paper = "纸张", performance = "性能", boards = "画板", search = "搜索", account = "账户"
+    var symbol: String {
+        switch self {
+        case .paper: return "circle.lefthalf.filled"
+        case .performance: return "gauge.with.dots.needle.67percent"
+        case .boards: return "book.closed"
+        case .search: return "magnifyingglass"
+        case .account: return "person"
+        }
+    }
+}
+
+private struct NativeSettings: View {
+    @ObservedObject var board: CanvasController
+    @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
+    let save: () -> Bool
+    let create: () throws -> Void
+    let home: () -> Void
+    let open: (DeskPanel) -> Void
+    let suggest: () -> Void
+    let exportBoard: () throws -> (String, Data)
+    let importBoard: (String, Data) throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("writeAppearance") private var appearance = "system"
+    @AppStorage("fingerDrawing") private var fingerDrawing = false
+    @AppStorage("shapeAssist") private var shapes = true
+    @AppStorage("lowPower") private var lowPower = false
+    @AppStorage("hover") private var hover = true
+    @AppStorage("prediction") private var prediction = true
+    @AppStorage("localOCR") private var ocr = false
+    @AppStorage("meter") private var meter = false
+    @AppStorage("askGesture") private var gesture = false
+    @AppStorage("autoName") private var autoName = false
+    @State private var section = PreferencePage.paper
+    @State private var error = ""
+    @State private var rename = false
+    @State private var pendingName = ""
+    @State private var removing: Notebook?
+    @State private var showAccount = false
+    @State private var journal = false
+    @State private var returningHome = false
+    @State private var tutorial = false
+    @State private var measuring = false
+    @State private var cleared = false
+    @State private var ruler = false
+    @State private var showTrace = false
+    @State private var navigateAfterDismiss: DeskPanel?
+
+    private var dark: Bool { scheme == .dark }
+    private var accent: Color { Color(uiColor: UIColor(inkHex: dark ? "#9ec3ff" : "#2455ac")) }
+    private var canvasColor: Color { Color(uiColor: UIColor(inkHex: dark ? "#17181a" : "#f5f6f7")) }
+    private var ink: Color { Color(uiColor: UIColor(inkHex: dark ? "#f5f7fc" : "#26313c")) }
+    private var candidates: [Notebook] { library.books.filter { !$0.archived } }
+    private var archived: [Notebook] { library.books.filter(\.archived) }
+    private var appearanceOptions: [String] { ["system", "light", "dark"] }
+    private var appearanceLabel: String {
+        switch appearance {
+        case "dark": return "深色"
+        case "light": return "浅色"
+        default: return "跟随系统"
+        }
+    }
+
+    var body: some View {
+        GeometryReader { space in
+            let wide = space.size.width >= 720 && !typeSize.isAccessibilitySize
+            let margin: CGFloat = wide ? 36 : 16
+            VStack(spacing: wide ? 22 : 14) {
+                header
+                if wide {
+                    HStack(alignment: .top, spacing: min(28, space.size.width * 0.03)) {
+                        sideNavigation
+                        sectionContent
+                    }
+                } else {
+                    topNavigation
+                    sectionContent
+                }
+            }
+            .padding(.top, wide ? 34 : 16)
+            .frame(maxWidth: 980, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, margin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(ink)
+            .background(canvasColor.ignoresSafeArea())
+            .tint(accent)
+        }
+        .preferredColorScheme(Paper.appearanceScheme(appearance))
+        .onAppear { ruler = board.canvas.isRulerActive }
+        .onDisappear {
+            if returningHome { returningHome = false; home(); return }
+            guard let target = navigateAfterDismiss else { return }
+            navigateAfterDismiss = nil
+            open(target)
+        }
+        .fullScreenCover(isPresented: $journal) {
+            WebJournal(account: account, notebooks: candidates)
+        }
+        .sheet(isPresented: $tutorial) {
+            SettingsTutorial().presentationDetents([.large]).presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAccount) {
+            AccountPanel(account: account, exportBoard: exportBoard, importBoard: importBoard)
+        }
+        .sheet(isPresented: $showTrace) {
+            NavigationStack {
+                TraceDetails(board: board).navigationTitle(settingText("采样与笔迹追踪"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button(settingText("完成")) { showTrace = false } }
+            }
+        }
+        .alert(settingText("重命名画板"), isPresented: $rename) {
+            TextField(settingText("名称"), text: $pendingName)
+            Button(settingText("取消"), role: .cancel) {}
+            Button(settingText("保存")) { attempt { try library.rename(pendingName) } }
+                .disabled(pendingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert(settingText("移除画板"), isPresented: Binding(get: { removing != nil },
+               set: { if !$0 { removing = nil } }), presenting: removing) { item in
+            Button(settingText("取消"), role: .cancel) {}
+            Button(settingText("移除"), role: .destructive) {
+                attempt {
+                    let current = item.id == library.current.id
+                    if current { try persist() }
+                    try library.archive(item)
+                    if current { dismiss() }
+                }
+            }
+        } message: { item in
+            Text(item.name + "\n" + settingText("可以在「最近移除」中恢复。"))
+        }
+        .alert(settingText("无法完成操作"), isPresented: Binding(get: { !error.isEmpty },
+               set: { if !$0 { error = "" } })) {
+            Button(settingText("好")) { error = "" }
+        } message: { Text(error) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button {
+                guard save() else { error = board.issue ?? settingText("保存失败"); return }
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
+            }
+            .accessibilityLabel(settingText("返回画板"))
+            .accessibilityIdentifier("settings-close")
+            Text(settingText("设置")).font(.system(size: 31, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button {
+                if save() { returningHome = true; dismiss() }
+                else { error = board.issue ?? settingText("保存失败") }
+            } label: {
+                Label(settingText("个人主页"), systemImage: "person.crop.circle")
+                    .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
+                    .settingsGlass(lowPower: lowPower)
+            }
+        }.buttonStyle(.plain)
+    }
+
+    private var sideNavigation: some View {
+        ScrollView {
+            VStack(spacing: 4) {
+                ForEach(PreferencePage.allCases, id: \.self) { page in
+                    pageButton(page, expanded: true)
+                }
+            }.padding(6)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 200)
+    }
+
+    private var topNavigation: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(PreferencePage.allCases, id: \.self) { page in
+                        pageButton(page, expanded: false).id(page)
+                    }
+                }
+                .padding(.horizontal, 4).padding(.vertical, 4)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: section, initial: true) { _, page in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { reader.scrollTo(page, anchor: .center) }
+            }
+        }
+    }
+
+    private func pageButton(_ page: PreferencePage, expanded: Bool) -> some View {
+        let selected = page == section
+        return Button {
+            withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.18)) { section = page }
+        } label: {
+            HStack(spacing: 10) {
+                if expanded { Image(systemName: page.symbol).frame(width: 19) }
+                Text(settingText(page.rawValue)).font(.system(size: 15, weight: selected ? .semibold : .medium))
+                if expanded { Spacer(minLength: 8) }
+            }
+            .padding(.horizontal, expanded ? 15 : 13)
+            .frame(minHeight: 44)
+            .foregroundStyle(selected ? accent : ink)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: expanded ? 15 : 23)
+                        .fill(accent.opacity(dark ? 0.19 : 0.11))
+                }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var sectionContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                switch section {
+                case .paper: paperSettings
+                case .performance: performanceSettings
+                case .boards: boardSettings
+                case .search: searchSettings
+                case .account: accountSettings
+                }
+            }
+            .padding(3)
+            .padding(.bottom, 28)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .scrollIndicators(.hidden)
+        .id(section)
+    }
+
+    @ViewBuilder private var paperSettings: some View {
+        card("纸张") {
+            selection("外观", appearanceLabel) {
+                ForEach(appearanceOptions, id: \.self) { option in
+                    let label = option == "system" ? "跟随系统" : (option == "light" ? "浅色" : "深色")
+                    choice(label, active: option == appearance) { appearance = option }
+                }
+            }
+            selection("画板纹理", board.paper.pattern.rawValue) {
+                ForEach(Paper.Pattern.allCases, id: \.self) { option in
+                    choice(option.rawValue, active: board.paper.pattern == option) {
+                        board.paper = Paper(pattern: option, tone: board.paper.tone)
+                    }
+                }
+            }
+            selection("画板底色", board.paper.tone.rawValue) {
+                ForEach(Paper.Tone.allCases, id: \.self) { option in
+                    choice(option.rawValue, active: board.paper.tone == option) {
+                        board.paper = Paper(pattern: board.paper.pattern, tone: option)
+                    }
+                }
+            }
+            SettingsPaperPreview(paper: board.paper, scheme: scheme).frame(height: 90)
+        }
+        card("书写与移动") {
+            toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
+            toggle("停笔整形", $shapes)
+            toggle("直尺", $ruler).onChange(of: ruler) { _, state in board.canvas.isRulerActive = state }
+        }
+        card("使用帮助") {
+            row("在这里可以重新打开使用教程。", action: "查看使用教程") { tutorial = true }
+        }
+        card("最新更新") {
+            row("查看最近更新和功能变化。", action: "查看更新日志") { journal = true }
+        }
+    }
+
+    @ViewBuilder private var performanceSettings: some View {
+        card("性能") {
+            toggle("省电模式", $lowPower)
+            note("开启后暂停额外的笔尖预测、悬停和本机识别，保留系统书写。")
+            Divider()
+            toggle("悬停笔尖", $hover).disabled(lowPower)
+            toggle("预测轨迹预览", $prediction).disabled(lowPower)
+            note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+            action("采样与笔迹追踪") { showTrace = true }
+        }
+        card("屏幕刷新率采样") {
+            note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")
+            HStack {
+                action(meter ? "停止采样" : "开始采样", primary: !meter) {
+                    if meter { meter = false; board.meter.stop() }
+                    else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
+                }
+                if !board.meter.intervals.isEmpty {
+                    action("清除记录") { board.meter.reset(); measuring.toggle() }
+                }
+            }
+            let report = SettingsSample(board.meter.intervals)
+            if report.frames > 0 {
+                VStack(spacing: 10) {
+                    LabeledContent(settingText("采样点"), value: String(report.frames))
+                    LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
+                    LabeledContent(settingText("第 95 百分位帧间隔"), value: String(format: "%.1f ms", report.p95 * 1000))
+                }
+                .id(measuring)
+                .font(.subheadline.monospacedDigit())
+            } else { note("暂无采样") }
+        }
+    }
+
+    @ViewBuilder private var boardSettings: some View {
+        card("AI 画板命名") {
+            toggle("智能命名", $autoName)
+            note("开启后，可按需将画面与文字发给助教生成画板名称。")
+            if autoName {
+                action("根据当前画面建议名称") { dismiss(); suggest() }
+            }
+            toggle("画小团团打开助教", $gesture)
+        }
+        card("画板列表") {
+            HStack {
+                action("新建画板", primary: true) { attempt { try persist(); try create(); dismiss() } }
+                Spacer()
+                Text(String(candidates.count)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            ForEach(candidates) { item in
+                Divider()
+                boardRow(item)
+            }
+        }
+        if !archived.isEmpty {
+            card("最近移除") {
+                ForEach(archived) { item in
+                    HStack {
+                        Text(item.name).lineLimit(2)
+                        Spacer()
+                        action("恢复") { attempt { try library.archive(item) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func boardRow(_ item: Notebook) -> some View {
+        let current = item.id == library.current.id
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(item.name).font(.headline).lineLimit(2)
+                if current {
+                    Text(settingText("当前画板")).font(.caption.weight(.medium)).foregroundStyle(accent)
+                }
+                Spacer()
+            }
+            HStack(spacing: 9) {
+                if current {
+                    action("重命名") { pendingName = item.name; rename = true }
+                } else {
+                    action("打开") { attempt { try persist(); try library.open(item); dismiss() } }
+                }
+                Spacer()
+                Button(settingText("移除"), role: .destructive) { removing = item }.frame(minHeight: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private var searchSettings: some View {
+        card("手写识别与全局搜索") {
+            toggle("本机搜索", $ocr)
+                .onChange(of: ocr) { _, enabled in
+                    cleared = false
+                    if !enabled { Task { await BoardSearchIndex.shared.clear() } }
+                }
+            note("使用设备上的 Vision 识别手写、图片和扫描件。结果仅缓存在本机内存，关闭后清空。")
+            if lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled {
+                note("省电模式下仅搜索文字内容。")
+            }
+            HStack {
+                action("搜索画板", primary: true) { leave(.search) }
+                action("清除缓存") {
+                    Task { await BoardSearchIndex.shared.clear(); cleared = true }
+                }
+            }
+            if cleared { note("缓存已清除，下次查询会重新识别。") }
+        }
+    }
+
+    @ViewBuilder private var accountSettings: some View {
+        card("账户") {
+            if account.subject.isEmpty {
+                note("本机画板可离线使用。登录后可以使用画布助教并连接 Google Drive。")
+                action("登录", primary: true) { showAccount = true }
+            } else {
+                Label(settingText(account.isAdmin ? "管理员已登录" : "已登录"), systemImage: "person.crop.circle.badge.checkmark")
+                action("账户与云端", primary: true) { showAccount = true }
+                Button(settingText("退出登录"), role: .destructive) {
+                    Task { await account.perform { try await account.logout() } }
+                }
+                .disabled(account.working)
+                .frame(minHeight: 44)
+            }
+            if !account.message.isEmpty { Text(account.message).font(.footnote).foregroundStyle(.secondary) }
+        }
+        if !account.isAdmin && !account.subject.isEmpty {
+            card("Google Drive") {
+                note(account.drive ? "已连接 Google Drive。可为当前画板单独开启备份。" : "重新登录并授予 Drive 权限可传输画板。")
+                if !account.backupMessage.isEmpty { Text(account.backupMessage).font(.footnote) }
+                action("管理云端画板") { showAccount = true }
+            }
+        }
+    }
+
+    private func persist() throws {
+        guard save() else { throw CocoaError(.fileWriteUnknown) }
+    }
+    private func attempt(_ task: () throws -> Void) {
+        do { try task() } catch { self.error = error.localizedDescription }
+    }
+    private func leave(_ target: DeskPanel) {
+        guard save() else { error = board.issue ?? settingText("保存失败"); return }
+        navigateAfterDismiss = target
+        dismiss()
+    }
+
+    private func card<Items: View>(_ title: String, @ViewBuilder items: () -> Items) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(settingText(title)).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            items()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(19)
+        .background(dark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.primary.opacity(0.06)) }
+    }
+
+    private func note(_ key: String) -> some View {
+        Text(settingText(key)).font(.system(size: 14)).foregroundStyle(.secondary).lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func toggle(_ label: String, _ value: Binding<Bool>) -> some View {
+        Toggle(settingText(label), isOn: value).toggleStyle(.switch).frame(minHeight: 44)
+    }
+
+    private func choice(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if active { Label(settingText(title), systemImage: "checkmark") }
+            else { Text(settingText(title)) }
+        }
+    }
+
+    private func row(_ text: String, action label: String, execute: @escaping () -> Void) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                note(text).fixedSize()
+                Spacer()
+                action(label, execute: execute)
+            }
+            VStack(alignment: .leading, spacing: 12) { note(text); action(label, execute: execute) }
+        }
+    }
+
+    private func action(_ title: String, primary: Bool = false, execute: @escaping () -> Void) -> some View {
+        Button(action: execute) {
+            Text(settingText(title)).font(.subheadline.weight(.semibold)).padding(.horizontal, 15)
+                .frame(minHeight: 44)
+                .foregroundStyle(primary ? Color.white : accent)
+                .settingsGlass(lowPower: lowPower, tinted: primary)
+        }.buttonStyle(.plain)
+    }
+
+    private func selection<Items: View>(_ label: String, _ current: String, @ViewBuilder items: () -> Items) -> some View {
+        HStack(spacing: 12) {
+            Text(settingText(label))
+            Spacer()
+            Menu(content: items) {
+                HStack(spacing: 10) {
+                    Text(settingText(current)).font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                }
+                .padding(.horizontal, 15)
+                .frame(minWidth: 135, minHeight: 44)
+                .settingsGlass(lowPower: lowPower)
+            }
+            .accessibilityLabel(settingText(label))
+            .accessibilityValue(settingText(current))
+            .menuIndicator(.hidden)
+        }
+    }
+}
+
+struct SettingsSample {
+    let frames: Int
+    let fps: Int
+    let p95: TimeInterval
+    init(_ intervals: [TimeInterval]) {
+        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
+        frames = valid.count
+        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
+        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
+    }
+}
+
+extension View {
+    @ViewBuilder func settingsGlass(lowPower: Bool, tinted: Bool = false) -> some View {
+        let tint = Color(red: 0.14, green: 0.33, blue: 0.67)
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), !lowPower {
+            if tinted { glassEffect(.regular.tint(tint).interactive(), in: .capsule) }
+            else { glassEffect(.regular.interactive(), in: .capsule) }
+        } else {
+            background(tinted ? tint : Color.secondary.opacity(0.09), in: Capsule())
+        }
+        #else
+        background(tinted ? tint : Color.secondary.opacity(0.09), in: Capsule())
+        #endif
+    }
+}
+
+private struct SettingsPaper: UIViewRepresentable {
+    let paper: Paper
+    let scheme: ColorScheme
+    func makeUIView(context: Context) -> PaperView { PaperView(frame: .zero) }
+    func updateUIView(_ view: PaperView, context: Context) {
+        view.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        view.paper = paper
+    }
+}
+
+private struct SettingsPaperPreview: View {
+    let paper: Paper
+    let scheme: ColorScheme
+    var body: some View {
+        ZStack(alignment: .leading) {
+            SettingsPaper(paper: paper, scheme: scheme)
+            Text("Miles-write").font(.system(size: 24, weight: .medium, design: .rounded))
+                .italic().foregroundStyle(Color(uiColor: paper.foreground)).padding(.horizontal, 20)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(settingText("液态玻璃 · 书写预览"))
+        .accessibilityValue(settingText(paper.pattern.rawValue) + " · " + settingText(paper.tone.rawValue))
+    }
+}

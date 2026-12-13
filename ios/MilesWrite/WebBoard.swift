@@ -93,6 +93,11 @@ enum WebBoard {
             scene.tools.eraser = try value(sizes["eraser"], 4...80)
             scene.tools.penColor = colors["pencil"] as? String ?? "#151716"
             scene.tools.markerColor = colors["marker"] as? String ?? "#F4CB37"
+            scene.tools.textSize = try value(sizes["text"] ?? 20, 10...72)
+            scene.tools.textColor = colors["text"] as? String ?? "#282828"
+            if let current = view?["tool"] as? String, Instrument(web: current) != nil {
+                scene.tools.lastTool = current
+            }
             scene.tools.angle = try value(view?["angle"] ?? 30, 0...180)
             guard scene.tools.valid else { throw WebBoardError.invalid }
         }
@@ -218,9 +223,9 @@ enum WebBoard {
         }
         let tools = scene.tools
         let view: Object = ["camera": ["x": visible.minX, "y": visible.minY, "zoom": scene.zoom],
-            "tool": "pencil", "angle": tools.angle, "selectedPdf": "",
-            "colors": ["pencil": tools.penColor, "marker": tools.markerColor, "text": "#151716"],
-            "sizes": ["pencil": tools.pen, "marker": tools.marker, "eraser": tools.eraser, "text": 22]]
+            "tool": tools.lastTool ?? "pencil", "angle": tools.angle, "selectedPdf": "",
+            "colors": ["pencil": tools.penColor, "marker": tools.markerColor, "text": tools.textColor ?? "#282828"],
+            "sizes": ["pencil": tools.pen, "marker": tools.marker, "eraser": tools.eraser, "text": tools.textSize ?? 20]]
         guard items.count <= 100000 else { throw WebBoardError.large }
         let root: Object = ["format": "miles-write", "version": 4, "view": view, "strokes": items]
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])

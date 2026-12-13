@@ -11,6 +11,7 @@ struct SearchHit: Identifiable {
     let point: CGPoint
     let block: String?
     let page: Int?
+    var approximate = false
 }
 
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
@@ -24,6 +25,7 @@ actor BoardSearchIndex {
         var block: String?
         var page: Int?
         var folded: String?
+        var alternatives: [String] = []
     }
     private final class Snapshot {
         let entries: [Entry]
@@ -36,10 +38,12 @@ actor BoardSearchIndex {
                 if !Task.isCancelled && entry.text.utf8.count <= 65536 {
                     indexed.folded = BoardSearchIndex.fold(entry.text)
                 }
+                indexed.alternatives = entry.alternatives.map(BoardSearchIndex.fold)
                 return indexed
             }
             self.center = center
             for entry in self.entries {
+                cost += entry.alternatives.reduce(0) { $0 + $1.utf8.count }
                 cost += entry.text.utf8.count + (entry.folded?.utf8.count ?? 0) + 192
             }
         }
@@ -49,7 +53,49 @@ actor BoardSearchIndex {
         cache.totalCostLimit = 20 * 1024 * 1024
         cache.countLimit = 100
     }
-    func clear() { cache.removeAllObjects() }
+    private var engine: PaddleSearch?
+    func clear() {
+        cache.removeAllObjects()
+        engine = nil
+    }
+
+    func prepare(_ model: SearchModel, progress: @escaping @Sendable (Double) -> Void) async throws {
+        try SearchModel.checkPower()
+        if model == .vision {
+            engine = nil
+            return
+        }
+        if engine?.model == model { return }
+        engine = nil
+        try await SearchAsset.download(model, progress: progress)
+        try SearchModel.checkPower()
+        engine = try PaddleSearch(model)
+    }
+
+    func removeModels() throws {
+        clear()
+        let folder = SearchAsset.directory
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    // One substituted character, restricted to non-trivial OCR queries like search/index.ts.
+    static func near(_ text: String, _ query: String) -> Bool {
+        let pattern = Array(query.utf16)
+        guard pattern.count >= 3 && pattern.count <= 128 else { return false }
+        let source = Array(text.utf16)
+        guard source.count >= pattern.count else { return false }
+        for offset in 0...(source.count - pattern.count) {
+            var mismatches = 0
+            for index in pattern.indices where source[offset + index] != pattern[index] {
+                mismatches += 1
+                if mismatches > 1 { break }
+            }
+            if mismatches <= 1 { return true }
+        }
+        return false
+    }
 
     static func fold(_ text: String) -> String {
         let folded = text.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive],
@@ -59,37 +105,47 @@ actor BoardSearchIndex {
         return compact.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? compact
     }
 
-    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int) throws -> [SearchHit] {
+    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int,
+                model: SearchModel = .vision) throws -> [SearchHit] {
         guard !book.archived, limit > 0, !query.isEmpty else { return [] }
         try Task.checkCancellation()
+        if recognize && model != .vision && engine?.model != model { throw SearchModelError.unavailable }
         let path = book.store.url.path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let identity = attributes?[.systemFileNumber] as? NSNumber
         let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let cacheKey = "\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize)" as NSString
+        let cacheKey = "\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize ? model.rawValue : "text")" as NSString
         let snapshot: Snapshot
         if let cached = cache.object(forKey: cacheKey) {
             snapshot = cached
         } else {
             let board = try book.store.load()
-            let rows = try recognize ? Self.inkEntries(board) : Self.entries(board)
+            let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine) : Self.entries(board)
             snapshot = Snapshot(entries: rows, center: board.center)
             try Task.checkCancellation()
             if snapshot.cost < cache.totalCostLimit { cache.setObject(snapshot, forKey: cacheKey, cost: snapshot.cost) }
         }
-        var hits: [SearchHit] = []
+        var hits: [SearchHit] = [], similar: [SearchHit] = []
         if !recognize && Self.fold(book.name).contains(query) {
             hits.append(SearchHit(book: book, snippet: book.name, label: "画板", point: snapshot.center, block: nil, page: nil))
         }
         for row in snapshot.entries {
             try Task.checkCancellation()
             if hits.count >= limit { break }
-            if let indexed = row.folded, !indexed.contains(query) { continue }
+            if let indexed = row.folded, !indexed.contains(query) {
+                if recognize, similar.count < limit,
+                   row.alternatives.contains(where: { $0.contains(query) }) || Self.near(indexed, query) {
+                    similar.append(SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
+                                             point: row.point, block: row.block, page: row.page, approximate: true))
+                }
+                continue
+            }
             if let snippet = Self.excerpt(row.text, matching: query) {
                 hits.append(SearchHit(book: book, snippet: snippet, label: row.label,
                                       point: row.point, block: row.block, page: row.page))
             }
         }
+        hits.append(contentsOf: similar.prefix(limit - hits.count))
         return hits
     }
 
@@ -163,24 +219,34 @@ actor BoardSearchIndex {
         return output
     }
 
-    private static func inkEntries(_ board: Board) throws -> [Entry] {
-        var output = try recognizeInk(board.drawing)
+    private static func inkEntries(_ board: Board, paddle: PaddleSearch?) throws -> [Entry] {
+        func handwriting(_ drawing: PKDrawing) throws -> [Entry] {
+            if let paddle { return try paddle.recognizeInk(drawing) }
+            return try recognizeInk(drawing)
+        }
+        func read(_ image: CGImage, frame: CGRect) throws -> [Entry] {
+            if let paddle { return try paddle.scan(image, frame: frame) }
+            return try recognize(image, frame: frame)
+        }
+        var output = try handwriting(board.drawing)
         for item in board.blocks {
             try Task.checkCancellation()
             let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
             if let annotations = item.pageInk {
                 for (number, bytes) in annotations where (0..<1000).contains(number) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
-                    for result in try recognizeInk(drawing) {
-                        output.append(Entry(text: result.text, label: "手写批注", point: center, block: item.id, page: number))
+                    for result in try handwriting(drawing) {
+                        output.append(Entry(text: result.text, label: "手写批注", point: center, block: item.id, page: number,
+                                            alternatives: result.alternatives))
                     }
                 }
             }
             if item.kind == .image, let data = item.data {
                 try autoreleasepool {
                     if let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage {
-                        for entry in try recognize(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: "图片", point: center, block: item.id))
+                        for entry in try read(image, frame: item.frame) {
+                            output.append(Entry(text: entry.text, label: "图片", point: entry.point, block: item.id,
+                                                alternatives: entry.alternatives))
                         }
                     }
                 }
@@ -190,8 +256,9 @@ actor BoardSearchIndex {
                     try autoreleasepool {
                         guard let page = pdf.page(at: i), page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
                               let image = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage else { return }
-                        for entry in try recognize(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: "扫描件", point: center, block: item.id, page: i))
+                        for entry in try read(image, frame: item.frame) {
+                            output.append(Entry(text: entry.text, label: "扫描件", point: center, block: item.id, page: i,
+                                                alternatives: entry.alternatives))
                         }
                     }
                 }

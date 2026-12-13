@@ -3,15 +3,21 @@ import SwiftUI
 import PDFKit
 
 enum Instrument: String, CaseIterable {
-    case pen = "钢笔", marker = "荧光笔", eraser = "橡皮擦", lasso = "套索", move = "选择与移动"
-    var symbol: String {
+    case pen = "铅笔", eraser = "橡皮", marker = "荧光笔", text = "文字", move = "选择", lasso = "套索"
+
+    var web: String {
         switch self {
-        case .pen: return "pencil.tip"
-        case .marker: return "highlighter"
+        case .pen: return "pencil"
+        case .marker: return "marker"
         case .eraser: return "eraser"
+        case .text: return "text"
         case .lasso: return "lasso"
-        case .move: return "arrow.up.left.and.arrow.down.right"
+        case .move: return "select"
         }
+    }
+    init?(web: String) {
+        guard let known = Self.allCases.first(where: { $0.web == web }) else { return nil }
+        self = known
     }
 }
 
@@ -72,6 +78,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var palette = false
     @Published var openSelected = false
     @Published var ask = false
+    @Published var textPoint: CGPoint?
     @Published var issue: String?
     @Published var paper = Paper.plain {
         didSet { background.paper = paper; background.position(canvas); configureTool(); changed() }
@@ -79,7 +86,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var tools = ToolSettings() { didSet { configureTool(); changed() } }
     @Published var instrument = Instrument.pen {
         didSet {
-            if oldValue != instrument { previous = oldValue }
+            if oldValue != instrument {
+                previous = oldValue
+                palette = false
+                if ready && instrument != .move && instrument != .lasso {
+                    tools.lastTool = instrument.web
+                    return
+                }
+            }
             configureTool()
         }
     }
@@ -192,6 +206,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let board = try store.load()
             paper = board.paper
             tools = board.tools
+            instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
             blocks = board.blocks
             canvas.drawing = board.drawing
             lastStrokeCount = board.drawing.strokes.count
@@ -224,7 +239,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.includeFinger = enabled
         let policy: PKCanvasViewDrawingPolicy = enabled ? .anyInput : .pencilOnly
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
-        let minimum = enabled && instrument != .move ? 2 : 1
+        let minimum = enabled && instrument != .move && instrument != .text ? 2 : 1
         if canvas.panGestureRecognizer.minimumNumberOfTouches != minimum {
             canvas.panGestureRecognizer.minimumNumberOfTouches = minimum
         }
@@ -234,12 +249,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.size = tools.width(instrument)
         cursor.color = tools.color(instrument, on: paper)
-        let editing = instrument == .move
+        let editing = instrument == .move || instrument == .text
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing }
-        drag.isEnabled = editing
+        drag.isEnabled = instrument == .move
         pick.isEnabled = editing
-        double.isEnabled = editing
+        double.isEnabled = instrument == .move
         if !editing, selected != nil { selected = nil }
         setFingerDrawing(fingerDrawing)
     }
@@ -371,7 +386,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let location = gesture.location(in: canvas)
         return CGPoint(x: location.x / canvas.zoomScale, y: location.y / canvas.zoomScale)
     }
-    private func hit(_ p: CGPoint) -> BoardBlock? {
+    func hit(_ p: CGPoint) -> BoardBlock? {
         blocks.last { item in
             let delta = CGPoint(x: p.x - item.frame.midX, y: p.y - item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
@@ -388,8 +403,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
+        if instrument == .text { textPoint = point(gesture); return }
         selected = hit(point(gesture))?.id
-        if gesture === double && selected != nil { openSelected = true }
+        if gesture === double && selected != nil {
+            if activeBlock?.kind == .text { textPoint = point(gesture) }
+            else { openSelected = true }
+        }
     }
     @objc private func dragBlock(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {

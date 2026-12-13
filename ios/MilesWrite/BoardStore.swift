@@ -10,7 +10,7 @@ struct Board {
     var zoom: CGFloat = 1
     var center = CGPoint(x: size.width / 2, y: size.height / 2)
     var blocks: [BoardBlock] = []
-    var paper = Paper.plain
+    var paper = Paper.dots
     var tools: ToolSettings = ToolSettings()
 
     func offset(in viewport: CGSize) -> CGPoint {
