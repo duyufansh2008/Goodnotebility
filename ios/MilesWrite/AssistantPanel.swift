@@ -7,6 +7,7 @@ struct AssistantPanel: View {
     let snapshot: () -> UIImage
     let blocks: () -> [BoardBlock]
     let apply: (BoardBlock) -> Void
+    var summoned = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var history: [TutorThread] = []
@@ -51,6 +52,11 @@ struct AssistantPanel: View {
                 history = try TutorThread.load(boardID)
                 thread = history.first ?? TutorThread()
                 ready = true
+                if summoned {
+                    thread = TutorThread()
+                    message = String(localized: "请帮我理解当前画布上的内容")
+                    send()
+                }
             } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
         }
         .onDisappear { cancel() }

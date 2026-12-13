@@ -282,7 +282,6 @@ private struct HomeDemo: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             GeometryReader { frame in
                 HomeDemoCanvas(canvas: canvas, index: index, size: frame.size, undo: $undo, redo: $redo)
-                    .accessibilityLabel(copy.demo)
             }
             if index == 3 {
                 Color.clear.contentShape(Rectangle()).onTapGesture { editing = true }
@@ -356,7 +355,9 @@ private struct HomeDemoCanvas: UIViewRepresentable {
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.delegate = context.coordinator
         canvas.overrideUserInterfaceStyle = .light
+        canvas.isAccessibilityElement = true
         canvas.accessibilityIdentifier = "home-demo"
+        canvas.accessibilityLabel = HomeCopy.active.demo
         return canvas
     }
 

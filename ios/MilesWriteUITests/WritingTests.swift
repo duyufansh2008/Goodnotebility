@@ -13,9 +13,14 @@ final class WritingTests: XCTestCase {
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(finger.waitForExistence(timeout: 12))
-        if (finger.value as? String) != "已开启" { finger.tap() }
-        XCTAssertEqual(finger.value as? String, "已开启")
+        let palette = XCTAttachment(screenshot: app.screenshot())
+        palette.name = "Brush palette"
+        palette.lifetime = .keepAlways
+        add(palette)
+        XCTAssertTrue(finger.waitForExistence(timeout: 6), app.debugDescription)
+        if (finger.value as? String) == "1" { pencil.tap() }
+        else { finger.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap() }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 4), app.debugDescription)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.35))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.58))
         start.press(forDuration: 0.08, thenDragTo: end)

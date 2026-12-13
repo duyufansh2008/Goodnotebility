@@ -56,7 +56,7 @@ private struct NativeSettings: View {
     @AppStorage("prediction") private var prediction = true
     @AppStorage("localOCR") private var ocr = false
     @AppStorage("meter") private var meter = false
-    @AppStorage("askGesture") private var gesture = false
+    @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("autoName") private var autoName = false
     @State private var section = PreferencePage.paper
     @State private var error = ""
@@ -68,7 +68,7 @@ private struct NativeSettings: View {
     @State private var returningHome = false
     @State private var tutorial = false
     @State private var measuring = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.vision
+    @AppStorage("searchOCRModel") private var model = SearchModel.small
     @State private var rebuilding: Task<Void, Never>?
     @State private var scanProgress: Double = 0
     @State private var scanStatus = ""
@@ -346,6 +346,7 @@ private struct NativeSettings: View {
                 action("根据当前画面建议名称") { dismiss(); suggest() }
             }
             toggle("画小团团打开助教", $gesture)
+            note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
         }
         card("画板列表") {
             HStack {
@@ -432,7 +433,8 @@ private struct NativeSettings: View {
                 note("关闭后仍可查找画板名称、文字和文档内容。")
             }
             action("搜索画板") { leave(.search) }.disabled(rebuilding != nil)
-            if model != .vision {
+            if SearchAsset.suite(.small).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) ||
+                SearchAsset.suite(.medium).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
                 Button(settingText("删除识别文件"), role: .destructive) { confirmRemoval = true }
                     .disabled(rebuilding != nil)
                     .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
@@ -441,7 +443,7 @@ private struct NativeSettings: View {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
                                     ocr = false
-                                    model = .vision
+                                    model = .small
                                 } catch { self.error = error.localizedDescription }
                             }
                         }

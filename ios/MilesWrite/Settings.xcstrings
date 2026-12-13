@@ -2091,6 +2091,23 @@
           }
         }
       }
+    },
+    "开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw a small loop and keep holding to send a screenshot of the current canvas to the tutor. Lift when the prompt appears to cancel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用後，畫小團團並持續按住會將目前畫布截圖傳送給助教。提示出現後放開即可取消。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

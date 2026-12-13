@@ -442,6 +442,40 @@
           }
         }
       }
+    },
+    "删除识别文件？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the recognition files?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除辨識檔案？"
+          }
+        }
+      }
+    },
+    "当前只搜索已有文字。识别关闭时不会下载模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only existing text is searched. No models download while recognition is off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前只搜尋已有文字。關閉辨識時不會下載模型。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

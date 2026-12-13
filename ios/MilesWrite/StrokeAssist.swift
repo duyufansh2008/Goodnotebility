@@ -38,6 +38,11 @@ final class LiveInk {
     private var chunks = [CAShapeLayer]()
     private var model: InkModel?
     private var snapped: (InkModel.Shape, CGPoint)?
+    private var cue: Timer?
+    private var recent: (knot: InkModel.Knot, time: TimeInterval, path: PKStrokePath)?
+    private var pressed: InkModel.Knot?
+    private var consumed = false
+    private let prompt = UILabel()
     private var hold: Timer?
     private var expiry: Timer?
     private let stride = 64
@@ -45,6 +50,15 @@ final class LiveInk {
 
     func attach(to canvas: PKCanvasView) {
         canvas.layer.addSublayer(group)
+        prompt.isHidden = true
+        prompt.text = NSLocalizedString("继续按住，发送画布截图", comment: "")
+        prompt.font = .systemFont(ofSize: 13, weight: .medium)
+        prompt.textAlignment = .center
+        prompt.backgroundColor = .secondarySystemBackground
+        prompt.layer.cornerRadius = 12
+        prompt.clipsToBounds = true
+        prompt.isUserInteractionEnabled = false
+        canvas.addSubview(prompt)
         group.addSublayer(forecast)
         group.addSublayer(outline)
         outline.lineJoin = .round
@@ -55,6 +69,11 @@ final class LiveInk {
     func cancel() {
         hold?.invalidate()
         hold = nil
+        cue?.invalidate()
+        cue = nil
+        prompt.isHidden = true
+        pressed = nil
+        consumed = false
         expiry?.invalidate()
         expiry = nil
         chunks.forEach { $0.removeFromSuperlayer() }
@@ -67,6 +86,7 @@ final class LiveInk {
 
     func update(_ trace: StrokeTrace, in board: CanvasController) {
         guard let sample = trace.samples.last else { cancel(); return }
+        guard !consumed else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -79,9 +99,20 @@ final class LiveInk {
             color = board.tools.color(board.instrument, on: board.paper)
             group.opacity = board.instrument == .marker ? 0.46 : 1
             forecast.fillColor = color.cgColor
+            if board.askGesture, let last = recent, sample.time - last.time < 8,
+               hypot(sample.point.x-last.knot.center.x, sample.point.y-last.knot.center.y) <= last.knot.radius + 6/zoom,
+               board.canvas.drawing.strokes.last?.path.creationDate == last.path.creationDate {
+                pressed = last.knot
+                armAssistant(sample, in: board)
+            }
+            recent = nil
         }
         if let (shape, held) = snapped {
-            outline.path = shape.adjusted(from: held, to: sample.point).path
+            if moved(held, sample.point, zoom: board.canvas.zoomScale) {
+                cue?.invalidate()
+                prompt.isHidden = true
+                outline.path = shape.adjusted(from: held, to: sample.point).path
+            } else { outline.path = shape.path }
             return
         }
         let oldDeadline = model?.holdDeadline
@@ -108,6 +139,16 @@ final class LiveInk {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
             expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
         } else { forecast.path = nil }
+        if board.askGesture {
+            if oldDeadline != model.holdDeadline {
+                pressed = nil
+                prompt.isHidden = true
+                armAssistant(sample, in: board)
+            } else if sample.force >= 0.68, prompt.isHidden, let cue,
+                      cue.fireDate.timeIntervalSinceNow > 0.24 {
+                armAssistant(sample, in: board, delay: 0.24)
+            }
+        }
         if oldDeadline != model.holdDeadline {
             hold?.invalidate()
             if board.shapeAssist, let deadline = model.holdDeadline {
@@ -126,6 +167,39 @@ final class LiveInk {
         }
     }
 
+    private func moved(_ p: CGPoint, _ q: CGPoint, zoom: CGFloat) -> Bool {
+        hypot(p.x-q.x, p.y-q.y) * zoom > 3
+    }
+
+    private func armAssistant(_ sample: InkSample, in board: CanvasController, delay: Double? = nil) {
+        cue?.invalidate()
+        let wait = delay ?? (sample.force >= 0.68 ? 0.5 : 0.72)
+        cue = schedule(sample.time + wait) { [weak board] live in
+            guard let board, board.askGesture, let model = live.model,
+                  let knot = live.pressed ?? model.inkKnot() else { return }
+            let bounds = board.canvas.bounds
+            let x = min(bounds.maxX-116, max(bounds.minX+116, knot.center.x * model.zoom))
+            let y = knot.center.y * model.zoom
+            live.prompt.frame = CGRect(x: x-110, y: y + (y > bounds.maxY-90 ? -68 : 34), width: 220, height: 34)
+            live.prompt.isHidden = false
+            board.canvas.bringSubviewToFront(live.prompt)
+            live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
+                guard let board, board.askGesture, board.view.window != nil,
+                      board.view.window?.windowScene?.activationState == .foregroundActive else { return }
+                current.consumed = true
+                current.prompt.isHidden = true
+                current.chunks.forEach { $0.isHidden = true }
+                current.outline.path = nil
+                if current.pressed != nil {
+                    var drawing = board.canvas.drawing
+                    _ = drawing.strokes.popLast()
+                    board.replaceInk(drawing)
+                }
+                board.ask = true
+            }
+        }
+    }
+
     private func schedule(_ deadline: TimeInterval, _ action: @escaping @MainActor (LiveInk) -> Void) -> Timer {
         let timer = Timer(timeInterval: max(0, deadline - ProcessInfo.processInfo.systemUptime),
                           repeats: false) { [weak self] _ in
@@ -137,18 +211,18 @@ final class LiveInk {
 
     func finish(_ trace: StrokeTrace, in board: CanvasController) {
         defer { cancel() }
-        guard var model, let end = trace.samples.last else { return }
+        guard !consumed, var model, let end = trace.samples.last else { return }
         let held = model.holdDeadline.map { end.time >= $0 } ?? false
         model.update(trace.samples, ending: true, changedFrom: trace.dirtyIndex)
-        if board.askGesture, model.inkKnot() != nil {
-            board.ask = true
-            return
-        }
-        let shape = snapped.map { $0.0.adjusted(from: $0.1, to: end.point) }
-            ?? (held && board.shapeAssist ? model.fittedShape() : nil)
+        let shape = snapped.map { fit, held in
+            moved(held, end.point, zoom: model.zoom) ? fit.adjusted(from: held, to: end.point) : fit
+        } ?? (held && board.shapeAssist ? model.fittedShape() : nil)
         guard let stroke = model.stroke(color: color, shape: shape) else { return }
         var drawing = board.canvas.drawing
         drawing.strokes.append(stroke)
+        if board.askGesture, let knot = model.inkKnot() {
+            recent = (knot, end.time, stroke.path)
+        }
         board.replaceInk(drawing)
     }
 }

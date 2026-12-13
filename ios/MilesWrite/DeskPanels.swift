@@ -40,10 +40,10 @@ extension WritingDesk {
                             let copy = try WebBoard.read(data, viewport: board.canvas.bounds.size)
                             try create(copy, name)
                          })
-        case .assistant:
+        case .assistant, .summoned:
             AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
                            snapshot: { board.snapshot() }, blocks: { board.blocks },
-                           apply: { board.apply($0) })
+                           apply: { board.apply($0) }, summoned: target == .summoned)
                 .id(account.subject)
                 .presentationDetents([.fraction(0.42), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.42)))

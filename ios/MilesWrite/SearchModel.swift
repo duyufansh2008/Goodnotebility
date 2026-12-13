@@ -8,7 +8,13 @@ func searchText(_ key: String, _ number: Int? = nil) -> String {
 }
 
 enum SearchModel: String, CaseIterable {
-    case vision, small, medium
+    case small, medium, vision
+    static let initial = SearchModel.small
+
+    // Text-only passes do not create a download task or start an ONNX session.
+    static func passes(enabled: Bool, paused: Bool) -> [Bool] {
+        enabled && !paused ? [false, true] : [false]
+    }
 
     var title: String {
         switch self {

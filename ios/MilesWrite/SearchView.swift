@@ -7,9 +7,10 @@ struct BoardSearch: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var recognize = false
-    @AppStorage("searchOCRModel") private var model: SearchModel = .vision
+    @AppStorage("searchOCRModel") private var model = SearchModel.initial
     @AppStorage("lowPower") private var lowPower = false
     @State private var restricted = BoardSearch.restrictedByOS
+    @State private var confirmRemoval = false
     @State private var loading: Double?
     @State private var engineError: String?
     @State private var query = ""
@@ -128,17 +129,24 @@ struct BoardSearch: View {
                     Button(searchText("重新加载")) { revision += 1 }
                 }
             }
-            if model != .vision {
+            if recognize && model != .vision {
                 Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
-                    recognize = false
-                    Task {
-                        do { try await BoardSearchIndex.shared.removeModels() }
-                        catch { engineError = error.localizedDescription }
+                    confirmRemoval = true
+                }
+                .confirmationDialog(searchText("删除识别文件？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
+                    Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
+                        recognize = false
+                        Task {
+                            do { try await BoardSearchIndex.shared.removeModels() }
+                            catch { engineError = error.localizedDescription }
+                        }
                     }
                 }
             }
         } footer: {
-            if recognize && !enabled {
+            if !recognize {
+                Text(searchText("当前只搜索已有文字。识别关闭时不会下载模型。"))
+            } else if !enabled {
                 Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
             } else if model == .vision {
                 Text("开启后，查询时使用设备上的 Vision 识别手写、图片和扫描件。识别结果只在内存中缓存，关闭开关可清除缓存。")
@@ -161,10 +169,11 @@ struct BoardSearch: View {
         do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
         let active = books.filter { !$0.archived }
         let term = BoardSearchIndex.fold(text)
-        let modes = key.recognize && !key.paused ? [false, true] : [false]
+        let modes = SearchModel.passes(enabled: key.recognize, paused: key.paused)
         let worker = BoardSearchIndex.shared
         for ink in modes {
             if ink && !active.isEmpty {
+                guard enabled, !Task.isCancelled, request == key else { return }
                 progress = ""
                 loading = key.model == .vision ? nil : 0
                 do {

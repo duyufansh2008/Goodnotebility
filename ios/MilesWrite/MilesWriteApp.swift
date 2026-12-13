@@ -44,7 +44,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case library, journal, search, editor, account, assistant, share, scanner, help, assets
+    case library, journal, search, editor, account, assistant, summoned, share, scanner, help, assets
     var id: String { rawValue }
 }
 
@@ -63,7 +63,7 @@ struct WritingDesk: View {
     @AppStorage("prediction") var prediction = true
     @AppStorage("localOCR") var localOCR = false
     @AppStorage("meter") var meter = false
-    @AppStorage("askGesture") var gesture = false
+    @AppStorage("holdToSendScreenshot") var gesture = false
     @AppStorage("autoName") var autoName = false
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
@@ -126,7 +126,7 @@ struct WritingDesk: View {
                 if let point { beginText(at: point); board.textPoint = nil }
             }
             .onChange(of: board.ask) { _, go in
-                if go { board.ask = false; panel = .assistant }
+                if go { board.ask = false; panel = .summoned }
             }
             .task {
                 bindSync()

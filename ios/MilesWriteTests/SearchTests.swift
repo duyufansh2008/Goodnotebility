@@ -73,10 +73,30 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(try ref.verified(file))
     }
 
-    // Downloads only the public model weights. Input is a generated, local test page.
+    func testFirstSearchUsesSmallAndInactiveSearchIsTextOnly() {
+        XCTAssertEqual(SearchModel.initial, .small)
+        XCTAssertEqual(SearchModel.passes(enabled: false, paused: false), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: false, paused: true), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: true, paused: true), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: true, paused: false), [false, true])
+    }
+
     func testPaddleSmallRealDetectionAndRecognition() async throws {
-        try await SearchAsset.download(.small) { _ in }
-        let engine = try PaddleSearch(.small)
+        let result = try await readSample("12345678", using: .small)
+        let digits = result.filter { $0.isNumber }
+        XCTAssertTrue(digits.contains("12345678"), "PP-OCRv6 Small returned \(result)")
+    }
+
+    func testPaddleMediumRealChineseRecognition() async throws {
+        let result = try await readSample("中国文字", using: .medium)
+        let compact = result.filter { !$0.isWhitespace }
+        XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
+    }
+
+    // Downloads only the public model weights. Input is a generated, local test page.
+    private func readSample(_ text: String, using model: SearchModel) async throws -> String {
+        try await SearchAsset.download(model) { _ in }
+        let engine = try PaddleSearch(model)
         let size = CGSize(width: 520, height: 140)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -85,12 +105,11 @@ final class SearchTests: XCTestCase {
             let bounds = CGRect(origin: .zero, size: size)
             context.cgContext.setFillColor(UIColor.white.cgColor)
             context.cgContext.fill(bounds)
-            ("12345678" as NSString).draw(at: CGPoint(x: 40, y: 20), withAttributes: [
+            (text as NSString).draw(at: CGPoint(x: 40, y: 20), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 78, weight: .medium), .foregroundColor: UIColor.black
             ])
         }
         let output = try engine.scan(XCTUnwrap(image.cgImage), frame: CGRect(origin: .zero, size: size))
-        let value = output.map(\.text).joined().filter { $0.isNumber }
-        XCTAssertTrue(value.contains("12345678"), "PP-OCRv6 returned \(value)")
+        return output.map(\.text).joined()
     }
 }
