@@ -107,7 +107,11 @@ export async function addPersonal(db:IDBDatabase,items:Item[],title='',source?:s
     const meta=tx.objectStore('meta');
     if(source){
       const prior=await request(meta.get(source));
-      if(prior && (source.startsWith('legacy:') || !(await request(tx.objectStore('boards').get(prior)))?.deleted))return Number(prior);
+      if(prior){
+        if(source.startsWith('legacy:'))return Number(prior);
+        const saved=await request(tx.objectStore('boards').get(prior));
+        if(saved && !saved.deleted)return Number(prior);
+      }
     }
     const board:Board={uuid:writer(),title,manual:!!title};
     const id=Number(await request(tx.objectStore('boards').add(board)));

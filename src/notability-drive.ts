@@ -17,19 +17,26 @@ export async function importNotes(db:IDBDatabase,progress:(text:string)=>void,si
     signal.throwIfAborted();
     if(!owner || owner!==activeSubject())throw Error(tr('Google 账户已经切换'));
   }
-  async function get(path:string){
+  async function authorize(){
     check();
     if(!grant || grant.expires<Date.now()+60000){
       const value=await api<Grant|{authorize:true}>('notability-token','POST');
       check();
       if('authorize' in value){
-        if(!resumed && !grant)await googleLogin('notability');
-        throw failed();
+        if(resumed || grant)throw failed();
+        await googleLogin('notability');
+        return;
       }
       if(value.subject!==owner || !value.token)throw failed();
       grant=value;
     }
-    const response=await fetch(root+path,{headers:{Authorization:'Bearer '+grant.token},credentials:'omit',
+    return grant.token;
+  }
+  if(!await authorize())return;
+  async function get(path:string){
+    const token=await authorize();
+    if(!token)throw failed();
+    const response=await fetch(root+path,{headers:{Authorization:'Bearer '+token},credentials:'omit',
       cache:'no-store',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(120000)])});
     if(!response.ok)throw failed();
     return response;

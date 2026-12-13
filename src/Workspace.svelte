@@ -82,7 +82,9 @@
     notesStatus=tr('正在检查 Google Drive 中的 Notability 备份…');
     try{
       const {importNotes}=await import('./notability-drive');
-      notesStatus=await importNotes(catalog,text=>notesStatus=text,notesAbort.signal,resumed);
+      const result=await importNotes(catalog,text=>notesStatus=text,notesAbort.signal,resumed);
+      if(!result)return;
+      notesStatus=result;
       notesGranted=true;
       await refresh();
       channel?.postMessage('created');

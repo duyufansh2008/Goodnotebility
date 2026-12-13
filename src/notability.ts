@@ -14,7 +14,7 @@ function curves(bytes:Uint8Array){
   const archive=parse(bytes.buffer as ArrayBuffer) as unknown as {$objects:Record<string,unknown>[]};
   if(!Array.isArray(archive?.$objects))throw invalid();
   const strokes:Stroke[]=[];
-  let count=0,width=0;
+  let count=0,width=574;
   for(const row of archive.$objects){
     if(!row || typeof row!=='object')continue;
     const paper=Number(row.pageWidthInDocumentCoordsKey);
@@ -61,7 +61,7 @@ export async function noteItems(file:File,progress:(message:string)=>void){
   if(pdfs.length){
     const bytes=await read(pdfs[0].name,localFileLimit);
     const pdf=await importDocument(new File([bytes],file.name.replace(/\.note$/i,'.pdf'),{type:'application/pdf'}),progress);
-    const scale=width?pdf.pages[0].width/width:1;
+    const scale=pdf.pages[0].width/width;
     for(const stroke of strokes){
       stroke.size*=scale;
       for(const p of stroke.points){

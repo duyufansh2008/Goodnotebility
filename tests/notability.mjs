@@ -80,12 +80,22 @@ try{
   });
   if(sample)assert(state.strokes>0);else assert.equal(state.strokes,1);
   assert.equal(state.docs,1);
+  await p.locator('.library [data-board]').filter({hasText:'Geometry.NOTE'}).click();
+  await p.locator('canvas.paper.ready').waitFor();
+  await p.getByRole('button',{name:'返回主页'}).click();
+  await button.waitFor();
   await p.reload();
   await button.click();await result(0,2);
   await revision(2);
   await button.click();await result(1,1);
   assert.deepEqual(downloads,['pdf','bad','note','bad','pdf','bad']);
   assert.equal(await p.locator('.library [data-board]').count(),4);
+  // Replace the corrupt backup with a valid note that carries one PDF.
+  zip.file('Geometry/PDFs/original.pdf',data.pdf);
+  data.bad=await zip.generateAsync({type:'nodebuffer'});
+  await button.click();
+  await status.getByText('已导入 1 份，跳过 2 份，失败 0 份').waitFor();
+  assert.equal(await p.locator('.library [data-board]').count(),5);
   assert.equal(prompts,2);
   await p.getByRole('button',{name:'断开连接'}).click();
   await status.getByText('已断开 Notability 连接',{exact:false}).waitFor();
