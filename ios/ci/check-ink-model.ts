@@ -1,9 +1,9 @@
 // Development-only fixture generator. Never imported by, or packaged into, the app.
 // bun ios/ci/check-ink-model.ts [--update]
 import { readFileSync, writeFileSync } from 'node:fs';
-import { inkPoints, nib, predictedTip, support, type Point, type Stroke } from '../../src/ink.ts';
-import { adjustShape, fitShape, type Shape } from '../../src/shapes.ts';
-import { inkKnot } from '../../src/ai-gesture.ts';
+import { inkPoints, nib, predictedTip, support, type Point, type Stroke } from '../../src/ink/ink.ts';
+import { adjustShape, fitShape, type Shape } from '../../src/ink/shapes.ts';
+import { inkKnot } from '../../src/ink/ai-gesture.ts';
 
 type Trace = {
   label: string, tool?: Stroke['tool'], size?: number, angle?: number, zoom?: number, ms?: number,

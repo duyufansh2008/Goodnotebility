@@ -1,4 +1,4 @@
-import type {Box,Stroke} from '../ink';
+import type {Box,Stroke} from '../ink/ink';
 export type Model='small'|'medium';
 export type Source='title'|'text'|'file'|'page'|'ink';
 export type Hit={board:number;kind:Source;text:string;id?:string;page?:number;box?:Box;region?:Box;approximate?:boolean};

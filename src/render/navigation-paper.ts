@@ -1,5 +1,5 @@
-import { union, type Box, type Camera } from '../ink';
-import type { Scene } from '../scene';
+import { union, type Box, type Camera } from '../ink/ink';
+import type { Scene } from '../canvas/scene';
 
 // The scene's retained tiles are already rasterized. Present them directly to the
 // browser compositor. Glass samples the same tiles directly into its optical atlas.

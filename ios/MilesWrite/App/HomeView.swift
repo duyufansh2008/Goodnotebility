@@ -1,0 +1,844 @@
+import SwiftUI
+import PencilKit
+
+extension WritingDesk {
+    var webHome: some View {
+        Group {
+            if !showingIntro {
+                PersonalShelf(library: library, account: account, open: { item in
+                    guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
+                    if item.id != book.id { try library.open(item) }
+                    showLibrary = false
+                }, create: {
+                    try create(Board())
+                    showLibrary = false
+                }, intro: {
+                    showingIntro = true
+                }, settings: { accountPage in
+                    accountSettings = accountPage
+                    showSettings = true
+                }, content: { target in
+                    sheet(target)
+                })
+            } else {
+                PublicHome(account: account, start: {
+                    showingIntro = false
+                    showLibrary = false
+                }, back: { showingIntro = false })
+            }
+        }
+        .interactiveDismissDisabled()
+        .statusBarHidden(true)
+    }
+}
+
+private struct HomeBrand: View {
+    var personal = false
+    var compact = false
+    var wordmarkSize: CGFloat = 18
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image("Brand").resizable().accessibilityHidden(true)
+                .frame(width: personal ? 32 : 30, height: personal ? 32 : 30)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(verbatim: "Goodnotebility")
+                .font(personal ? .system(size: compact ? 18 : 21, weight: .semibold) : .custom("Georgia-Italic", size: wordmarkSize))
+                .tracking(personal ? -0.8 : 1)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PublicHome: View {
+    @ObservedObject var account: CloudAccount
+    let start: () -> Void
+    let back: () -> Void
+    private let copy = HomeCopy.active
+    private let muted = Color(UIColor(inkHex: "#bccae1"))
+    private let mint = Color(UIColor(inkHex: "#a7f2d7"))
+    private let night = Color(UIColor(inkHex: "#101b31"))
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered = false
+
+    var body: some View {
+        GeometryReader { frame in
+            let width = min(1280, frame.size.width)
+            let inset = max(22, min(72, width * 0.05))
+            let compact = width <= 790
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        HomeBrand(compact: compact, wordmarkSize: min(24, max(18, width * 0.02)))
+                        Spacer()
+                        Button(action: back) {
+                            Label(copy.boards, systemImage: "books.vertical")
+                                .padding(.horizontal, 16).frame(minHeight: 44).deskMaterial()
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("home-shelf")
+                    }.frame(height: compact ? 65 : 82)
+                    if compact {
+                        VStack(alignment: .leading, spacing: 24) {
+                            intro(width: width, height: frame.size.height, compact: true)
+                            HomeDemo(copy: copy, compact: width <= 550).frame(height: min(419, max(316, frame.size.height * 0.47)) + 2)
+                        }.padding(.top, 24)
+                    } else {
+                        let gap = max(28, min(80, width * 0.05))
+                        HStack(spacing: gap) {
+                            intro(width: width, height: frame.size.height, compact: false).frame(width: (width - 2 * inset - gap) * 0.39, alignment: .leading)
+                            HomeDemo(copy: copy, compact: false).frame(height: min(510, max(336, frame.size.height * 0.53)) + 2)
+                        }.padding(.top, max(28, min(78, frame.size.height * 0.06)))
+                    }
+                    details(compact: width <= 550, width: width)
+                        .padding(.top, min(110, max(48, frame.size.height * 0.10)))
+                }
+                .frame(width: max(1, width - 2 * inset), alignment: .leading)
+                .padding(.bottom, 56)
+                .frame(maxWidth: .infinity)
+            }
+            .background(alignment: .top) {
+                ZStack {
+                    night
+                    ZStack {
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#22365a")), .clear],
+                                       center: UnitPoint(x: 0.14, y: 0.09), startRadius: 0, endRadius: width * 0.51)
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#224c77")), .clear],
+                                       center: UnitPoint(x: 0.84, y: 0.36), startRadius: 0, endRadius: width * 0.55)
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#578bac")).opacity(0.50),
+                                               Color(UIColor(inkHex: "#335879")).opacity(0.21), .clear],
+                                       center: UnitPoint(x: 0.69, y: 0.31), startRadius: 0, endRadius: width * 0.61)
+                            .opacity(entered || reduced ? 1 : 0.35)
+                            .offset(x: entered || reduced ? 0 : -width * 0.07)
+                            .animation(reduced ? nil : .timingCurve(0.2, 0.62, 0.2, 1, duration: 2.2), value: entered)
+                    }
+                    .frame(height: min(880, frame.size.height * 1.17))
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }.ignoresSafeArea()
+            }
+        }
+        .foregroundStyle(Color(UIColor(inkHex: "#eaf0fa")))
+        .preferredColorScheme(.dark)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .onAppear { entered = true }
+    }
+
+    private func intro(width: CGFloat, height: CGFloat, compact: Bool) -> some View {
+        let headline = compact ? max(54, min(83, width * 0.11)) : max(51, min(92, width * 0.061))
+        let leadSpacing = min(35, max(18, height * 0.038))
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: "Goodnotebility")
+                .font(.custom("Georgia", size: headline)).tracking(-headline * 0.007)
+                .foregroundStyle(Color(UIColor(inkHex: "#f9f6f0")))
+                .lineLimit(1).minimumScaleFactor(0.65).accessibilityAddTraits(.isHeader)
+                .offset(y: reduced || entered ? 0 : 14)
+                .animation(reduced ? nil : .timingCurve(0.19, 0.74, 0.25, 1, duration: 0.78), value: entered)
+            Text(copy.headline)
+                .font(.custom("Georgia", size: max(23, min(41, width * 0.03)))).tracking(-0.7)
+                .foregroundStyle(mint).padding(.top, 14)
+            Text(copy.intro)
+                .font(.system(size: max(16, min(19, width * 0.014)))).tracking(0.24).lineSpacing(7.4)
+                .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: compact ? 445 : 347, alignment: .leading)
+                .padding(.top, compact ? 14 : leadSpacing)
+                .padding(.bottom, compact ? 18 : leadSpacing)
+                .offset(y: reduced || entered ? 0 : 14)
+                .animation(reduced ? nil : .easeOut(duration: 0.78).delay(0.11), value: entered)
+            Text(copy.cta).font(.system(size: 16, weight: .semibold)).padding(.bottom, 10)
+            if account.subject.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { accessButtons }.fixedSize()
+                    VStack(alignment: .leading, spacing: 8) { accessButtons }
+                }
+            } else {
+                Button(action: back) { pill(copy.openWorkspace, primary: true) }
+            }
+            if !account.message.isEmpty {
+                Text(account.message).font(.footnote).foregroundStyle(muted).padding(.top, 8)
+            }
+            policyLinks.padding(.top, 10)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var accessButtons: some View {
+        Button {
+            Task {
+                await account.perform { try await account.google() }
+                if !account.subject.isEmpty { back() }
+            }
+        } label: {
+            if account.working { ProgressView().frame(width: 165, height: 48) }
+            else { pill(copy.google, primary: true) }
+        }
+        .accessibilityIdentifier("home-google")
+        .disabled(account.working)
+        Button(action: start) { pill(copy.tryWriting, primary: false) }
+            .accessibilityIdentifier("home-start")
+            .disabled(account.working)
+    }
+
+    private func pill(_ text: String, primary: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 16, weight: .semibold)).tracking(0.2)
+            .padding(.horizontal, 24).frame(minWidth: primary ? 207 : 108, minHeight: 48)
+            .foregroundStyle(primary ? Color(UIColor(inkHex: "#142c39")) : .white)
+            .background(primary ? mint : Color(UIColor(inkHex: "#243854")), in: Capsule())
+    }
+
+    private var policyLinks: some View {
+        HStack(spacing: 20) {
+            Link(destination: URL(string: "https://miles.bar/write/Privacy")!) { Text(copy.privacy).underline() }
+            Link(destination: URL(string: "https://miles.bar/write/Privacy/public")!) { Text(copy.terms).underline() }
+        }.font(.system(size: 14)).foregroundStyle(muted)
+    }
+
+    private func details(compact: Bool, width: CGFloat) -> some View {
+        let gap = min(36, max(15, width * 0.03))
+        let heading = max(32, min(58, width * 0.04))
+        let pad = min(65, max(30, width * 0.05))
+        let height = compact ? 104 : min(150, max(99, width * 0.13))
+        let columns = Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .topLeading), count: compact ? 1 : 3)
+        return VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
+            Text(copy.featureTitle).font(.custom("Georgia", size: heading)).tracking(-0.04 * heading)
+                .foregroundStyle(Color(UIColor(inkHex: "#f9f6f0")))
+                .padding(.top, pad).padding(.bottom, min(34, max(18, width * 0.03)))
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 25) {
+                ForEach(copy.cards.indices, id: \.self) { i in
+                    HomeFigure(index: i, title: copy.cards[i].0, summary: copy.cards[i].1,
+                               artHeight: height, viewport: width)
+                }
+            }
+            .padding(.bottom, pad)
+            Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
+                Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                Text(copy.tutorTitle).font(.system(size: 18, weight: .semibold))
+                Text(copy.tutorUse).lineSpacing(6).foregroundStyle(muted)
+            }.font(.system(size: 16)).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)
+        }
+    }
+}
+
+private struct HomeFigure: View {
+    let index: Int
+    let title: String
+    let summary: String
+    let artHeight: CGFloat
+    let viewport: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared = false
+
+    private var progress: CGFloat { appeared || reduced ? 1 : 0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                HomeDots(step: 15, color: Color(UIColor(inkHex: "#9eb8d6")).opacity(0.36))
+                GeometryReader { frame in
+                    let w = frame.size.width, h = frame.size.height
+                    ZStack {
+                        switch index {
+                        case 0: strokes.frame(width: w * 0.72, height: h * 0.52)
+                        case 1: paper(width: w * 0.42, height: h * 0.78)
+                        default: answer
+                        }
+                    }.frame(width: w, height: h)
+                }
+            }
+            .frame(maxWidth: .infinity).frame(height: artHeight)
+            .background(Color(UIColor(inkHex: "#172843")))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(UIColor(inkHex: "#83aed8")).opacity(0.31)))
+            Text(title).font(.system(size: 18, weight: .semibold)).padding(.top, 17)
+            Text(summary).font(.system(size: 15.2)).lineSpacing(6.5).lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Color(UIColor(inkHex: "#bccae1"))).padding(.top, 6)
+        }
+        .offset(y: (1 - progress) * 14)
+        .animation(reduced ? nil : .timingCurve(0.19, 0.74, 0.25, 1, duration: 0.62).delay(Double(index) * 0.075), value: appeared)
+        .onAppear { appeared = true }
+    }
+
+    private var strokes: some View {
+        SwiftUI.Canvas { context, size in
+            let colors = ["#c0f3ff", "#a7f2d7", "#8bb4f3"]
+            let x: [CGFloat] = [0, 0.16, 0.34]
+            let y: [CGFloat] = [0.04, 0.32, 0.65]
+            let width: [CGFloat] = [0.62, 0.84, 0.74]
+            let weights: [CGFloat] = [1, 5, 3]
+            for i in 0...2 {
+                let rect = CGRect(x: x[i] * size.width, y: y[i] * size.height,
+                                  width: width[i] * size.width, height: size.height * 0.65)
+                let base = Path(ellipseIn: rect)
+                let shade = Color(UIColor(inkHex: colors[i]))
+                context.stroke(base, with: .color(shade.opacity(0.38)), lineWidth: 0.45)
+                var arc = Path()
+                arc.move(to: CGPoint(x: rect.minX, y: rect.midY))
+                arc.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY),
+                             control1: CGPoint(x: rect.minX + 3, y: rect.minY - rect.height * 0.13),
+                             control2: CGPoint(x: rect.maxX - 3, y: rect.minY - rect.height * 0.13))
+                context.stroke(arc, with: .color(shade), lineWidth: weights[i])
+            }
+        }
+        .mask(alignment: .leading) { Rectangle().scaleEffect(x: progress, anchor: .leading).padding(.trailing, -16).padding(.bottom, -20) }
+        .rotationEffect(.degrees(-9))
+        .animation(reduced ? nil : .easeOut(duration: 0.72).delay(0.16), value: appeared)
+    }
+
+    private func paper(width w: CGFloat, height h: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        return ZStack(alignment: .topLeading) {
+            shape.fill(Color(UIColor(inkHex: "#7293b2"))).offset(x: 13, y: 12)
+            shape.fill(Color(UIColor(inkHex: "#e9f3fd")))
+            ForEach(0..<3, id: \.self) { i in
+                Rectangle().fill(Color(UIColor(inkHex: "#7d9dbb")))
+                    .frame(width: w * (i == 2 ? 0.49 : 0.67), height: 2)
+                    .offset(x: 0.16 * w, y: (0.26 + 0.17 * CGFloat(i)) * h)
+            }
+            Capsule().fill(Color(UIColor(inkHex: "#60d9ba")).opacity(0.45))
+                .frame(width: w * 0.79, height: 12)
+                .scaleEffect(x: progress, anchor: .leading)
+                .rotationEffect(.degrees(-4))
+                .offset(x: 0.12 * w, y: h * 0.36)
+                .animation(reduced ? nil : .easeOut(duration: 0.66).delay(0.32), value: appeared)
+        }.frame(width: w, height: h).rotationEffect(.degrees(-10))
+    }
+
+    private var answer: some View {
+        let mint = Color(UIColor(inkHex: "#a7f2d7"))
+        let size = min(39, max(25, 0.035 * viewport))
+        return Text(verbatim: "y = ax²")
+            .font(.custom("Georgia-Italic", size: size)).tracking(0.8)
+            .padding(.horizontal, 22).frame(height: size + 20)
+            .foregroundStyle(Color(UIColor(inkHex: "#caf5e7")))
+            .background(Color(UIColor(inkHex: "#224259")), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(mint.opacity(0.71)))
+            .overlay(alignment: .bottomLeading) {
+                Path { p in
+                    p.move(to: .zero)
+                    p.addLine(to: CGPoint(x: 15, y: 0))
+                    p.addLine(to: CGPoint(x: 0, y: 8))
+                    p.closeSubpath()
+                }.fill(mint).frame(width: 15, height: 8).offset(x: 26, y: 7)
+            }
+            .offset(y: (1 - progress) * 14)
+            .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.30), value: appeared)
+    }
+}
+
+private struct HomeDots: View {
+    let step: CGFloat
+    let color: Color
+    var body: some View {
+        SwiftUI.Canvas { context, size in
+            for x in stride(from: step / 2, through: size.width, by: step) {
+                for y in stride(from: step / 2, through: size.height, by: step) {
+                    context.fill(Path(ellipseIn: CGRect(x: x-0.85, y: y-0.85, width: 1.7, height: 1.7)), with: .color(color))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct HomeDemo: View {
+    let copy: HomeCopy
+    let compact: Bool
+    private let tools = ["pencil", "eraser", "marker", "text", "select"]
+    private let names = ["铅笔", "橡皮擦", "荧光笔", "文字", "套索"]
+    @State private var index = 0
+    @State private var canvas = PKCanvasView()
+    @State private var undo = false
+    @State private var redo = false
+    @State private var title = ""
+    @State private var subtitle = ""
+    @State private var editing = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var revealed = false
+
+    var body: some View {
+        let dark = Color(UIColor(inkHex: "#263d57"))
+        let shape = RoundedRectangle(cornerRadius: compact ? 21 : 26)
+        return ZStack {
+            Color(UIColor(inkHex: "#f6f7f9"))
+            HomeDots(step: 24, color: Color(UIColor(inkHex: "#c9cdd3")))
+            GeometryReader { frame in
+                let narrow = frame.size.width < 460
+                let left: CGFloat = narrow ? 22 : 42
+                let inner = max(110, min(480, frame.size.width - left - 82))
+                Text(title).font(.system(size: narrow ? 22 : 30))
+                    .foregroundStyle(Color(UIColor(inkHex: "#122844")))
+                    .frame(width: inner + 28, alignment: .leading)
+                    .offset(x: left, y: 30)
+                Text(subtitle).font(.system(size: 14))
+                    .foregroundStyle(Color(UIColor(inkHex: "#325473")))
+                    .frame(width: inner + 30, alignment: .leading)
+                    .offset(x: left, y: narrow ? 73 : 88)
+                HomeDemoCanvas(canvas: canvas, index: index, size: frame.size, undo: $undo, redo: $redo)
+            }
+            if index == 3 {
+                Color.clear.contentShape(Rectangle()).onTapGesture { editing = true }
+            }
+            VStack(spacing: 0) {
+                ForEach(tools.indices, id: \.self) { i in
+                    Button {
+                        index = i
+                        if i == 3 { editing = true }
+                    } label: {
+                        DeskIcon(tools[i], size: 23)
+                            .foregroundStyle(index == i ? Color(UIColor(inkHex: "#174e9b")) : dark)
+                            .frame(width: 48, height: 48)
+                            .background { if index == i { Lens() } }
+                            .contentShape(Circle())
+                    }.accessibilityLabel(names[i]).accessibilityAddTraits(index == i ? .isSelected : [])
+                }
+            }
+            .padding(4).deskMaterial()
+            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 9)
+            HStack(spacing: 0) {
+                Button { canvas.undoManager?.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44) }
+                    .accessibilityLabel("撤销").disabled(!undo)
+                Button { canvas.undoManager?.redo() } label: {
+                    DeskIcon("redo", size: 20).frame(width: 44, height: 44)
+                }.accessibilityLabel("重做").disabled(!redo)
+            }
+            .padding(2).deskMaterial().foregroundStyle(dark)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.leading, 14).padding(.bottom, 10)
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .light)
+        .overlay {
+            if !reduced {
+                GeometryReader { frame in
+                    let width = frame.size.width * 1.32
+                    let paper = Color(UIColor(inkHex: "#f6f7f9"))
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Color(UIColor(inkHex: "#a8e6e8")), location: 0.16),
+                        .init(color: paper, location: 0.36), .init(color: paper, location: 1)
+                    ], startPoint: UnitPoint(x: 0, y: 0.38), endPoint: UnitPoint(x: 1, y: 0.62))
+                    .frame(width: width)
+                    .offset(x: width * (revealed ? 1.04 : -0.18))
+                    .animation(.timingCurve(0.24, 0.62, 0.27, 1, duration: 1.06).delay(0.14), value: revealed)
+                }.allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(UIColor(inkHex: "#91bece")).opacity(0.44)).allowsHitTesting(false))
+        .shadow(color: Color(UIColor(inkHex: "#040b1f")).opacity(0.44), radius: 32, y: 24)
+        .onAppear {
+            if !revealed {
+                title = copy.paperTitle
+                subtitle = copy.paperNote
+                revealed = true
+            }
+        }
+        .alert("编辑文字", isPresented: $editing) {
+            TextField("标题", text: $title)
+            TextField("说明", text: $subtitle)
+            Button("完成") { index = 0 }
+        }
+    }
+}
+
+private struct HomeDemoCanvas: UIViewRepresentable {
+    let canvas: PKCanvasView
+    let index: Int
+    let size: CGSize
+    @Binding var undo: Bool
+    @Binding var redo: Bool
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let inkEngine = EmbeddedInk()
+        let parent: HomeDemoCanvas
+        var current = -1
+        var seeded = false
+        init(_ parent: HomeDemoCanvas) { self.parent = parent }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.undo = canvasView.undoManager?.canUndo ?? false
+                self?.parent.redo = canvasView.undoManager?.canRedo ?? false
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> PKCanvasView {
+        canvas.drawingPolicy = .anyInput
+        canvas.isScrollEnabled = false
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.delegate = context.coordinator
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.isAccessibilityElement = true
+        canvas.accessibilityIdentifier = "home-demo"
+        canvas.accessibilityLabel = HomeCopy.active.demo
+        return canvas
+    }
+
+    func updateUIView(_ canvas: PKCanvasView, context: Context) {
+        if !context.coordinator.seeded, size.width > 1, size.height > 1 {
+            context.coordinator.seeded = true
+            canvas.drawing = Self.seed(size)
+        }
+        guard context.coordinator.current != index else { return }
+        context.coordinator.current = index
+        switch index {
+        case 1: canvas.tool = PKEraserTool(.bitmap)
+        case 2: canvas.tool = PKInkingTool(.marker, color: UIColor(inkHex: "#6cd8b5"), width: 19)
+        case 4: canvas.tool = PKLassoTool()
+        default: canvas.tool = PKInkingTool(.pen, color: UIColor(inkHex: "#1853b8"), width: 3)
+        }
+        context.coordinator.inkEngine.configure(canvas)
+    }
+
+    private static func seed(_ size: CGSize) -> PKDrawing {
+        // Same design coordinates as homeSample in src/app/home.ts. Keep the
+        // example as editable ink, including the arrow and the highlighter.
+        let left: CGFloat = size.width < 460 ? 22 : 42
+        let inner = max(110, min(480, size.width - left - 82))
+        let top = min(154, size.height * 0.36)
+        let bottom = max(top + 50, size.height - 78)
+        func plot(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: left + inner * x, y: top + (bottom - top) * y)
+        }
+        func segment(_ a: CGPoint, _ b: CGPoint, steps: Int) -> [CGPoint] {
+            (0...steps).map { i in
+                let t = CGFloat(i) / CGFloat(steps)
+                return CGPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y))
+            }
+        }
+        var strokes = [PKStroke]()
+        func draw(_ points: [CGPoint], _ width: CGFloat, _ hex: String, marker: Bool = false) {
+            let ink = PKInk(marker ? .marker : .pen, color: UIColor(inkHex: hex))
+            let controls = points.enumerated().map { index, point in
+                PKStrokePoint(location: point, timeOffset: Double(index) / 120,
+                              size: CGSize(width: width, height: width),
+                              opacity: marker ? 0.9 : 1, force: 0.55, azimuth: 0, altitude: .pi / 2)
+            }
+            strokes.append(PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date())))
+        }
+        // Densify straight lines so PencilKit does not render just the two
+        // tapered ends. The marker has a different nib size from a web pen.
+        let axes = segment(plot(0, 0.02), plot(0, 1), steps: 64) + segment(plot(0, 1), plot(1, 1), steps: 64)
+        draw(axes, 2, "#9aaab9")
+        draw(segment(plot(0.47, 0.38), plot(0.86, 0.21), steps: 35), 26, "#70dfb8", marker: true)
+        var curve: [CGPoint] = []
+        for i in 0...84 {
+            let t = CGFloat(i) / 84
+            let wave = sin(t * 2.6 * .pi) * sin(t * .pi)
+            curve.append(plot(0.045 + 0.91 * t, 0.80 - 0.68 * t + 0.23 * wave))
+        }
+        draw(curve, 5, "#1855b4")
+        let tip = plot(0.79, 0.40)
+        draw(segment(plot(0.74, 0.51), tip, steps: 16) + segment(tip, plot(0.84, 0.51), steps: 16), 3, "#225b9d")
+        draw(segment(tip, plot(0.79, 0.71), steps: 24), 3, "#225b9d")
+        return PKDrawing(strokes: strokes)
+    }
+}
+
+private struct PersonalShelf<Content: View>: View {
+    @ObservedObject var library: Library
+    @ObservedObject var account: CloudAccount
+    let open: (Notebook) throws -> Void
+    let create: () throws -> Void
+    let intro: () -> Void
+    let settings: (Bool) -> Void
+    @ViewBuilder let content: (DeskPanel) -> Content
+    @State private var modal: DeskPanel?
+    @State private var filter: String?
+    @State private var categorizing: Notebook?
+    @State private var categoryName = ""
+    @State private var failure: String?
+    private let copy = HomeCopy.active
+    @Environment(\.colorScheme) private var scheme
+    private let accent = Color(UIColor(inkHex: "#155fc5"))
+    private var muted: Color { adaptive("#54647b", "#afbed3") }
+    private var line: Color { adaptive("#ced7e1", "#485263") }
+    private func adaptive(_ light: String, _ dark: String) -> Color {
+        Color(UIColor(inkHex: scheme == .dark ? dark : light))
+    }
+
+    private let palettes = [
+        ["#547ec0", "#36599c"], ["#569587", "#346d64"], ["#cf7352", "#a3432c"],
+        ["#8b79b0", "#63528c"], ["#bc8b45", "#82582b"], ["#5c8194", "#365260"]
+    ]
+
+    var body: some View {
+        GeometryReader { frame in
+            let compact = frame.size.width <= 570
+            ScrollView {
+                VStack(spacing: 0) {
+                    header(compact: compact)
+                    HStack(alignment: .center, spacing: 12) {
+                        let size = compact ? 26 : max(29, min(42, frame.size.width * 0.04))
+                        VStack(alignment: .leading, spacing: 9) {
+                            Text(copy.boards)
+                                .font(.system(size: size, weight: .bold))
+                                .tracking(-size * 0.04).accessibilityAddTraits(.isHeader)
+                            Button { settings(true) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                                    Text(account.backupMessage.isEmpty ? workspaceLabel : account.backupMessage)
+                                    Image(systemName: "chevron.right").font(.caption2)
+                                }.font(.system(size: 14)).foregroundStyle(muted).lineLimit(2)
+                            }.accessibilityIdentifier("library-account")
+                        }
+                        Spacer(minLength: 5)
+                        Button(action: newBook) {
+                            HStack(spacing: 7) {
+                                DeskIcon("plus", size: 21)
+                                Text(copy.create)
+                            }
+                            .font(.system(size: compact ? 14 : 15, weight: .semibold))
+                            .padding(.horizontal, compact ? 13 : 20).frame(minHeight: 44)
+                            .foregroundStyle(.white).background(accent, in: Capsule())
+                        }.fixedSize().accessibilityIdentifier("library-create")
+                    }.padding(.top, compact ? 36 : min(88, max(40, frame.size.height * 0.08)))
+                        .padding(.bottom, compact ? 22 : 28)
+                    if !library.categories.isEmpty {
+                        filters.padding(.bottom, 20)
+                    }
+                    shelf(compact: compact)
+                }
+                .padding(.horizontal, compact ? 18 : 30)
+                .padding(.top, 26)
+                .padding(.bottom, 60)
+                .frame(maxWidth: 1080)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(adaptive("#172437", "#edf3ff"))
+        .background(adaptive("#f6f7fa", "#1c2128").ignoresSafeArea())
+        .sheet(item: $modal) { target in content(target) }
+        .onChange(of: library.categories) { _, values in
+            if let filter, !filter.isEmpty && !values.contains(filter) { self.filter = nil }
+            if values.isEmpty { filter = nil }
+        }
+        .alert("画板分类", isPresented: Binding(get: { categorizing != nil }, set: { if !$0 { categorizing = nil } }),
+               presenting: categorizing) { item in
+            TextField("输入学科或用途", text: $categoryName)
+            Button("保存") { assign(item, categoryName) }
+                .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || categoryName.count > 32)
+            Button("取消", role: .cancel) {}
+        }
+        .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("好") { failure = nil }
+        } message: { Text(failure ?? "") }
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterButton(nil, String(localized: "全部"))
+                ForEach(library.categories, id: \.self) { value in filterButton(value, value) }
+                filterButton("", String(localized: "未分类"))
+            }.padding(.horizontal, 2)
+        }
+    }
+
+    private func filterButton(_ value: String?, _ title: String) -> some View {
+        Button { filter = value } label: {
+            Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
+                .padding(.horizontal, 14).frame(minHeight: 36)
+                .foregroundStyle(filter == value ? accent : muted)
+                .background(filter == value ? accent.opacity(0.11) : .clear, in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityAddTraits(filter == value ? .isSelected : [])
+    }
+
+    private func assign(_ item: Notebook, _ label: String?) {
+        do {
+            try library.categorize(item, as: label)
+            if filter != nil { filter = label?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func categoryMenu(_ item: Notebook) -> some View {
+        Menu {
+            ForEach(library.categories, id: \.self) { label in
+                Button { assign(item, label) } label: {
+                    if item.category == label { Label(label, systemImage: "checkmark") }
+                    else { Text(verbatim: label) }
+                }
+            }
+            Button("新建分类", systemImage: "folder.badge.plus") { categoryName = ""; categorizing = item }
+            if item.category != nil {
+                Button("移出分类", systemImage: "folder.badge.minus") { assign(item, nil) }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.headline).foregroundStyle(muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("画板分类")
+        .accessibilityIdentifier("library-category-\(item.id)")
+    }
+
+    private func newBook() {
+        do { try create() } catch { failure = error.localizedDescription }
+    }
+
+    private var workspaceLabel: String {
+        if account.subject.isEmpty { return copy.local }
+        return account.visitingGuest ? copy.guest : copy.cloud
+    }
+
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button(action: intro) { HomeBrand(personal: true, compact: compact).frame(minHeight: 44) }
+                .accessibilityIdentifier("library-intro").accessibilityLabel(copy.introMenu)
+            Spacer()
+            Button { modal = .search } label: {
+                HStack(spacing: 7) {
+                    DeskIcon("search", size: 21)
+                    if !compact { Text("搜索").font(.system(size: 15, weight: .medium)) }
+                }.padding(.horizontal, compact ? 0 : 17)
+                    .frame(minWidth: 44, minHeight: 44).deskMaterial()
+            }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
+            Button { settings(false) } label: {
+                DeskIcon("settings", size: 21).frame(width: 44, height: 44).deskMaterial()
+            }.accessibilityLabel("设置").accessibilityIdentifier("library-settings")
+        }
+    }
+
+    // Opening a board moves it to the head of Library.books. Respect default
+    // board numbers and distribute the rest by UUID, independent of recency.
+    private var folios: [UUID: Int] {
+        var assigned: [UUID: Int] = [:]
+        var used = Set<Int>()
+        let books = library.books.sorted { $0.id.uuidString < $1.id.uuidString }
+        if let first = books.first(where: { $0.filename == "Notebook.mwpk" }) {
+            assigned[first.id] = 0
+            used.insert(0)
+        }
+        let prefix = String(localized: "画板") + " "
+        for book in books where assigned[book.id] == nil && book.name.hasPrefix(prefix) {
+            if let n = Int(book.name.dropFirst(prefix.count)), n > 0, n <= books.count, used.insert(n - 1).inserted {
+                assigned[book.id] = n - 1
+            }
+        }
+        var next = 0
+        for book in books where assigned[book.id] == nil {
+            while used.contains(next) { next += 1 }
+            assigned[book.id] = next
+            next += 1
+        }
+        return assigned
+    }
+
+    private func shelf(compact: Bool) -> some View {
+        let numbers = folios
+        let columns = compact ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())] : [GridItem(.adaptive(minimum: 204), spacing: 26)]
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 27 : 36) {
+            ForEach(library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }) { item in
+                let position = numbers[item.id] ?? 0
+                ZStack(alignment: .bottomTrailing) {
+                    Button {
+                        do { try open(item) } catch { failure = error.localizedDescription }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 13) {
+                            HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
+                                .aspectRatio(1.46, contentMode: .fit)
+                            Text(item.name).font(.system(size: compact ? 15 : 16, weight: .medium))
+                                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 3).padding(.trailing, 40).frame(height: 32)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("library-board-\(item.id)")
+                    categoryMenu(item).offset(y: 6)
+                }
+            }
+        }
+    }
+}
+
+private struct HomeCover: View {
+    let colors: [String]
+    let index: Int
+    let compact: Bool
+
+    var body: some View {
+        GeometryReader { frame in
+            let w = frame.size.width
+            let h = frame.size.height
+            let edge = Color(UIColor(inkHex: colors[1]))
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6,
+                                               bottomTrailingRadius: 13, topTrailingRadius: 13)
+            ZStack(alignment: .topLeading) {
+                shape.fill(edge).offset(y: 5)
+                shape.fill(Color(UIColor(inkHex: "#bac2ce"))).offset(y: 3)
+                shape.fill(.white).offset(y: 2)
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: [Color(UIColor(inkHex: colors[0])), edge],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.13), location: 0),
+                        .init(color: .white.opacity(0.13), location: 0.018),
+                        .init(color: .clear, location: 0.04),
+                        .init(color: .black.opacity(0.13), location: 0.06),
+                        .init(color: .white.opacity(0.13), location: 0.066),
+                        .init(color: .clear, location: 0.08)
+                    ], startPoint: .leading, endPoint: .trailing)
+                    pattern.applying(CGAffineTransform(scaleX: w / 260, y: h / 154))
+                        .stroke(.white.opacity(0.37), lineWidth: 1.4 * w / 260)
+                    Text(String(format: "%02d", index + 1)).font(.custom("Georgia-Italic", size: compact ? 20 : 26))
+                        .foregroundStyle(.white).padding(.leading, w * 0.13).padding(.top, h * 0.12)
+                    Rectangle().fill(edge).frame(width: w * 0.04)
+                        .overlay(LinearGradient(stops: [
+                            .init(color: .black.opacity(0.2), location: 0),
+                            .init(color: .white.opacity(0.067), location: 0.2),
+                            .init(color: .black.opacity(0.067), location: 0.85),
+                            .init(color: .black.opacity(0.267), location: 1)
+                        ], startPoint: .leading, endPoint: .trailing))
+                        .shadow(color: .black.opacity(0.18), radius: 2, x: 1)
+                        .offset(x: w * 0.87)
+                }.clipShape(shape)
+            }
+            .shadow(color: Color(UIColor(inkHex: "#162e4c")).opacity(0.18), radius: 8, y: 6)
+        }
+    }
+
+    // Library.svelte's six cover designs, expressed in their 260 × 154 viewBox.
+    private var pattern: Path {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        var path = Path()
+        switch index % 6 {
+        case 0:
+            for dy: CGFloat in [0, 5] {
+                path.move(to: pt(-8, 96 + dy))
+                path.addQuadCurve(to: pt(89, 70 + dy), control: pt(30, 26 + dy))
+                path.addQuadCurve(to: pt(191, 65 + dy), control: pt(148, 114 + dy))
+                path.addQuadCurve(to: pt(310, 38 + dy), control: pt(234, 16 + dy))
+            }
+        case 1:
+            path.move(to: pt(22, 160))
+            path.addCurve(to: pt(135, 89), control1: pt(116, -20), control2: pt(235, 42))
+            path.addCurve(to: pt(261, 37), control1: pt(35, 136), control2: pt(113, -9))
+        case 2:
+            path.addLines([pt(-7, 128), pt(64, 52), pt(101, 88), pt(145, 31), pt(233, 122), pt(277, 45)])
+            path.move(to: pt(23, 130))
+            path.addLines([pt(23, 130), pt(70, 77), pt(105, 110), pt(162, 58), pt(225, 129)])
+        case 3:
+            path.move(to: pt(10, 156))
+            path.addQuadCurve(to: pt(196, 62), control: pt(199, -36))
+            path.addCurve(to: pt(226, 33), control1: pt(192, 165), control2: pt(18, 54))
+        case 4:
+            path.move(to: pt(24, 142))
+            path.addQuadCurve(to: pt(114, 64), control: pt(144, 10))
+            path.addQuadCurve(to: pt(179, 62), control: pt(84, 118))
+            path.addQuadCurve(to: pt(251, 36), control: pt(274, 6))
+        default:
+            path.move(to: pt(-7, 96))
+            path.addCurve(to: pt(117, 65), control1: pt(68, 109), control2: pt(74, 1))
+            path.addCurve(to: pt(231, 29), control1: pt(160, 129), control2: pt(141, 168))
+        }
+        return path
+    }
+}

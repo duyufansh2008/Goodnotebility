@@ -1,8 +1,8 @@
-import {powerSaving} from '../power';
-import {workspacePath} from '../routes';
+import {powerSaving} from '../app/power';
+import {workspacePath} from '../../shared/routes';
 import type {GPUStats} from './gpu-work';
 import {deviceClass, readRenderSettings, renderVariant} from './preferences.mjs';
-import {bins, comparableMetrics, glassBackends, histogramSize, mergeMetrics, paperBackends, reportPath} from './report-shape.mjs';
+import {bins, comparableMetrics, glassBackends, histogramSize, mergeMetrics, paperBackends, reportPath} from '../../shared/report-shape.mjs';
 
 export type Metric=keyof typeof bins;
 export type Histograms=Partial<Record<Metric,number[]>>;

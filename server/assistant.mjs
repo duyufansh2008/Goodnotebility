@@ -1,5 +1,5 @@
-import {requestLanguage} from '../src/language.ts';
-import {translate} from '../src/i18n.ts';
+import {requestLanguage} from '../shared/language.ts';
+import {translate} from '../src/locales/i18n.ts';
 import {streamChatKit} from './chatkit-proxy.mjs';
 import { openAccess } from './access.mjs';
 import {tools,boardContext,boardInstructions,interactivePrompt,studyInstructions} from './canvas-tools.mjs';

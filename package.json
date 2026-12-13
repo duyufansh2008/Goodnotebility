@@ -8,7 +8,20 @@
     "build": "node scripts/search-assets.mjs && node scripts/build-renderers.mjs && node ios/ci/journal.mjs --publish",
     "build:server": "bun build server/assistant.mjs --target=node --outfile=dist-server/assistant.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node tests/browser.mjs"
+    "test": "node tests/smoke/browser.mjs",
+    "check:previous": "node scripts/build-renderers.mjs --check",
+    "check:shared": "node ios/ci/icons.mjs --check && node ios/ci/journal.mjs --check && node ios/ci/tutor.mjs --check && bun ios/ci/check-ink-model.ts",
+    "test:ink": "node scripts/test.mjs ink",
+    "test:canvas": "node scripts/test.mjs canvas",
+    "test:documents": "node scripts/test.mjs documents",
+    "test:assistant": "node scripts/test.mjs assistant",
+    "test:sync": "node scripts/test.mjs sync",
+    "test:search": "node scripts/test.mjs search",
+    "test:server": "node scripts/test.mjs server",
+    "test:ui": "node scripts/test.mjs ui",
+    "test:render": "node scripts/test.mjs render",
+    "test:smoke": "node scripts/test.mjs smoke",
+    "test:all": "node scripts/test.mjs all"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",

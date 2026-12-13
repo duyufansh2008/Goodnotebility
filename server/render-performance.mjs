@@ -1,4 +1,4 @@
-import {bins, edgesFor, comparableMetrics, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../src/render/report-shape.mjs';
+import {bins, edgesFor, comparableMetrics, devices, glassBackends, histogramSize, mergeMetrics, modes, paperBackends, percentile, variants} from '../shared/report-shape.mjs';
 
 const retention=30*86400;
 const quota=60000;

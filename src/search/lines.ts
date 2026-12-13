@@ -1,5 +1,5 @@
-import {strokeBounds,union,comparePaint,drawStroke,type Box,type Stroke} from '../ink';
-import {preserveErasures} from '../lasso';
+import {strokeBounds,union,comparePaint,drawStroke,type Box,type Stroke} from '../ink/ink';
+import {preserveErasures} from '../ink/lasso';
 
 export type Line={box:Box;strokes:Stroke[];last:number};
 // Group only on the same page. Pen pauses help split adjacent columns.

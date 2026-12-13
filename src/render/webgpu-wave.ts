@@ -1,6 +1,7 @@
 import { acquireDevice } from './device';
 import { colorPass, openFragment, openMipmaps, texture, textureFormat } from './gpu-fragments';
-import { waveUniforms, type DotBuffer, type FrameOptions, type ScreenSlot } from '../components/liquid-glass/glass-wave-renderer';
+import { waveUniforms } from '../components/liquid-glass/glass-wave-uniforms';
+import type { DotBuffer, FrameOptions, ScreenSlot } from '../components/liquid-glass/glass-wave-renderer';
 import type { Front, WaveStyle } from '../components/liquid-glass/glass-wave-model';
 import wave from './generated/wave.wgsl?raw';
 import mainLayout from './generated/wave-layout.json';

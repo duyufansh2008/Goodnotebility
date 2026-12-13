@@ -4,14 +4,37 @@
 
 | 改动 | 从这里开始 | 需要加测的边界 |
 | --- | --- | --- |
-| 首页、试写 | `node tests/board-home.mjs` | 公开页面、未登录、窄屏、首帧、离线重开 |
-| 笔迹与套索 | `node tests/ink-stability.mjs`、`node tests/lasso-erasure.mjs` | 预览、抬笔、擦除、撤销与跨端样例 |
-| 文档与存档 | `bun tests/segmented-backup.ts`、`node tests/local-files.mjs` | 离线包就绪、批注、旧版本、清除浏览器数据后恢复 |
-| 渲染 | `node tests/renderers.mjs`、`node tests/render-performance.mjs` | 设备丢失、旧渲染模式、统计与省电模式 |
-| 云端 | `node tests/ios-google.mjs`、`node tests/drive-sync.mjs` | 会话隔离、拒绝授权、重试及冲突 |
-| 助教 | `node tests/ipad-tutor.mjs`、`node tests/assistant-objects.mjs` | 权限、上下文上限、编辑与撤销 |
-| 搜索 | `node tests/search-models.mjs`、`node tests/local-search.mjs` | 未开启时无模型下载、断网重开和定位 |
+| 首页、试写 | `node tests/ui/board-home.mjs` | 公开页面、未登录、窄屏、首帧、离线重开 |
+| 笔迹与套索 | `node tests/ink/ink-stability.mjs`、`node tests/ink/lasso-erasure.mjs` | 预览、抬笔、擦除、撤销与跨端样例 |
+| 文档与存档 | `bun tests/documents/segmented-backup.ts`、`node tests/documents/local-files.mjs` | 离线包就绪、批注、旧版本、清除浏览器数据后恢复 |
+| 渲染 | `node tests/render/renderers.mjs`、`node tests/render/render-performance.mjs` | 设备丢失、旧渲染模式、统计与省电模式 |
+| 云端 | `node tests/server/ios-google.mjs`、`node tests/sync/drive-sync.mjs` | 会话隔离、拒绝授权、重试及冲突 |
+| 助教 | `node tests/assistant/ipad-tutor.mjs`、`node tests/assistant/assistant-objects.mjs` | 权限、上下文上限、编辑与撤销 |
+| 搜索 | `node tests/search/search-models.mjs`、`node tests/search/local-search.mjs` | 未开启时无模型下载、断网重开和定位 |
 
 `bun run test` 运行基础浏览器回归。测试必须使用独立上下文与假数据。Service Worker 已接管页面不代表文档资源已缓存。对只在 WebKit 失败的测试，先确认 Playwright 浏览器版本与系统库匹配。可用 `WRITE_WEBKIT` 指定可执行文件。
 
 原生修改在 macOS 上使用 [XCTest](../ios/README.md#验证)。跨平台工作先核对[生成文件](compatibility.md)。报告运行环境及可观测的行为，分别列出未验证的真实硬件、授权或线上链路。
+
+## 分组运行
+
+从仓库根目录执行。先用 `bun run test:all --list` 看清单。每个测试在独立进程中顺序运行，失败后继续收集其余结果，最后返回非零状态。聚合命令拒绝线上 URL，单文件的显式环境选项仍可使用。
+
+| 命令 | 覆盖范围 |
+| --- | --- |
+| `bun run check:shared` | SVG、日志、助教工具定义与原生笔迹样例，无需 Xcode |
+| `bun run test:smoke` | 基本书写、导出、撤销、离线重开 |
+| `bun run test:ink` | 手写、触摸、预测、套索和擦除 |
+| `bun run test:canvas` | 画板、手势导航、文字、公式和对象变换 |
+| `bun run test:documents` | 离线包、文档、媒体、备份，媒体样例需要带 libvpx 的 FFmpeg |
+| `bun run test:assistant` | 助教、图表、文件引用和工具协议 |
+| `bun run test:sync` | Drive 和共享日志 |
+| `bun run test:search` | 本机识别与模型下载，另可用 `WK=1 node tests/search/local-search.mjs` 验证 WebKit |
+| `bun run test:server` | 会话、授权、日志和服务端助教，无需浏览器 |
+| `bun run test:ui` | 首页、设置、教程、语言与菜单 |
+| `bun run test:render` | 兼容渲染、GPU 与帧统计，部分测试需要可用的 Vulkan 或 SwiftShader |
+| `bun run test:all` | 上述全部网页与服务端测试组，按各脚本默认引擎运行，不包含 XCTest |
+
+新测试放入相应的 `tests/<分组>/`，支持独立执行的 .mjs 或 .ts。复用的测试服务与断言放在 `tests/fixtures/`。CI 在 PR 和 main 上分别运行当前和原版的类型检查、共享资源、双构建、服务端回归、文件兼容和浏览器冒烟测试。按改动补跑对应的完整分组。
+
+同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。该 PR 检查不运行模拟器、不上传 IPA，也不会签名或发布。来自 fork 的 PR 不使用专用 Xcode 运行器。

@@ -1,4 +1,4 @@
-import { bounds,drawStroke,inkPath,inkPoints,overlap,pigment,union,type Box,type Camera,type Point,type Stroke } from '../ink';
+import { bounds,drawStroke,inkPath,inkPoints,overlap,pigment,union,type Box,type Camera,type Point,type Stroke } from '../ink/ink';
 
 // The interaction canvas owns opaque pencil ink until the paper worker presents the committed
 // stroke. The revisable tip has its own small canvas; settled points are appended once.
