@@ -93,6 +93,8 @@ final class Library: ObservableObject {
     @Published private(set) var current: Notebook
     @Published var problem: String?
     @Published private(set) var workspace = ""
+    @Published private var reload = UUID()
+    var canvasID: String { current.id.uuidString + "-" + reload.uuidString }
     private let root: URL
     private var directory: URL
     private var locked = false
@@ -243,6 +245,86 @@ final class Library: ObservableObject {
             throw error
         }
         return book
+    }
+
+    struct History: Identifiable {
+        let id: String
+        let created: Date
+        let size: Int
+        let reason: String
+        fileprivate let boardID: UUID
+        fileprivate let folder: URL
+    }
+
+    private var historyFolder: URL {
+        directory.appending(path: "History", directoryHint: .isDirectory)
+            .appending(path: current.id.uuidString, directoryHint: .isDirectory)
+    }
+
+    func revisions() throws -> [History] {
+        let folder = historyFolder
+        guard !locked else { throw CocoaError(.fileReadNoPermission) }
+        if !FileManager.default.fileExists(atPath: folder.path) { return [] }
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        return try files.compactMap { url -> History? in
+            let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+            guard url.pathExtension == "mwpk", parts.count == 3,
+                  let time = Double(parts[0]), time.isFinite, UUID(uuidString: parts[2]) != nil else { return nil }
+            let properties = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+            guard properties.isSymbolicLink != true, properties.isRegularFile == true else { return nil }
+            return History(id: url.lastPathComponent, created: Date(timeIntervalSince1970: time / 1000),
+                           size: properties.fileSize ?? 0, reason: parts[1], boardID: current.id, folder: folder)
+        }.sorted { $0.created > $1.created }
+    }
+
+    /// History never moves across workspace directories or inherits Drive consent.
+    func snapshotHistory(reason: String, scene: Board? = nil) throws {
+        guard !locked, ["manual", "merge", "conflict", "removed", "cloud"].contains(reason) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let original = current.store.url
+        let folder = historyFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let time = Int64(Date().timeIntervalSince1970 * 1000)
+        let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
+        if let scene {
+            try BoardStore(url: path).save(scene)
+        } else if FileManager.default.fileExists(atPath: original.path) {
+            // APFS clones avoid copying unchanged attachment bytes.
+            try FileManager.default.copyItem(at: original, to: path)
+        } else {
+            try BoardStore(url: path).save(Board())
+        }
+    }
+
+    @discardableResult
+    func restore(_ entry: History) throws -> Notebook {
+        guard entry.boardID == current.id, entry.folder == historyFolder,
+              try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
+        let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
+        return try appendRemote(BoardStore.decode(raw), title: "恢复副本 · " + current.name)
+    }
+
+    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String) throws {
+        guard !locked, !workspace.isEmpty, current == expected, !title.isEmpty,
+              let index = books.firstIndex(of: current) else { throw CocoaError(.fileWriteNoPermission) }
+        let encoded = try BoardStore.encode(changed)
+        _ = try BoardStore.decode(encoded)
+        try snapshotHistory(reason: reason)
+        let old = books
+        var updated = books
+        updated[index].name = String(title.prefix(100))
+        updated[index].waitingForName = false
+        // The existing file always remains intact on failed atomic writes.
+        // If saving fails, put the previous display name back, too.
+        if old != updated { try persist(updated) }
+        do {
+            try encoded.write(to: expected.store.url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        } catch {
+            if old != updated { try? persist(old) }
+            throw error
+        }
+        reload = UUID()
     }
 
     func open(_ item: Notebook) throws {

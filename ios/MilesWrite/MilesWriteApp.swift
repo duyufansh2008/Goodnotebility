@@ -13,7 +13,7 @@ struct MilesWriteApp: App {
     var body: some Scene {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
-                .id(library.current.id)
+                .id(library.canvasID)
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
                     showLibrary = true
@@ -113,8 +113,17 @@ struct WritingDesk: View {
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
+    private var editorBusy: Bool {
+        panel != nil || reading || showSettings || tutorVisible || importing || rename || busy ||
+        staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        account.workspaceLocked || phase != .active
+    }
+
     var body: some View {
         desk
+            .onChange(of: editorBusy, initial: true) { _, editing in
+                if library.current.id == book.id { account.editingSuspended = editing }
+            }
             .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
             .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)

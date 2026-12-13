@@ -30,6 +30,13 @@ struct AccountPanel: View {
                 } else {
                     signedIn
                 }
+                Section("这台设备") {
+                    NavigationLink {
+                        BoardHistoryPanel(account: account)
+                    } label: {
+                        Label("当前画板的历史版本", systemImage: "clock.arrow.circlepath")
+                    }.accessibilityIdentifier("board-history")
+                }
                 Section("数据说明") {
                     Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
@@ -113,8 +120,11 @@ struct AccountPanel: View {
                                 else { account.enableBackup(false) }
                             }
                         ))
-                        .confirmationDialog("将“\(account.sourceTitle)”的笔迹、文字和附件持续同步到当前 Google Drive 的新画板？", isPresented: $confirmBackup, titleVisibility: .visible) {
-                            Button("开启同步") { account.enableBackup(true) }
+                        .confirmationDialog("将“\(account.sourceTitle)”的笔迹、文字和附件与当前 Drive 双向同步？合并前的本机版本可从历史恢复。", isPresented: $confirmBackup, titleVisibility: .visible) {
+                            if account.canResume {
+                                Button("恢复原关联并双向同步") { account.resumeSync() }
+                            }
+                            Button("新建云端画板并开启同步") { account.enableBackup(true) }
                         }
                         if !account.backupMessage.isEmpty {
                             Text(account.backupMessage).font(.footnote)
@@ -122,8 +132,10 @@ struct AccountPanel: View {
                         if account.backupEnabled {
                             if let remote = account.remoteBoard {
                                 Button("查看远端版本", systemImage: "arrow.triangle.2.circlepath") { refresh(only: remote) }
+                                if account.conflictingItems > 0 { ConflictPicker(account: account) }
                             } else {
-                                Button("立即检查两端改动") { account.didSave() }
+                                Button("立即检查两端改动") { account.didSave() }.disabled(account.syncing)
+                                CloudRemoval(account: account)
                             }
                         }
                     }
@@ -135,6 +147,11 @@ struct AccountPanel: View {
                     }
                     if importBoard != nil {
                         Button("读取云端画板", systemImage: "icloud.and.arrow.down") { refresh() }
+                    }
+                    NavigationLink {
+                        DriveSettingsPanel(account: account)
+                    } label: {
+                        Label("同步原生版偏好", systemImage: "slider.horizontal.3")
                     }
                     Button("断开 Drive", role: .destructive) { disconnecting = true }
                         .confirmationDialog("这也会断开网页版同步，已上传的画板将保留。", isPresented: $disconnecting, titleVisibility: .visible) {
@@ -149,7 +166,7 @@ struct AccountPanel: View {
             } header: {
                 Text("Google Drive")
             } footer: {
-                Text("手动上传会新建副本。开启同步后，打开画板时会检查 Drive 并上传本机更改。远端有更新时暂停上传，待你选择是否另存。关闭同步、退出或更换账号不会删除任何画板。重新登录后需要再次确认同步。")
+                Text("手动上传会新建副本。开启同步后，当前画板会在前台检查和上传改动。结束书写后，不同对象的改动会自动合并，冲突时可选择保留哪个版本。合并前的原件可从本机历史恢复。关闭同步、退出或切换账号会保留画板，重新登录后需再次确认同步。")
             }
             if account.drive, !copies.isEmpty, owner == account.subject {
                 Section("云端画板") {
@@ -348,4 +365,171 @@ struct WorkspaceRecovery: View {
         .interactiveDismissDisabled()
         .privacySensitive()
     }
+}
+
+private struct ConflictPicker: View {
+    @ObservedObject var account: CloudAccount
+    @State private var choosing = false
+
+    var body: some View {
+        Button("解决 \(account.conflictingItems) 个对象冲突") { choosing = true }
+            .confirmationDialog("选择冲突对象的保留版本", isPresented: $choosing, titleVisibility: .visible) {
+                Button("保留本机修改并同步") { account.resolve(preferRemote: false) }
+                Button("采用远端修改") { account.resolve(preferRemote: true) }
+                Button("稍后处理", role: .cancel) {}
+            } message: {
+                Text("关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。")
+            }
+    }
+}
+
+private struct CloudRemoval: View {
+    @ObservedObject var account: CloudAccount
+    @State private var confirming = false
+
+    var body: some View {
+        Button("删除当前画板的云端版本", role: .destructive) { confirming = true }
+            .disabled(account.syncing)
+            .confirmationDialog("删除“\(account.sourceTitle)”的云端版本？", isPresented: $confirming, titleVisibility: .visible) {
+                Button("停止同步并删除云端版本", role: .destructive) {
+                    Task { await account.perform { try await account.removeCloudBoard() } }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("网页端和其他同步设备将收到删除记录。本机原件会保留。再次开启同步会建立新的云端画板。")
+            }
+    }
+}
+
+private struct BoardHistoryPanel: View {
+    @ObservedObject var account: CloudAccount
+    @State private var history: [Library.History] = []
+    @State private var selected: Library.History?
+    @State private var confirming = false
+    @State private var notice = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                Button("保存当前版本", systemImage: "archivebox") {
+                    do {
+                        try account.captureHistory()
+                        load()
+                        notice = "当前版本已保存在本机。"
+                    } catch { notice = error.localizedDescription }
+                }
+                if !notice.isEmpty { Text(notice).font(.footnote) }
+            } footer: {
+                Text("合并前会自动保留本机快照。恢复时会在当前空间新建一块画板，保留现有版本和原同步设置。")
+            }
+            if history.isEmpty { Text("尚无历史版本").foregroundStyle(.secondary) }
+            ForEach(history) { entry in
+                Button {
+                    selected = entry
+                    confirming = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(entry.created.formatted(date: .abbreviated, time: .standard))
+                        Text(reason(entry.reason) + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("历史版本")
+        .onAppear { load() }
+        .onChange(of: account.generation) { _, _ in history.removeAll(); dismiss() }
+        .confirmationDialog("另存到当前空间？", isPresented: $confirming, titleVisibility: .visible) {
+            Button("恢复为本机副本") {
+                guard let selected else { return }
+                do { try account.restore(selected); notice = account.message }
+                catch { notice = error.localizedDescription }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private func load() {
+        do { history = try account.history() }
+        catch { notice = error.localizedDescription }
+    }
+
+    private func reason(_ key: String) -> String {
+        switch key {
+        case "cloud": return "含远端冲突项"
+        case "merge": return "自动合并前"
+        case "conflict": return "解决冲突前"
+        case "removed": return "云端删除前"
+        default: return "手动保存"
+        }
+    }
+}
+
+private struct DriveSettingsPanel: View {
+    @ObservedObject var account: CloudAccount
+    @Environment(\.dismiss) private var dismiss
+    @State private var snapshot: DrivePreferences?
+    @State private var upload = false
+    @State private var download = false
+    @State private var owner: UInt64?
+
+    var body: some View {
+        Form {
+            Section {
+                Button("将当前偏好保存到 Drive") { upload = true }
+                Button("读取 Drive 偏好") {
+                    Task {
+                        await account.perform {
+                            let client = try await account.driveClient()
+                            let latest = try await client.preferences()
+                            guard owner == account.generation else { throw CloudFailure.identity }
+                            snapshot = latest
+                        }
+                    }
+                }
+            } footer: {
+                Text("只同步外观、单指书写、形状整理、悬停、轨迹预测和低功耗偏好。权限、账号信息、识别和助教设置不参与同步。")
+            }
+            if account.working { ProgressView() }
+            if !account.message.isEmpty { Text(account.message) }
+            if let snapshot {
+                Section("来自 Drive 的偏好") {
+                    LabeledContent("外观", value: snapshot.appearance == "system" ? "跟随系统" : (snapshot.appearance == "dark" ? "深色" : "浅色"))
+                    LabeledContent("单指书写", value: status(snapshot.fingerDrawing))
+                    LabeledContent("形状整理", value: status(snapshot.shapes))
+                    LabeledContent("悬停", value: status(snapshot.hover))
+                    LabeledContent("轨迹预测", value: status(snapshot.prediction))
+                    LabeledContent("低功耗", value: status(snapshot.lowPower))
+                    Button("应用以上偏好") { download = true }
+                }
+            }
+        }
+        .disabled(account.working)
+        .navigationTitle("原生版偏好")
+        .onAppear { owner = account.generation }
+        .onChange(of: account.generation) { _, _ in snapshot = nil; dismiss() }
+        .confirmationDialog("将六项偏好上传到当前 Drive？", isPresented: $upload, titleVisibility: .visible) {
+            Button("上传偏好") {
+                Task {
+                    await account.perform {
+                        guard owner == account.generation else { throw CloudFailure.identity }
+                        let client = try await account.driveClient()
+                        try await client.uploadPreferences(DrivePreferences())
+                        account.message = "偏好已上传。"
+                        snapshot = nil
+                    }
+                }
+            }
+        }
+        .confirmationDialog("将六项偏好应用于这台设备？", isPresented: $download, titleVisibility: .visible) {
+            Button("应用偏好") {
+                guard let snapshot, owner == account.generation, account.inAccountWorkspace else { return }
+                do { try snapshot.install(); account.message = "已应用偏好。" }
+                catch { account.message = error.localizedDescription }
+            }
+        }
+    }
+
+    private func status(_ flag: Bool) -> String { flag ? "开" : "关" }
 }
