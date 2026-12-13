@@ -23,7 +23,7 @@ if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
     -only-testing:MilesWriteTests/DocsTests/testPDFPreservesExistingAnnotationAndAddsReadableInk
     -only-testing:MilesWriteTests/PencilTests/testQuickActionsPressureAndRealCanvasBinding
     -only-testing:MilesWriteTests/BoardTests/testRecoveryUsesLastAtomicSnapshotWithoutWritingOverOriginal
-    -only-testing:MilesWriteTests/SearchTests/testUpstreamPinsAndLocalOnlyFallback
+    -only-testing:MilesWriteTests/SearchTests/testPinnedPaddleOriginsAndRedirectBoundaries
     -only-testing:MilesWriteTests/SearchTests/testRealTemporalWeightsRecognizeChineseMathAndLetter
     -only-testing:MilesWriteUITests/SettingsNavigationTests
   )
