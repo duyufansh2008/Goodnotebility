@@ -65,7 +65,7 @@ struct InkRecognition: View {
                     Text(error)
                     Button(searchText("重新加载")) { retry += 1 }
                 } else if busy {
-                        ProgressView(searchText("正在本机识别"))
+                    ProgressView(searchText("正在本机识别"))
                 }
             }
             .padding(20)

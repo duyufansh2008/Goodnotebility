@@ -102,12 +102,13 @@ struct SearchTransferView: View {
 }
 
 enum SearchModelError: LocalizedError {
-    case integrity, invalid, unavailable
+    case integrity, invalid, unavailable, changed
     var errorDescription: String? {
         switch self {
+        case .changed: return searchText("画板或识别模型已更新，请重试。")
         case .integrity: return searchText("识别文件校验失败。请重新下载。")
         case .invalid: return searchText("模型输出与字典不匹配，请重新加载。")
-        case .unavailable: return searchText("无法下载识别文件。请重试或使用 Apple Vision。")
+        case .unavailable: return searchText("无法下载图片识别模型。请重试，手写识别仍可使用。")
         }
     }
 }
@@ -347,6 +348,17 @@ final class DocumentOCR: ObservableObject {
     @Published var retry = 0
     private var request = UUID()
 
+    func stop() {
+        request = UUID()
+        transfer = nil
+        ready = false
+        error = nil
+    }
+
+    func failedToClear() {
+        error = searchText("无法清除索引，请重试。")
+    }
+
     func start() async {
         let id = UUID()
         request = id
@@ -389,6 +401,7 @@ struct DocumentOCRStatus: View {
 
 struct LocalSearchMaintenance: ViewModifier {
     let books: [Notebook]
+    let locked: Bool
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var enabled = false
     @AppStorage("lowPower") private var lowPower = false
@@ -401,7 +414,7 @@ struct LocalSearchMaintenance: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let request = Request(enabled: enabled, active: phase == .active && !lowPower && !restricted, retry: model.retry)
+        let request = Request(enabled: enabled, active: phase == .active && !lowPower && !restricted && !locked, retry: model.retry)
         content
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                 restricted = (try? SearchModel.checkPower()) == nil
@@ -410,7 +423,13 @@ struct LocalSearchMaintenance: ViewModifier {
                 restricted = (try? SearchModel.checkPower()) == nil
             }
             .onChange(of: enabled) { _, on in
-                if !on { Task { try? await BoardSearchIndex.shared.clearIndex(); await BoardSearchIndex.shared.clear() } }
+                if !on {
+                    model.stop()
+                    Task {
+                        do { try await BoardSearchIndex.shared.disable() }
+                        catch { model.failedToClear() }
+                    }
+                }
             }
             .task(id: request, priority: .utility) {
                 guard request.active && request.enabled else { return }

@@ -468,7 +468,6 @@ private struct NativeSettings: View {
                     stopRebuilding()
                     scanStatus = ""
                 }
-            if !ocr { note("关闭后仍能搜画板名、输入的文字和文件名。") }
             if ocr {
                 DocumentOCRStatus()
                 note("手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。")
@@ -491,6 +490,7 @@ private struct NativeSettings: View {
                 if !scanStatus.isEmpty { Text(scanStatus).font(.footnote).foregroundStyle(.secondary) }
             } else {
                 note("关闭后仍可查找画板名称、文字和文档内容。")
+                if let issue = documents.error { Text(issue) }
             }
             action("搜索画板") { leave(.search) }.disabled(rebuilding != nil)
             if SearchModel.allCases.flatMap(SearchAsset.suite).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
@@ -498,11 +498,10 @@ private struct NativeSettings: View {
                     .disabled(rebuilding != nil)
                     .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
                         Button(settingText("删除识别文件"), role: .destructive) {
+                            ocr = false
                             Task {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
-                                    ocr = false
-
                                 } catch { self.error = error.localizedDescription }
                             }
                         }

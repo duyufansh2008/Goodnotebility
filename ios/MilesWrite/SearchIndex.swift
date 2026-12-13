@@ -40,10 +40,10 @@ actor BoardSearchIndex {
         }
     }
     private var engine: PaddleSearch?
-    func clear() {
+    private var preparation = 0
+    func closeWorkspace() {
         epoch += 1
         index = nil
-        engine = nil
     }
 
     func prepare(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
@@ -53,18 +53,17 @@ actor BoardSearchIndex {
             return
         }
         if engine?.model == model { return }
-        let token = epoch
+        let attempt = preparation
         engine = nil
         try await SearchAsset.download(model, progress: progress)
         try SearchModel.checkPower()
-        guard epoch == token else { throw CancellationError() }
+        guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
     }
 
     func removeModels() throws {
-        try clearIndex()
-        clear()
+        try disable()
         let folder = SearchAsset.directory
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
@@ -136,6 +135,12 @@ actor BoardSearchIndex {
         }
     }
 
+    func disable() throws {
+        preparation += 1
+        engine = nil
+        try clearIndex()
+    }
+
     func clearIndex() throws {
         epoch += 1
         index = nil
@@ -144,7 +149,11 @@ actor BoardSearchIndex {
     }
 
     private func scope(_ book: Notebook) -> String {
-        SearchStore.hash(Data(book.directory.standardizedFileURL.path.utf8))
+        // The iOS app container UUID can change on upgrade.
+        let root = URL.applicationSupportDirectory.standardizedFileURL.path
+        let path = book.directory.standardizedFileURL.path
+        let relative = path == root || path.hasPrefix(root + "/") ? String(path.dropFirst(root.count)) : path
+        return SearchStore.hash(Data(relative.utf8))
     }
 
     private func key(_ book: Notebook, ink: Bool) -> String {
@@ -196,14 +205,19 @@ actor BoardSearchIndex {
         if ink {
             try await recognizeBoard(board, into: &parts)
         } else {
-            for row in try Self.entries(board) {
+            for item in board.blocks {
                 try Task.checkCancellation()
-                let tag = SearchStore.hash(try PropertyListEncoder().encode(row))
-                if !parts.reuse(tag) { parts.changes[tag] = [row] }
+                // Avoid parsing untouched PDF and Office files on a handwriting save.
+                var content = item
+                content.pageInk = nil
+                content.documentInk = nil
+                let tag = SearchStore.hash(try PropertyListEncoder().encode(content))
+                if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
         }
         try Task.checkCancellation()
-        guard generation == epoch, try revision(book, ink: ink) == version else { throw CancellationError() }
+        guard generation == epoch else { throw CancellationError() }
+        guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
         return board.center
     }
@@ -410,7 +424,7 @@ actor BoardSearchIndex {
         try await handwriting(board.drawing, into: &parts)
         for item in board.blocks {
             try SearchModel.checkPower()
-            if let annotations = item.pageInk {
+            if let annotations = item.markupInk {
                 for (page, bytes) in annotations where (0..<1000).contains(page) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
                     try await handwriting(drawing, block: item, page: page, into: &parts)

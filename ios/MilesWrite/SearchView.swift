@@ -17,7 +17,6 @@ struct BoardSearch: View {
     @State private var progress = ""
     @State private var incomplete = false
     @State private var opening: UUID?
-    @State private var revision = 0
 
     private static var restrictedByOS: Bool {
         let process = ProcessInfo.processInfo
@@ -28,11 +27,10 @@ struct BoardSearch: View {
         let text: String
         let recognize: Bool
         let paused: Bool
-        let revision: Int
         let ready: Bool
     }
     private var request: Request {
-        Request(text: query, recognize: recognize, paused: restricted || lowPower || phase != .active, revision: revision, ready: documents.ready)
+        Request(text: query, recognize: recognize, paused: restricted || lowPower || phase != .active, ready: documents.ready)
     }
     private var enabled: Bool { recognize && !restricted && !lowPower }
 
@@ -138,6 +136,7 @@ struct BoardSearch: View {
         } footer: {
             if !recognize {
                 Text(searchText("当前只搜索已有文字。识别关闭时不会下载模型。"))
+                if let issue = documents.error { Text(issue) }
             } else if !enabled {
                 Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
             } else {

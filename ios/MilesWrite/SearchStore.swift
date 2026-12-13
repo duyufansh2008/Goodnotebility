@@ -5,12 +5,17 @@ import SQLite3
 /// Disposable, device-only index. All access is serialized by BoardSearchIndex.
 final class SearchStore {
     typealias Entry = BoardSearchIndex.Entry
-    static let folder = URL.applicationSupportDirectory.appending(path: "LocalSearch-v1", directoryHint: .isDirectory)
+    static let folder = URL.applicationSupportDirectory.appending(path: "LocalSearch-v2", directoryHint: .isDirectory)
     private let db: OpaquePointer
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private enum StorageIssue: LocalizedError {
+        case database
+        var errorDescription: String? { searchText("无法读取或更新本机索引。请清除缓存后重试。") }
     }
 
     init(folder: URL = SearchStore.folder) throws {
@@ -22,31 +27,31 @@ final class SearchStore {
         try url.setResourceValues(flags)
         var handle: OpaquePointer?
         guard sqlite3_open(url.appending(path: "content.sqlite").path, &handle) == SQLITE_OK,
-              let handle else { sqlite3_close(handle); throw SearchModelError.unavailable }
+              let handle else { sqlite3_close(handle); throw StorageIssue.database }
         db = handle
         try run("PRAGMA foreign_keys=ON")
         try run("PRAGMA secure_delete=ON")
-        try run("CREATE TABLE IF NOT EXISTS books(k TEXT PRIMARY KEY, revision TEXT, x REAL, y REAL)")
+        try run("CREATE TABLE IF NOT EXISTS books(k TEXT UNIQUE NOT NULL, revision TEXT, x REAL, y REAL, owner INTEGER PRIMARY KEY)")
         try run("""
             CREATE TABLE IF NOT EXISTS parts(id INTEGER PRIMARY KEY, book TEXT REFERENCES books(k) ON DELETE CASCADE,
                 fingerprint TEXT, payload BLOB, UNIQUE(book, fingerprint))
             """)
         try run("""
             CREATE TABLE IF NOT EXISTS grams(gram TEXT, part INTEGER REFERENCES parts(id) ON DELETE CASCADE,
-                PRIMARY KEY(part, gram)) WITHOUT ROWID
+                owner INTEGER, PRIMARY KEY(owner, gram, part)) WITHOUT ROWID
             """)
-        try run("CREATE INDEX IF NOT EXISTS lookup ON grams(gram, part)")
+        try run("CREATE INDEX IF NOT EXISTS cleanup ON grams(part)")
     }
 
     deinit { sqlite3_close(db) }
 
     private func statement(_ sql: String, _ args: [String]) throws -> OpaquePointer {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw SearchModelError.invalid }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw StorageIssue.database }
         for (i, arg) in args.enumerated() {
             if sqlite3_bind_text(stmt, Int32(i + 1), arg, -1, transient) != SQLITE_OK {
                 sqlite3_finalize(stmt)
-                throw SearchModelError.invalid
+                throw StorageIssue.database
             }
         }
         return stmt
@@ -59,7 +64,7 @@ final class SearchStore {
             switch sqlite3_step(stmt) {
             case SQLITE_ROW: try row?(stmt)
             case SQLITE_DONE: return
-            default: throw SearchModelError.invalid
+            default: throw StorageIssue.database
             }
         }
     }
@@ -80,7 +85,7 @@ final class SearchStore {
         return result
     }
 
-    func discard(_ key: String) throws { try run("DELETE FROM books WHERE k=?", [key]) }
+    private func discard(_ key: String) throws { try run("DELETE FROM books WHERE k=?", [key]) }
 
     func prune(scope: String, keeping keys: Set<String>) throws {
         var removals = [String]()
@@ -99,13 +104,15 @@ final class SearchStore {
             let old = try fingerprints(key)
             guard keep.isSubset(of: old) else { throw CancellationError() }
             try run("""
-                INSERT INTO books VALUES (?,?,?,?) ON CONFLICT(k) DO UPDATE SET
+                INSERT INTO books(k,revision,x,y) VALUES (?,?,?,?) ON CONFLICT(k) DO UPDATE SET
                 revision=excluded.revision,x=excluded.x,y=excluded.y
                 """, [key, revision, String(Double(center.x)), String(Double(center.y))])
             for id in old.subtracting(keep) {
                 try run("DELETE FROM parts WHERE book=? AND fingerprint=?", [key, id])
             }
-            let insert = try statement("INSERT INTO grams(gram, part) VALUES(?,?)", [])
+            var owner: Int64 = 0
+            try run("SELECT owner FROM books WHERE k=?", [key]) { owner = sqlite3_column_int64($0, 0) }
+            let insert = try statement("INSERT INTO grams(gram, part, owner) VALUES(?,?,?)", [])
             defer { sqlite3_finalize(insert) }
             for (id, entries) in changes {
                 try Task.checkCancellation()
@@ -115,7 +122,7 @@ final class SearchStore {
                 let code = bytes.withUnsafeBytes {
                     sqlite3_bind_blob(stmt, 3, $0.baseAddress, Int32($0.count), transient)
                 }
-                guard code == SQLITE_OK, sqlite3_step(stmt) == SQLITE_DONE else { throw SearchModelError.invalid }
+                guard code == SQLITE_OK, sqlite3_step(stmt) == SQLITE_DONE else { throw StorageIssue.database }
                 let part = sqlite3_last_insert_rowid(db)
                 var grams = Set<String>()
                 for entry in entries {
@@ -132,7 +139,8 @@ final class SearchStore {
                     guard sqlite3_reset(insert) == SQLITE_OK,
                           sqlite3_bind_text(insert, 1, gram, -1, transient) == SQLITE_OK,
                           sqlite3_bind_int64(insert, 2, part) == SQLITE_OK,
-                          sqlite3_step(insert) == SQLITE_DONE else { throw SearchModelError.invalid }
+                          sqlite3_bind_int64(insert, 3, owner) == SQLITE_OK,
+                          sqlite3_step(insert) == SQLITE_DONE else { throw StorageIssue.database }
                 }
             }
             try Task.checkCancellation()
@@ -149,15 +157,15 @@ final class SearchStore {
         let left = String(query.prefix(width))
         let right = fuzzy && query.count >= 3 ? String(query.suffix(width)) : left
         let stmt = try statement("""
-            SELECT payload FROM parts WHERE book=? AND id IN
-                (SELECT part FROM grams WHERE gram IN (?,?)) ORDER BY id
+            SELECT payload FROM parts WHERE id IN
+                (SELECT part FROM grams WHERE owner=(SELECT owner FROM books WHERE k=?) AND gram IN (?,?)) ORDER BY id
             """, [key, left, right])
         defer { sqlite3_finalize(stmt) }
         while true {
             try Task.checkCancellation()
             let status = sqlite3_step(stmt)
             if status == SQLITE_DONE { return }
-            guard status == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw SearchModelError.invalid }
+            guard status == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw StorageIssue.database }
             let bytes = Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
             if try !visit(PropertyListDecoder().decode([Entry].self, from: bytes)) { return }
         }

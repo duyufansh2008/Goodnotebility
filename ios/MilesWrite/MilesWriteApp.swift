@@ -15,7 +15,7 @@ struct MilesWriteApp: App {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.canvasID)
-                .modifier(LocalSearchMaintenance(books: library.books))
+                .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
                     showLibrary = true
