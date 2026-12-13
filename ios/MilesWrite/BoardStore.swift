@@ -193,7 +193,7 @@ final class Library: ObservableObject {
         books = next
         current = active
         workspace = key
-        Task { await BoardSearchIndex.shared.clear() }
+        Task { await BoardSearchIndex.shared.closeWorkspace() }
     }
 
     private static func index(at directory: URL) throws -> [Notebook] {

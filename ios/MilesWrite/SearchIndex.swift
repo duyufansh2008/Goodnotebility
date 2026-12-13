@@ -1,5 +1,6 @@
 import Foundation
 import PencilKit
+import CryptoKit
 import PDFKit
 import Vision
 
@@ -12,6 +13,7 @@ struct SearchHit: Identifiable {
     let block: String?
     let page: Int?
     var approximate = false
+    var bounds: CGRect?
 }
 
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
@@ -19,45 +21,29 @@ struct SearchHit: Identifiable {
 actor BoardSearchIndex {
     static let shared = BoardSearchIndex()
     static let resultLimit = 100
-    struct Entry {
+    struct Entry: Codable, Equatable {
         let text: String, label: String
         let point: CGPoint
         var block: String?
         var page: Int?
-        var folded: String?
         var alternatives: [String] = []
-        var signatures: [Data] = []
+        var bounds: CGRect?
     }
-    private final class Snapshot {
-        let entries: [Entry]
-        let center: CGPoint
-        var cost = 0
-        init(entries: [Entry], center: CGPoint) {
-            self.entries = entries.map { entry in
-                var indexed = entry
-                // Bound secondary strings even for exceptionally long OCR results.
-                if !Task.isCancelled && entry.text.utf8.count <= 65536 {
-                    indexed.folded = BoardSearchIndex.fold(entry.text)
-                }
-                indexed.alternatives = entry.alternatives.map(BoardSearchIndex.fold)
-                return indexed
-            }
-            self.center = center
-            for entry in self.entries {
-                cost += entry.alternatives.reduce(0) { $0 + $1.utf8.count }
-                cost += entry.text.utf8.count + (entry.folded?.utf8.count ?? 0) + 192
-            }
+    private var index: SearchStore?
+    private var epoch = 0
+    private var store: SearchStore {
+        get throws {
+            if let index { return index }
+            let result = try SearchStore()
+            index = result
+            return result
         }
     }
-    private let cache = NSCache<NSString, Snapshot>()
-    init() {
-        cache.totalCostLimit = 20 * 1024 * 1024
-        cache.countLimit = 100
-    }
     private var engine: PaddleSearch?
-    func clear() {
-        cache.removeAllObjects()
-        engine = nil
+    private var preparation = 0
+    func closeWorkspace() {
+        epoch += 1
+        index = nil
     }
 
     func prepare(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
@@ -67,15 +53,17 @@ actor BoardSearchIndex {
             return
         }
         if engine?.model == model { return }
+        let attempt = preparation
         engine = nil
         try await SearchAsset.download(model, progress: progress)
         try SearchModel.checkPower()
+        guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
     }
 
     func removeModels() throws {
-        clear()
+        try disable()
         let folder = SearchAsset.directory
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
@@ -115,122 +103,157 @@ actor BoardSearchIndex {
         })
     }
 
-    func transcribe(_ drawing: PKDrawing, rect: CGRect, model: SearchModel) throws -> String {
-        try transcript(drawing, rect: rect, model: model, mode: .mixed, workspace: "").text
-    }
-
-    func transcript(_ drawing: PKDrawing, rect: CGRect, model: SearchModel,
-                    mode: SearchTemporal.Mode, workspace: String) throws -> InkTranscript {
+    func transcribe(_ drawing: PKDrawing, rect: CGRect) async throws -> String {
         try SearchModel.checkPower()
         let selected = Self.selection(drawing, rect: rect)
-        guard !selected.strokes.isEmpty else { return InkTranscript() }
-        let entries: [Entry]
-        if model == .vision {
-            entries = try Self.recognizeInk(selected)
-        } else {
-            guard let engine, engine.model == model else { throw SearchModelError.unavailable }
-            let trainer = model == .temporal ? InkTrainer(workspace: workspace) : nil
-            entries = try engine.recognizeInk(selected, mode: mode, trainer: trainer, editing: true)
-            trainer?.persist()
+        guard !selected.strokes.isEmpty else { return "" }
+        if #available(iOS 27.0, *) {
+            let recognizer = PKStrokeRecognizer()
+            await recognizer.updateDrawing(selected)
+            if let text = await recognizer.recognizedText(), !text.isEmpty { return text }
         }
-        return InkTranscript(lines: entries.filter { !$0.text.isEmpty }.map {
-            InkTranscript.Line(text: $0.text, choices: $0.alternatives, signatures: $0.signatures)
-        })
+        return try Self.recognizeInk(selected).map(\.text).joined(separator: "\n")
     }
 
-    func memorize(_ transcript: InkTranscript, revised: String, workspace: String) throws {
-        let file = InkCorrections.file(workspace: workspace)
-        var hints = InkCorrections.read(file)
-        for (key, text) in transcript.changedGlyphs(revised) { hints.remember(key, as: text) }
-        try hints.write(file)
-        cache.removeAllObjects()
-    }
-
+    // Keep the old per-workspace deletion action for upgrades. Never sample new strokes.
     func resetCorrections(workspace: String) throws {
-        for file in [InkCorrections.file(workspace: workspace), InkTiming.file(workspace: workspace)] {
+        let id = SearchStore.hash(Data(workspace.utf8))
+        let folder = URL.applicationSupportDirectory.appending(path: "LocalInkHints")
+        for suffix in [".json", ".motion"] {
+            let file = folder.appending(path: id + suffix)
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         }
-        cache.removeAllObjects()
     }
 
-    /// Called after a committed stroke. No model or network request is needed.
-    func sampleMotion(_ points: [InkSample], workspace: String) {
-        guard InkTrainer.enabled, !Task.isCancelled else { return }
-        var profile = InkTiming.read(workspace: workspace)
-        guard profile.update(points), InkTrainer.enabled else { return }
-        try? InkCorrections.save(profile, to: InkTiming.file(workspace: workspace))
-    }
-
-    func accepted(_ transcript: InkTranscript, revised: String, workspace: String) {
-        guard InkTrainer.enabled, revised.utf16.count <= 16_000 else { return }
-        let trainer = InkTrainer(workspace: workspace)
-        let rows = revised.components(separatedBy: "\n")
-        guard rows.count == transcript.lines.count else { return }
-        for (line, row) in zip(transcript.lines, rows) {
-            let labels = row.filter { !$0.isWhitespace }
-            guard line.signatures.count == labels.count,
-                  line.text.filter({ !$0.isWhitespace }).count == labels.count else { continue }
-            for (key, label) in zip(line.signatures, labels) {
-                trainer.collect(key, label: String(label), confirmed: true)
-            }
+    func warm(_ book: Notebook) async {
+        do {
+            try SearchModel.checkPower()
+            try await update(book, ink: false)
+            try await update(book, ink: true)
+        } catch {
+            // A missed prefetch is retried on demand with visible error handling.
         }
-        if trainer.persist() { cache.removeAllObjects() }
     }
 
-    func rebuild(_ book: Notebook, model: SearchModel) throws {
-        guard !book.archived else { return }
-        try SearchModel.checkPower()
-        _ = try snapshot(book, recognize: false, model: model, refresh: true)
-        _ = try snapshot(book, recognize: true, model: model, refresh: true)
+    func disable() throws {
+        preparation += 1
+        engine = nil
+        try clearIndex()
     }
 
-    private func snapshot(_ book: Notebook, recognize: Bool, model: SearchModel, refresh: Bool = false) throws -> Snapshot {
-        try Task.checkCancellation()
-        if recognize && model != .vision && engine?.model != model { throw SearchModelError.unavailable }
+    func clearIndex() throws {
+        epoch += 1
+        index = nil
+        let folder = SearchStore.folder
+        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+    }
+
+    private func scope(_ book: Notebook) -> String {
+        // The iOS app container UUID can change on upgrade.
+        let root = URL.applicationSupportDirectory.standardizedFileURL.path
+        let path = book.directory.standardizedFileURL.path
+        let relative = path == root || path.hasPrefix(root + "/") ? String(path.dropFirst(root.count)) : path
+        return SearchStore.hash(Data(relative.utf8))
+    }
+
+    private func key(_ book: Notebook, ink: Bool) -> String {
+        scope(book) + ":" + book.id.uuidString + (ink ? ":ink" : ":text")
+    }
+
+    func prune(_ books: [Notebook], includeInk: Bool) throws {
+        guard let first = books.first else { return }
+        let active = books.filter { !$0.archived && $0.directory == first.directory }
+        let keys = active.flatMap { book in
+            includeInk ? [key(book, ink: false), key(book, ink: true)] : [key(book, ink: false)]
+        }
+        try store.prune(scope: scope(first), keeping: Set(keys))
+    }
+
+    private func revision(_ book: Notebook, ink: Bool) throws -> String {
         let path = book.store.url.path
-        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
-        let identity = attributes?[.systemFileNumber] as? NSNumber
-        let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let cacheKey = "\(path):\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize ? model.rawValue : "text")" as NSString
-        if !refresh, let cached = cache.object(forKey: cacheKey) { return cached }
-        let board = try book.store.load()
-        let workspace = book.directory.deletingLastPathComponent().lastPathComponent == "Workspaces"
-            ? book.directory.lastPathComponent : ""
-        let trainer = recognize && model == .temporal ? InkTrainer(workspace: workspace) : nil
-        let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine, trainer: trainer) : Self.entries(board)
-        trainer?.persist()
-        let result = Snapshot(entries: rows, center: board.center)
-        try Task.checkCancellation()
-        if result.cost < cache.totalCostLimit { cache.setObject(result, forKey: cacheKey, cost: result.cost) }
-        return result
+        var stamp = "empty"
+        if FileManager.default.fileExists(atPath: path) {
+            let attrs = try FileManager.default.attributesOfItem(atPath: path)
+            let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            stamp = "\(inode)-\(date)-\(attrs[.size] ?? 0)"
+        }
+        if ink { stamp += "-\(inkVersion)-\(engine?.model.rawValue ?? "none")" }
+        return stamp + Locale.preferredLanguages.joined(separator: ",")
     }
 
-    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int,
-                model: SearchModel = .vision) throws -> [SearchHit] {
-        guard !book.archived, limit > 0, !query.isEmpty else { return [] }
-        let snapshot = try self.snapshot(book, recognize: recognize, model: model)
-        var hits: [SearchHit] = [], similar: [SearchHit] = []
-        if !recognize && Self.fold(book.name).contains(query) {
-            hits.append(SearchHit(book: book, snippet: book.name, label: searchText("画板"), point: snapshot.center, block: nil, page: nil))
+    private var inkVersion: String {
+        if #available(iOS 27.0, *) { return "pk-\(PKStrokeRecognizer.recognitionVersion)" }
+        return "vision-\(VNRecognizeTextRequest.defaultRevision)"
+    }
+
+    func rebuild(_ book: Notebook) async throws {
+        guard !book.archived else { return }
+        for ink in [false,true] { _ = try await update(book, ink: ink, refresh: true) }
+    }
+
+    @discardableResult
+    func update(_ book: Notebook, ink: Bool, refresh: Bool = false) async throws -> CGPoint {
+        try Task.checkCancellation()
+        guard !book.archived else { throw CancellationError() }
+        let generation = epoch
+        let id = key(book, ink: ink)
+        let version = try revision(book, ink: ink)
+        if !refresh, let cached = try store.center(id, revision: version) { return cached }
+        let board = try book.store.load()
+        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id))
+        if ink {
+            try await recognizeBoard(board, into: &parts)
+        } else {
+            for item in board.blocks {
+                try Task.checkCancellation()
+                // Avoid parsing untouched PDF and Office files on a handwriting save.
+                var content = item
+                content.pageInk = nil
+                content.documentInk = nil
+                let tag = SearchStore.hash(try PropertyListEncoder().encode(content))
+                if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
+            }
         }
-        for row in snapshot.entries {
-            try Task.checkCancellation()
-            if hits.count >= limit { break }
-            if let indexed = row.folded, !indexed.contains(query) {
-                if recognize, similar.count < limit,
-                   row.alternatives.contains(where: { $0.contains(query) }) || Self.near(indexed, query) {
+        try Task.checkCancellation()
+        guard generation == epoch else { throw CancellationError() }
+        guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
+        try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
+        return board.center
+    }
+
+    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int) async throws -> [SearchHit] {
+        guard !book.archived, limit > 0, !query.isEmpty else { return [] }
+        let center = try await update(book, ink: recognize)
+        var hits = [SearchHit](), similar = [SearchHit]()
+        if !recognize && Self.fold(book.name).contains(query) {
+            hits.append(SearchHit(book: book, snippet: book.name, label: searchText("画板"), point: center, block: nil, page: nil))
+        }
+        try store.candidates(key(book, ink: recognize), query: query, fuzzy: recognize) { rows in
+            for row in rows {
+                guard hits.count < limit else { return false }
+                if let snippet = Self.excerpt(row.text, matching: query) {
+                    hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
+                                          block: row.block, page: row.page, bounds: row.bounds))
+                } else if recognize, similar.count < limit,
+                          row.alternatives.contains(where: { Self.fold($0).contains(query) }) || Self.near(Self.fold(row.text), query) {
                     similar.append(SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
-                                             point: row.point, block: row.block, page: row.page, approximate: true))
+                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds))
                 }
-                continue
             }
-            if let snippet = Self.excerpt(row.text, matching: query) {
-                hits.append(SearchHit(book: book, snippet: snippet, label: row.label,
-                                      point: row.point, block: row.block, page: row.page))
-            }
+            return hits.count < limit
         }
         hits.append(contentsOf: similar.prefix(limit - hits.count))
         return hits
+    }
+
+    /// Refine a line hit only when opened. Keep the query path free of PencilKit calls.
+    @available(iOS 27.0, *)
+    static func refine(_ hit: SearchHit, query: String) async -> CGRect? {
+        guard hit.block == nil, let rect = hit.bounds, let board = try? hit.book.store.load() else { return nil }
+        let recognizer = PKStrokeRecognizer()
+        await recognizer.updateDrawing(selection(board.drawing, rect: rect.insetBy(dx: -2, dy: -2)))
+        return await recognizer.search(query).first?.bounds
     }
 
     static func excerpt(_ text: String, matching query: String) -> String? {
@@ -303,52 +326,139 @@ actor BoardSearchIndex {
         return output
     }
 
-    private static func inkEntries(_ board: Board, paddle: PaddleSearch?, trainer: InkTrainer?) throws -> [Entry] {
-        func handwriting(_ drawing: PKDrawing) throws -> [Entry] {
-            if let paddle { return try paddle.recognizeInk(drawing, trainer: trainer) }
-            return try recognizeInk(drawing)
+    struct Line {
+        var bounds: CGRect
+        var strokes: [PKStroke]
+        var last: TimeInterval
+    }
+
+    static func lines(_ drawing: PKDrawing) throws -> [Line] {
+        var rows = [Line]()
+        for stroke in drawing.strokes {
+            try SearchModel.checkPower()
+            let b = stroke.renderBounds
+            guard b.midX.isFinite, b.midY.isFinite, b.width > 0, b.height > 0 else { continue }
+            let time = stroke.path.creationDate.timeIntervalSinceReferenceDate
+            let last = time + (stroke.path.last?.timeOffset ?? 0)
+            var best: Int?, cost = CGFloat.infinity
+            for i in rows.indices.reversed() {
+                let a = rows[i].bounds, h = max(a.height, b.height)
+                let gap = max(0, b.minX - a.maxX, a.minX - b.maxX)
+                let dy = abs(b.midY - a.midY)
+                let recent = abs(time - rows[i].last) < 1.3
+                // Two horizontal bars of an equals sign or 二 can be only a
+                // pen width high. Use their common width to join that pair.
+                let bars = recent && gap == 0 && dy < min(a.width, b.width) * 0.75
+                    && a.width > a.height && b.width > b.height && a.width < b.width * 2
+                if !bars && (dy > h * 0.53 || gap > h * (recent ? 1.1 : 0.52)) { continue }
+                if !bars && a.union(b).width > h * 18 { continue }
+                let score = (dy + gap) / h + (recent ? 0 : 0.12)
+                if score < cost { best = i; cost = score }
+                if score < 0.1 { break }
+            }
+            if let i = best {
+                rows[i].bounds = rows[i].bounds.union(b)
+                rows[i].strokes.append(stroke)
+                rows[i].last = last
+            } else {
+                rows.append(Line(bounds: b, strokes: [stroke], last: last))
+            }
         }
-        func read(_ image: CGImage, frame: CGRect) throws -> [Entry] {
-            if let paddle { return try paddle.scan(image, frame: frame) }
-            return try recognize(image, frame: frame)
+        // Partition rows into horizontal bands before ordering expressions
+        // inside a band from left to right (ascenders may differ).
+        let sorted = rows.sorted { $0.bounds.midY < $1.bounds.midY }
+        var ordered = [Line](), band = [Line]()
+        for row in sorted {
+            if let anchor = band.first,
+               row.bounds.midY - anchor.bounds.midY > 0.45 * max(anchor.bounds.height, row.bounds.height) {
+                ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
+                band.removeAll(keepingCapacity: true)
+            }
+            band.append(row)
         }
-        var output = try handwriting(board.drawing)
+        return ordered + band.sorted { $0.bounds.minX < $1.bounds.minX }
+    }
+
+    private struct Parts {
+        let previous: Set<String>
+        var keep = Set<String>()
+        var changes = [String: [Entry]]()
+        mutating func reuse(_ id: String) -> Bool {
+            if previous.contains(id) { keep.insert(id); return true }
+            return changes[id] != nil
+        }
+    }
+
+    private func handwriting(_ drawing: PKDrawing, block: BoardBlock? = nil, page: Int? = nil,
+                             into parts: inout Parts) async throws {
+        let version = inkVersion + Locale.preferredLanguages.joined(separator: ",")
+        for row in try Self.lines(drawing) {
+            try SearchModel.checkPower()
+            let line = PKDrawing(strokes: row.strokes)
+            let id = "\(version):\(block?.id ?? ""):\(page ?? -1):\(String(describing: block?.frame)):" +
+                SearchStore.hash(line.dataRepresentation())
+            if parts.reuse(id) { continue }
+            let frame = block?.frame ?? row.bounds
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            var results = [Entry]()
+            if #available(iOS 27.0, *) {
+                let reader = PKStrokeRecognizer()
+                await reader.updateDrawing(line)
+                if let text = await reader.recognizedText(), !text.isEmpty {
+                    let variants = await reader.indexableContent
+                    results = [Entry(text: text, label: searchText("手写"), point: point,
+                                     alternatives: variants.map { [$0] } ?? [], bounds: row.bounds)]
+                }
+            }
+            if results.isEmpty { results = try Self.recognizeInk(line) }
+            if let block {
+                results = results.map { Entry(text: $0.text, label: searchText("手写批注"), point: point,
+                                             block: block.id, page: page, alternatives: $0.alternatives) }
+            }
+            parts.changes[id] = results
+            await Task.yield()
+        }
+    }
+
+    private func recognizeBoard(_ board: Board, into parts: inout Parts) async throws {
+        try await handwriting(board.drawing, into: &parts)
         for item in board.blocks {
-            try Task.checkCancellation()
-            let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
-            if let annotations = item.pageInk {
-                for (number, bytes) in annotations where (0..<1000).contains(number) {
+            try SearchModel.checkPower()
+            if let annotations = item.markupInk {
+                for (page, bytes) in annotations where (0..<1000).contains(page) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
-                    for result in try handwriting(drawing) {
-                        output.append(Entry(text: result.text, label: searchText("手写批注"), point: center, block: item.id, page: number,
-                                            alternatives: result.alternatives))
-                    }
+                    try await handwriting(drawing, block: item, page: page, into: &parts)
                 }
             }
-            if item.kind == .image, let data = item.data {
+            guard let engine, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
+            let key = "\(engine.model.rawValue):\(item.id):\(item.frame):" + SearchStore.hash(data)
+            if parts.reuse(key) { continue }
+            var rows = [Entry]()
+            if item.kind == .image {
                 try autoreleasepool {
-                    if let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage {
-                        for entry in try read(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: searchText("图片"), point: entry.point, block: item.id,
-                                                alternatives: entry.alternatives))
-                        }
+                    guard let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage else { return }
+                    rows = try engine.scan(image, frame: item.frame).map {
+                        Entry(text: $0.text, label: searchText("图片"), point: $0.point, block: item.id, alternatives: $0.alternatives)
                     }
                 }
-            } else if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
-                for i in 0..<pdf.pageCount {
-                    try Task.checkCancellation()
+            } else if let pdf = try? Documents.document(data) {
+                for pageIndex in 0..<pdf.pageCount {
+                    try SearchModel.checkPower()
                     try autoreleasepool {
-                        guard let page = pdf.page(at: i), page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+                        guard let page = pdf.page(at: pageIndex),
+                              page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
                               let image = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage else { return }
-                        for entry in try read(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: searchText("扫描件"), point: center, block: item.id, page: i,
-                                                alternatives: entry.alternatives))
+                        for result in try engine.scan(image, frame: item.frame) {
+                            rows.append(Entry(text: result.text, label: searchText("扫描件"),
+                                              point: CGPoint(x: item.frame.midX, y: item.frame.midY), block: item.id,
+                                              page: pageIndex, alternatives: result.alternatives))
                         }
                     }
+                    await Task.yield()
                 }
             }
+            parts.changes[key] = rows
         }
-        return output
     }
 
     /// Render only occupied cells. A sparse infinite board never becomes a single large bitmap.
@@ -404,7 +514,10 @@ actor BoardSearchIndex {
             let box = observation.boundingBox
             let point = CGPoint(x: frame.minX + box.midX * frame.width,
                                 y: frame.maxY - box.midY * frame.height)
-            return Entry(text: match.string, label: searchText("手写"), point: point)
+            return Entry(text: match.string, label: searchText("手写"), point: point,
+                         alternatives: observation.topCandidates(3).dropFirst().map(\.string),
+                         bounds: CGRect(x: frame.minX + box.minX * frame.width, y: frame.maxY - box.maxY * frame.height,
+                                        width: box.width * frame.width, height: box.height * frame.height))
         }
     }
 }
