@@ -325,3 +325,234 @@ extension CloudTests {
         XCTAssertThrowsError(try malformed.install(defaults: defaults))
     }
 }
+
+// No OAuth request or Google API call leaves this test's ephemeral session.
+// Every URL, including unexpected ones, is intercepted and fails closed.
+private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var payload: Data?
+    private static var offline = false
+    private static var attempts = 0
+
+    static func update(_ data: Data?, offline: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        Self.offline = offline
+        payload = data
+        attempts = 0
+    }
+
+    static var reads: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        Self.lock.lock()
+        let data = Self.payload
+        let fail = Self.offline
+        if url.path == "/drive/v3/changes" { Self.attempts += 1 }
+        Self.lock.unlock()
+        let fixture = "drive-unittest"
+        var headers = ["Content-Type": "application/json"]
+        let json: [String: Any]
+        switch url.path {
+        case "/write/api/admin-session":
+            json = ["subject": fixture, "drive": true, "role": "user", "expires": 4_000_000_000_000]
+        case "/write/api/session":
+            json = [:]
+        case "/write/api/drive-token":
+            guard request.value(forHTTPHeaderField: "X-Write-Subject") == fixture else {
+                client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
+                return
+            }
+            json = ["subject": fixture, "token": "mock", "expires": 4_000_000_000_000]
+        case "/drive/v3/changes/startPageToken":
+            json = ["startPageToken": "initial"]
+        case "/drive/v3/changes":
+            if fail {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+                return
+            }
+            var list: [[String: Any]] = []
+            if let data {
+                list.append(["file": ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]])
+            }
+            json = ["newStartPageToken": "incremental", "changes": list]
+        case "/drive/v3/files/mock":
+            json = [:]
+        case "/upload/drive/v3/files":
+            headers["Location"] = "https://www.googleapis.com/upload/drive/v3/files"
+            json = ["id": "test-id"]
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let body = url.path == "/drive/v3/files/mock" ? data : (try? JSONSerialization.data(withJSONObject: json))
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body ?? Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+extension CloudTests {
+    @MainActor
+    private func eventually(_ check: () -> Bool) async throws {
+        let stop = ContinuousClock.now + .seconds(8)
+        while !check() {
+            if ContinuousClock.now > stop { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @MainActor
+    func testOfflineRetryDetectsUnsavedSnapshotAndDefersMergeUntilEditorCloses() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = Library(root: root)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.protocolClasses = [DriveSessionStub.self]
+        let account = CloudAccount(configuration: config, stateDirectory: root, retryInterval: .milliseconds(30))
+        defer {
+            account.enableBackup(false)
+            account.session.invalidateAndCancel()
+            DriveSessionStub.update(nil, offline: false)
+            try? FileManager.default.removeItem(at: root)
+        }
+        DriveSessionStub.update(nil, offline: false)
+        account.configureSync(id: library.current.id, title: "guest", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "mock")
+        XCTAssertTrue(account.inAccountWorkspace)
+        var scene = Board()
+        scene.blocks = [BoardBlock(id: "a", kind: .text, title: "test", text: "old")]
+        let original = library.current
+        defer { UserDefaults.standard.removeObject(forKey: "Drive.bidirectional." + original.id.uuidString) }
+        try original.store.save(scene)
+        account.configureSync(id: original.id, title: original.name, library: library, save: { true }, mayReload: { true }) {
+            try WebBoard.export(scene, visible: .zero)
+        }
+
+        let checkpointURL = root.appending(path: "Drive-" + library.workspace + "-" + original.id.uuidString + ".plist")
+        func stored() throws -> CloudCheckpoint {
+            try PropertyListDecoder().decode(CloudCheckpoint.self, from: Data(contentsOf: checkpointURL))
+        }
+        account.enableBackup(true)
+        try await eventually {
+            guard let checkpoint = try? stored() else { return false }
+            return checkpoint.cursor != nil && checkpoint.pending.isEmpty && !account.syncing
+        }
+        var second = try stored()
+        second.writer = UUID().uuidString.lowercased()
+        let remote = try CloudArchive.delta(title: original.name, board: textBoard(["a": "web"]), checkpoint: &second)
+        let incoming = try XCTUnwrap(remote.first)
+        DriveSessionStub.update(incoming, offline: true)
+        account.didSave()
+        try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
+        // An unsaved edit was made while the request was offline.
+        scene.blocks[0].text = "offline"
+        account.accountPanelVisible = true
+        DriveSessionStub.update(incoming, offline: false)
+        try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
+        XCTAssertEqual(try stored().cursor, "initial")
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
+        account.accountPanelVisible = false
+        try await eventually { DriveSessionStub.reads >= 2 && !account.syncing }
+        XCTAssertEqual(try stored().cursor, "initial")
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
+        XCTAssertTrue(try library.revisions().isEmpty)
+        try original.store.save(scene)
+        account.didSave()
+        try await eventually { account.conflictingItems == 1 }
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "offline")
+        account.resolve(preferRemote: true)
+        try await eventually { (try? stored().cursor) == "incremental" }
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "web")
+        XCTAssertEqual(Set(try library.revisions().map(\.reason)), ["cloud", "conflict"])
+        let old = try XCTUnwrap(library.revisions().first { $0.reason == "conflict" })
+        let restored = try library.restore(old)
+        XCTAssertEqual(try restored.store.load().blocks.first?.text, "offline")
+        XCTAssertEqual(library.current.id, original.id)
+        let client = try await account.driveClient()
+        account.configureSync(id: original.id, title: original.name, library: library, save: { true }) { Data() }
+        try await account.logout()
+        XCTAssertEqual(library.workspace, "")
+        XCTAssertFalse(account.backupEnabled)
+        do {
+            _ = try await client.changesSince(try stored())
+            XCTFail("A Drive grant cannot outlive a workspace switch")
+        } catch CloudFailure.identity {}
+    }
+}
+
+extension CloudTests {
+    func testTenThousandInkIdentifiersSurviveNativeRelinkAndOneErasure() throws {
+        let count = 10_017
+        let erased = count / 2
+        func inkFile(native: Bool, omit: Int? = nil) throws -> Data {
+            var chunks = [Data]()
+            var batch = [[String: Any]]()
+            for index in 0..<count {
+                let n = native ? index : count - 1 - index
+                if n == omit { continue }
+                let id = (native ? "hash-" : "pen-") + String(format: "%05d", n)
+                let point: [String: Any] = ["x": n, "y": 25, "t": 0, "p": 0.6, "az": 0, "alt": 1.5, "roll": 0]
+                batch.append(["tool": n % 8 == 0 ? "marker" : "pencil", "id": id,
+                              "size": 2, "angle": 0, "points": [point], "color": "#151716"])
+                if batch.count == 1024 {
+                    chunks.append(try JSONSerialization.data(withJSONObject: batch))
+                    batch.removeAll(keepingCapacity: true)
+                }
+            }
+            if !batch.isEmpty { chunks.append(try JSONSerialization.data(withJSONObject: batch)) }
+            return try chunked(chunks)
+        }
+        let remote = CloudCopy(id: "home", title: "大画板", data: try inkFile(native: false), revision: 830)
+        let native = try inkFile(native: true)
+        let baseline = try CloudCheckpoint.linked(remote, native: native, cursor: "size-test")
+        let stored = try PropertyListEncoder().encode(baseline)
+        var checkpoint = try PropertyListDecoder().decode(CloudCheckpoint.self, from: stored)
+        XCTAssertEqual(checkpoint.hashes.count, count + 1)
+        XCTAssertEqual(checkpoint.aliases?.count, count)
+        XCTAssertTrue(try CloudArchive.delta(title: "大画板", board: native, checkpoint: &checkpoint).isEmpty)
+        let edited = try inkFile(native: true, omit: erased)
+        let packets = try CloudArchive.delta(title: "大画板", board: edited, checkpoint: &checkpoint)
+        XCTAssertEqual(packets.count, 1)
+        let keys = try CloudCheckpoint.keys(in: XCTUnwrap(packets.first), board: "home")
+        XCTAssertEqual(keys, ["pen-" + String(format: "%05d", erased)])
+    }
+
+    func testRejectForeignTypesInDriveMetadata() throws {
+        let board = UUID().uuidString.lowercased()
+        let valid = UUID().uuidString.lowercased()
+        func pack(_ field: String, _ value: Any) throws -> Data {
+            var record: [String: Any] = ["title": "练习", "uuid": board, "manual": true]
+            var stamp: [String: Any] = ["n": 1, "writer": valid]
+            if field == "n" || field == "writer" { stamp[field] = value }
+            else { record[field] = value }
+            let edit: [String: Any] = ["value": record, "stamp": stamp, "key": [board, ""]]
+            return try JSONSerialization.data(withJSONObject: ["format": "miles-write-drive",
+                                                              "version": 1, "changes": [edit]] as [String: Any])
+        }
+        var archive = CloudArchive()
+        try archive.apply(pack("n", 1))
+        XCTAssertThrowsError(try archive.apply(pack("n", true)))
+        XCTAssertThrowsError(try archive.apply(pack("manual", 1)))
+        XCTAssertThrowsError(try archive.apply(pack("deleted", false)))
+        XCTAssertThrowsError(try archive.apply(pack("title", String(repeating: "a", count: 101))))
+        XCTAssertThrowsError(try archive.apply(pack("writer", "00000000-0000-1000-9000-000000000000")))
+        XCTAssertEqual(try archive.copies().first?.title, "练习")
+    }
+}

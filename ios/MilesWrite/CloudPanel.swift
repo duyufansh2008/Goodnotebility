@@ -53,6 +53,8 @@ struct AccountPanel: View {
             .disabled(account.working)
             .interactiveDismissDisabled(account.working)
             .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
+            .onAppear { account.accountPanelVisible = true }
+            .onDisappear { account.accountPanelVisible = false }
             .task { await account.perform { try await account.refresh() } }
             .onChange(of: account.subject) { _, _ in resetList() }
             .onChange(of: account.drive) { _, _ in resetList() }

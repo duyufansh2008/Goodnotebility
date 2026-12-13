@@ -297,34 +297,81 @@ extension Documents {
         if block.kind != .pdf { return try annotatedPages(block, drawing: drawing) }
         let layout = try PageLayout(block)
         guard let original = block.data, let pdf = layout.pdf else { throw DocumentError.pdf }
-        let frames = layout.frames
-        let spreadSize = layout.spreadSize
-        let worldToPage = layout.worldToSpread
-        let layer = drawing.transformed(using: worldToPage)
-        if layer.strokes.isEmpty && block.pageInk?.isEmpty != false { return original }
-        for index in 0..<pdf.pageCount {
+        guard block.pageInk?.keys.allSatisfy({ (0..<pdf.pageCount).contains($0) }) ?? true else { throw DocumentError.pdf }
+        var wrote = false
+        let layer = drawing.transformed(using: layout.worldToSpread)
+        var pages = Set(block.pageInk?.keys.map { $0 } ?? [])
+        pages.formUnion(layout.frames.map { $0.0 })
+        for index in pages.sorted() {
+            try Task.checkCancellation()
             guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
-            let size = pageSize(page)
-            guard size.width >= 0.01, size.height >= 0.01, max(size.width, size.height) <= 32768 else {
-                throw DocumentError.pdf
+            var annotations = PKDrawing()
+            if let data = block.pageInk?[index] { annotations = try PKDrawing(data: data) }
+            if let frame = layout.frames.first(where: { $0.0 == index })?.1 {
+                let visible = layer.strokes.filter { $0.renderBounds.intersects(frame) }
+                let transform = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
+                annotations.append(PKDrawing(strokes: visible).transformed(using: transform))
             }
-            if let ink = block.pageInk?[index] { _ = try PKDrawing(data: ink) }
+            if try addAnnotations(annotations, to: page) { wrote = true }
         }
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: spreadSize))
-        return renderer.pdfData { context in
-            for index in 0..<pdf.pageCount {
-                autoreleasepool {
-                    guard let page = pdf.page(at: index) else { return }
-                    let rect = CGRect(origin: .zero, size: pageSize(page))
-                    let density = min(3, 4096 / max(rect.width, rect.height))
-                    context.beginPage(withBounds: rect, pageInfo: [:])
-                    render(page, rect: rect, ink: block.pageInk?[index], scale: density)
-                    if let frame = frames.first(where: { $0.0 == index })?.1, layer.bounds.intersects(frame) {
-                        layer.image(from: frame, scale: density).draw(in: rect)
-                    }
+        guard wrote else { return original }
+        // Serialize the original PDF object graph with standard Ink annotations.
+        // Page text, links, form fields and existing annotations survive the export.
+        guard let bytes = pdf.dataRepresentation(), let check = PDFDocument(data: bytes),
+              check.pageCount == pdf.pageCount else { throw DocumentError.pdf }
+        return bytes
+    }
+
+    @discardableResult
+    private static func addAnnotations(_ drawing: PKDrawing, to page: PDFPage) throws -> Bool {
+        guard !drawing.strokes.isEmpty else { return false }
+        let size = pageSize(page)
+        guard let ref = page.pageRef, min(size.width, size.height) >= 0.01, max(size.width, size.height) <= 32768
+        else { throw DocumentError.pdf }
+        let display = CGRect(origin: .zero, size: size)
+        let transform = ref.getDrawingTransform(.cropBox, rect: display, rotate: 0, preserveAspectRatio: true).inverted()
+        let pageTransform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height).concatenating(transform)
+        var wrote = false
+        for stroke in drawing.strokes where !stroke.path.isEmpty && stroke.renderBounds.intersects(display) {
+            let last = CGFloat(stroke.path.count - 1)
+            let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+            let pathTransform = stroke.transform.concatenating(pageTransform)
+            let strokeScale = hypot(pathTransform.a, pathTransform.b)
+            let line = stroke.path.reduce(CGFloat.zero) { $0 + max($1.size.width, $1.size.height) }
+            let width = min(2048, max(0.2, line * strokeScale / CGFloat(stroke.path.count)))
+            let bounds = stroke.renderBounds.applying(pageTransform).standardized.insetBy(dx: -width, dy: -width)
+            guard bounds.width.isFinite, bounds.height.isFinite, bounds.minX.isFinite, bounds.minY.isFinite,
+                  bounds.width <= 1_000_000, bounds.height <= 1_000_000 else { throw DocumentError.pdf }
+            let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+            let border = PDFBorder()
+            border.lineWidth = width
+            annotation.border = border
+            let color = stroke.ink.color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+            annotation.color = stroke.ink.inkType == .marker ? color.withAlphaComponent(0.42) : color
+            annotation.shouldPrint = true
+            var hasPath = false
+            for range in ranges {
+                let first = max(0, range.lowerBound), end = min(last, range.upperBound)
+                guard first.isFinite, end.isFinite, first <= end else { throw DocumentError.pdf }
+                func point(_ index: CGFloat) -> CGPoint {
+                    let value = stroke.path.interpolatedPoint(at: index).location.applying(pathTransform)
+                    return CGPoint(x: value.x - bounds.minX, y: value.y - bounds.minY)
                 }
+                let line = UIBezierPath()
+                let start = point(first)
+                line.move(to: start)
+                if first == end { line.addLine(to: CGPoint(x: start.x + 0.01, y: start.y)) }
+                else {
+                    var step = first + 0.5
+                    while step < end { line.addLine(to: point(step)); step += 0.5 }
+                    line.addLine(to: point(end))
+                }
+                annotation.add(line)
+                hasPath = true
             }
+            if hasPath { page.addAnnotation(annotation); wrote = true }
         }
+        return wrote
     }
 }
 

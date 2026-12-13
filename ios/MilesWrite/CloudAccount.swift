@@ -99,12 +99,19 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64) -> Bool {
         drive && inAccountWorkspace && subject == owner && generation == requestGeneration
     }
-    let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 95
-        return URLSession(configuration: config, delegate: CloudTransport(), delegateQueue: nil)
-    }()
+    let session: URLSession
+    private let stateDirectory: URL
+    private let retryInterval: Duration
+
+    init(configuration: URLSessionConfiguration = .default, stateDirectory: URL = .applicationSupportDirectory,
+         retryInterval: Duration = .seconds(1)) {
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 95
+        self.stateDirectory = stateDirectory
+        self.retryInterval = retryInterval
+        session = URLSession(configuration: configuration, delegate: CloudTransport(), delegateQueue: nil)
+        super.init()
+    }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -232,6 +239,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     var editingSuspended = false
+    // The shelf presents AccountPanel independently of WritingDesk.panel.
+    // Refreshing the controller while it is visible would drop its dialogs.
+    var accountPanelVisible = false
 
     private struct Source {
         let id: UUID
@@ -278,7 +288,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     private func checkpointURL(for id: UUID) -> URL {
         let identity = SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.applicationSupportDirectory.appending(path: "Drive-\(identity)-\(id).plist")
+        return stateDirectory.appending(path: "Drive-\(identity)-\(id).plist")
     }
 
     private var checkpointURL: URL? {
@@ -529,7 +539,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     self.dirty = false
                     poll = false
                     if export {
-                        try await Task.sleep(for: .seconds(delay))
+                        try await Task.sleep(for: self.retryInterval * delay)
                         try Task.checkCancellation()
                         if self.dirty, firstEdit.duration(to: .now) < .seconds(6) { continue }
                         firstEdit = .now
@@ -538,6 +548,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     self.syncing = true
                     let stored = try Data(contentsOf: url)
                     var checkpoint = try Self.validated(stored)
+                    let previousCursor = checkpoint.cursor
                     checking = checkpoint.board
                     let client = try await self.driveClient()
                     let changes = try await client.changesSince(checkpoint)
@@ -555,13 +566,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         return
                     }
                     if !changes.received.isEmpty {
-                        if self.editingSuspended || !source.mayReload() || self.working {
+                        if self.editingSuspended || self.accountPanelVisible || !source.mayReload() || self.working {
                             // Never retain a stale snapshot across a drag, pencil
                             // gesture, open editor, account switch or modal.
                             self.syncing = false
                             self.backupMessage = "有远端更改，结束编辑后合并"
-                            while self.editingSuspended || self.working || !source.mayReload() {
-                                try await Task.sleep(for: .seconds(1))
+                            while self.editingSuspended || self.accountPanelVisible || self.working || !source.mayReload() {
+                                try await Task.sleep(for: self.retryInterval)
                                 try Task.checkCancellation()
                                 if self.checkpointURL != url { return }
                             }
@@ -581,9 +592,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         packs = prepared.1
                     }
                     try Task.checkCancellation()
-                    // Reserve the exact stamps before uploading. Persist acks
-                    // per pack, so a network interruption does not resend files.
-                    try self.persist(checkpoint, url: url)
+                    // Reserve all stamps before uploading. A retry reconciles
+                    // their immutable records against Drive before resending.
+                    // Avoid rewriting a full large index on idle polls.
+                    if !packs.isEmpty || checkpoint.cursor != previousCursor ||
+                        !changes.acknowledged.isEmpty {
+                        try self.persist(checkpoint, url: url)
+                    }
                     if !packs.isEmpty {
                         for (index, pack) in packs.enumerated() {
                             self.backupMessage = "正在同步到 Drive · \(index + 1) / \(packs.count)"
@@ -591,7 +606,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                             try await client.upload([pack])
                             try Task.checkCancellation()
                             checkpoint.pending.subtract(keys)
-                            try self.persist(checkpoint, url: url)
+                            // Persist attachment receipts immediately. Coalesce
+                            // small receipts to keep 10k-stroke boards responsive.
+                            if checkpoint.pending.isEmpty || pack.count >= 96 * 1024 || (index + 1) % 16 == 0 {
+                                try self.persist(checkpoint, url: url)
+                            }
                         }
                     }
                     delay = 2
@@ -620,12 +639,18 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     /// edited canvas must never be replaced by data prepared before an await.
     private func merge(_ changes: CloudPull, checkpoint: CloudCheckpoint, url: URL, source: Source) throws {
         guard let library, source.id == library.current.id, source.title == library.current.name,
-              source.mayReload(), !editingSuspended, checkpointURL == url, !Task.isCancelled else {
+              source.mayReload(), !editingSuspended, !accountPanelVisible, checkpointURL == url, !Task.isCancelled else {
             throw CloudFailure.conflict
         }
-        let original = try library.current.store.load()
         let snapshot = try source.export()
+        let original = try library.current.store.load()
         let merge = try CloudMerge(pull: changes, base: checkpoint, title: source.title, snapshot: snapshot)
+        // Compare item hashes, not the viewport. A pending save, failed write
+        // or an out-of-date controller must not clobber a newer native board.
+        let saved = try WebBoard.export(original, visible: .zero)
+        guard try merge.matchesSaved(saved) else {
+            throw CloudFailure.service("本机文件与当前编辑不一致，已暂停合并。请先保存本机版本。")
+        }
         let choice = resolution
         resolution = nil
         if !merge.conflicts.isEmpty {

@@ -13,7 +13,7 @@ struct TutorAnswer: View {
 
     var body: some View {
         let parts = Self.split(text)
-        if !parts.body.isEmpty { TutorRichText(source: parts.body) }
+        if !parts.body.isEmpty { TutorMarkdown(source: parts.body) }
         if let code = parts.code {
             if let exercise = TutorExercise.parse(code) {
                 TutorPlayground(exercise: exercise)
@@ -34,6 +34,10 @@ struct TutorExercise: Equatable {
         case slider(String, ClosedRange<Double>, Double, String)
         case check(String, String)
         case label(String, String?, String?, String?)
+        case expression(String, String, String)
+        case heading(String)
+        case badge(String)
+        case spacer
         case math(String)
         case choices(String, [String], String)
         case table([[String]])
@@ -51,6 +55,20 @@ struct TutorExercise: Equatable {
     var initial: [String: String] = [:]
     var controls: [Control] = []
     var values: [String: Double] = [:]
+
+    static func evaluate(_ expression: String, values: [String: Double]) -> Double? {
+        guard expression.utf8.count <= 220, let pattern = try? NSRegularExpression(pattern: #"\$[A-Za-z_][A-Za-z0-9_]*"#)
+        else { return nil }
+        let output = NSMutableString(string: expression)
+        let matches = pattern.matches(in: expression, range: NSRange(location: 0, length: output.length))
+        for match in matches.reversed() {
+            let name = output.substring(with: match.range)
+            guard let number = values[name], number.isFinite, abs(number) <= 1e9 else { return nil }
+            let literal = String(format: "%.12f", locale: Locale(identifier: "en_US_POSIX"), number)
+            output.replaceCharacters(in: match.range, with: "(" + literal + ")")
+        }
+        return SheetFormula.arithmetic(output as String)
+    }
 
     static func parse(_ code: String) -> TutorExercise? {
         guard code.utf8.count < 16_000 else { return nil }
@@ -70,7 +88,9 @@ struct TutorExercise: Equatable {
             #"Table\(\s*(\#(array))\s*,\s*(\[\s*\#(array)(?:\s*,\s*\#(array))*\s*\])\s*\)"#,
             #"Chart\(\s*(\#(key)|\#(string))\s*,\s*(\#(array))\s*,\s*(\#(string))\s*,\s*(\#(array))\s*\)"#,
             #"(\#(key))\s*=\s*(\#(string))"#,
-            #"Divider\(\s*\)"#
+            #"Divider\(\s*\)"#,
+            #"(?:Text|Label)\(\s*(\#(string))\s*\+\s*([\d\sA-Za-z_$+*/%.^()-]{1,220}?)(?:\s*\+\s*(\#(string)))?\s*\)(?=\s*(?:[,\]\)]|$|\n))"#,
+            #"Spacer\(\s*\)"#
         ]
         var output = TutorExercise()
         var ordered: [(Int, Control)] = []
@@ -105,7 +125,10 @@ struct TutorExercise: Equatable {
                           (high - low) / step <= 100_000 else { return nil }
                     control = .slider(first, low...high, step, label(5))
                 case 3: control = .check(first, label(2))
-                case 4: control = .label(label(1), part(2), part(3), part(4))
+                case 4:
+                    if part(2) == nil, part(0)?.hasPrefix("Title(") == true { control = .heading(label(1)) }
+                    else if part(2) == nil, part(0)?.hasPrefix("Badge(") == true { control = .badge(label(1)) }
+                    else { control = .label(label(1), part(2), part(3), part(4)) }
                 case 5: control = .math(label(1))
                 case 6:
                     guard let options = array(2) as? [String], (2...12).contains(options.count),
@@ -132,12 +155,29 @@ struct TutorExercise: Equatable {
                 case 9:
                     output.initial[first] = label(2)
                     continue
-                default: control = .divider
+                case 10: control = .divider
+                case 11:
+                    guard let expression = part(2), !expression.isEmpty else { continue }
+                    // The simpler label matcher may have consumed only a prefix.
+                    // Keep it when both match the complete arithmetic expression.
+                    let existing = ordered.firstIndex(where: { $0.0 == match.range.location })
+                    if let existing {
+                        if part(3) == nil && expression.filter({ "+-*/^".contains($0) }).count < 2 { continue }
+                        ordered.remove(at: existing)
+                    }
+                    control = .expression(label(1), expression, label(3))
+                case 12: control = .spacer
+                default: return nil
                 }
                 ordered.append((match.range.location, control))
             }
         }
         output.controls = ordered.sorted { $0.0 < $1.0 }.map { $0.1 }
+        for control in output.controls {
+            if case .slider(let key, let range, _, _) = control {
+                output.values[key] = min(range.upperBound, max(range.lowerBound, output.values[key] ?? range.lowerBound))
+            }
+        }
         return ordered.isEmpty ? nil : output
     }
 
@@ -194,6 +234,14 @@ private struct TutorPlayground: View {
                 let result = TutorExercise.calculate(value(key), op, value(operand ?? "0"))
                 Text(title + (result?.formatted() ?? "—")).monospacedDigit()
             } else { Text(title) }
+        case let .heading(title): TutorRichText(source: "## " + title, size: 18)
+        case let .badge(title):
+            Text(title).font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+        case let .expression(title, expression, suffix):
+            let result = TutorExercise.evaluate(expression, values: exercise.values.merging(answers) { _, new in new })
+            Text(title + (result?.formatted() ?? "—") + suffix).monospacedDigit()
+        case .spacer: Color.clear.frame(height: 8)
         case let .math(equation): TutorRichText(source: "$" + equation + "$")
         case let .choices(key, options, title):
             let value = selected[key] ?? exercise.initial[key] ?? options.first ?? ""
@@ -248,5 +296,99 @@ private struct TutorChart: View {
             }
         }
         .frame(height: 210)
+    }
+}
+
+struct TutorMarkdown: View {
+    let source: String
+
+    enum Part: Equatable {
+        case paragraph(String)
+        case table([[String]])
+        case code(String)
+    }
+
+    nonisolated static func parts(_ input: String) -> [Part] {
+        let fence = String(repeating: "\u{60}", count: 3)
+        guard input.contains("|") || input.contains(fence) else { return [.paragraph(input)] }
+        let lines = input.components(separatedBy: "\n")
+        var result: [Part] = [], body: [String] = []
+        var index = 0
+        func flush() {
+            let value = body.joined(separator: "\n").tutorTrim
+            if !value.isEmpty { result.append(.paragraph(value)) }
+            body.removeAll(keepingCapacity: true)
+        }
+        func cells(_ line: String) -> [String]? {
+            var raw = line.tutorTrim
+            guard raw.contains("|"), raw.utf16.count <= 4096 else { return nil }
+            if raw.hasPrefix("|") { raw.removeFirst() }
+            if raw.hasSuffix("|") { raw.removeLast() }
+            var values = [String](), value = "", escaped = false
+            for ch in raw {
+                if escaped { value += ch == "|" ? "|" : "\\" + String(ch); escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "|" { values.append(value.tutorTrim); value = "" }
+                else { value.append(ch) }
+            }
+            if escaped { value.append("\\") }
+            values.append(value.tutorTrim)
+            guard (1...12).contains(values.count), values.allSatisfy({ $0.utf16.count <= 240 }) else { return nil }
+            return values
+        }
+        while index < lines.count {
+            if result.count >= 64 {
+                body.append(contentsOf: lines[index...])
+                break
+            }
+            let line = lines[index]
+            if line.tutorTrim.hasPrefix(fence),
+               let end = lines[(index+1)...].firstIndex(where: { $0.tutorTrim == fence }) {
+                flush()
+                result.append(.code(lines[(index+1)..<end].joined(separator: "\n")))
+                index = end + 1
+            } else if index + 1 < lines.count, let headings = cells(line),
+                      let divider = cells(lines[index+1]), headings.count == divider.count,
+                      divider.allSatisfy({ $0.range(of: #"^:?-{3,}:?$"#, options: .regularExpression) != nil }) {
+                flush()
+                var rows = [headings]
+                index += 2
+                while index < lines.count, rows.count < 60, let data = cells(lines[index]), data.count == headings.count {
+                    rows.append(data)
+                    index += 1
+                }
+                result.append(.table(rows))
+            } else { body.append(line); index += 1 }
+        }
+        flush()
+        return result
+    }
+
+    var body: some View {
+        let entries = Self.parts(source)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(entries.indices, id: \.self) { index in
+                switch entries[index] {
+                case .paragraph(let text): TutorRichText(source: text)
+                case .table(let rows):
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                            ForEach(rows.indices, id: \.self) { row in
+                                GridRow {
+                                    ForEach(rows[row].indices, id: \.self) { column in
+                                        TutorRichText(source: rows[row][column], size: row == 0 ? 15 : 14)
+                                            .frame(width: 126, alignment: .leading).padding(8)
+                                    }
+                                }.background(Color.primary.opacity(row == 0 ? 0.10 : (row.isMultiple(of: 2) ? 0.04 : 0)))
+                            }
+                        }.clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                case .code(let code):
+                    ScrollView(.horizontal) {
+                        Text(verbatim: code).textSelection(.enabled).font(.system(.footnote, design: .monospaced)).padding(12)
+                    }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
     }
 }

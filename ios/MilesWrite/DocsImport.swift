@@ -57,7 +57,10 @@ enum Documents {
         case "xlsx", "csv", "tsv":
             block.kind = .sheet
             if ext == "xlsx" {
-                block.rows = try DocumentPackage(data).sheet()
+                let sheet = try DocumentPackage(data).workbook()
+                block.rows = sheet.rows
+                block.formulaCells = sheet.formulaCells
+                block.numberCells = sheet.numberCells
             } else {
                 block.rows = try delimited(data, separator: ext == "csv" ? "," : "\t")
             }
@@ -68,17 +71,23 @@ enum Documents {
             let book = try DocumentPackage(data).book()
             block.text = book.pages.joined(separator: "\u{c}")
             block.thumbnail = book.cover
+            block.chapterNames = book.chapters
         case "ppt", "pptx", "doc", "docx":
             block.kind = ext.hasPrefix("ppt") ? .presentation : .word
             if ext.hasSuffix("x") {
                 let package = try DocumentPackage(data)
                 try package.validateOffice(slides: block.kind == .presentation)
-                if let pages = try? package.officeText(slides: block.kind == .presentation) {
+                if let layout = try? package.officePages(slides: block.kind == .presentation) {
+                    block.webPages = layout.map(\.preview)
+                    block.text = layout.map(\.text).joined(separator: "\u{c}")
+                    if let first = layout.first { dimensions = CGSize(width: first.preview.width, height: first.preview.height) }
+                } else if let pages = try? package.officeText(slides: block.kind == .presentation) {
                     block.text = pages.joined(separator: "\u{c}")
                 }
             } else if !data.starts(with: [0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]) {
                 throw DocumentError.invalid
             }
+            if block.webPages != nil { break }
             if block.kind == .presentation { dimensions = CGSize(width: 800, height: 450) }
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1080, height: 1440),
                                                        scale: 1, representationTypes: .thumbnail)
@@ -88,7 +97,7 @@ enum Documents {
         case "mp4", "m4v", "mov", "webm", "ogv":
             block.kind = .video
             block.videoType = ["webm": "video/webm", "mov": "video/quicktime", "ogv": "video/ogg"][ext] ?? "video/mp4"
-            let asset = AVURLAsset(url: url)
+            let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
             let tracks = try await asset.loadTracks(withMediaType: .video)
             guard !tracks.isEmpty, try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
             let generator = AVAssetImageGenerator(asset: asset)
