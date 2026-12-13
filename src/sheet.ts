@@ -86,9 +86,9 @@ export function sheetCells(doc:Sheet){
   return layout.pages.flatMap(({indices,height},page)=>{
     const frame=frames[page];if(!frame)return [];
     const sx=frame.page.width/layout.width,sy=frame.page.height/height;
-    let y=frame.box.y;
+    let y=frame.rect.y;
     return indices.flatMap(row=>{
-      const h=layout.heights[row]*sy,top=y;y+=h;let x=frame.box.x;
+      const h=layout.heights[row]*sy,top=y;y+=h;let x=frame.rect.x;
       return layout.widths.map((width,col)=>{
         const left=x;x+=width*sx;
         return {row,col,page,x:left,y:top,right:x,bottom:y};

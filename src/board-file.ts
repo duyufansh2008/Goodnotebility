@@ -1,11 +1,11 @@
 import {tr} from './i18n.ts';
-import { limits, validateBackup, type Camera, type Item, type Tool } from './ink';
+import { limits, oldGraphite, validateBackup, type Camera, type Item, type Tool } from './ink';
 import { validColor } from './text';
 
 export const ranges={...limits,text:[10,72]} as const;
 export type BoardView={
   camera:Camera; tool:Tool|'text'; sizes:Record<Tool|'text',number>;
-  colors:Record<'pencil'|'marker'|'text',string>; angle:number; selectedPdf:string;
+  customGray?:true; colors:Record<'pencil'|'marker'|'text',string>; angle:number; selectedPdf:string;
 };
 
 export function readView(value:unknown):BoardView{
@@ -16,6 +16,7 @@ export function readView(value:unknown):BoardView{
      !within(v.angle,0,180) || !v.sizes || !v.colors ||
      !(Object.keys(ranges) as (keyof typeof ranges)[]).every(k=>within(v.sizes[k],ranges[k][0],ranges[k][1])) ||
      ![v.colors.pencil,v.colors.marker,v.colors.text].every(validColor) ||
+     (v.customGray!==undefined && (v.customGray!==true || v.colors.pencil!==oldGraphite)) ||
      typeof v.selectedPdf!=='string' || !/^[\w-]{0,96}$/.test(v.selectedPdf))throw Error(tr("画板视图或工具设置无效"));
   return v;
 }

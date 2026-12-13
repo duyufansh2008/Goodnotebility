@@ -7,8 +7,8 @@ export function spreadFrame(doc:DocumentItem){
   const {x,y,rotation=0}=doc;
   const cover=doc.pages[0];
   const scale=Math.max(cover.height/leafHeight,cover.width/leafWidth);
-  const box=rotatedBounds(doc,{x,y,right:x+leafWidth*2*scale,bottom:y+leafHeight*scale});
-  return {x,y,rotation,scale,box};
+  const rect={x,y,right:x+leafWidth*2*scale,bottom:y+leafHeight*scale};
+  return {x,y,rotation,scale,rect,box:rotatedBounds(doc,rect)};
 }
 
 export function pageAt(doc:DocumentItem,point:{x:number;y:number},first:number,count:number):BookAnchor|undefined{

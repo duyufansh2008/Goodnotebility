@@ -10,10 +10,12 @@
   import MathText from './MathText.svelte';
   import IntelligentAnswer from './IntelligentAnswer.svelte';
   import {splitAnswer} from './intelligent-answer';
+  import {boardSession,type BoardView,type PendingEdit} from './assistant-board';
+  import {scoped} from './access';
   import {readReply} from './assistant-stream';
   import {readAttachment} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Conversation,type Summary,type Turn} from './assistant-history';
+  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Source,type Conversation,type Summary,type Turn} from './assistant-history';
   import {assistantAccept,type DocumentItem} from './documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -40,7 +42,15 @@
     try{await (await import('./assistant-xlsx')).saveWorkbook(doc.name,doc.rows!);}
     catch{fileError=tr("Excel 下载失败，请重试");}
   }
-  let {object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<Capture>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<Capture>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
+  const directoryKey=scoped('miles-write-tutor-directory');
+  let includeFiles=$state(true);
+  function rememberDirectory(){
+    try{localStorage.setItem(directoryKey,String(includeFiles));}catch{}
+  }
+  let suggestion=$state.raw<{turn:string;change:PendingEdit}>();
+  let {focusId,assistantView,applyEdit,locate,object,origin,positionChat,panPaper,capture,auto,historyOnly,closed,captureBoard,insertOutput,camera,restore,captureVersion}:{
+    focusId?:string;assistantView:(focusId?:string)=>BoardView;applyEdit:(edit:PendingEdit)=>boolean;
+    locate:(source:Source)=>boolean;object:BoardChat;origin:Anchor & {scale:number};positionChat:(object:BoardChat,commit:boolean)=>void;panPaper:(dx:number,dy:number)=>void;restore:boolean;captureVersion:()=>string;camera:Camera;captureBoard:()=>Promise<Capture>;insertOutput:(out:string|DocumentItem)=>Promise<void>;capture:Promise<Capture>|undefined;auto:boolean;historyOnly:boolean;closed:()=>void}=$props();
   const chatId=$derived(object.id);
   type Capture={image:string;version:string};
   let restoring=$state(false),capturedVersion='';
@@ -95,9 +105,21 @@
     closing=true;request?.abort();closed();
   }
   async function bottom(){await tick();if(scroll)scroll.scrollTop=scroll.scrollHeight;}
+  function followSource(source:Source){
+    if(!locate(source))fileError=tr('原件已变化，请重新提问');
+  }
+  function acceptEdit(){
+    if(!suggestion || pending)return;
+    const {turn,change}=suggestion;
+    suggestion=undefined;
+    if(!applyEdit(change)){fileError=tr('原件已变化，请重新提问');return;}
+    added=new Set([...added,turn]);
+    fileError='';
+  }
   async function ask(text:string){
     if(!image || restoring || pending || applying || reading || closing)return;
     current=text.trim() || (attachment?tr("请总结附件内容"):'');lastQuestion=current;question='';partial='';phase=tr("上传中");error='';void bottom();
+    suggestion=undefined;fileError='';
     const controller=new AbortController();request=controller;
     let answer='',frame=0;
     function show(){
@@ -113,24 +135,41 @@
         if(next.version!==captureVersion())throw Error(tr('画面已变化，请重新提问'));
         useCapture(next);
       }
-      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:(t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
-      const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
-        body:JSON.stringify({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,...(attachment && {pages:attachment.pages})})});
-      const proposal=await readReply(response,()=>{phase=tr("思考中");},text=>{
-        phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
-      });
+      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
+      // Automatic explanations stay scoped to the visible area. Only typed questions may inspect files.
+      const session=includeFiles && text.trim()?boardSession(assistantView(focusId),current):undefined;
+      let proposal,edit:PendingEdit|undefined;
+      for(;;){
+        session?.check();
+        const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
+          body:JSON.stringify({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
+            pages:attachment?.pages,board:session?.input})});
+        const result=await readReply(response,()=>{phase=tr("思考中");},text=>{
+          phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
+        });
+        controller.signal.throwIfAborted();session?.check();
+        if(result?.kind!=='inspect' && result?.kind!=='edit'){proposal=result;break;}
+        if(!session)throw Error(tr('生成的画板内容无效'));
+        cancelAnimationFrame(frame);frame=0;partial=answer='';
+        if(result.kind==='edit'){
+          edit=session.edit(result);answer=edit.summary;break;
+        }
+        phase=tr('正在查看画板资料…');
+        await session.inspect(result,controller.signal);
+      }
       if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?tr("上一条回答已准备好。"):proposal.title;
       if(!answer.trim())throw Error(tr("没有收到回答，请重试"));
       const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
       if(controller.signal.aborted || closing)return;
       const prior=turns.at(-1);
-      if(proposal?.kind==='previous' && !prior)throw Error(tr("没有可加入画板的上一条回答"));
+      if(proposal?.kind==='previous' && (!prior || prior.edit))throw Error(tr("没有可加入画板的上一条回答"));
       const output=!proposal?(splitAnswer(answer).text || tr("互动练习")):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
-      const turn={id:crypto.randomUUID(),question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
+      const turn:Turn={id:crypto.randomUUID(),sources:session?.sources,edit:!!edit,question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
       cancelAnimationFrame(frame);frame=0;
+      if(edit)suggestion={turn:turn.id,change:edit};
       turns=[...turns,turn];current='';partial='';
       try{await saveTurn(chatId,turn);}catch{fileError=tr("当前回答未能保存到对话记录");}
-      if(proposal?.place && text.trim()){
+      if(proposal?.place && text.trim() && !controller.signal.aborted && !closing){
         if(proposal.kind==='previous' && prior){
           if(!added.has(prior.id))await addTurn(prior);
           if(added.has(prior.id))added=new Set([...added,turn.id]);
@@ -148,6 +187,7 @@
   }
   onMount(()=>{
     let alive=true;
+    try{includeFiles=localStorage.getItem(directoryKey)!=='false';}catch{}
     if(restore){
       restoring=true;
       void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
@@ -161,12 +201,28 @@
 {#snippet messages(entries:Turn[],canAdd:boolean)}
   {#each entries as turn (turn.id)}
     {#if turn.question}<div class="question"><MathText text={turn.question}/></div>{/if}
-    <div class="answer"><IntelligentAnswer answer={turn.answer}/></div>
+    {#if turn.sources?.length}
+      <div class="sources"><span>{tr('已查看')}</span>
+        {#each turn.sources as source}
+          {#if canAdd}
+            <button type="button" class="source" title={source.label} disabled={pending} onclick={()=>followSource(source)}>{source.label} ↗</button>
+          {:else}<span>{source.label}</span>{/if}
+        {/each}
+      </div>
+    {/if}
+    {#if turn.edit}
+      <div class="edit-preview"><strong>{tr('预览修改')}</strong><div>{turn.answer}</div></div>
+    {:else}<div class="answer"><IntelligentAnswer answer={turn.answer}/></div>{/if}
     {#if typeof turn.output!=='string'}
       {#each turn.output.pages as page}<img class="output" src={page.image} alt={turn.output.name}/>{/each}
     {/if}
     <div class="actions">
-      {#if canAdd}
+      {#if canAdd && turn.edit && suggestion?.turn===turn.id}
+        <button type="button" class="read" onclick={acceptEdit} disabled={pending}>{tr('应用到原件')}</button>
+        <button type="button" class="read" onclick={()=>suggestion=undefined}>{tr('取消')}</button>
+      {:else if turn.edit && added.has(turn.id)}
+        <span class="status">{tr('已修改，可在画板撤销')}</span>
+      {:else if canAdd && !turn.edit}
         <button type="button" class="read" disabled={added.has(turn.id) || applying || pending} onclick={()=>addTurn(turn)}>{added.has(turn.id)?tr("已加入画板"):tr("加入画板")}</button>
       {/if}
       {#if typeof turn.output!=='string' && turn.output.kind==='sheet'}
@@ -226,6 +282,8 @@
     </div>
     {#if !showHistory && !historyOnly}
     <footer>
+      <label class="scope"><input type="checkbox" bind:checked={includeFiles} onchange={()=>tick().then(rememberDirectory)} disabled={pending}/>
+        {tr('提问时发送本画板目录，按需查看资料')}</label>
       <TextFormats field={()=>composer}/>
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
       {#if attachment || reading}<div class="attachment">
@@ -253,6 +311,12 @@
   .body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 20px 12px;scrollbar-width:thin}
   .answer,.question{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px;user-select:text;margin:10px 0 18px}.question{margin-left:auto;width:fit-content;max-width:88%;background:var(--tutor-message,#eee5da);color:var(--write-text,#4c4039);border-radius:14px 14px 4px 14px;padding:7px 12px}
   .read{display:inline-flex;gap:8px;min-height:40px;height:auto;padding:8px 14px;border:1px solid #68574434;color:var(--tutor-action,#744238);font-size:14px}
+  .scope,.sources{display:flex;align-items:center;gap:5px;color:var(--write-muted,#645e54);font-size:12px;line-height:1.4}
+  .scope{cursor:pointer;min-height:28px;margin:0 3px 3px}
+  .scope input{width:16px;height:16px;min-width:16px;accent-color:var(--tutor-action,#744238)}
+  .sources{flex-wrap:wrap;overflow-wrap:anywhere}
+  .source{min-width:0;min-height:28px;height:auto;display:block;max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding:4px 9px;background:var(--tutor-message,#eee5da);color:var(--tutor-action,#744238)}
+  .edit-preview{margin:10px 0 16px;border-inline-start:2px solid var(--tutor-action,#744238);padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;user-select:text}
   .back{margin:6px 0}
   .history-list{list-style:none;margin:0;padding:0}
   .history-list li{display:flex;align-items:center;border-bottom:1px solid #474d5719;gap:6px}

@@ -1,24 +1,23 @@
 <script lang="ts">
   import {tr} from './i18n';
   import {flushSync,onDestroy} from 'svelte';
-  import {isMedia} from './documents';
-  import {mediaTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,transformable,type Block} from './blocks';
+  import {mediaTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,type Block} from './blocks';
   import {cellValue,isSheet,sheetCells,updatedSheet} from './sheet';
   import type {Rows} from './assistant-artifacts';
   import type {Camera} from './ink';
   import {rotatePoint} from './rotation';
   import Icon from './Icon.svelte';
-  let {block,canvas,camera,mathReady,change,preview,editText,message,focusCanvas}:{
-    block:Block;canvas:HTMLCanvasElement;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
+  let {block,previewItem,spread,selecting,canvas,camera,mathReady,change,preview,editText,message,focusCanvas}:{
+    block:Block;previewItem:Block|null;spread?:number;selecting:boolean;canvas:HTMLCanvasElement;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
     preview:(before:Block,after:Block|null)=>void;editText:()=>void;message:(s:string)=>void;focusCanvas:()=>void
   }=$props();
   type Gesture='move'|'resize'|'rotate';
   let drag=$state.raw<{id:number;mode:Gesture;x:number;y:number;base:Block;view:Camera;value:Block;moved:boolean}|null>(null);
-  const shown=$derived(drag?.value ?? block);
+  const shown=$derived(drag?.value ?? previewItem ?? block);
   const box=$derived.by(()=>{
     // Refresh geometry if the first formula finished loading while this block was selected.
     mathReady;
-    return blockRect(shown);
+    return blockRect(shown,spread);
   });
   const corners=$derived({
     resize:rotatePoint(shown,box.right,box.bottom),
@@ -35,7 +34,8 @@
     input?.focus({preventScroll:true});input?.select();
   }
   export function tap(x:number,y:number,edit:boolean){
-    const hit=cells.find(c=>contains(c,x,y));
+    const p=rotatePoint(block,x,y,-(block.rotation??0));
+    const hit=cells.find(c=>contains(c,p.x,p.y));
     if(!hit)return;
     row=hit.row;col=hit.col;page=hit.page;
     if(edit)startCell();
@@ -103,7 +103,7 @@
     if(e.button!==0)return;
     if(drag){
       if(!pinch && mode==='move' && drag.mode==='move' && e.pointerType==='touch' &&
-        drag.value.tool==='document' && isMedia(drag.value)){
+        drag.value.tool==='document'){
         const second=world(e,drag.view);
         pinch={id:e.pointerId,second,apply:mediaTransform(drag.value,first,second)};
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -135,14 +135,14 @@
     if(!drag.moved && Math.hypot(dx,dy)<3)return;
     let value:Block=base;
     if(mode==='resize'){
-      const rect=blockRect(base),corner=rotatePoint(base,rect.right,rect.bottom);
+      const rect=blockRect(base,spread),corner=rotatePoint(base,rect.right,rect.bottom);
       const w=(corner.x-base.x)*view.zoom,h=(corner.y-base.y)*view.zoom;
       value=resizeBlock(base,1+(dx*w+dy*h)/(w*w+h*h));
-    }else if(transformable(base)){
+    }else{
       if(mode==='move')value=moveBlock(base,dx/view.zoom,dy/view.zoom);
       else{
-        const center=blockCenter(base),cx=(center.x-view.x)*view.zoom,cy=(center.y-view.y)*view.zoom;
-        value=rotateBlock(base,(base.rotation??0)+Math.atan2(py-cy,px-cx)-Math.atan2(y-cy,x-cx));
+        const center=blockCenter(base,spread),cx=(center.x-view.x)*view.zoom,cy=(center.y-view.y)*view.zoom;
+        value=rotateBlock(base,(base.rotation??0)+Math.atan2(py-cy,px-cx)-Math.atan2(y-cy,x-cx),spread);
       }
     }
     if(drag.value!==base || value!==base)preview(base,value);
@@ -170,9 +170,9 @@
     e.preventDefault();
     if(drag)return;
     if(mode==='resize')resize(x-y>0?1.05:1/1.05);
-    else if(transformable(block)){
+    else{
       const step=e.shiftKey?10:1;
-      const next=mode==='move'?moveBlock(block,x*step,y*step):rotateBlock(block,(block.rotation??0)+(x-y)*step*Math.PI/180);
+      const next=mode==='move'?moveBlock(block,x*step,y*step):rotateBlock(block,(block.rotation??0)+(x-y)*step*Math.PI/180,spread);
       if(next!==block)change(block,next);
     }
   }
@@ -182,24 +182,23 @@
   style:width={(box.right-box.x)*camera.zoom+'px'} style:height={(box.bottom-box.y)*camera.zoom+'px'}
   style:transform-origin={`${(shown.x-box.x)*camera.zoom}px ${(shown.y-box.y)*camera.zoom}px`}
   style:transform={shown.rotation?`rotate(${shown.rotation}rad)`:null}>
-  {#if transformable(block)}
-    <button class="move-block" class:moving={drag?.mode==='move'} aria-label={tr("拖动移动所选块，方向键可微调")}
+  {#if selecting && !isSheet(block)}
+    <button class="move-block" class:video-drag={block.tool==='document' && block.kind==='video'} class:moving={drag?.mode==='move'} aria-label={tr("拖动移动所选块，方向键可微调")}
       title={tr("拖动移动")} onpointerdown={e=>down(e,'move')} onpointermove={move} onpointerup={end} onpointercancel={end}
       onlostpointercapture={end} onkeydown={e=>arrows(e,'move')} onclick={e=>{if(e.detail===0 && block.tool==='text')edit();}}></button>
   {/if}
 </div>
-{#if transformable(block)}
-  <button class="handle rotation" aria-label={tr("拖动旋转所选块，方向键可微调")} title={tr("拖动旋转")}
+<button class="handle rotation" aria-label={tr("拖动旋转所选块，方向键可微调")} title={tr("拖动旋转")}
     style:left={(corners.rotate.x-camera.x)*camera.zoom+'px'} style:top={(corners.rotate.y-camera.y)*camera.zoom+'px'}
     onpointerdown={e=>down(e,'rotate')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
     onkeydown={e=>arrows(e,'rotate')}><Icon name="rotate"/></button>
-{/if}
 <button class="handle" aria-label={tr("拖动缩放所选块，方向键可微调")} title={tr("拖动缩放")}
   style:left={(corners.resize.x-camera.x)*camera.zoom+'px'} style:top={(corners.resize.y-camera.y)*camera.zoom+'px'}
   onpointerdown={e=>down(e,'resize')} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
   onkeydown={e=>arrows(e,'resize')}></button>
 {#if cell && !drag}
-  <div class="cell" style:left={(cell.x-camera.x)*camera.zoom+'px'} style:top={(cell.y-camera.y)*camera.zoom+'px'} style:width={(cell.right-cell.x)*camera.zoom+'px'} style:height={(cell.bottom-cell.y)*camera.zoom+'px'}>
+  <div class="cell" style:transform-origin={((block.x-cell.x)*camera.zoom)+'px '+((block.y-cell.y)*camera.zoom)+'px'}
+    style:transform={block.rotation?'rotate('+block.rotation+'rad)':null} style:left={(cell.x-camera.x)*camera.zoom+'px'} style:top={(cell.y-camera.y)*camera.zoom+'px'} style:width={(cell.right-cell.x)*camera.zoom+'px'} style:height={(cell.bottom-cell.y)*camera.zoom+'px'}>
     {#if original}<textarea bind:this={input} bind:value={draft} aria-label={tr("编辑第 {0} 行第 {1} 列",row+1,col+1)} maxlength="240" spellcheck="false" onkeydown={cellKey} onblur={cellBlur}></textarea>{/if}
   </div>
 {/if}
@@ -215,10 +214,12 @@
 </div>
 <style>
   .block-outline,.cell{position:absolute;pointer-events:none;outline:1.5px solid #3369a3;outline-offset:1px}
+  .block-outline,.cell,.handle{z-index:2}
   .block-outline{border-radius:2px}.cell{outline-offset:-1.5px;background:#3778b40e}
   .cell textarea{pointer-events:auto;width:100%;height:100%;min-width:48px;min-height:30px;padding:3px 6px;margin:0;border:0;background:white;outline:2px solid #3369a3;font:inherit;font-size:16px;resize:none;color:#182f43}
   .move-block{position:absolute;inset:0;width:100%;min-width:0;height:100%;border-radius:1px;pointer-events:auto;cursor:grab;touch-action:none}
   .move-block:active,.move-block.moving{cursor:grabbing}
+  .move-block.video-drag{height:22px;top:-22px}
   .handle{position:absolute;width:34px;min-width:34px;height:34px;transform:translate(-50%,-50%);cursor:nwse-resize;touch-action:none;-webkit-user-select:none;user-select:none}
   .handle::after{content:'';width:11px;height:11px;background:white;border:2px solid #3369a3;border-radius:3px}
   .rotation{cursor:grab;color:#3369a3}

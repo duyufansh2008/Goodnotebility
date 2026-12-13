@@ -13,7 +13,7 @@ try{
       else{
         await installPaperReader(page);
         await page.route('**/write/api/**',route=>route.fulfill({json:{role:'user'}}));
-        await page.goto(url+'open.html');await page.locator('.paper.ready').waitFor();
+        await page.goto(url+'open.html');await page.locator('.library [data-board]').first().click();await page.locator('.paper.ready').waitFor();
       }
       if(name==='chromium'){
         const client=await page.context().newCDPSession(page);

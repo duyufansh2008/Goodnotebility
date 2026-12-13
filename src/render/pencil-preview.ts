@@ -34,7 +34,7 @@ export class PencilPreview {
     const stable=ending || !s.stabilizeZoom?s.points.length:Math.max(1,s.points.length-1);
     const ink=(target:CanvasRenderingContext2D,points:Point[],x=0,y=0)=>{
       target.save();target.setTransform(k,0,0,k,-c.x*k-x,-c.y*k-y);
-      target.fillStyle=pigment(target,'pencil',s.color);target.fill(inkPath(s,points));target.restore();
+      target.fillStyle=pigment(s);target.fill(inkPath(s,points));target.restore();
     };
     if(stable>this.stable){
       const points=[...inkPoints(s,Math.max(0,this.stable-1),stable)];

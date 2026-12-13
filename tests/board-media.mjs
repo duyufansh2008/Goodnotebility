@@ -50,7 +50,23 @@ try{
   assert.ok(await img.evaluate(e=>e.offsetWidth)>first);
   assert.equal(await grid(),initial);
   await button('撤销').click();assert.equal(await img.evaluate(e=>e.offsetWidth),first);
-  console.log('Photo placement, Pencil pinch and undo verified');
+  for(const tool of ['橡皮','文字','套索','荧光笔']){
+    await button(tool).click();
+    const b=await img.boundingBox();
+    if(tool==='橡皮')await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
+    else await page.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);
+    await page.locator('.block-outline').waitFor({timeout:2500});
+    assert.equal(await button(tool).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.editor').count(),0);
+    if(tool==='套索'){
+      await pinch(img);await saved();
+      assert.ok(await img.evaluate(e=>e.offsetWidth)>first);
+      assert.equal(await grid(),initial);
+      await button('撤销').click();await saved();
+    }
+  }
+  await button('铅笔').click();
+  console.log('Photo placement, tool-independent tap, pinch and undo verified');
   const zip=new JSZip();
   zip.file('mimetype','application/epub+zip');
   zip.file('META-INF/container.xml','<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>');
@@ -143,16 +159,25 @@ try{
   const video=readFileSync(sample);
   await upload('sample.webm','video/webm',video);
   await button('添加到当前画板').click();await frame.waitFor();
+  await page.evaluate(()=>document.documentElement.classList.add('dark'));
+  assert.equal(await frame.evaluate(el=>getComputedStyle(el).filter),'none');
   await pinch(frame);await button('确认放置').click();
-  await button('播放视频 · sample.webm').click();
+  assert.equal(await page.locator('img.video-cover').evaluate(el=>getComputedStyle(el).filter),'none');
+  await page.evaluate(()=>document.documentElement.classList.remove('dark'));
+  await button('播放视频 · sample.webm').tap();
   assert.ok(await page.locator('.board-media:has(video)').evaluate(e=>e.style.transform.includes('rotate')));
   const player=page.locator('video');
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>0);
-  await player.evaluate(el=>el.pause());await button('快进 10 秒').click();
-  assert.ok(await player.evaluate(el=>el.currentTime>=10));
-  await button('快退 10 秒').click();assert.ok(await player.evaluate(el=>el.currentTime<4));
-  await button('关闭视频').click();await saved();
-  console.log('Video playback, pause and seeking verified');
+  assert.equal(await page.locator('.board-media:has(video) button').count(),0);
+  const state=()=>player.evaluate(el=>[el.currentSrc,el.offsetWidth,el.parentElement.style.transform,el.paused,el.controls]);
+  const videoBefore=await state();
+  await pinch(player);await saved();
+  const videoAfter=await state();
+  assert.equal(videoBefore[0],videoAfter[0]);assert.ok(videoAfter[1]>videoBefore[1]);assert.notEqual(videoBefore[2],videoAfter[2]);
+  assert.equal(videoAfter[3],false);assert.equal(videoAfter[4],true);
+  await player.evaluate(el=>{el.pause();el.currentTime=10;});
+  assert.ok(await player.evaluate(el=>el.paused && el.currentTime>=10));
+  console.log('Video colors, native controls, playback pinch, pause and seeking verified');
   const pdf=await PDFDocument.create();
   for(let i=0;i<1000;i++)pdf.addPage([400,500]);
   await upload('1000.pdf','application/pdf',Buffer.from(await pdf.save()));
@@ -160,6 +185,10 @@ try{
   const pdfPage=i=>page.locator('.document-page[aria-label="1000.pdf · '+i+'"]');
   await pdfPage(1).locator('canvas').waitFor();await pdfPage(2).locator('canvas').waitFor();
   const second=await pdfPage(2).boundingBox();
+  await page.touchscreen.tap(second.x+70,second.y+70);
+  await page.locator('.block-outline').waitFor();
+  assert.equal(await page.locator('.pdf-ink').count(),0);
+  assert.equal(await page.locator('.handle.rotation').count(),1);
   await page.mouse.move(second.x+25,second.y+66);await page.mouse.down();
   await page.mouse.move(second.x+118,second.y+74,{steps:12});await page.mouse.up();
   await page.locator('.pdf-ink').waitFor();await saved();

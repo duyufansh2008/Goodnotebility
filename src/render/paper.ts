@@ -3,7 +3,7 @@ import { raster, rasterContext, type Raster } from './raster';
 import { gpuWork, type GPUStats } from './gpu-work';
 import { acquireDevice } from './device';
 import shader from './paper.wgsl?raw';
-import { graphitePixels, nib, type Box, type Camera, type Stroke, type Point } from '../ink';
+import { pigment, nib, type Box, type Camera, type Stroke, type Point } from '../ink';
 import { openBrush } from './brush';
 import type { Scene, Tile } from '../scene';
 
@@ -38,13 +38,13 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
   };
   let base:GPUTexture|undefined, mask:GPUTexture|undefined, tip:GPUTexture|undefined, group:GPUBindGroup|undefined;
   let vertices:GPUBuffer|undefined, params:GPUBuffer|undefined;
-  let brush:ReturnType<typeof openBrush>|undefined,grain:GPUTexture|undefined;
+  let brush:ReturnType<typeof openBrush>|undefined;
   const close=()=>{
     monitor?.close();
     for(const tile of tiles.keys())dropTile(tile);
     for(const cached of available)releaseTexture(cached.texture);
     available.length=0;
-    brush?.close();releaseTexture(tip);releaseTexture(grain);releaseTexture(base);releaseTexture(mask);
+    brush?.close();releaseTexture(tip);releaseTexture(base);releaseTexture(mask);
     vertices?.destroy();params?.destroy();
     context.unconfigure();release();
   };
@@ -75,11 +75,8 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
     const tileSampler=device.createSampler({magFilter:'linear',minFilter:'linear'});
     const tileGroup=(t:GPUTexture)=>device.createBindGroup({layout:tilePipeline.getBindGroupLayout(0),
       entries:[{binding:0,resource:tileSampler},{binding:1,resource:t.createView()}]});
-    params=device.createBuffer({size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     brush=openBrush(device,brushPipeline,params);
-    grain=texture(32,32);
-    const repeat=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',magFilter:'linear',minFilter:'linear'});
-    let graphiteColor='';
     // Keep tile pixels premultiplied through upload and hardware bilinear filtering.
     function upload(target:GPUTexture,source:Raster,damage?:Box){
       const x=damage?.x??0,y=damage?.y??0;
@@ -185,20 +182,16 @@ export async function renderPaper(output:Raster,onLost:()=>void,detailed:boolean
       }
       group??=device.createBindGroup({layout:inkPipeline.getBindGroupLayout(0),entries:[
         {binding:2,resource:baseView!},{binding:3,resource:mask!.createView()},{binding:4,resource:{buffer:params!}},
-        {binding:5,resource:tip!.createView()},{binding:6,resource:grain!.createView()},{binding:7,resource:repeat}]});
+        {binding:5,resource:tip!.createView()}]});
       // Rounded allocations let adjacent pen samples reuse the same small presentation surface.
       const patchWidth=Math.min(w,Math.ceil(width/64)*64),patchHeight=Math.min(h,Math.ceil(height/64)*64);
       if(work.width!==patchWidth)work.width=patchWidth;
       if(work.height!==patchHeight)work.height=patchHeight;
       const target=context.getCurrentTexture();
       const tool={pencil:1,marker:2,eraser:3}[stroke.tool];
-      const hex=stroke.color ?? (tool===2?'#f1d53c':'#282828');
-      const color=parseInt(hex.slice(1),16),k=camera.zoom*dpr;
-      if(tool===1 && graphiteColor!==hex){
-        device.queue.writeTexture({texture:grain!},graphitePixels(hex),{bytesPerRow:128},[32,32]);graphiteColor=hex;if(detailed)uploads+=32*32*4;
-      }
-      const values=new Float32Array([w,h,k,tool,((color>>16)&255)/255,((color>>8)&255)/255,(color&255)/255,0,
-        camera.x%32,camera.y%32,x,y,0,0,0,0,0,0,0,0,prepared.x,prepared.y,0,0]);
+      const color=parseInt(pigment(stroke).slice(1),16),k=camera.zoom*dpr;
+      const values=new Float32Array([w,h,0,tool,((color>>16)&255)/255,((color>>8)&255)/255,(color&255)/255,0,
+        x,y,prepared.x,prepared.y,0,0,0,0,0,0,0,0]);
       if(stroke.shape){
         const s=stroke.shape,n=nib(stroke.points[Math.floor(stroke.points.length/2)],stroke);
         values.set([(s.x-camera.x)*k,(s.y-camera.y)*k,s.rx*k,s.ry*k,Math.cos(s.angle),Math.sin(s.angle),

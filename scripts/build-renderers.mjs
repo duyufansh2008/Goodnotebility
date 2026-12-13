@@ -21,7 +21,8 @@ try {
     'src/render','src/components/liquid-glass','src/vendor/liquid-glass/controls/glass/runtime.ts'];
   const paths=git('ls-tree','-r','--name-only',baselineRevision,'--',...rendering).toString().trim().split('\n');
   for (const path of paths) {
-    if(path==='src/render/navigation-paper.ts')continue;
+    // The two renderers share the same ink and navigation surfaces.
+    if(path==='src/render/navigation-paper.ts' || path==='src/render/paper.wgsl')continue;
     const file=resolve(staging,path==='src/glass.ts'?'src/glass-renderer.ts':path);
     let value=git('show',baselineRevision+':'+path);
     if(path==='src/scene.ts'){
@@ -49,7 +50,8 @@ try {
     if (path==='src/canvas.ts') {
       // Both renderers share gesture ownership and cancellation, not their drawing paths.
       const current=readFileSync(path,'utf8');
-      const gestures=current.slice(current.indexOf('  onImagePinch?'),current.indexOf('  zoom(z:number'));
+      const gestures=current.match(/  onFilePinch\?[\s\S]+?(?=  zoom\(z:number)/)?.[0];
+      if(!gestures)throw Error('Missing shared canvas gestures');
       value=tracePreviousRenderer(value.toString())
         .replace(/  private pair\(\) \{[\s\S]*?(?=  zoom\(z:number)/,gestures)
         .replace('this.finger=finger;this.gesture=undefined;', 'this.finishPinch(false);this.finger=finger;this.gesture=undefined;')

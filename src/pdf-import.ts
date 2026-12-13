@@ -19,7 +19,7 @@ class StandardFonts {
     return (await import('./pdf-resources')).resource('standard_fonts',filename);
   }
 }
-function openPdf(data:Uint8Array<ArrayBuffer>){
+export function openPdf(data:Uint8Array<ArrayBuffer>){
   return getDocument({data,isEvalSupported:false,useWasm:false,
     enableXfa:false,enableHWA:false,stopAtErrors:true,useWorkerFetch:false,
     CMapReaderFactory:CharacterMaps,StandardFontDataFactory:StandardFonts,wasmUrl:assets+'wasm/'});

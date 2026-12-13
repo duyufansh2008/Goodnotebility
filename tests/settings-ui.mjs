@@ -31,7 +31,7 @@ try{
                 fits:body.right<=innerWidth+1 && body.bottom<=innerHeight+1 && rect.right<=innerWidth+1 &&
                   buttons.every(b=>b.height>=44 && b.left>=0 && b.right<=innerWidth+1)};
             });
-            assert.deepEqual(data,{count:4,wide,fits:true});
+            assert.deepEqual(data,{count:5,wide,fits:true});
           };
           await layout(false);
           await page.setViewportSize({width:1024,height:768});

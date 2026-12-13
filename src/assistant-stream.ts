@@ -1,4 +1,5 @@
 import {tr} from './i18n.ts';
+import {validBoardTool,type BoardTool} from './assistant-board-tools';
 import {validProposal,type Proposal} from './assistant-artifacts';
 import {EventSourceParserStream} from 'eventsource-parser/stream';
 
@@ -10,7 +11,7 @@ export async function readReply(response:Response,thinking:()=>void,append:(text
   }
   const reader=response.body.pipeThrough(new TextDecoderStream())
     .pipeThrough(new EventSourceParserStream({maxBufferSize:256*1024})).getReader();
-  let proposal:Proposal|undefined,finished=false;
+  let proposal:Proposal|BoardTool|undefined,finished=false;
   const streamed=new Set<string>();
   try{
     for(;;){
@@ -30,7 +31,7 @@ export async function readReply(response:Response,thinking:()=>void,append:(text
         finished=true;
       }
       if(event.type==='client_effect' && event.name==='canvas.proposal'){
-        if(proposal || !validProposal(event.data))throw Error(tr("生成的画板内容无效"));
+        if(proposal || (!validProposal(event.data) && !validBoardTool(event.data)))throw Error(tr("生成的画板内容无效"));
         proposal=event.data;
       }
     }
