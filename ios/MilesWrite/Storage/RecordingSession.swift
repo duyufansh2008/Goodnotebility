@@ -34,7 +34,6 @@ final class RecordingSession: ObservableObject {
     private var clipIndex = 0
     private var clipBase = 0.0
     private var ink = [String: Double]()
-    private var liveLines = [Recording.Cue]()
     private var startPoint = CGPoint.zero
     private var targetID = ""
     private var appendID: String?
@@ -113,7 +112,6 @@ final class RecordingSession: ObservableObject {
                 else { self.error = "请先保存画板，再开始录音。" }
                 return
             }
-            liveLines = []
             try commit(recovery: true)
         } catch { self.error = "录音草稿恢复失败，文件已保留。 " + error.localizedDescription }
     }
@@ -141,7 +139,7 @@ final class RecordingSession: ObservableObject {
         startPoint = board.boardCenter
         appendID = old?.id
         durationBefore = old?.recording?.duration ?? 0
-        marks = []; peaks = []; ink = [:]; liveLines = []; elapsed = 0; caption = ""; error = ""
+        marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -207,7 +205,8 @@ final class RecordingSession: ObservableObject {
         do {
             try checkpoint()
             try commit(recovery: false)
-            if speech != nil { busy = "正在完成转写…" }
+            if speech != nil && itemID != nil { busy = "正在完成转写…" }
+            else if itemID == nil { cancelTask() }
         } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
     }
 
@@ -231,7 +230,7 @@ final class RecordingSession: ObservableObject {
         recording.ink.merge(ink.mapValues { min(total, $0 + offset) }) { old, _ in old }
         recording.marks += marks.map { min(total, $0 + offset) }
         recording.summary = []
-        if offset > 0 { recording.partial = true }
+        if offset > 0 && speech == nil { recording.partial = true }
         guard recording.valid else { throw RecordingError("录音数据需要检查") }
         item.recording = recording
         board.change(item.id, to: item)

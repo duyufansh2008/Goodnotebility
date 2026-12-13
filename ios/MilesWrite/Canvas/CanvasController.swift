@@ -347,6 +347,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             zoomPercent = Int((board.zoom * 100).rounded())
             ready = true
             status = .saved
+            voice.recover()
             canvas.delegate = self
             history.removeAllActions()
             positionObjects()
@@ -368,7 +369,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         fingerDrawing = enabled
         trace.includeFinger = enabled && instrument != .move && instrument != .text
         let editing = instrument == .move || instrument == .text
-        let canSelect = editing || !enabled
+        let canSelect = editing || !enabled || voice.itemID != nil
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
@@ -836,7 +837,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         if instrument == .text { textPoint = point(gesture); return }
-        let touched = hit(point(gesture))
+        let position = point(gesture)
+        if gesture === pick, voice.tapInk(position) { return }
+        let touched = hit(position)
+        if let item = touched, let note = item.recording, !voice.locked {
+            selected = item.id
+            let delta = CGPoint(x: position.x-item.frame.midX, y: position.y-item.frame.midY)
+                .applying(CGAffineTransform(rotationAngle: -item.rotation))
+            let x = delta.x / item.frame.width + 0.5, y = delta.y / item.frame.height + 0.5
+            let wasActive = voice.itemID == item.id
+            voice.open(item, at: wasActive ? voice.elapsed : 0)
+            if y < 0.35 && x > 0.76 { voice.more = true }
+            else if y > 0.67 {
+                if x > 0.78 { voice.expanded.toggle() }
+                else if x < 0.42 { voice.seek(voice.elapsed-15) }
+                else if x > 0.58 { voice.seek(voice.elapsed+15) }
+                else { voice.togglePlay() }
+            } else if y >= 0.35 { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
+            else { voice.expanded = true }
+            return
+        }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
             blocks[index].page = touched.page

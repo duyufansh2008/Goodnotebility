@@ -47,6 +47,8 @@
 		7375B7861AF17C8A68174E23 /* JournalCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 295E1D70EB783C28A52F037B /* JournalCanvas.swift */; };
 		7D26BD856E25B6D7898728D9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F93A2E7D8BA79164EA4464 /* Assets.xcassets */; };
 		7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB8E89BE50210897FD429C /* BoardStore.swift */; };
+		C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200017C7D247D2CB773B75F7 /* RecordingPanel.swift */; };
+		44EEAB92FA34C5D08522AB19 /* VoiceFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */; };
 		E76A162D3B92B64DAE2EF989 /* RecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */; };
 		F82E61E5C84FD5A1394FAFA2 /* SpeechNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E118876795F42FD8746459 /* SpeechNotes.swift */; };
 		93E7DDF9AA678E91997A2502 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E53B06173C983A2FE93B885 /* Recording.swift */; };
@@ -152,6 +154,8 @@
 		71C07ADE0F375C451108FF02 /* NotabilityButton.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotabilityButton.swift; sourceTree = "<group>"; };
 		5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantWorkbook.swift; sourceTree = "<group>"; };
 		60BB8E89BE50210897FD429C /* BoardStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardStore.swift; sourceTree = "<group>"; };
+		200017C7D247D2CB773B75F7 /* RecordingPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingPanel.swift; sourceTree = "<group>"; };
+		900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceFiles.swift; sourceTree = "<group>"; };
 		1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingSession.swift; sourceTree = "<group>"; };
 		57E118876795F42FD8746459 /* SpeechNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechNotes.swift; sourceTree = "<group>"; };
 		4E53B06173C983A2FE93B885 /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
@@ -327,6 +331,8 @@
 			children = (
 				065F3B943BF051C722E2C4C1 /* BoardBlock.swift */,
 				60BB8E89BE50210897FD429C /* BoardStore.swift */,
+				200017C7D247D2CB773B75F7 /* RecordingPanel.swift */,
+				900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */,
 				1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */,
 				57E118876795F42FD8746459 /* SpeechNotes.swift */,
 				4E53B06173C983A2FE93B885 /* Recording.swift */,
@@ -651,6 +657,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */,
+				C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */,
+				44EEAB92FA34C5D08522AB19 /* VoiceFiles.swift in Sources */,
 				E76A162D3B92B64DAE2EF989 /* RecordingSession.swift in Sources */,
 				F82E61E5C84FD5A1394FAFA2 /* SpeechNotes.swift in Sources */,
 				93E7DDF9AA678E91997A2502 /* Recording.swift in Sources */,

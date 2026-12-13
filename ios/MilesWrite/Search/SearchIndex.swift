@@ -26,6 +26,7 @@ actor BoardSearchIndex {
         let point: CGPoint
         var block: String?
         var page: Int?
+        var localRecording: Bool?
         var alternatives: [String] = []
         var bounds: CGRect?
     }
@@ -233,7 +234,7 @@ actor BoardSearchIndex {
         return board.center
     }
 
-    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int) async throws -> [SearchHit] {
+    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int, includeRecordings: Bool = true) async throws -> [SearchHit] {
         guard !book.archived, limit > 0, !query.isEmpty else { return [] }
         let center = try await update(book, ink: recognize)
         var hits = [SearchHit](), similar = [SearchHit]()
@@ -242,6 +243,7 @@ actor BoardSearchIndex {
         }
         try store.candidates(key(book, ink: recognize), query: query, fuzzy: recognize) { rows in
             for row in rows {
+                if !includeRecordings && row.localRecording == true { continue }
                 guard hits.count < limit else { return false }
                 if let snippet = Self.excerpt(row.text, matching: query) {
                     hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
@@ -299,7 +301,8 @@ actor BoardSearchIndex {
             let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
             func add(_ value: String, _ label: String, _ page: Int? = nil) {
                 if !value.isEmpty {
-                    output.append(Entry(text: value, label: label, point: center, block: item.id, page: page))
+                    output.append(Entry(text: value, label: label, point: center, block: item.id, page: page,
+                                        localRecording: item.kind == .recording ? true : nil))
                 }
             }
             add(item.title, searchText("名称"))
@@ -307,6 +310,12 @@ actor BoardSearchIndex {
                 if (0..<100000).contains(number) { add(note, searchText("笔记"), number) }
             }
             switch item.kind {
+            case .recording:
+                if let audio = item.recording {
+                    for cue in audio.transcript + audio.summary {
+                        add(cue.display, "录音 " + Recording.clock(cue.time), Int(cue.time))
+                    }
+                }
             case .text: add(item.text, searchText("文字"))
             case .sheet:
                 for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), searchText("表格 · 行 %d", index + 1)) }

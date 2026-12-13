@@ -127,7 +127,9 @@ extension WritingDesk {
 
             fileAction("导出整个画布", "square.and.arrow.down") {
                 filesOpen = false
-                share("mileswrite", exportWeb)
+                if board.allBlocks.contains(where: { $0.kind == .recording }) {
+                    share("mwpk") { try BoardStore.encode(board.scene) }
+                } else { share("mileswrite", exportWeb) }
             }
             .accessibilityIdentifier("file-export-board")
         }
@@ -147,6 +149,7 @@ extension WritingDesk {
                     panel = .scanner
                 }
             }
+            Button("录音与转写设置", systemImage: "waveform") { filesOpen = false; board.voice.settings = true }
             Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
             Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
             Divider()
