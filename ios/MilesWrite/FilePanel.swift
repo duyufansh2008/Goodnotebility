@@ -115,7 +115,7 @@ extension WritingDesk {
                 .disabled(busy)
                 fileAction("导出批注 PDF", "square.and.arrow.down") {
                     filesOpen = false
-                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: board.canvas.drawing) }
+                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: board.drawing) }
                 }
                 .accessibilityIdentifier("file-export-pdf")
             }

@@ -42,6 +42,9 @@ final class PencilTrace: UIGestureRecognizer {
     var includeFinger = false
     var zoom: CGFloat = 1
     var observePredictions = true
+    var trackingInput: Bool { tracked != nil }
+    var pencilInContact: Bool { tracked?.type == .pencil }
+    var pressureCurve = PencilPressure.standard
 
     init() {
         super.init(target: nil, action: nil)
@@ -82,7 +85,9 @@ final class PencilTrace: UIGestureRecognizer {
         self.tracked = nil
         state = .failed
     }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { cancel() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let tracked, touches.contains(tracked) { cancel() }
+    }
 
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
         for touch in touches {
@@ -107,7 +112,7 @@ final class PencilTrace: UIGestureRecognizer {
         if #available(iOS 17.5, *), trackingPencil { roll = touch.rollAngle }
         let pressure = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0.5
         return InkSample(point: CGPoint(x: point.x / zoom, y: point.y / zoom),
-                         time: touch.timestamp, force: min(1, max(0, pressure)),
+                         time: touch.timestamp, force: trackingPencil ? pressureCurve.convert(pressure) : 0.5,
                          altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: view), roll: roll)
     }
     private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
@@ -137,7 +142,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     private var tracker = InkModel.Cursor()
     var color = UIColor.black
     var hoverEnabled = true
-    var onAction: ((UIPencilPreferredAction, CGPoint?) -> Void)?
+    var onAction: ((UIPencilPreferredAction, CGPoint?, Bool) -> Void)?
     private(set) var hoverHeight: CGFloat?
     private(set) var rollAngle: CGFloat = 0
     private var feedback: AnyObject?
@@ -202,15 +207,44 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     }
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-        onAction?(UIPencilInteraction.preferredTapAction, nil)
+        onAction?(UIPencilInteraction.preferredTapAction, nil, false)
     }
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        onAction?(UIPencilInteraction.preferredTapAction, tap.hoverPose?.location)
+        onAction?(UIPencilInteraction.preferredTapAction, tap.hoverPose?.location, false)
     }
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard squeeze.phase == .ended else { return }
-        onAction?(UIPencilInteraction.preferredSqueezeAction, squeeze.hoverPose?.location)
+        onAction?(UIPencilInteraction.preferredSqueezeAction, squeeze.hoverPose?.location, true)
+    }
+}
+
+enum PencilPressure: String, CaseIterable {
+    case standard = "标准", soft = "轻触", firm = "重压"
+    func convert(_ value: CGFloat) -> CGFloat {
+        let p = value.isFinite ? min(1, max(0, value)) : 0.5
+        switch self {
+        case .standard: return p
+        case .soft: return pow(p, 0.68)
+        case .firm: return pow(p, 1.48)
+        }
+    }
+}
+
+enum PencilChoice: String, CaseIterable {
+    case system = "跟随系统", quick = "快捷工具盘", eraser = "切换橡皮", previous = "上一工具"
+    case palette = "画笔属性", undo = "撤销", off = "关闭"
+
+    func resolved(_ system: UIPencilPreferredAction, squeeze: Bool) -> Self {
+        guard self == .system else { return self }
+        switch system {
+        case .switchEraser: return .eraser
+        case .switchPrevious: return .previous
+        case .showColorPalette, .showInkAttributes: return .palette
+        default:
+            if #available(iOS 17.5, *), system == .showContextualPalette { return .quick }
+            return .off
+        }
     }
 }

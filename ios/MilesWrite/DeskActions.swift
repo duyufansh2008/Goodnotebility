@@ -94,7 +94,7 @@ extension WritingDesk {
                         copy.mode = item.mode == "double" ? "single" : "double"
                         board.apply(copy, centerNew: false)
                     }
-                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.canvas.drawing) } }
+                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.drawing) } }
                 }
                 Button("移除", role: .destructive) { board.change(item.id, to: nil) }
             } label: { icon("ellipsis") }.accessibilityLabel("更多操作")
@@ -214,10 +214,10 @@ extension WritingDesk {
     func exportPDF() throws -> Data {
         let files = board.blocks.filter { $0.kind == .pdf }
         if let item = board.activeBlock, item.supportsMarkup {
-            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+            return try Documents.annotatedPDF(item, drawing: board.drawing)
         }
         if files.count == 1, let item = files.first {
-            return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
+            return try Documents.annotatedPDF(item, drawing: board.drawing)
         }
         let image = board.snapshot()
         let bounds = CGRect(origin: .zero, size: image.size)

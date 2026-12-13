@@ -79,6 +79,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
     let liveInk = LiveInk()
+    private let tiles = InkTiles()
+    var drawing: PKDrawing {
+        guard !tiles.strokes.isEmpty else { return canvas.drawing }
+        var result = canvas.drawing
+        result.strokes.append(contentsOf: tiles.strokes)
+        return result
+    }
+    var lastInkDate: Date? {
+        (tiles.strokes.last ?? canvas.drawing.strokes.last)?.path.creationDate
+    }
+    var mayReload: Bool {
+        ready && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
+        !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
+        canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
+        !palette && moving == nil && transformSource == nil && pencilMenu == nil
+    }
+    @Published var pencilMenu: CGPoint?
+    var tapChoice: PencilChoice = .system
+    var squeezeChoice: PencilChoice = .system
     @Published private(set) var status = Status.saved
     @Published private(set) var zoomPercent = 100
     @Published private(set) var canUndo = false
@@ -118,7 +137,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
     var scene: Board {
-        Board(drawing: canvas.drawing, zoom: canvas.zoomScale, center: boardCenter,
+        Board(drawing: drawing, zoom: canvas.zoomScale, center: boardCenter,
               blocks: blocks, paper: paper, tools: tools, inkGroups: inkGroups)
     }
 
@@ -156,6 +175,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         canvas.addGestureRecognizer(turn)
         trace.delegate = self
+        tiles.attach(canvas)
         liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready, self.usesWebInk else { return }
@@ -171,15 +191,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         canvas.addGestureRecognizer(trace)
         cursor.attach(to: canvas)
-        cursor.onAction = { [weak self] action, _ in
-            guard let self else { return }
-            switch action {
-            case .switchEraser: self.instrument = self.instrument == .eraser ? self.previous : .eraser
-            case .switchPrevious: self.instrument = self.previous
-            case .showColorPalette, .showInkAttributes: self.palette = true
-            default:
-                if #available(iOS 17.5, *), action == .showContextualPalette { self.palette = true }
+        cursor.onAction = { [weak self] action, point, squeeze in
+            guard let self, !self.trace.trackingInput else { return }
+            let custom = squeeze ? self.squeezeChoice : self.tapChoice
+            let chosen = custom.resolved(action, squeeze: squeeze)
+            self.pencilMenu = nil
+            switch chosen {
+            case .eraser: self.instrument = self.instrument == .eraser ? self.previous : .eraser
+            case .previous: self.instrument = self.previous
+            case .palette: self.palette = true
+            case .quick: self.pencilMenu = point ?? CGPoint(x: self.canvas.bounds.midX, y: self.canvas.bounds.midY)
+            case .undo: self.undo()
+            case .system, .off: return
             }
+            self.cursor.confirmShape(at: point ?? CGPoint(x: self.canvas.bounds.midX, y: self.canvas.bounds.midY))
         }
         pick.addTarget(self, action: #selector(tap(_:)))
         double.numberOfTapsRequired = 2
@@ -254,7 +279,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func updateMargins() {
         // A virtual scroll extent keeps negative web coordinates reachable without a giant bitmap.
-        let edge: CGFloat = 1_000_000 * canvas.zoomScale
+        // Respect the same signed coordinate range as .mileswrite. Increasing
+        // contentInset does not allocate a full-size drawing or background.
+        let edge: CGFloat = 100_000_000 * canvas.zoomScale
         canvas.contentInset = UIEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
     }
 
@@ -280,6 +307,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func configureTool() {
         liveInk.cancel()
+        let saved = ready && (!tiles.strokes.isEmpty || canvas.drawing.strokes.last?.hasMilesFootprint == true)
+            ? drawing : nil
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.settings = tools
         cursor.tool = instrument
@@ -289,6 +318,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
         drag.isEnabled = instrument == .move
         if !editing, selected != nil { selected = nil }
+        if let saved, usesWebInk != !tiles.strokes.isEmpty {
+            install(saved)
+        }
         setFingerDrawing(fingerDrawing)
     }
 
@@ -399,13 +431,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         for point in samples.dropFirst() { path.addLine(to: point.point) }
         path.closeSubpath()
         let bounds = path.boundingBoxOfPath
-        let selected = canvas.drawing.strokes.filter { stroke in
+        let selected = drawing.strokes.filter { stroke in
             guard bounds.intersects(stroke.renderBounds) else { return false }
             return stroke.path.contains { path.contains($0.location.applying(stroke.transform), using: .evenOdd) }
         }
         let groups = Set(selected.compactMap { inkGroups[$0.groupKey] })
         let members = Set(selected.map(\.groupKey))
-        let all = canvas.drawing.strokes.filter { stroke in
+        let all = drawing.strokes.filter { stroke in
             members.contains(stroke.groupKey) || (inkGroups[stroke.groupKey].map(groups.contains) ?? false)
         }
         inkSelection = all.isEmpty ? nil : PKDrawing(strokes: all)
@@ -433,7 +465,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func transformSelection(by transform: CGAffineTransform?) {
         guard let selected = inkSelection else { return }
         let keys = Set(selected.strokes.map(\.groupKey))
-        let strokes = canvas.drawing.strokes.compactMap { stroke -> PKStroke? in
+        let strokes = drawing.strokes.compactMap { stroke -> PKStroke? in
             guard keys.contains(stroke.groupKey) else { return stroke }
             guard let transform else { return nil }
             var copy = stroke
@@ -445,15 +477,52 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func install(_ drawing: PKDrawing) {
+        tiles.reset()
+        var split = drawing.strokes.endIndex
+        if usesWebInk {
+            while split > 0 && drawing.strokes[split - 1].hasMilesFootprint { split -= 1 }
+            for stroke in drawing.strokes[split...] { tiles.push(stroke) }
+        }
         let registrar = canvas.undoManager
         registrar?.disableUndoRegistration()
-        canvas.drawing = drawing
+        canvas.drawing = split == drawing.strokes.count ? drawing : PKDrawing(strokes: Array(drawing.strokes.prefix(split)))
+        tiles.position(canvas)
         registrar?.enableUndoRegistration()
         canvas.accessibilityValue = String(drawing.strokes.count)
     }
 
+    func appendInk(_ stroke: PKStroke) {
+        guard usesWebInk && stroke.hasMilesFootprint else {
+            var next = drawing
+            next.strokes.append(stroke)
+            replaceInk(next)
+            return
+        }
+        tiles.push(stroke)
+        history.registerUndo(withTarget: self) { $0.undoAppend(stroke) }
+        committedInkChanged()
+    }
+
+    private func undoAppend(_ stroke: PKStroke) {
+        guard lastInkDate == stroke.path.creationDate else { return }
+        if tiles.pop() == nil {
+            var next = drawing
+            next.strokes.removeLast()
+            install(next)
+        }
+        history.registerUndo(withTarget: self) { $0.appendInk(stroke) }
+        committedInkChanged()
+    }
+
+    private func committedInkChanged() {
+        tiles.position(canvas)
+        canvas.accessibilityValue = String(canvas.drawing.strokes.count + tiles.strokes.count)
+        changed()
+        updateHistory()
+    }
+
     func replaceInk(_ next: PKDrawing) {
-        let previous = canvas.drawing
+        let previous = drawing
         install(next)
         history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
         changed()
@@ -462,7 +531,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         inkSelection = nil
-        canvas.accessibilityValue = String(canvasView.drawing.strokes.count)
+        canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
         changed()
         updateHistory()
     }
@@ -510,6 +579,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func positionObjects() {
+        tiles.position(canvas)
         if playingVideo != nil && (playingVideo?.id != selected || instrument != .move) { stopVideo() }
         background.position(canvas)
         guard !blocks.isEmpty else { return }
@@ -626,7 +696,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
         if block.supportsMarkup, let current = blocks.first(where: { $0.id == block.id }) {
             var old = current
-            var drawing = canvas.drawing
+            var drawing = self.drawing
             do {
                 if block.frame != current.frame || block.rotation != current.rotation ||
                     block.page != current.page || block.mode != current.mode {
@@ -647,7 +717,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func beginReading(_ input: BoardBlock) throws -> BoardBlock {
         var current = input
-        var drawing = canvas.drawing
+        var drawing = self.drawing
         if try Documents.collectPageInk(&current, drawing: &drawing) {
             change(current.id, to: current, drawing: drawing)
         }
@@ -657,7 +727,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func endReading(_ input: BoardBlock) {
         guard input.supportsMarkup else { apply(input, centerNew: false); return }
         var current = input
-        var drawing = canvas.drawing
+        var drawing = self.drawing
         do {
             try Documents.restorePageInk(&current, drawing: &drawing)
             change(current.id, to: current, drawing: drawing)
@@ -669,7 +739,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
-        let before = drawing == nil ? nil : canvas.drawing
+        let before = drawing == nil ? nil : self.drawing
         if let drawing { install(drawing) }
         history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
@@ -689,7 +759,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
-            canvas.drawing.image(from: visible, scale: format.scale * canvas.zoomScale).draw(in: bounds)
+            drawing.image(from: visible, scale: format.scale * canvas.zoomScale).draw(in: bounds)
         }
     }
 

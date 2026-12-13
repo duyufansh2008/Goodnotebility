@@ -49,6 +49,9 @@ private struct NativeSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("writeAppearance") private var appearance = "system"
+    @AppStorage("pencilTap") private var pencilTap = PencilChoice.system
+    @AppStorage("pencilSqueeze") private var pencilSqueeze = PencilChoice.system
+    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     @AppStorage("fingerDrawing") private var fingerDrawing = false
     @AppStorage("shapeAssist") private var shapes = true
     @AppStorage("lowPower") private var lowPower = false
@@ -295,6 +298,21 @@ private struct NativeSettings: View {
             SettingsPaperPreview(paper: board.paper, scheme: scheme).frame(height: 90)
         }
         card("书写与移动") {
+            selection("压感曲线", pressure.rawValue) {
+                ForEach(PencilPressure.allCases, id: \.self) { item in
+                    Button(settingText(item.rawValue)) { pressure = item }
+                }
+            }
+            selection("双击笔身", pencilTap.rawValue) {
+                ForEach(PencilChoice.allCases, id: \.self) { item in
+                    Button(settingText(item.rawValue)) { pencilTap = item }
+                }
+            }
+            selection("挤压笔身", pencilSqueeze.rawValue) {
+                ForEach(PencilChoice.allCases, id: \.self) { item in
+                    Button(settingText(item.rawValue)) { pencilSqueeze = item }
+                }
+            }
             toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
             toggle("停笔整形", $shapes)
             toggle("直尺", $ruler).onChange(of: ruler) { _, state in
