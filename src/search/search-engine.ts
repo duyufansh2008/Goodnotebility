@@ -1,9 +1,9 @@
-import {readNotebook} from '../storage';
-import {request} from '../personal-store';
-import {tr} from '../i18n';
-import {powerSaving} from '../power';
-import type {Item,Stroke} from '../ink';
-import type {DocumentItem} from '../documents';
+import {readNotebook} from '../storage/storage';
+import {request} from '../storage/personal-store';
+import {tr} from '../locales/i18n';
+import {powerSaving} from '../app/power';
+import type {Item,Stroke} from '../ink/ink';
+import type {DocumentItem} from '../documents/documents';
 import {extract} from './extract';
 import {SearchIndex} from './index';
 import type {Model,Operation,Reply,Row,Status} from './types';

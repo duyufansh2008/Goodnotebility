@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {enter,fixtureAdminEmail,fixtureSession,preview} from '../fixtures/accounts.mjs';
-import {bins,reportPath} from '../../src/render/report-shape.mjs';
+import {bins,reportPath} from '../../shared/report-shape.mjs';
 
 const service=await preview({preview:{host:'127.0.0.1',port:0}},fixtureAdminEmail);
 const origin='http://127.0.0.1:'+service.httpServer.address().port;

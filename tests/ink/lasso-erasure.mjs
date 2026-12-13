@@ -13,9 +13,9 @@ try{
       await page.route(url,r=>r.fulfill({contentType:'text/html',body:'<!doctype html>'}));
       await page.goto(url);
       const frames=await page.evaluate(async()=>{
-        const {Scene}=await import('/write/src/scene.ts');
-        const {prepareMove,transformInk}=await import('/write/src/lasso.ts');
-        const {validateBackup}=await import('/write/src/ink.ts');
+        const {Scene}=await import('/write/src/canvas/scene.ts');
+        const {prepareMove,transformInk}=await import('/write/src/ink/lasso.ts');
+        const {validateBackup}=await import('/write/src/ink/ink.ts');
         const point=(x,y)=>({x,y,t:0,p:1,alt:1.57,az:0,roll:0});
         const line=(id,x,y,endX,endY,tool='pencil')=>({id,tool,size:10,angle:0,points:[point(x,y),point(endX,endY)]});
         const scene=new Scene();

@@ -1,5 +1,5 @@
-import {validBoardTool,catalogSize,readLimit} from '../src/assistant-board-tools.ts';
-import {validProposal} from '../src/assistant-artifacts.ts';
+import {validBoardTool,catalogSize,readLimit} from '../shared/assistant-board-tools.ts';
+import {validProposal} from '../shared/assistant-artifacts.ts';
 import {educationalDiagram} from './educational-diagram.mjs';
 
 const number={type:'number'},string={type:'string'};

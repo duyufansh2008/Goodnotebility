@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {journalLayout} from '../../src/journal-layout.ts';
-import {releaseNotes} from '../../src/releases.ts';
+import {journalLayout} from '../../shared/journal-layout.ts';
+import {releaseNotes} from '../../shared/releases.ts';
 
 const titles=releaseNotes(true).filter(s=>s.id.endsWith('-title')).slice(1,3);
 const [a,b]=titles.map(t=>t.y+10);

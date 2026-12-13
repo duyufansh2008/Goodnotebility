@@ -1,9 +1,9 @@
 // Reuse the project's 24-point vectors as template images in the native asset catalog.
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-const src = readFileSync(new URL('../../src/Icon.svelte', import.meta.url), 'utf8');
+const src = readFileSync(new URL('../../src/components/Icon.svelte', import.meta.url), 'utf8');
 const paths = [...src.matchAll(/(\w+):'([mM][^']+)'/g)];
 if (paths.length < 20) throw Error('Check Icon.svelte format');
-const mark = readFileSync(new URL('../../src/AssistantMark.svelte', import.meta.url), 'utf8').match(/<path id=\{id\+'-mark'\} d="([^"]+)"/);
+const mark = readFileSync(new URL('../../src/assistant/AssistantMark.svelte', import.meta.url), 'utf8').match(/<path id=\{id\+'-mark'\} d="([^"]+)"/);
 if (!mark) throw Error('Check AssistantMark.svelte format');
 paths.push(['', 'assistant-mark', mark[1]]);
 for (const [, key, path] of paths) {

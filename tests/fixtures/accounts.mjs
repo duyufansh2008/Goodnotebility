@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { preview as vitePreview } from 'vite';
 import { makeAccounts } from '../../server/accounts.mjs';
 import { openAccess } from '../../server/access.mjs';
-import {workspacePath} from '../../src/routes.ts';
+import {workspacePath} from '../../shared/routes.ts';
 
 export const accounts={
   user:{username:process.env.WRITE_USER_USERNAME || 'fixture-user',password:process.env.WRITE_USER_PASSWORD || randomUUID()},

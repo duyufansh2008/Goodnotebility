@@ -1,6 +1,6 @@
 # 开发者更新日志
 
-网页产品说明见[网页日志](src/releases.ts)，原生版本见 [iOS 更新日志](ios/CHANGELOG.md)。
+网页产品说明见[网页日志](shared/releases.ts)，原生版本见 [iOS 更新日志](ios/CHANGELOG.md)。
 
 ## 未发布
 

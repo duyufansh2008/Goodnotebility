@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {preview,enter} from '../fixtures/accounts.mjs';
-import {preferredLanguage,requestLanguage} from '../../src/language.ts';
-import {releaseNotes,releasePrefix} from '../../src/releases.ts';
-import {initializeWorkerLanguage} from '../../src/i18n.ts';
-import {displayedText} from '../../src/journal-language.ts';
+import {preferredLanguage,requestLanguage} from '../../shared/language.ts';
+import {releaseNotes,releasePrefix} from '../../shared/releases.ts';
+import {initializeWorkerLanguage} from '../../src/locales/i18n.ts';
+import {displayedText} from '../../src/locales/journal-language.ts';
 import {journalMessages} from '../../src/locales/journal.ts';
 import {frame} from '../fixtures/chatkit-events.mjs';
 

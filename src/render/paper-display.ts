@@ -1,6 +1,6 @@
-import {language} from '../i18n';
-import type { InkItem, Stroke } from '../ink';
-import type { Scene, TileAddress } from '../scene';
+import {language} from '../locales/i18n';
+import type { InkItem, Stroke } from '../ink/ink';
+import type { Scene, TileAddress } from '../canvas/scene';
 import type { renderPaper } from './paper';
 import { paperQueueLimit, type PaperReply, type PaperRequest } from './paper-frame';
 import { detailedRendering } from './pacing';

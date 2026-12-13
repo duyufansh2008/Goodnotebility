@@ -14,7 +14,7 @@ try {
   const result=await page.evaluate(async()=>{
     localStorage.setItem('miles-write-render-settings-v1',JSON.stringify({mode:'webgpu'}));
     const [{renderPaper},{Scene}]=await Promise.all([
-      import('/write/src/render/paper.ts'),import('/write/src/scene.ts')
+      import('/write/src/render/paper.ts'),import('/write/src/canvas/scene.ts')
     ]);
     const scene=new Scene();
     const point=(x,y)=>({x,y,t:0,p:.5,tx:0,ty:0,roll:0});

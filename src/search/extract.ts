@@ -1,5 +1,5 @@
-import {officeExpandedLimit,type DocumentItem} from '../documents';
-import {fileBytes,pageImage,imageOf} from '../local-media';
+import {officeExpandedLimit,type DocumentItem} from '../documents/documents';
+import {fileBytes,pageImage,imageOf} from '../documents/local-media';
 import type {Row} from './types';
 
 async function office(doc:DocumentItem){
@@ -59,7 +59,7 @@ export async function extract(doc:DocumentItem,scan:(image:ImageBitmap)=>Promise
   if(doc.kind==='video')return rows;
   if(doc.rows){for(const row of doc.rows)add(1,row.join(' '));return rows;}
   if(doc.kind==='epub' && doc.original){
-    const {openBook}=await import('../epub');
+    const {openBook}=await import('../documents/epub');
     const book=await openBook(fileBytes(doc.original));
     book.pages.forEach((p,i)=>add(i+1,p.text));
     return rows;
@@ -77,7 +77,7 @@ export async function extract(doc:DocumentItem,scan:(image:ImageBitmap)=>Promise
     // Word pagination depends on fonts. Keep the source searchable, then locate rendered lines.
     if(texts.length)rows.push({kind:'page',id:doc.id,text:texts.join('\n')});
   }
-  const pdf=doc.kind==='pdf' && doc.original?(await import('../pdf-import')).openPdf(fileBytes(doc.original)):undefined;
+  const pdf=doc.kind==='pdf' && doc.original?(await import('../documents/pdf-import')).openPdf(fileBytes(doc.original)):undefined;
   try{
     const document=await pdf?.promise;
     for(let page=1;page<=doc.pages.length;page++){

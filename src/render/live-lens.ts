@@ -2,7 +2,7 @@
 // Their geometry, shading and lighting parameters come from the mounted Liquid Glass views.
 import fragment from './glass.frag?raw';
 import layout from './generated/layout.json';
-import type { Box, Camera } from '../ink';
+import type { Box, Camera } from '../ink/ink';
 import type { Rect } from './frame';
 import type { openWebGPU } from './webgpu';
 import { detailedRendering,recordRenderLayer } from './pacing';

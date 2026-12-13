@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { inkPoints, validateBackup } from '../../src/ink.ts';
+import { inkPoints, validateBackup } from '../../src/ink/ink.ts';
 
 const points=[[0,0],[1,0.2],[2,0],[3,-0.1],[4,0]].map(([x,y],i)=>({
   x,y,t:i*8,p:0.2+i/10,alt:1,az:0.4,roll:0.1
@@ -98,7 +98,7 @@ assert.equal(uploads,1);
 sample(atlas,{...origin,x:350},0,0,90,180);
 assert.equal(uploads,2);
 
-const {bins,percentile}=await import('../../src/render/report-shape.mjs');
+const {bins,percentile}=await import('../../shared/report-shape.mjs');
 const legacy=Array(21).fill(0);legacy[16]=1;
 assert.equal(percentile(legacy,'frameFps',.5).value,120);
 for(const n of [24,59,61,110,111,119,120,121]){

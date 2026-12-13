@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
-import {validateBackup} from '../../src/ink.ts';
+import {validateBackup} from '../../src/ink/ink.ts';
 import {frame as reply} from '../fixtures/chatkit-events.mjs';
 import {preview,enter} from '../fixtures/accounts.mjs';
 

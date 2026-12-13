@@ -1,7 +1,7 @@
-import type {TileAddress} from '../scene';
+import type {TileAddress} from '../canvas/scene';
 import type { GPUStats } from './gpu-work';
-import type {Language} from '../language';
-import type { Box, Camera, InkItem, Point, Stroke } from '../ink';
+import type {Language} from '../../shared/language';
+import type { Box, Camera, InkItem, Point, Stroke } from '../ink/ink';
 export type PaperFrame = {
   version:number; camera:Camera; dpr:number; w:number; h:number; dirty?:Box; damage:Box; reset:boolean;
   edits:[string,InkItem|null][]; stroke?:Stroke; predicted:Point[]; offset:number;

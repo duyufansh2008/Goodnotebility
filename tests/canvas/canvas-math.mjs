@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import {PDFDocument,PDFName} from 'pdf-lib';
 import {enter,preview} from '../fixtures/accounts.mjs';
-import {mathSpans} from '../../src/math-syntax.ts';
+import {mathSpans} from '../../src/text/math-syntax.ts';
 
 const fraction=String.raw`\[\frac{123}{456}\]`;
 const reply=`分数和根号\n${fraction}\n${String.raw`其中 \(x^2\) 和 $\sqrt{4}$ 都可编辑。`}`;

@@ -4,7 +4,7 @@ import {chromium,webkit} from 'playwright';
 import {PDFDocument} from 'pdf-lib';
 import JSZip from 'jszip';
 import {enter,preview} from '../fixtures/accounts.mjs';
-import {validProposal,validRows} from '../../src/assistant-artifacts.ts';
+import {validProposal,validRows} from '../../shared/assistant-artifacts.ts';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';

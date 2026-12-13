@@ -1,5 +1,5 @@
 import type { Rect } from './frame';
-import type { Box, Camera } from '../ink';
+import type { Box, Camera } from '../ink/ink';
 
 export type LensAtlas={canvas:HTMLCanvasElement;origin:Camera;width:number;height:number;version:number;damage?:Box;paint:(x:number,y:number,w:number,h:number)=>void};
 

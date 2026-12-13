@@ -11,11 +11,11 @@ try{
   await page.route(url,r=>r.fulfill({contentType:'text/html',body:'<!doctype html>'}));
   await page.goto(url);
   const result=await page.evaluate(async()=>{
-    const {Scene}=await import('/write/src/scene.ts');
-    const {boardSession}=await import('/write/src/assistant-board.ts');
-    const {sheetPages}=await import('/write/src/sheet.ts');
-    const {pageFrames}=await import('/write/src/documents.ts');
-    const {pageInkLayer}=await import('/write/src/export-documents.ts');
+    const {Scene}=await import('/write/src/canvas/scene.ts');
+    const {boardSession}=await import('/write/src/assistant/assistant-board.ts');
+    const {sheetPages}=await import('/write/src/text/sheet.ts');
+    const {pageFrames}=await import('/write/src/documents/documents.ts');
+    const {pageInkLayer}=await import('/write/src/documents/export-documents.ts');
     const {extract}=await import('/write/src/search/extract.ts');
     const scene=new Scene(),rows=[['Name','Score'],['Alice']];
     const sheet={id:'sheet',name:'sheet',tool:'document',x:0,y:0,rows,kind:'sheet',pages:sheetPages(rows)};

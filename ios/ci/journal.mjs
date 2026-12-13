@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 // An iOS release can include web entries that have not reached main yet.
 const base = process.argv[2] === '--check' && process.argv[3]
   ? pathToFileURL(process.argv[3] + '/') : new URL('../../', import.meta.url);
-const {releaseNotes, releasePrefix, newestRelease} = await import(new URL('src/releases.ts', base));
+const {releaseNotes, releasePrefix, newestRelease} = await import(new URL('shared/releases.ts', base));
 const {journalMessages} = await import(new URL('src/locales/journal.ts', base));
 
 const url = new URL('../MilesWrite/JournalReleases.json', import.meta.url);

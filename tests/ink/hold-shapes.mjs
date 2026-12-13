@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { fitShape, adjustShape, validShape, shapeBox } from '../../src/shapes.ts';
-import { validateBackup } from '../../src/ink.ts';
+import { fitShape, adjustShape, validShape, shapeBox } from '../../src/ink/shapes.ts';
+import { validateBackup } from '../../src/ink/ink.ts';
 
 const path=(vertices)=>vertices.flatMap(([x,y],i)=>{
   if(!i)return [{x,y}];

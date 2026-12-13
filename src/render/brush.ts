@@ -1,5 +1,5 @@
 import type { gpuWork } from './gpu-work';
-import { inkPoints, nib, support, type Camera, type Point, type Stroke } from '../ink';
+import { inkPoints, nib, support, type Camera, type Point, type Stroke } from '../ink/ink';
 
 declare const GPUBufferUsage:{VERTEX:number;COPY_DST:number};
 // One instance joins two actual contact ellipses. Coordinates are camera-relative before conversion to f32.
