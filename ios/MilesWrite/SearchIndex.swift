@@ -26,6 +26,7 @@ actor BoardSearchIndex {
         var page: Int?
         var folded: String?
         var alternatives: [String] = []
+        var signatures: [Data] = []
     }
     private final class Snapshot {
         let entries: [Entry]
@@ -115,17 +116,39 @@ actor BoardSearchIndex {
     }
 
     func transcribe(_ drawing: PKDrawing, rect: CGRect, model: SearchModel) throws -> String {
+        try transcript(drawing, rect: rect, model: model, mode: .mixed, workspace: "").text
+    }
+
+    func transcript(_ drawing: PKDrawing, rect: CGRect, model: SearchModel,
+                    mode: SearchTemporal.Mode, workspace: String) throws -> InkTranscript {
         try SearchModel.checkPower()
         let selected = Self.selection(drawing, rect: rect)
-        guard !selected.strokes.isEmpty else { return "" }
+        guard !selected.strokes.isEmpty else { return InkTranscript() }
         let entries: [Entry]
         if model == .vision {
             entries = try Self.recognizeInk(selected)
         } else {
             guard let engine, engine.model == model else { throw SearchModelError.unavailable }
-            entries = try engine.recognizeInk(selected)
+            let hints = model == .temporal ? InkCorrections.read(InkCorrections.file(workspace: workspace)) : InkCorrections()
+            entries = try engine.recognizeInk(selected, mode: mode, personal: hints, editing: true)
         }
-        return entries.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+        return InkTranscript(lines: entries.filter { !$0.text.isEmpty }.map {
+            InkTranscript.Line(text: $0.text, choices: $0.alternatives, signatures: $0.signatures)
+        })
+    }
+
+    func memorize(_ transcript: InkTranscript, revised: String, workspace: String) throws {
+        let file = InkCorrections.file(workspace: workspace)
+        var hints = InkCorrections.read(file)
+        for (key, text) in transcript.changedGlyphs(revised) { hints.remember(key, as: text) }
+        try hints.write(file)
+        cache.removeAllObjects()
+    }
+
+    func resetCorrections(workspace: String) throws {
+        let file = InkCorrections.file(workspace: workspace)
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        cache.removeAllObjects()
     }
 
     func rebuild(_ book: Notebook, model: SearchModel) throws {
@@ -142,10 +165,14 @@ actor BoardSearchIndex {
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let identity = attributes?[.systemFileNumber] as? NSNumber
         let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let cacheKey = "\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize ? model.rawValue : "text")" as NSString
+        let cacheKey = "\(path):\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize ? model.rawValue : "text")" as NSString
         if !refresh, let cached = cache.object(forKey: cacheKey) { return cached }
         let board = try book.store.load()
-        let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine) : Self.entries(board)
+        let workspace = book.directory.deletingLastPathComponent().lastPathComponent == "Workspaces"
+            ? book.directory.lastPathComponent : ""
+        let hints = recognize && model == .temporal
+            ? InkCorrections.read(InkCorrections.file(workspace: workspace)) : InkCorrections()
+        let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine, hints: hints) : Self.entries(board)
         let result = Snapshot(entries: rows, center: board.center)
         try Task.checkCancellation()
         if result.cost < cache.totalCostLimit { cache.setObject(result, forKey: cacheKey, cost: result.cost) }
@@ -250,9 +277,9 @@ actor BoardSearchIndex {
         return output
     }
 
-    private static func inkEntries(_ board: Board, paddle: PaddleSearch?) throws -> [Entry] {
+    private static func inkEntries(_ board: Board, paddle: PaddleSearch?, hints: InkCorrections) throws -> [Entry] {
         func handwriting(_ drawing: PKDrawing) throws -> [Entry] {
-            if let paddle { return try paddle.recognizeInk(drawing) }
+            if let paddle { return try paddle.recognizeInk(drawing, personal: hints) }
             return try recognizeInk(drawing)
         }
         func read(_ image: CGImage, frame: CGRect) throws -> [Entry] {

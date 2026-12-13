@@ -43,3 +43,9 @@ for(const [name,entry,suffix] of [['gpu','ort','.jsep'],['cpu','ort.wasm','']]){
   save(name+'.wasm',readFileSync(dist+'ort-wasm-simd-threaded'+suffix+'.wasm'));
 }
 writeFileSync(dir+'manifest.json',JSON.stringify(manifest));
+
+// Native-only motion recognition. Keep the public license alongside its model,
+// without adding these optional resources to the browser download manifest.
+for (const name of ['ARPHICPL.TXT','hanzi-v1.mwt','notation-v1.mwt']) {
+  writeFileSync(dir+name,readFileSync('assets/inktext/'+name));
+}
