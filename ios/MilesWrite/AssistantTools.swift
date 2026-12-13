@@ -498,27 +498,33 @@ enum TutorWorkspace {
                     append(book, label: row.label, text: snippet, point: row.point, block: row.block, page: row.page, score: score)
                 }
             } else {
-                for token in tokens {
-                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)
-                    for hit in hits {
-                        let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
-                        append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
-                               score: matches.count * 12 + (hit.label == searchText("名称") ? 0 : 4))
+                do {
+                    for token in tokens {
+                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)
+                        for hit in hits {
+                            let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
+                            append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
+                                   score: matches.count * 12 + (hit.label == searchText("名称") ? 0 : 4))
+                        }
                     }
-                }
+                } catch { try Task.checkCancellation() }
             }
         }
         if recognize && ranking.count < limit && !tokens.isEmpty {
-            try await BoardSearchIndex.shared.prepareForTutor()
+            // Supplemental recognition must not discard usable excerpts.
+            do { try await BoardSearchIndex.shared.prepareForTutor() }
+            catch { try Task.checkCancellation() }
             for book in candidates {
                 try Task.checkCancellation()
-                try SearchModel.checkPower()
-                for token in tokens {
-                    let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2)
-                    for hit in hits where !hit.approximate {
-                        append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
+                guard (try? SearchModel.checkPower()) != nil else { break }
+                do {
+                    for token in tokens {
+                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2)
+                        for hit in hits where !hit.approximate {
+                            append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
+                        }
                     }
-                }
+                } catch { try Task.checkCancellation() }
                 if ranking.count >= limit { break }
             }
         }

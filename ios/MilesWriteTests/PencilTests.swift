@@ -110,7 +110,8 @@ extension PencilTests {
         }
         var ink = InkModel(zoom: 2, size: 4, angle: 0, instrument: .pen)
         ink.update((-40...40).map { sample(CGFloat($0), 0, Double($0 + 40) / 120) }, ending: true)
-        c.appendInk(try XCTUnwrap(ink.stroke(color: .black)))
+        c.replaceInk(PKDrawing(strokes: [try XCTUnwrap(ink.stroke(color: .black))]))
+        c.undoManager?.removeAllActions()
         c.instrument = .eraser
         XCTAssertTrue(c.canvas.drawing.strokes.isEmpty)
         XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))

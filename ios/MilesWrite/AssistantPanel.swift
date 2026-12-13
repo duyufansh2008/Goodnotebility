@@ -720,7 +720,9 @@ struct AssistantPanel: View {
                         let prior = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0 : nil }
                         output = try Tutor.output(value, previous: prior)
                         if reply.proposal?["kind"] as? String == "text" || answer.isEmpty {
-                            answer = output?.kind == .text ? (output?.text ?? "") : (output?.title ?? "")
+                            if let output, output.kind == .text {
+                                answer = value["text"] as? String ?? prior?.answer ?? output.text
+                            } else { answer = output?.title ?? "" }
                         }
                     }
                 }

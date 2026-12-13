@@ -101,7 +101,7 @@ type Draw=`);
       edit("const pass=encoder.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});","const pass=passOf({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]},true);");
       edit("      device.queue.submit([encoder.finish()]);", `      if(tracked){
         let resident=0;
-        for(const t of [blank,base,mask,tip,grain])if(t)resident+=t.width*t.height*(t.format==='r8unorm'?1:4);
+        for(const t of [blank,base,mask,tip])if(t)resident+=t.width*t.height*(t.format==='r8unorm'?1:4);
         for(const {texture:t} of tiles.values())resident+=t.width*t.height*4;
         tracked.submit({pending:telemetry!.pending+1,uploads,resident,hits,misses});
       }else device.queue.submit([encoder.finish()]);`);

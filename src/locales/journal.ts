@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-13-page-ink-title":["找準投影片和文件頁碼，保留 PDF 上的筆跡","Find the right page and keep handwriting visible on PDFs"],
+  "2026-12-13-page-ink-body":["調整過順序的投影片和多頁文字，搜尋結果現在會跳到對應頁面。助教查看預設排版的 PDF 時也能看到頁上的手寫批註，已擦除的內容不會重新出現。試算表每列長短不同時，也能讓助教填寫末尾的空白儲存格。","Search now opens the matching slide or text page, even after slides have been rearranged. When the tutor reads a PDF in its default layout, it can see handwritten notes and respects erasures. It can also fill blank cells at the end of shorter spreadsheet rows."],
   "2026-12-12-local-search-title":["從個人首頁開啟畫板，搜尋手寫內容","Find boards and handwriting in your library"],
   "2026-12-12-local-search-body":["進入個人空間後會先看到全部畫板。點左上角的首頁按鈕即可返回。\n在「設定 → 搜尋」開啟本機搜尋後才下載辨識檔案。搜尋畫板名稱、文字、手寫或文件內容，點結果回到原處。用套索圈住筆跡，還能校對、複製或插入文字。","Your library opens first. Tap Home on any board to return.\nTurn on on-device search in Settings → Search to download recognition files. Search board titles, handwriting, text and documents, then open a match at its source. Lasso handwriting to review, copy or insert the recognized text."],
   "2026-12-11-public-oauth-brand-title":["公開首頁與 Google 授權說明","Public homepage and Google authorization details"],

@@ -450,6 +450,11 @@ extension AssistantTests {
         let other = try book("另一账号", foreign: true)
         let results = try await TutorWorkspace.lookup("查找「牛顿定律」", books: [current, hidden, other, reference],
                                                        current: current, blocks: [], recognize: false, limit: 2)
+        let broken = try book("损坏的画板")
+        try Data([1]).write(to: broken.store.url)
+        let supplemental = try await TutorWorkspace.lookup("查找「牛顿定律」", books: [current, broken, reference],
+                                                           current: current, blocks: [], recognize: true, limit: 2)
+        XCTAssertTrue(supplemental.contains { $0.bookID == reference.id })
         let first = try XCTUnwrap(results.first)
         XCTAssertEqual(first.bookID, reference.id)
         XCTAssertEqual(first.hit(in: [reference])?.book.id, reference.id)

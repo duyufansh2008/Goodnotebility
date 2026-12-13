@@ -19,7 +19,7 @@ async function fileKey(doc:DocumentItem){
   const source=doc.original ?? JSON.stringify(doc.pages);
   const chunks=[];
   for(let i=0;i<source.length;i+=1024*1024)chunks.push(await fingerprint(source.slice(i,i+1024*1024)));
-  return fingerprint(JSON.stringify([doc.kind,chunks,doc.rows,doc.notes]));
+  return fingerprint(JSON.stringify([2,doc.kind,chunks,doc.rows,doc.notes]));
 }
 async function fingerprint(value:string){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
@@ -34,7 +34,7 @@ async function revision(db:IDBDatabase,id:number){
   const versions=tx.objectStore('versions');
   const range=IDBKeyRange.bound([board.uuid],[board.uuid,[]],false,true);
   const [keys,values]=await Promise.all([request(versions.getAllKeys(range)),request(versions.getAll(range))]);
-  if(keys.length)return fingerprint(JSON.stringify([board.uuid,board.title,keys,values]));
+  if(keys.length)return fingerprint(JSON.stringify([2,board.uuid,board.title,keys,values]));
 }
 export class Engine{
   private worker!:Worker;

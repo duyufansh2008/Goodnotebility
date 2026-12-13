@@ -2,7 +2,7 @@ import {tr} from './i18n';
 import {overlap,type Box} from './ink';
 import {fileBytes,pageImage} from './local-media';
 import {visibleFrames,pageFrames,validDocument,type DocumentItem} from './documents';
-import {drawPageMarks} from './pdf-ink';
+import {pageInkLayer} from './export-documents';
 import {spreadFrame} from './book-spread';
 import {blockCenter,editableBlock,moveBlock,resizeBlock,rotateBlock} from './blocks';
 import {isSheet,updatedSheet} from './sheet';
@@ -81,10 +81,7 @@ async function details(scene:Scene,item:Target,page:number,signal:AbortSignal){
   let overlay:HTMLCanvasElement|undefined;
   if(item.kind==='pdf'){
     const marks=[...scene.bookInk.values()].filter(s=>s.book?.id===item.id && s.book.page===page);
-    if(marks.length){
-      overlay=document.createElement('canvas');
-      drawPageMarks(overlay,pageFrames(item)[index],marks);
-    }
+    overlay=pageInkLayer(scene,item,pageFrames(item)[index],marks);
   }
   return {image:await previewImage(await pageImage(item,index,signal),overlay)};
 }
@@ -131,9 +128,11 @@ export function boardSession(view:BoardView,question:string){
         after={...before,name:change.name.trim()};summary=before.name+' → '+after.name;
       }else if(change.action==='cells' && isSheet(before)){
         const rows=before.rows.map(row=>row.slice());
+        const columns=Math.max(...rows.map(row=>row.length));
         const edits=change.cells.map(({row,column,value})=>{
           const line=rows[row-1];
-          if(!line || column>line.length)throw invalid();
+          if(!line || column<1 || column>columns)throw invalid();
+          while(line.length<column)line.push('');
           const label=String.fromCharCode(64+column)+row+'  '+JSON.stringify(line[column-1])+' → '+JSON.stringify(value);
           line[column-1]=value;
           return label;

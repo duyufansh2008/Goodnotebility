@@ -149,7 +149,11 @@ struct WritingDesk: View {
                 focusedReader = false
                 if library.current.id == book.id { board.endReading(pending) }
             }) {
-                DocumentReader(block: $pending, drawing: board.drawing, focus: focusedReader)
+                DocumentReader(block: $pending, drawing: board.drawing, focus: focusedReader) { saved in
+                    guard library.current.id == book.id, !account.workspaceLocked else { return }
+                    board.endReading(saved)
+                    board.save()
+                }
             }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
             .onChange(of: photo) { _, item in

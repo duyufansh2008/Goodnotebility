@@ -975,6 +975,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            if let surface = activeSurface, surface.host is UIHostingController<BlockContent>,
+               let content = surface.host.view {
+                let context = UIGraphicsGetCurrentContext()!
+                context.saveGState()
+                context.translateBy(x: content.center.x, y: content.center.y)
+                context.concatenate(content.transform)
+                content.drawHierarchy(in: content.bounds.offsetBy(dx: -content.bounds.midX, dy: -content.bounds.midY),
+                                      afterScreenUpdates: true)
+                context.restoreGState()
+            }
             drawing.image(from: visible, scale: format.scale * canvas.zoomScale).draw(in: bounds)
         }
     }

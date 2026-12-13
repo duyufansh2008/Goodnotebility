@@ -11,8 +11,29 @@ async function office(doc:DocumentItem){
     if(total>officeExpandedLimit)throw Error('Office expansion limit');
   }
   const word=doc.kind==='word';
-  const paths=word?['word/document.xml']:Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  const paths:string[]=[];
+  if(word)paths.push('word/document.xml');
+  else{
+    const read=async(path:string)=>new DOMParser().parseFromString(await zip.file(path)!.async('string'),'application/xml');
+    const manifest=await read('ppt/presentation.xml');
+    const links=await read('ppt/_rels/presentation.xml.rels');
+    const slides=new Map<string,string>();
+    for(const link of links.getElementsByTagNameNS('*','Relationship')){
+      const id=link.getAttribute('Id'),target=link.getAttribute('Target');
+      if(!id || !target || link.getAttribute('TargetMode')==='External')continue;
+      const path=new URL(target,'https://package.invalid/ppt/presentation.xml').pathname.slice(1);
+      if(/^ppt\/slides\/[^/]+\.xml$/.test(path))slides.set(id,path);
+    }
+    const list=manifest.getElementsByTagNameNS('*','sldIdLst')[0];
+    for(const slide of list.children){
+      if(slide.localName!=='sldId')continue;
+      const id=Array.from(slide.attributes).find(a=>a.localName==='id' && a.namespaceURI)?.value;
+      const path=id && slides.get(id);
+      if(!path || !zip.file(path))return [];
+      paths.push(path);
+    }
+    if(paths.length!==doc.pages.length)return [];
+  }
   const texts:string[]=[];
   for(const path of paths){
     const file=zip.file(path);
@@ -43,7 +64,7 @@ export async function extract(doc:DocumentItem,scan:(image:ImageBitmap)=>Promise
     book.pages.forEach((p,i)=>add(i+1,p.text));
     return rows;
   }
-  if(doc.kind==='text' && doc.original){
+  if(doc.kind==='text' && doc.original && doc.pages.length===1){
     add(1,new TextDecoder().decode(fileBytes(doc.original)));
     if(doc.pages.length===1)return rows;
   }

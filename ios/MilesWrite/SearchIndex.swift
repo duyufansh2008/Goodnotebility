@@ -195,7 +195,7 @@ actor BoardSearchIndex {
 
     private var inkVersion: String {
         if #available(iOS 27.0, *) { return "pk-\(PKStrokeRecognizer.recognitionVersion)" }
-        return "vision-\(VNRecognizeTextRequest.defaultRevision)"
+        return "vision-black-\(VNRecognizeTextRequest.defaultRevision)"
     }
 
     func rebuild(_ book: Notebook) async throws {
@@ -496,7 +496,13 @@ actor BoardSearchIndex {
                 let image = UIGraphicsImageRenderer(size: tile.size, format: format).image { context in
                     context.cgContext.setFillColor(UIColor.white.cgColor)
                     context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
-                    drawing.image(from: tile, scale: 2).draw(at: .zero)
+                    let ink = drawing.image(from: tile, scale: 2)
+                    context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                    ink.draw(at: .zero)
+                    context.cgContext.setBlendMode(.sourceIn)
+                    context.cgContext.setFillColor(UIColor.black.cgColor)
+                    context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
+                    context.cgContext.endTransparencyLayer()
                 }
                 if let bitmap = image.cgImage {
                     entries += try recognize(bitmap, frame: tile).filter { cell.contains($0.point) }

@@ -132,7 +132,7 @@ struct CloudArchive {
         try enumerate(board) { items in
             for var item in items {
                 guard let local = item["id"] as? String, validKey(local) else { throw CloudFailure.invalid }
-                let key = checkpoint.aliases?[local] ?? local
+                let key = checkpoint.key(for: local, tool: item["tool"] as? String)
                 guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
                 item["id"] = key
                 try add(key, item)
@@ -229,7 +229,8 @@ struct CloudArchive {
         }
         if records.count <= 100_000, records.reduce(0, { $0 + cost($1) }) <= 1_500_000 {
             let file: Object = ["format": "miles-write", "version": 4, "strokes": records]
-            return try JSONSerialization.data(withJSONObject: file, options: .withoutEscapingSlashes)
+            let bytes = try JSONSerialization.data(withJSONObject: file, options: .withoutEscapingSlashes)
+            if bytes.count <= limit { return bytes }
         }
         var chunks: [Data] = []
         var pending: [Object] = []
@@ -528,6 +529,17 @@ struct CloudCheckpoint: Codable {
     var aliases: [String: String]?
     var versions: [String: CloudVersion]? = [:]
 
+    // Boards synced before 1.2.1 used the geometry digest alone. Resolve
+    // that identity on upgrade so adding paint order does not re-upload ink.
+    func key(for id: String, tool: String?) -> String {
+        if let key = aliases?[id] { return key }
+        guard tool == "pencil" || tool == "marker", id.hasPrefix("mw"),
+              id.utf8.count >= 54, !hashes.keys.contains(id) else { return id }
+        let legacy = String(id.dropFirst(22))
+        if let key = aliases?[legacy] { return key }
+        return hashes[legacy] != nil ? legacy : id
+    }
+
     static func linked(_ remote: CloudCopy, native: Data, cursor: String) throws -> Self {
         guard !cursor.isEmpty, remote.revision > 0, remote.revision < 9_007_199_254_740_990,
               remote.id == "home" || UUID(uuidString: remote.id) != nil else { throw CloudFailure.invalid }
@@ -712,7 +724,7 @@ struct CloudMerge {
         try CloudArchive.enumerate(snapshot) { items in
             for var item in items {
                 guard let raw = item["id"] as? String else { throw CloudFailure.invalid }
-                let key = base.aliases?[raw] ?? raw
+                let key = base.key(for: raw, tool: item["tool"] as? String)
                 item["id"] = key
                 records[key] = item
                 order.append(key)
@@ -769,6 +781,7 @@ struct CloudMerge {
                                after: [String], incoming: Set<String>) throws -> PKDrawing {
         let previous = original.strokes
         let updated = converted.strokes
+        if before == after, incoming.isDisjoint(with: before) { return original }
         guard before.count == previous.count, after.count == updated.count else { throw CloudFailure.unmappable }
         let source = Dictionary(uniqueKeysWithValues: zip(before, previous))
         let sorted = after.sorted {
@@ -805,9 +818,10 @@ struct CloudMerge {
                 if let page = layer(value), let id = value["id"] as? String { after[page, default: []].append(id) }
             }
         }
-        board.drawing = try preservingInk(board.drawing, original: original.drawing,
+        let partitioned = try WebBoard.partitionPDFInk(original)
+        board.drawing = try preservingInk(board.drawing, original: partitioned.drawing,
                                           before: before[""] ?? [], after: after[""] ?? [], incoming: incoming)
-        let existing = Dictionary(uniqueKeysWithValues: original.blocks.map { ($0.id, $0) })
+        let existing = Dictionary(uniqueKeysWithValues: partitioned.blocks.map { ($0.id, $0) })
         for i in board.blocks.indices {
             let id = board.blocks[i].id
             guard let previous = existing[id] else { continue }

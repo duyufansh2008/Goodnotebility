@@ -103,5 +103,5 @@ jobs:
           if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
             --title "Miles Write iOS ${GITHUB_REF_NAME#ios-v}" \
-            --notes "Apple Pencil 改用 UIKit 系统预测，系统 18 起请求低延迟书写。手写识别升级为 Apple PencilKit（系统 27 起），旧系统使用 Vision。新增持久本机索引。按需下载 PaddleOCR 搜索图片和扫描件。支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。请先用 .mwpk 备份重要资料。附带 .sha256 校验文件。[更新日志](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/CHANGELOG.md) · [兼容性、云服务和使用说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/README.md)" \
+            --notes "修复点选橡皮后笔迹消失、橡皮提示分离的问题。整合画布助教、圈选提问和交互练习，改善手写识别、文档批注和 Drive 同步。支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。请先用 .mwpk 备份重要资料。附带 .sha256 校验文件。[更新日志](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/CHANGELOG.md) · [兼容性、云服务和使用说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/ios/README.md)" \
             MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256

@@ -85,6 +85,7 @@ enum SheetFormula {
 
     private final class Evaluation {
         let rows: [[String]]
+        let numbers: [Int: Double]?
         let formulas: [Int: String]
         private var active = Set<Int>()
         private var results: [Int: Result<Double, Failure>] = [:]
@@ -92,6 +93,7 @@ enum SheetFormula {
 
         init(_ block: BoardBlock) {
             rows = block.rows
+            numbers = block.numberCells
             formulas = block.formulaCells ?? [:]
         }
 
@@ -103,6 +105,7 @@ enum SheetFormula {
             else { throw Failure.ref }
             if let cached = results[index] { return try cached.get() }
             guard let formula = formulas[index] else {
+                if range, let numbers { return numbers[index] }
                 let text = rows[row][column].tutorTrim
                 if text.isEmpty { return range ? nil : 0 }
                 guard let value = Double(text), value.isFinite else {
