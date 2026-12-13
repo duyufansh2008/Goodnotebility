@@ -10,7 +10,7 @@ extension WritingDesk {
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds
-                InkRecognition(drawing: selected, rect: box) { text in
+                InkRecognition(drawing: selected, rect: box, workspace: library.workspace) { text in
                     let rect = CGRect(x: box.minX, y: box.maxY + 14,
                                       width: max(220, min(760, box.width)), height: max(60, box.height))
                     board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,

@@ -154,6 +154,87 @@ final class SearchTests: XCTestCase {
         }
     }
 
+    func testTemporalSuiteReusesSmallAndRecognitionStaysOptIn() {
+        let small = SearchAsset.suite(.small)
+        let suite = SearchAsset.suite(.temporal)
+        XCTAssertEqual(Array(suite.prefix(3)).map(\.digest), small.map(\.digest))
+        XCTAssertEqual(suite.suffix(2).reduce(0) { $0 + $1.bytes }, 1_384_031)
+        XCTAssertEqual(suite.suffix(2).map(\.name), ["hanzi-v1.mwt", "notation-v1.mwt"])
+        XCTAssertEqual(SearchModel.initial, .small)
+        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
+    }
+
+    func testTemporalLocalCorrectionsAreScopedAndRequireAlignedCharacters() throws {
+        typealias P = SearchTemporal.Point
+        let a = SearchTemporal.signature([[P(0, 0, 0), P(80, 100, 0.2)]])
+        let scaled = SearchTemporal.signature([[P(30, 25, 0), P(190, 225, 1.4)]])
+        let reversed = SearchTemporal.signature([[P(80, 100, 0), P(0, 0, 0.2)]])
+        XCTAssertEqual(a, scaled)
+        XCTAssertNotEqual(a, reversed)
+        let draft = InkTranscript(lines: [.init(text: "九", choices: ["几"], signatures: [a])])
+        XCTAssertTrue(draft.changedGlyphs("九").isEmpty)
+        XCTAssertTrue(draft.changedGlyphs("九十").isEmpty)
+        let changes = draft.changedGlyphs("几")
+        XCTAssertEqual(changes.count, 1)
+        var mine = InkCorrections()
+        for (key, corrected) in changes { mine.remember(key, as: corrected) }
+        XCTAssertEqual(mine.match(scaled), "几")
+        XCTAssertNil(mine.match(reversed))
+        XCTAssertNil(InkCorrections().match(scaled))
+        XCTAssertNotEqual(InkCorrections.file(workspace: "test"), InkCorrections.file(workspace: ""))
+        let url = InkCorrections.file(workspace: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try mine.write(url)
+        XCTAssertEqual(InkCorrections.read(url).match(a), "几")
+    }
+
+    // Public weights and synthetic coordinates. No user's notes enter this test.
+    func testRealTemporalWeightsRecognizeChineseMathAndLetter() async throws {
+        try await SearchAsset.download(.temporal) { _ in }
+        let suite = SearchAsset.suite(.temporal)
+        let reader = try SearchTemporal(hanzi: suite[3].url, notation: suite[4].url)
+        typealias P = SearchTemporal.Point
+        let middle = [
+            [P(10, 30, 0), P(10, 60, 1)],
+            [P(10, 30, 2), P(90, 30, 3), P(90, 60, 4)],
+            [P(10, 60, 5), P(90, 60, 6)],
+            [P(50, 0, 7), P(50, 100, 8)]
+        ]
+        let word = [
+            [P(44, 4, 0), P(55, 18, 1)],
+            [P(10, 35, 2), P(86, 30, 3)],
+            [P(62, 34, 4), P(50, 60, 5), P(10, 96, 6)],
+            [P(22, 52, 7), P(50, 73, 8), P(90, 95, 9)]
+        ]
+        XCTAssertEqual(reader.chinese(SearchTemporal.signature(middle)).first?.text, "中")
+        XCTAssertEqual(reader.chinese(SearchTemporal.signature(word)).first?.text, "文")
+        let plus = [[P(0, 5, 0), P(9, 5, 1)], [P(5, 0, 2), P(5, 9, 3)]]
+        XCTAssertEqual(reader.notation(plus, mode: .math).first?.text, "+")
+        let letter = [[P(0, 9, 0), P(5, 0, 1), P(9, 9, 2)], [P(2, 7, 3), P(6, 7, 4)]]
+        XCTAssertEqual(reader.notation(letter, mode: .latin).first?.text, "A")
+
+        let strokes = middle.map { trace -> PKStroke in
+            let points = trace.map { p in
+                PKStrokePoint(location: CGPoint(x: p.x, y: p.y), timeOffset: p.t * 0.01,
+                              size: CGSize(width: 3, height: 3), opacity: 1, force: 0.5, azimuth: 0, altitude: 1.4)
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date())
+            return PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        }
+        let drawing = PKDrawing(strokes: strokes)
+        let row = PaddleSearch.Line(bounds: drawing.bounds, strokes: strokes, last: 0)
+        let merged = try reader.fuse(row, image: "牛", confidence: 0.99, mode: .hanzi, personal: InkCorrections())
+        XCTAssertEqual(merged.text, "中")
+        XCTAssertTrue(merged.alternatives.contains("牛"))
+        var personal = InkCorrections()
+        personal.remember(try XCTUnwrap(merged.signatures.first), as: "申")
+        let corrected = try reader.fuse(row, image: "中", confidence: 0.99, mode: .mixed, personal: personal)
+        XCTAssertEqual(corrected.text, "申")
+        let engine = try PaddleSearch(.temporal)
+        let recognized = try engine.recognizeInk(drawing, mode: .hanzi)
+        XCTAssertEqual(recognized.map(\.text).joined(), "中")
+    }
+
     // Downloads only the public model weights. Input is a generated, local test page.
     private func readSample(_ text: String, using model: SearchModel) async throws -> String {
         try await SearchAsset.download(model) { _ in }

@@ -9,7 +9,7 @@ func searchText(_ key: String, _ number: Int? = nil) -> String {
 }
 
 enum SearchModel: String, CaseIterable {
-    case small, medium, quality, vision
+    case small, medium, quality, temporal, vision
     static let initial = SearchModel.small
 
     // Text-only passes do not create a download task or start an ONNX session.
@@ -23,6 +23,7 @@ enum SearchModel: String, CaseIterable {
         case .small: return "PP-OCRv6 Small · 26 MB"
         case .medium: return "PP-OCRv6 Medium · 82 MB"
         case .quality: return "PP-OCRv6 " + searchText("增强") + " · 160 MB"
+        case .temporal: return searchText("笔迹融合") + " · 27.5 MB"
         }
     }
 
@@ -123,7 +124,7 @@ struct SearchAsset {
 
     static func suite(_ model: SearchModel) -> [SearchAsset] {
         guard model != .vision else { return [] }
-        let dictionary = SearchAsset(name: model == .small ? "small.json" : "medium.json", bytes: 112373,
+        let dictionary = SearchAsset(name: model == .small || model == .temporal ? "small.json" : "medium.json", bytes: 112373,
                                      digest: "b50d01361bea9087ccb896a6381c1a8334e2af14ae0f1036571bd06cdc3832bf")
         let mobileDetector = SearchAsset(name: "det.onnx", bytes: 4826518,
                                         digest: "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d")
@@ -134,6 +135,13 @@ struct SearchAsset {
         let medium = SearchAsset(name: "medium.onnx", bytes: 76554979,
                                  digest: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba")
         if model == .quality { return [dictionary, mediumDetector, medium, small] }
+        if model == .temporal {
+            let hanzi = SearchAsset(name: "hanzi-v1.mwt", bytes: 1238609,
+                                    digest: "8890a0c7abb91c89e9252fa5ce77adadceb3669ecc207853aa61b888b79c3038")
+            let notation = SearchAsset(name: "notation-v1.mwt", bytes: 145422,
+                                       digest: "5991806d3c63ca87ef251c0d473906655a96fc3c073f9e3681a90f184b7783d1")
+            return [dictionary, mobileDetector, small, hanzi, notation]
+        }
         return [dictionary, mobileDetector, model == .small ? small : medium]
     }
 
