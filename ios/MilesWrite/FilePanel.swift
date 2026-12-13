@@ -72,9 +72,14 @@ extension WritingDesk {
 
             fileAction("导入本机文件", "square.and.arrow.up") {
                 filesOpen = false
-                importing = true
+                panel = .importFile
             }
             .accessibilityIdentifier("file-import")
+            fileAction("导入图片", "photo.on.rectangle") {
+                filesOpen = false
+                pickingPhoto = true
+            }
+            .accessibilityIdentifier("photo-import")
 
             if let pdf {
                 Divider().padding(.horizontal, 6)

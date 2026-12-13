@@ -285,7 +285,7 @@ final class PaddleSearch {
     }
 
     func recognizeInk(_ drawing: PKDrawing, mode: SearchTemporal.Mode = .mixed,
-                      personal: InkCorrections = InkCorrections(), editing: Bool = false) throws -> [BoardSearchIndex.Entry] {
+                      trainer: InkTrainer? = nil, editing: Bool = false) throws -> [BoardSearchIndex.Entry] {
         var output = [BoardSearchIndex.Entry]()
         for row in try Self.lines(drawing, notation: temporal != nil) {
             try SearchModel.checkPower()
@@ -304,7 +304,7 @@ final class PaddleSearch {
             let point = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
             if let temporal {
                 let fusion = try temporal.fuse(row, image: line?.text ?? "", confidence: line?.confidence ?? 0,
-                                               mode: mode, personal: personal)
+                                               mode: mode, personal: trainer?.initial ?? InkCorrections(), trainer: trainer)
                 guard !fusion.text.isEmpty else { continue }
                 let choices = fusion.alternatives + (line?.alternatives ?? [])
                 output.append(.init(text: fusion.text, label: searchText("手写"), point: point,

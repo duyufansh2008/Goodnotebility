@@ -3,6 +3,82 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
+        for model in [SearchModel.small, .medium, .quality] {
+            for file in SearchAsset.suite(model) {
+                let origin = try XCTUnwrap(file.upstream)
+                XCTAssertEqual(origin.url.host, "huggingface.co")
+                XCTAssertTrue(origin.url.path.hasPrefix("/PaddlePaddle/"))
+                XCTAssertFalse(origin.url.path.contains("/main/"))
+                if file.name.hasSuffix(".onnx") {
+                    XCTAssertEqual(origin.bytes, file.bytes)
+                    XCTAssertNil(origin.yamlHash)
+                } else {
+                    XCTAssertNotNil(origin.yamlHash)
+                    XCTAssertThrowsError(try SearchAsset.canonicalDictionary(Data("corrupt".utf8), hash: origin.yamlHash!))
+                }
+            }
+        }
+        XCTAssertTrue(SearchAsset.suite(.temporal).suffix(2).allSatisfy { $0.upstream == nil })
+        XCTAssertTrue(SearchAsset.permitsRedirect(URL(string: "https://us.aws.cdn.hf.co/file")!))
+        for url in ["https://cdn.hf.co.example.invalid/file", "https://huggingface.co:88/file",
+                    "http://huggingface.co/file", "https://example.invalid"] {
+            XCTAssertFalse(SearchAsset.permitsRedirect(URL(string: url)!))
+        }
+    }
+
+    func testTimingLearnsBoundedRelativeTimeAndIgnoresInvalidStrokes() {
+        let points = (0...20).map { i -> InkSample in
+            let t = Double(i) / 20
+            return InkSample(point: CGPoint(x: 100 * t * t, y: 10), time: t,
+                             force: 1, altitude: 1, azimuth: 0, roll: 0)
+        }
+        var timing = InkTiming()
+        XCTAssertFalse(timing.update([]))
+        XCTAssertFalse(timing.update(Array(points.reversed())))
+        XCTAssertEqual(timing.adjustment(12), 0)
+        for _ in 0..<90 { XCTAssertTrue(timing.update(points)) }
+        XCTAssertEqual(timing.count, 64)
+        XCTAssertGreaterThan(timing.adjustment(12), 0)
+        XCTAssertLessThanOrEqual(timing.adjustment(12), 0.04)
+    }
+
+    func testAutomaticExemplarsAreBoundedAndManualCorrectionsWin() throws {
+        var profile = InkCorrections()
+        for i in 0..<320 {
+            let value = Data([UInt8(i / 256), UInt8(i % 256)] + Array(repeating: 12, count: 6))
+            profile.sample(value, label: "甲", confirmed: false)
+        }
+        XCTAssertEqual(profile.automaticCount, 256)
+        let key = Data(repeating: 240, count: 8)
+        XCTAssertTrue(profile.sample(key, label: "尔", confirmed: false))
+        XCTAssertFalse(profile.sample(key, label: "你", confirmed: false))
+        XCTAssertEqual(profile.match(key), "尔")
+        XCTAssertNil(profile.match(key, allowAutomatic: false))
+        XCTAssertTrue(profile.sample(key, label: "你", confirmed: true))
+        XCTAssertEqual(profile.match(key), "你")
+        profile.remember(key, as: "好")
+        XCTAssertEqual(profile.match(key), "好")
+        XCTAssertEqual(profile.match(key, allowAutomatic: false), "好")
+    }
+
+    func testClearingSamplesRemovesOnlyCurrentWorkspace() async throws {
+        let a = UUID().uuidString, b = UUID().uuidString
+        let worker = BoardSearchIndex()
+        for space in [a, b] {
+            var hints = InkCorrections()
+            hints.sample(Data(repeating: 5, count: 8), label: "人", confirmed: true)
+            try hints.write(InkCorrections.file(workspace: space))
+            try InkCorrections.save(InkTiming(), to: InkTiming.file(workspace: space))
+        }
+        try await worker.resetCorrections(workspace: a)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: InkTiming.file(workspace: a).path))
+        XCTAssertEqual(InkCorrections.read(InkCorrections.file(workspace: a)).automaticCount, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: InkTiming.file(workspace: b).path))
+        XCTAssertEqual(InkCorrections.read(InkCorrections.file(workspace: b)).automaticCount, 1)
+        try await worker.resetCorrections(workspace: b)
+    }
+
     func testFoldAndLongMixedText() {
         let query = BoardSearchIndex.fold("ABC测试")
         let body = String(repeating: "x", count: 1021) + "Ａｂｃ 測\n試"
@@ -230,6 +306,12 @@ final class SearchTests: XCTestCase {
         personal.remember(try XCTUnwrap(merged.signatures.first), as: "申")
         let corrected = try reader.fuse(row, image: "中", confidence: 0.99, mode: .mixed, personal: personal)
         XCTAssertEqual(corrected.text, "申")
+        var automatic = InkCorrections()
+        automatic.sample(try XCTUnwrap(merged.signatures.first), label: "申", confirmed: true)
+        let uncertain = try reader.fuse(row, image: "中", confidence: 0.4, mode: .mixed, personal: automatic)
+        XCTAssertEqual(uncertain.text, "申")
+        let certain = try reader.fuse(row, image: "中", confidence: 0.98, mode: .mixed, personal: automatic)
+        XCTAssertEqual(certain.text, "中")
         let engine = try PaddleSearch(.temporal)
         let recognized = try engine.recognizeInk(drawing, mode: .hanzi)
         XCTAssertEqual(recognized.map(\.text).joined(), "中")

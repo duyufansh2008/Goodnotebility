@@ -48,9 +48,15 @@ function readImage(value) {
   return false;
 }
 async function handle(req,res){
-  const naming=req.url==='/write/api/name';
-  if(!naming && req.url!=='/write/api/ask')return access.route(req,res);
-  access.requireSession(req);
+  const adminRoute=req.url==='/write/api/admin/ask' || req.url==='/write/api/admin/name';
+  const naming=req.url==='/write/api/name' || req.url==='/write/api/admin/name';
+  if(!adminRoute && !naming && req.url!=='/write/api/ask')return access.route(req,res);
+  const session=access.requireSession(req);
+  if(adminRoute){
+    if(session.role!=='admin' || session.subject!==req.headers['x-write-subject'])
+      throw fail(403,'请使用当前管理员账号登录');
+    res.setHeader('X-Accel-Buffering','no');
+  }
   if(req.method!=='POST'){res.setHeader('Allow','POST');throw fail(405,'请使用 POST');}
   if(req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
   if(req.headers['content-type']?.split(';')[0]!=='application/json')throw fail(415,'请求格式错误');

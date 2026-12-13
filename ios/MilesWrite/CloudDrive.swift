@@ -293,7 +293,7 @@ struct CloudArchive {
             let strokes = entries.keys.filter { !$0.isEmpty }.sorted().compactMap { entries[$0]?.value }
             let data = try Self.portable(strokes)
             guard data.count <= Self.limit else { throw CloudFailure.exceeded }
-            let fallback = id == "home" ? "主页" : "云端画板"
+            let fallback = id == "home" ? String(localized: "主页") : String(localized: "云端画板")
             let title = entries[""]?.value?["title"] as? String ?? ""
             let revision = entries.values.map(\.revision).max() ?? 0
             let versions = entries.mapValues { CloudVersion(n: $0.revision, writer: $0.writer, manual: $0.value?["manual"] as? Bool) }
@@ -340,8 +340,8 @@ struct CloudDrive {
         case 200..<300: break
         case 410: throw CloudFailure.conflict
         case 408, 429, 500...599: throw CloudFailure.transient
-        case 401, 403: throw CloudFailure.service("Google Drive 拒绝访问，请检查授权或可用空间。")
-        default: throw CloudFailure.service("Google Drive 请求失败，请检查授权、存储空间或网络连接")
+        case 401, 403: throw CloudFailure.service(String(localized: "Google Drive 拒绝访问，请检查授权或可用空间。"))
+        default: throw CloudFailure.service(String(localized: "Google Drive 请求失败，请检查授权、存储空间或网络连接"))
         }
         return (body, http)
     }
@@ -444,7 +444,7 @@ struct CloudDrive {
         } catch {
             if error is URLError || error is CancellationError { throw error }
             if let reason = error as? CloudFailure, case .transient = reason { throw reason }
-            if uploaded > 0 { throw CloudFailure.service("上传中断，云端可能有未完成的副本。本机画板已保留。") }
+            if uploaded > 0 { throw CloudFailure.service(String(localized: "上传中断，云端可能有未完成的副本。本机画板已保留。")) }
             throw error
         }
     }
@@ -698,7 +698,7 @@ struct CloudMerge {
             incoming.insert(key)
             if key.isEmpty {
                 guard let raw = change.value?["title"] as? String, raw.utf16.count <= 100 else { throw CloudFailure.invalid }
-                name = raw.isEmpty ? (base.board == "home" ? "主页" : "云端画板") : raw
+                name = raw.isEmpty ? (base.board == "home" ? String(localized: "主页") : String(localized: "云端画板")) : raw
             } else {
                 if next[key] == nil { keys.append(key) }
                 next[key] = change.value
@@ -857,7 +857,7 @@ extension CloudDrive {
         let (data, _) = try await transfer(url)
         let page = try JSONDecoder().decode(Query.self, from: data)
         guard page.incompleteSearch != true else { throw CloudFailure.invalid }
-        guard let file = page.files.first else { throw CloudFailure.service("Drive 中还没有原生版偏好。") }
+        guard let file = page.files.first else { throw CloudFailure.service(String(localized: "Drive 中还没有原生版偏好。")) }
         guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
               let size = Int(file.size), (1...4096).contains(size) else { throw CloudFailure.invalid }
         let source = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
@@ -871,7 +871,7 @@ extension CloudDrive {
 extension CloudCheckpoint {
     func tombstone() throws -> Data {
         guard cursor != nil, clock > 0, clock < 9_007_199_254_740_990, pending.isEmpty else {
-            throw CloudFailure.service("请先完成同步，再删除云端画板。")
+            throw CloudFailure.service(String(localized: "请先完成同步，再删除云端画板。"))
         }
         let record: CloudArchive.Object = ["title": "", "uuid": board, "manual": true, "deleted": true]
         let stamp: CloudArchive.Object = ["writer": writer, "n": clock + 1]

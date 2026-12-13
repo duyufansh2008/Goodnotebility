@@ -4,7 +4,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 struct AssistantPanel: View {
-    let session: URLSession
+    @ObservedObject var account: CloudAccount
     let boardID: String
     let snapshot: () -> UIImage
     let blocks: () -> [BoardBlock]
@@ -18,6 +18,8 @@ struct AssistantPanel: View {
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
     @State private var showHistory = false
+    @State private var modelSettings = false
+    @State private var destination = ""
     @State private var showingPages = false
     @State private var source: BoardBlock?
     @StateObject private var speech = TutorSpeech()
@@ -59,6 +61,11 @@ struct AssistantPanel: View {
                     Button { search() } label: { DeskIcon("search", size: 18).frame(width: 36, height: 44).contentShape(Rectangle()) }
                         .accessibilityIdentifier("chat-search").accessibilityLabel("搜索画板")
                 }
+                Button {
+                    modelSettings = true
+                } label: {
+                    Image(systemName: "cpu").frame(width: 38, height: 44)
+                }.accessibilityLabel("AI 模型").disabled(request != nil)
                 historyMenu.disabled(request != nil || !ready)
                 Button {
                     if let close { close() } else { dismiss() }
@@ -80,6 +87,7 @@ struct AssistantPanel: View {
                 .sheet(item: $source) { block in
                     DocumentView(block: block).padding().presentationDragIndicator(.visible)
                 }
+                .sheet(isPresented: $modelSettings, onDismiss: refreshDestination) { TutorModelSettings(account: account) }
                 .sheet(isPresented: $showHistory) {
                     TutorHistory(threads: $history, selected: thread.id, boardID: boardID, choose: select)
                 }
@@ -92,6 +100,7 @@ struct AssistantPanel: View {
         }
         .deskGlass(radius: 26)
         .task(id: boardID) {
+            refreshDestination()
             do {
                 history = try TutorThread.load(boardID)
                 thread = history.first ?? TutorThread()
@@ -105,7 +114,25 @@ struct AssistantPanel: View {
                 }
             } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
         }
+        .onChange(of: account.generation) { _, _ in
+            cancel()
+            speech.stop()
+            refreshDestination()
+            edit = nil
+            pages = []
+            allowedVideo = nil
+            message = ""
+            preview = nil
+            modelSettings = false
+        }
         .onDisappear { cancel(); speech.stop() }
+    }
+
+    private func refreshDestination() {
+        if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "管理员默认模型") }
+        else if let profile = try? TutorVault.read(TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)) {
+            destination = (profile.base.host ?? "") + " · " + profile.assistant
+        } else { destination = "" }
     }
 
     private var historyMenu: some View {
@@ -150,6 +177,9 @@ struct AssistantPanel: View {
                             Label("讲解当前画面", systemImage: "arrow.up.right")
                                 .font(.body.weight(.medium)).frame(minHeight: 44)
                         }.disabled(!ready)
+                        if destination.isEmpty {
+                            Button("设置 AI 接口和模型") { modelSettings = true }
+                        }
                         Text("发送问题会附上当前画面。选择附件时只上传预览，PDF 最多取前两页。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -263,6 +293,9 @@ struct AssistantPanel: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !destination.isEmpty {
+                Text(verbatim: destination).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
             Toggle("允许助教检索此画板中的资料", isOn: $inspect)
                 .font(.footnote).disabled(request != nil)
                 .onChange(of: inspect) { _, enabled in if !enabled { allowedVideo = nil } }
@@ -393,6 +426,13 @@ struct AssistantPanel: View {
         let question = message.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : message.tutorTrim
         partial = ""
         edit = nil
+        let route: TutorRoute
+        do { route = try TutorRoute(account: account) }
+        catch {
+            errorText = error.localizedDescription
+            if !account.workspaceLocked { modelSettings = true }
+            return
+        }
         let video = inspect ? allowedVideo : nil
         allowedVideo = nil
         start("正在读取当前画面") {
@@ -405,10 +445,10 @@ struct AssistantPanel: View {
                 try Task.checkCancellation()
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var body: TutorJSON = ["question": question, "image": picture, "language": Tutor.language,
-                    "history": thread.history, "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
+                    "history": thread.history(for: route.providerID), "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": pages, "canvasActions": true]
                 if !catalog.items.isEmpty { body["board"] = catalog.json }
-                let reply = try await Tutor.stream(session: session, body: body) { progress in
+                let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
                     if !Task.isCancelled { partial = progress; status = "回答中" }
                 }
                 try Task.checkCancellation()
@@ -434,7 +474,7 @@ struct AssistantPanel: View {
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
                 let turn = TutorTurn(question: question, answer: answer,
                                      sources: (pages.isEmpty ? [] : [fileName]) + catalog.sources, output: output,
-                                     references: catalog.references, isEdit: edit != nil)
+                                     references: catalog.references, isEdit: edit != nil, providerID: route.providerID)
                 if let output, reply.proposal?["place"] as? Bool == true, !message.tutorTrim.isEmpty {
                     if reply.proposal?["kind"] as? String == "previous", let prior = thread.turns.last {
                         if !added.contains(prior.id) { apply(output); added.insert(prior.id) }
@@ -624,5 +664,183 @@ private struct TutorHistory: View {
             self.error = error.localizedDescription
             return false
         }
+    }
+}
+
+struct TutorModelSettings: View {
+    @ObservedObject var account: CloudAccount
+    @Environment(\.dismiss) private var dismiss
+    @State private var scope = ""
+    @State private var endpoint = ""
+    @State private var secret = ""
+    @State private var selectedAssistant = ""
+    @State private var selectedNaming = ""
+    @State private var models: [String] = []
+    @State private var errorText = ""
+    @State private var removing = false
+    @State private var saved = false
+    @State private var originalAddress = ""
+    @State private var discovery: Task<Void, Never>?
+
+    private var admin: Bool { account.isAdmin && account.inAccountWorkspace }
+    private var currentScope: String {
+        TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if admin {
+                    Section {
+                        Label("管理员默认模型", systemImage: "checkmark.shield")
+                        Text("管理员登录后，助教和画板命名自动使用服务器现有模型。密钥不会发送到设备。")
+                    }
+                } else {
+                    connection
+                    if !models.isEmpty {
+                        Section("选择模型") {
+                            modelPicker("助教模型", id: "assistant-model", selection: $selectedAssistant)
+                            modelPicker("命名模型", id: "naming-model", selection: $selectedNaming)
+                        }
+                    }
+                    if !errorText.isEmpty {
+                        Text(errorText).foregroundStyle(.red).accessibilityIdentifier("model-error")
+                    }
+                    Section {
+                        Button("保存模型配置") { save() }
+                            .disabled(discovery != nil || !models.contains(selectedAssistant) || !models.contains(selectedNaming)
+                                      || account.workspaceLocked || currentScope != scope)
+                            .accessibilityIdentifier("models-save")
+                        if saved {
+                            Button("移除接口和密钥", role: .destructive) { removing = true }
+                        }
+                    } footer: {
+                        Text("提问和请求 AI 命名时，当前画面、输入内容和所选资料会直接发送到此接口。请使用支持图片输入的模型。")
+                    }
+                }
+            }
+            .navigationTitle("AI 模型")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .confirmationDialog("移除当前空间的接口和密钥？", isPresented: $removing, titleVisibility: .visible) {
+                Button("移除", role: .destructive) {
+                    guard currentScope == scope, !admin else { return }
+                    do { try TutorVault.remove(scope); dismiss() }
+                    catch { errorText = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) {}
+            }
+        }
+        .task {
+            guard !admin, !account.workspaceLocked else { return }
+            scope = currentScope
+            do {
+                if let profile = try TutorVault.read(scope) {
+                    endpoint = profile.base.absoluteString
+                    originalAddress = endpoint
+                    saved = true
+                    models = Array(Set([profile.assistant, profile.naming])).sorted()
+                    selectedAssistant = profile.assistant
+                    selectedNaming = profile.naming
+                }
+            } catch { errorText = error.localizedDescription }
+        }
+        .onDisappear { discovery?.cancel(); secret = "" }
+        .onChange(of: account.generation) { _, _ in discovery?.cancel(); secret = ""; dismiss() }
+        .onChange(of: currentScope) { _, _ in discovery?.cancel(); secret = ""; dismiss() }
+    }
+
+    private var connection: some View {
+        Section {
+            TextField("接口地址", text: Binding(get: { endpoint }, set: { newValue in
+                guard newValue != endpoint else { return }
+                endpoint = newValue
+                secret = ""
+                clearSelection()
+            }))
+            .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityIdentifier("model-endpoint")
+            SecureField(LocalizedStringKey(saved && endpoint == originalAddress ? "已保存密钥，留空沿用" : "API 密钥"),
+                        text: Binding(get: { secret }, set: { value in
+                secret = value
+                clearSelection()
+            }))
+            .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+            .accessibilityIdentifier("model-api-key")
+            Button(action: discover) {
+                if discovery != nil { ProgressView() }
+                else { Label("获取模型列表", systemImage: "arrow.clockwise") }
+            }
+            .disabled(endpoint.tutorTrim.isEmpty || (secret.isEmpty && !(saved && endpoint == originalAddress)))
+            .accessibilityIdentifier("models-discover")
+        } header: {
+            Text("OpenAI 兼容接口")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("填写 HTTPS 接口根地址或版本路径。获取模型列表时只发送密钥，不发送画板。")
+                if account.inAccountWorkspace {
+                    Text("密钥仅保存在本机钥匙串，按账号隔离，不参与同步。")
+                } else {
+                    Text("此设备的游客共用同一配置。共享设备上请在使用后移除密钥。")
+                }
+            }
+        }
+        .disabled(discovery != nil || account.workspaceLocked || currentScope != scope)
+    }
+
+    private func modelPicker(_ title: LocalizedStringKey, id: String, selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("请选择").tag("")
+            ForEach(models, id: \.self) { id in Text(verbatim: id).tag(id) }
+        }.pickerStyle(.navigationLink).accessibilityIdentifier(id)
+    }
+
+    private func clearSelection() {
+        models.removeAll()
+        selectedAssistant = ""
+        selectedNaming = ""
+        errorText = ""
+    }
+
+    private func key() throws -> String {
+        guard scope == currentScope, !account.workspaceLocked, !admin else { throw CloudFailure.identity }
+        if !secret.isEmpty { return try TutorProvider.credential(secret) }
+        guard saved, let profile = try TutorVault.read(scope), profile.base.absoluteString == endpoint
+        else { throw TutorError("请输入有效的 API 密钥。") }
+        return profile.token
+    }
+
+    private func discover() {
+        guard discovery == nil else { return }
+        errorText = ""
+        discovery = Task { @MainActor in
+            defer { discovery = nil }
+            do {
+                let fetched = try await TutorProvider.discover(endpoint: endpoint, key: key())
+                try Task.checkCancellation()
+                guard currentScope == scope, !admin else { return }
+                models = fetched
+                if !models.contains(selectedAssistant) { selectedAssistant = "" }
+                if !models.contains(selectedNaming) { selectedNaming = "" }
+            } catch is CancellationError {}
+            catch { errorText = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。") }
+        }
+    }
+
+    private func save() {
+        do {
+            guard models.contains(selectedAssistant), models.contains(selectedNaming) else { return }
+            let token = try key()
+            let previous = try TutorVault.read(scope)
+            let id = previous?.base.absoluteString == endpoint && previous?.token == token &&
+                previous?.assistant == selectedAssistant ? previous?.id : nil
+            let profile = try TutorProfile(endpoint: endpoint, key: token, assistant: selectedAssistant,
+                                           naming: selectedNaming, id: id ?? UUID())
+            try TutorVault.save(profile, scope: scope)
+            secret = ""
+            dismiss()
+        } catch { errorText = error.localizedDescription }
     }
 }

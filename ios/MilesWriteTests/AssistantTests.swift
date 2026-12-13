@@ -46,11 +46,13 @@ final class AssistantTests: XCTestCase {
     }
 
     func testNoRequestBeforeSendAndServerSchema() throws {
-        let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"])
-        XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/ask")
+        let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"], admin: "fixture-admin")
+        XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/admin/ask")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Write-Subject"), "fixture-admin")
+        XCTAssertThrowsError(try Tutor.request("ask", [:], admin: ""))
         XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://miles.bar")
-        XCTAssertThrowsError(try Tutor.request("ask", ["text": String(repeating: "A", count: 5_242_880)]))
+        XCTAssertThrowsError(try Tutor.request("ask", ["text": String(repeating: "A", count: 5_242_880)], admin: "fixture-admin"))
     }
 
     @MainActor
@@ -296,5 +298,80 @@ extension AssistantTests {
         XCTAssertEqual(TutorMarkdown.parts(content), [
             .paragraph("说明"), .table([["名称", "值"], ["A|B", "$3$"]]), .code("alert(1)")
         ])
+    }
+}
+
+extension AssistantTests {
+    func testProviderAddressDiscoveryAndRequestPrivacy() throws {
+        let key = UUID().uuidString
+        for input in ["", "http://provider.invalid/api", "https://a:b@provider.invalid",
+                      "https://provider.invalid/?secret=test", "https://provider.invalid/#fragment",
+                      "https://provider.invalid/../private", "https://a.invalid/%2e%2e/other", "https://bad host"] {
+            XCTAssertThrowsError(try TutorProvider.endpoint(input))
+        }
+        XCTAssertThrowsError(try TutorProvider.credential("a\r\nb"))
+        XCTAssertThrowsError(try TutorProvider.credential("  "))
+        let base = try TutorProvider.endpoint("https://provider.invalid/tenant/v2/chat/completions/")
+        XCTAssertEqual(base.absoluteString, "https://provider.invalid/tenant/v2")
+        let list = try TutorProvider.request(base: base, key: key, body: nil)
+        XCTAssertEqual(list.url?.absoluteString, "https://provider.invalid/tenant/v2/models")
+        XCTAssertEqual(list.httpMethod, "GET")
+        XCTAssertFalse(list.httpShouldHandleCookies)
+        XCTAssertNil(list.httpBody)
+        XCTAssertNil(list.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(list.value(forHTTPHeaderField: "X-Write-Subject"))
+        XCTAssertNil(list.value(forHTTPHeaderField: "Origin"))
+        XCTAssertEqual(list.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+        let data = Data(#"{"data":[{"id":"z"},{"id":"a"},{"id":"a"},{"id":" "},{"name":"x"}]}"#.utf8)
+        XCTAssertEqual(try TutorProvider.models(data), ["a", "z"])
+        XCTAssertThrowsError(try TutorProvider.models(Data(#"{"data":[]}"#.utf8)))
+    }
+
+    func testProviderRoutingSeparatesModelsAndDoesNotLeakHistory() throws {
+        let key = UUID().uuidString
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: key,
+                                       assistant: "my-assistant", naming: "my-namer")
+        var thread = TutorThread()
+        thread.turns = [TutorTurn(question: "legacy", answer: "private", sources: [], output: nil),
+                        TutorTurn(question: "changed", answer: "old account", sources: [], output: nil, providerID: "before")]
+        XCTAssertTrue(thread.history(for: profile.id.uuidString).isEmpty)
+        thread.turns.append(TutorTurn(question: "new question", answer: "answer", sources: [], output: nil, providerID: profile.id.uuidString))
+        let body: TutorJSON = ["history": thread.history(for: profile.id.uuidString), "question": "explain",
+                                "threadId": "local thread", "pages": ["data:image/jpeg;base64,AAAA"],
+                                "board": ["items": [["ref": 1, "name": "mock file"]]]]
+        for naming in [true, false] {
+            let payload = try TutorProvider.payload(profile, naming: naming, body: body)
+            XCTAssertEqual(payload["model"] as? String, naming ? "my-namer" : "my-assistant")
+            let request = try TutorProvider.request(base: profile.base, key: key, body: payload)
+            XCTAssertEqual(request.url?.absoluteString, "https://provider.invalid/v1/chat/completions")
+            let text = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            for secret in ["local thread", "legacy", "old account", key] { XCTAssertFalse(text.contains(secret)) }
+            XCTAssertEqual(text.contains("new question"), !naming)
+            XCTAssertEqual(text.contains("mock file"), !naming)
+        }
+        XCTAssertThrowsError(try TutorProvider.title("a\nb"))
+        XCTAssertEqual(try TutorProvider.title("“新画板”"), "新画板")
+    }
+
+    func testUntrustedModelCannotAutoInsertOrRequestDisabledSources() throws {
+        func parse(_ content: String, enabled: Bool) throws -> TutorStream {
+            let bytes = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+            return try TutorProvider.parse(bytes, naming: false, catalogEnabled: enabled)
+        }
+        let inspect = #"{"kind":"inspect","ref":1,"page":1}"#
+        XCTAssertThrowsError(try parse(inspect, enabled: false))
+        XCTAssertEqual(try parse(inspect, enabled: true).proposal?["kind"] as? String, "inspect")
+        let suggestion = try parse(#"{"kind":"text","text":"draft","place":true}"#, enabled: false)
+        XCTAssertEqual(suggestion.proposal?["place"] as? Bool, false)
+        XCTAssertEqual(try parse("普通回答", enabled: false).answer, "普通回答")
+    }
+
+    func testVaultKeysSeparateGuestAndAccounts() {
+        let one = TutorVault.scope(subject: "alpha", personal: true)
+        let guest = TutorVault.scope(subject: "", personal: false)
+        XCTAssertNotEqual(one, guest)
+        XCTAssertNotEqual(one, TutorVault.scope(subject: "beta", personal: true))
+        XCTAssertEqual(guest, TutorVault.scope(subject: "alpha", personal: false))
+        XCTAssertFalse(one.contains("alpha"))
     }
 }

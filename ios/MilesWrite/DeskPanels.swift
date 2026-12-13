@@ -46,13 +46,14 @@ extension WritingDesk {
                     }
             }
         case .account:
-            AccountPanel(account: account, exportBoard: { (book.name, try exportWeb()) },
-                         importBoard: { name, data in
-                            let copy = try WebBoard.read(data, viewport: board.canvas.bounds.size)
-                            try create(copy, name)
-                         })
+            webAccountSettings
+        case .importFile:
+            BoardFilePicker { url in
+                panel = nil
+                if let url { load(url, importedCopy: true) }
+            }.ignoresSafeArea()
         case .assistant:
-            AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
+            AssistantPanel(account: account, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
                            snapshot: { board.snapshot() }, blocks: { board.blocks },
                            apply: { board.apply($0) })
                 .id(account.subject)
