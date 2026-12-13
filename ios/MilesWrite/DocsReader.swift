@@ -6,6 +6,7 @@ import SwiftUI
 
 struct DocumentReader: View {
     @Binding var block: BoardBlock
+    var drawing = PKDrawing()
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
     @State private var annotated: URL?
@@ -15,7 +16,9 @@ struct DocumentReader: View {
     @State private var annotating = false
     @State private var takingNote = false
     @State private var error: String?
-    @State private var directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    @State private var directory = PreviewFolder()
+    @State private var revision = UUID()
+    @State private var exporting = false
 
     private var count: Int { pdf?.pageCount ?? chapters.count }
 
@@ -23,8 +26,8 @@ struct DocumentReader: View {
         NavigationStack {
             Group {
                 if let pdf {
-                    PDFReader(document: pdf, page: $block.page, mode: block.mode)
-                        .id(block.mode + "-" + String(block.pageInk?.count ?? 0))
+                    PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:])
+                        .id(block.mode + revision.uuidString)
                 } else if let player {
                     VideoPlayer(player: player)
                 } else if block.kind == .epub && chapters.indices.contains(block.page) {
@@ -79,7 +82,7 @@ struct DocumentReader: View {
                         Menu {
                             ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") }
                             if pdf != nil {
-                                Button { exportPDF() } label: { Label("导出批注 PDF", systemImage: "doc.richtext") }
+                                Button { exportPDF() } label: { Label("导出批注 PDF", systemImage: "doc.richtext") }.disabled(exporting)
                             }
                         } label: { Label("分享", systemImage: "square.and.arrow.up") }
                     }
@@ -104,7 +107,7 @@ struct DocumentReader: View {
                         var map = block.pageInk ?? [:]
                         map[block.page] = bytes
                         block.pageInk = map
-                        refreshPDF()
+                        revision = UUID()
                     }
                 }
             }
@@ -116,12 +119,7 @@ struct DocumentReader: View {
             } message: { Text(error ?? "") }
             .task { await open() }
         }
-        .onDisappear {
-            if !annotating {
-                player?.pause()
-                try? FileManager.default.removeItem(at: directory)
-            }
-        }
+        .onDisappear { player?.pause() }
     }
 
     private var rail: some View {
@@ -142,9 +140,9 @@ struct DocumentReader: View {
     private func open() async {
         guard source == nil, let bytes = block.data else { return }
         do {
-            let folder = directory
+            let folder = directory.url
             let name = (block.title as NSString).lastPathComponent
-            guard !name.isEmpty, ![".", ".."].contains(name) else { throw DocumentError.invalid }
+            guard !name.isEmpty, !name.contains("/"), ![".", ".."].contains(name) else { throw DocumentError.invalid }
             let file = folder.appendingPathComponent(name)
             try await Task.detached {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -153,8 +151,7 @@ struct DocumentReader: View {
             if Task.isCancelled { try? FileManager.default.removeItem(at: folder); return }
             switch block.kind {
             case .pdf:
-                _ = try Documents.document(bytes)
-                refreshPDF()
+                pdf = try Documents.document(bytes)
             case .epub:
                 if block.text.isEmpty {
                     block.text = try await Task.detached {
@@ -170,23 +167,29 @@ struct DocumentReader: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func refreshPDF() {
-        do {
-            let data = try Documents.annotatedPDF(block, drawing: PKDrawing())
-            pdf = try Documents.document(data)
-        } catch { self.error = error.localizedDescription }
-    }
-
     private func exportPDF() {
-        do {
-            let folder = directory.appending(path: "Export")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let output = folder.appending(path: "批注.pdf")
-            let bytes = try Documents.annotatedPDF(block, drawing: PKDrawing())
-            try bytes.write(to: output, options: [.atomic, .completeFileProtection])
-            annotated = output
-        } catch { self.error = error.localizedDescription }
+        guard !exporting else { return }
+        exporting = true
+        let snapshot = block
+        Task {
+            defer { exporting = false }
+            do {
+                let bytes = try await Task.detached(priority: .userInitiated) { [drawing] in
+                    try Documents.annotatedPDF(snapshot, drawing: drawing)
+                }.value
+                let folder = directory.url.appending(path: "Export")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let output = folder.appending(path: "批注.pdf")
+                try bytes.write(to: output, options: [.atomic, .completeFileProtection])
+                annotated = output
+            } catch { self.error = error.localizedDescription }
+        }
     }
+}
+
+private final class PreviewFolder {
+    let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    deinit { try? FileManager.default.removeItem(at: url) }
 }
 
 private struct ActivitySheet: UIViewControllerRepresentable {
@@ -218,11 +221,26 @@ private struct PDFReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var page: Int
     let mode: String
+    let ink: [Int: Data]
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, PDFPageOverlayViewProvider {
         let selection: Binding<Int>
+        let ink: [Int: Data]
         var updating = false
-        init(_ page: Binding<Int>) { selection = page }
+        init(_ page: Binding<Int>, _ ink: [Int: Data]) {
+            selection = page
+            self.ink = ink
+        }
+        func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
+            guard let document = view.document, let data = ink[document.index(for: page)],
+                  let drawing = try? PKDrawing(data: data) else { return nil }
+            let size = Documents.pageSize(page)
+            let density = min(3, 2048 / max(1, size.width, size.height))
+            let image = drawing.image(from: CGRect(origin: .zero, size: size), scale: density)
+            let overlay = UIImageView(image: image)
+            overlay.isUserInteractionEnabled = false
+            return overlay
+        }
         @objc func changed(_ notification: Notification) {
             guard !updating, let view = notification.object as? PDFView,
                   let page = view.currentPage, let document = view.document else { return }
@@ -232,11 +250,12 @@ private struct PDFReader: UIViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator($page) }
+    func makeCoordinator() -> Coordinator { Coordinator($page, ink) }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.displayMode = mode == "double" ? .twoUpContinuous : mode == "flip" ? .singlePage : .singlePageContinuous
         view.displaysAsBook = false
+        view.pageOverlayViewProvider = context.coordinator
         view.displayDirection = mode == "flip" ? .horizontal : .vertical
         if mode == "flip" { view.usePageViewController(true) }
         view.autoScales = true

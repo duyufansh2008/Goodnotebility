@@ -12,7 +12,7 @@ extension Documents {
     // Use the same spread geometry for thumbnails and world-to-page ink export.
     private static func spread(_ block: BoardBlock, pdf: PDFDocument) -> [(Int, CGRect)] {
         let current = min(max(0, block.page), pdf.pageCount - 1)
-        let paired = block.mode == "double" || block.mode == "flip"
+        let paired = block.mode == "double"
         let first = paired ? current - current % 2 : current
         var positions: [(Int, CGRect)] = []
         var x: CGFloat = 0
@@ -87,8 +87,8 @@ extension Documents {
             format.scale = 1
             return UIGraphicsImageRenderer(size: size, format: format).image { context in
                 context.cgContext.scaleBy(x: size.width / 560, y: size.height / 780)
-                UIColor.white.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 560, height: 780))
+                context.cgContext.setFillColor(UIColor.white.cgColor)
+                context.cgContext.fill(CGRect(x: 0, y: 0, width: 560, height: 780))
                 (String(text.prefix(3000)) as NSString).draw(
                     in: CGRect(x: 28, y: 28, width: 504, height: 724),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 18), .foregroundColor: UIColor.black])
@@ -96,7 +96,6 @@ extension Documents {
         }
     }
 
-    @MainActor
     static func annotatedPDF(_ block: BoardBlock, drawing: PKDrawing) throws -> Data {
         guard block.kind == .pdf, let original = block.data else { throw DocumentError.pdf }
         let pdf = try document(original)

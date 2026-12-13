@@ -10,7 +10,13 @@ enum StrokeAssist {
         let size = max(box.width, box.height)
         guard size > 12 else { return nil }
         if length > 0.8 * size {
-            let error = points.map { abs(($0.x-a.x)*(a.y-b.y) - (a.x-b.x)*($0.y-a.y)) / length }.max() ?? .infinity
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            var error: CGFloat = 0
+            for p in points {
+                let cross = (p.x - a.x) * dy - (p.y - a.y) * dx
+                error = max(error, abs(cross) / length)
+            }
             if error <= max(3, 0.065 * length) { return [a, b] }
         }
         guard length < size * 0.23, min(box.width, box.height) >= 9 else { return nil }
