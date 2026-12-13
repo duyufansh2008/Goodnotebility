@@ -128,7 +128,8 @@ extension PencilTests {
         c.instrument = .pen
         c.save()
         let decoded = try BoardStore(url: path).load()
-        XCTAssertTrue(try XCTUnwrap(decoded.drawing.strokes.first).hasMilesFootprint)
+        let reopened = try XCTUnwrap(decoded.drawing.strokes.first)
+        XCTAssertTrue(reopened.hasMilesFootprint, "seed=\(reopened.randomSeed) mask=\(reopened.mask != nil) pen=\(reopened.ink.inkType.rawValue) live=\(stroke.hasMilesFootprint) beforeSave=\(c.drawing.strokes.first?.hasMilesFootprint == true)")
         XCTAssertEqual(c.drawing.strokes.count, 1)
     }
 }
