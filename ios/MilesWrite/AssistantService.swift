@@ -207,7 +207,7 @@ enum Tutor {
     static func check(_ response: URLResponse, type: String) throws {
         guard let http = response as? HTTPURLResponse, http.url?.host == "miles.bar" else { throw TutorError() }
         switch http.statusCode {
-        case 401, 403: throw TutorError("请先在账户设置里登录 Miles Write")
+        case 401, 403: throw TutorError("请先在账户设置里登录 Goodnotebility")
         case 429: throw TutorError("提问过于频繁，请稍后再试")
         case 200 where http.mimeType == type: return
         default: throw TutorError("助教服务暂不可用，请稍后重试")

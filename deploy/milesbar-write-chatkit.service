@@ -1,5 +1,5 @@
 [Unit]
-Description=Miles Write ChatKit streaming backend
+Description=Goodnotebility ChatKit streaming backend
 After=network.target
 [Service]
 User=milesbar-write-ai

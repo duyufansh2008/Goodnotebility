@@ -20,13 +20,13 @@ document.documentElement.lang=language;
 if(language!=='zh-Hans')document.querySelector('link[rel="manifest"]')?.setAttribute('href','/write/manifest.'+language+'.webmanifest');
 if(policy){
   const {title}=policy.copy[language];
-  document.title=title+' · Miles-write';
-  document.querySelector('meta[name="description"]')?.setAttribute('content','Miles-write · '+title);
+  document.title=title+' · Goodnotebility';
+  document.querySelector('meta[name="description"]')?.setAttribute('content',appName+' · '+title);
   target.replaceChildren();
   mount(App,{target,props:{policy}});
 }else{
   document.title=isHome(location.pathname)?appName+' · '+homeCopy.productTitle:
-    tr(location.pathname.endsWith('/changes.html')?'画布更新记录 · Miles':'手写画布 · Miles');
+    tr(location.pathname.endsWith('/changes.html')?'画布更新记录 · Goodnotebility':'手写画布 · Goodnotebility');
   document.querySelector('meta[name="description"]')?.setAttribute('content',homeCopy.intro);
   target.replaceChildren();
   mount(Entrance,{target});

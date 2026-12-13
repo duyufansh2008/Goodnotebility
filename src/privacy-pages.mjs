@@ -1,4 +1,5 @@
 import { policies } from './policies.ts';
+import { appName } from './routes.ts';
 import { privacy, privacyBoardPath, privacyDate, privacyLinks, privacyPath } from './privacy-copy.ts';
 
 const languages = {en:'English','zh-Hans':'简体中文','zh-Hant':'繁體中文'};
@@ -16,7 +17,7 @@ export function escapeHtml(text){
 export function privacyHtml(language){
   const copy=privacy[language];
   const terms=policies.find(policy=>policy.path!==privacyPath);
-  const title=copy.title+' · Miles-write';
+  const title=copy.title+' · '+appName;
   const alternates=Object.entries(privacyPages).map(([lang,path])=>
     '<link rel="alternate" hreflang="'+lang+'" href="https://miles.bar'+path+'">').join('');
   const switcher=Object.entries(privacyPages).map(([lang,path])=>
@@ -33,12 +34,12 @@ export function privacyHtml(language){
 <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(copy.intro)}">
 <link rel="canonical" href="https://miles.bar${privacyPages[language]}">
 ${alternates}<link rel="alternate" hreflang="x-default" href="https://miles.bar${privacyPath}">
-<link rel="icon" href="/write/nib.svg" type="image/svg+xml">
+<link rel="icon" href="/write/nib.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/write/goodnotebility-192.png">
 <meta name="theme-color" content="#f6f7f9"><script src="/write/appearance.js"></script>
 <link rel="stylesheet" href="/write/privacy-reader.css">
 </head><body>
 <header class="privacy-header">
-  <a class="privacy-brand" href="/write/" lang="en">Miles-write</a>
+  <a class="privacy-brand" href="/write/" lang="en">${appName}</a>
   <nav class="privacy-languages" aria-label="Languages">${switcher}</nav>
 </header>
 <main class="privacy-reading">

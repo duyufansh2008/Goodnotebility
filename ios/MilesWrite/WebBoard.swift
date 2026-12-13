@@ -393,7 +393,7 @@ enum WebBoard {
         obj["kind"] = item.webTextDocument == true ? "text" : item.kind.rawValue
         var name = String(item.title.prefix(255))
         while name.utf16.count > 255 { name.removeLast() }
-        obj["name"] = name.isEmpty ? "Miles Write" : name
+        obj["name"] = name.isEmpty ? "Goodnotebility" : name
         if let data = item.data, item.kind != .sheet {
             let mime = item.kind == .pdf ? "application/pdf" : "application/octet-stream"
             obj["original"] = "data:" + mime + ";base64," + data.base64EncodedString()

@@ -27,7 +27,7 @@ struct HomeCopy {
 
     static let simplified = HomeCopy(
         headline: "让想法跃然纸上。",
-        intro: "Miles-write 是一款手写笔记和文档批注应用。用 Apple Pencil、手指或鼠标写笔记、绘制示意图，或在 PDF、Word 和 PowerPoint 上批注。",
+        intro: "Goodnotebility 是一款开源手写笔记应用。用 Apple Pencil、手指或鼠标写笔记、绘制示意图，或在 PDF、Word 和 PowerPoint 上批注。",
         tryWriting: "试写一笔",
         demo: "试写画板",
         paperTitle: "一笔，新的想法",
@@ -55,7 +55,7 @@ struct HomeCopy {
 
     static let traditional = HomeCopy(
         headline: "讓想法躍然紙上。",
-        intro: "Miles-write 是一款手寫筆記及文件批註應用程式。用 Apple Pencil、手指或滑鼠寫筆記、畫示意圖，或在 PDF、Word 和 PowerPoint 上批註。",
+        intro: "Goodnotebility 是一款開源手寫筆記應用程式。用 Apple Pencil、手指或滑鼠寫筆記、畫示意圖，或在 PDF、Word 和 PowerPoint 上批註。",
         tryWriting: "試寫一筆",
         demo: "試寫畫板",
         paperTitle: "一筆，新的想法",
@@ -83,7 +83,7 @@ struct HomeCopy {
 
     static let english = HomeCopy(
         headline: "Let ideas take shape.",
-        intro: "Miles-write is a handwriting, note-taking and document annotation app. Use Apple Pencil, a finger or a mouse to take notes, draw diagrams and mark up PDF, Word and PowerPoint files.",
+        intro: "Goodnotebility is an open-source app for handwritten notes and document annotation. Use Apple Pencil, a finger or a mouse to take notes, draw diagrams and mark up PDF, Word and PowerPoint files.",
         tryWriting: "Try a stroke",
         demo: "Practice board",
         paperTitle: "An idea takes shape",

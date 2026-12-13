@@ -15,7 +15,7 @@ try {
       const errors=[];page.on('pageerror',error=>errors.push(error.message));
       await fixtureSession(page,url,'first-user',{tutorial:true});
       await page.goto(url);
-      await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       assert.equal(await page.getByRole('heading',{name:'Getting started'}).count(),0);
       // Check the first rendered frame, including the ink canvas and the active lesson.
       await page.addInitScript(()=>{

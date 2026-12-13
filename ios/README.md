@@ -1,6 +1,6 @@
-# Miles Write for iOS
+# Goodnotebility for iOS
 
-[更新日志](CHANGELOG.md) · [自动构建](https://github.com/duyufansh2008/milesbar-write/actions/workflows/ios.yml)
+[更新日志](CHANGELOG.md) · [自动构建](https://github.com/duyufansh2008/Goodnotebility/actions/workflows/ios.yml)
 
 ## 开始使用
 
@@ -29,7 +29,7 @@
 
 ## 网页对照与端侧模型
 
-- Web 基线为 `68711e62b8df`。用 `node ios/ci/icons.mjs --check`、`node ios/ci/journal.mjs --check <网页基线目录>` 和 `bun ios/ci/check-ink-model.ts` 核对原始 SVG 路径、三语更新日志和轨迹样例。App 内不运行这些脚本。更新网页内容后分别重新生成资源和数值样例再运行 XCTest。
+- 用 `node ios/ci/icons.mjs --check`、`node ios/ci/journal.mjs --check` 和 `bun ios/ci/check-ink-model.ts` 核对原始 SVG 路径、三语更新日志和轨迹样例。App 内不运行这些脚本。更新网页内容后分别重新生成资源和数值样例再运行 XCTest。
 - 设置 → 性能的「预测轨迹预览」只显示 UIKit 返回的预测触点。系统没有提供预测时，只画实测笔迹。急转、停笔或抬笔时会缩短或清除预览，预测点不会写入存档。省电模式下关闭预览和额外的低延迟请求。
 - iPadOS 18 及以上在使用 Apple Pencil 和自定义笔刷书写期间，通过 UIUpdateLink 请求低延迟事件分发和立即呈现。系统提供预计显示时间时，以它限制预览长度。iPadOS 17 沿用 UIKit 预测和单帧时限。
 - 在 iPadOS / iOS 27 起，套索转文字、画布和文档批注检索使用 PencilKit 的 PKStrokeRecognizer。早期系统或结果为空时使用本机 Vision。套索转文字无需开启搜索。模拟器只支持拉丁字母笔迹，中文需真机验证。

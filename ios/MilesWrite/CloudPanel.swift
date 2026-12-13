@@ -86,7 +86,7 @@ struct AccountPanel: View {
     @ViewBuilder private var signIn: some View {
         SettingsCard("账户") {
             googleButton
-            Text("在系统浏览器中登录 Google，可选择授权访问 Miles Write 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。")
+            Text("在系统浏览器中登录 Google，可选择授权访问 Goodnotebility 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {

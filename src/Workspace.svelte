@@ -185,7 +185,7 @@
     if(id==='settings' && section)url.hash=section;
     section='';
     history.replaceState(personal?{board:id,tabId}:null,'',url);
-    document.title=tr(id==='home'?'个人主页 · Miles':id==='settings'?'设置 · Miles':id===0?'画布更新记录 · Miles':'手写画布 · Miles');
+    document.title=tr(id==='home'?'个人主页 · Goodnotebility':id==='settings'?'设置 · Goodnotebility':id===0?'画布更新记录 · Goodnotebility':'手写画布 · Goodnotebility');
   }
   const settingsModule=()=>import('./SettingsBoard');
   let finishSettingsMount=()=>{};
@@ -285,7 +285,7 @@
         if(Number.isSafeInteger(last) && last>0)lastPersonal=last;
         await refresh();
         if(!authResult && entryPath===workspacePath && history.state?.tabId===tabId && boards.includes(history.state?.board))view=history.state.board;
-        if(view==='home')document.title=tr('个人主页 · Miles');
+        if(view==='home')document.title=tr('个人主页 · Goodnotebility');
         if(google){
           if(authResult==='drive' && driveGranted && sessionStorage.getItem(enabledKey)==='consented')localStorage.setItem(enabledKey,'yes');
           sessionStorage.removeItem(enabledKey);

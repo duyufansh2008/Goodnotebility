@@ -1,4 +1,4 @@
-export const appName = 'Miles-write';
+export const appName = 'Goodnotebility';
 export const homePath = '/write/';
 export const workspacePath = '/write/open.html';
 

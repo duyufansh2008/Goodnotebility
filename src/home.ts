@@ -6,7 +6,7 @@ export const homeContent = {
   'zh-Hans': {
     headline: '让想法跃然纸上。',
     productTitle: '手写笔记与文档批注',
-    intro: 'Miles-write 是一款手写笔记和文档批注应用。用 Apple Pencil、手指或鼠标写笔记、绘制示意图，或在 PDF、Word 和 PowerPoint 上批注。',
+    intro: 'Goodnotebility 是一款开源手写笔记应用。用 Apple Pencil、手指或鼠标写笔记、绘制示意图，或在 PDF、Word 和 PowerPoint 上批注。',
     try: '试写一笔',
     demo: '试写画板',
     paperTitle: '一笔，新的想法',
@@ -27,7 +27,7 @@ export const homeContent = {
   'zh-Hant': {
     headline: '讓想法躍然紙上。',
     productTitle: '手寫筆記與文件批註',
-    intro: 'Miles-write 是一款手寫筆記及文件批註應用程式。用 Apple Pencil、手指或滑鼠寫筆記、畫示意圖，或在 PDF、Word 和 PowerPoint 上批註。',
+    intro: 'Goodnotebility 是一款開源手寫筆記應用程式。用 Apple Pencil、手指或滑鼠寫筆記、畫示意圖，或在 PDF、Word 和 PowerPoint 上批註。',
     try: '試寫一筆',
     demo: '試寫畫板',
     paperTitle: '一筆，新的想法',
@@ -48,7 +48,7 @@ export const homeContent = {
   en: {
     headline: 'Let ideas take shape.',
     productTitle: 'Handwriting and document annotation',
-    intro: 'Miles-write is a handwriting, note-taking and document annotation app. Use Apple Pencil, a finger or a mouse to take notes, draw diagrams and mark up PDF, Word and PowerPoint files.',
+    intro: 'Goodnotebility is an open-source app for handwritten notes and document annotation. Use Apple Pencil, a finger or a mouse to take notes, draw diagrams and mark up PDF, Word and PowerPoint files.',
     try: 'Try a stroke',
     demo: 'Practice board',
     paperTitle: 'An idea takes shape',

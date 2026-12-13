@@ -39,17 +39,15 @@ private struct HomeBrand: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(Color(UIColor(inkHex: "#f6f4ec")))
-                DeskIcon("pencil", size: 20).foregroundStyle(Color(UIColor(inkHex: "#272a25")))
-            }.frame(width: personal ? 32 : 30, height: personal ? 32 : 30)
-            if personal {
-                Text(verbatim: "Miles Write").font(.system(size: compact ? 18 : 21, weight: .semibold)).tracking(-0.8)
-            } else {
-                Text(verbatim: "Miles-write").font(.custom("Georgia-Italic", size: wordmarkSize)).tracking(1)
-            }
+            Image("Brand").resizable().accessibilityHidden(true)
+                .frame(width: personal ? 32 : 30, height: personal ? 32 : 30)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(verbatim: "Goodnotebility")
+                .font(personal ? .system(size: compact ? 18 : 21, weight: .semibold) : .custom("Georgia-Italic", size: wordmarkSize))
+                .tracking(personal ? -0.8 : 1)
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .fixedSize().accessibilityElement(children: .combine)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -129,10 +127,10 @@ private struct PublicHome: View {
         let headline = compact ? max(54, min(83, width * 0.11)) : max(51, min(92, width * 0.061))
         let leadSpacing = min(35, max(18, height * 0.038))
         return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Miles-write")
+            Text(verbatim: "Goodnotebility")
                 .font(.custom("Georgia", size: headline)).tracking(-headline * 0.007)
                 .foregroundStyle(Color(UIColor(inkHex: "#f9f6f0")))
-                .lineLimit(1).minimumScaleFactor(0.76).accessibilityAddTraits(.isHeader)
+                .lineLimit(1).minimumScaleFactor(0.65).accessibilityAddTraits(.isHeader)
                 .offset(y: reduced || entered ? 0 : 14)
                 .animation(reduced ? nil : .timingCurve(0.19, 0.74, 0.25, 1, duration: 0.78), value: entered)
             Text(copy.headline)
@@ -630,7 +628,7 @@ private struct PersonalShelf<Content: View>: View {
                 .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || categoryName.count > 32)
             Button("取消", role: .cancel) {}
         }
-        .alert("Miles Write", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
     }

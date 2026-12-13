@@ -9,7 +9,7 @@
     <array><dict><key>CFBundleURLSchemes</key><array><string>mileswrite</string></array></dict></array>
     <key>CFBundleDocumentTypes</key>
     <array><dict>
-        <key>CFBundleTypeName</key><string>Miles Write</string>
+        <key>CFBundleTypeName</key><string>Goodnotebility</string>
         <key>CFBundleTypeRole</key><string>Editor</string>
         <key>LSHandlerRank</key><string>Owner</string>
         <key>LSItemContentTypes</key><array><string>bar.miles.write.board</string></array>

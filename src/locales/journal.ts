@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-13-goodnotebility-title":["Miles Write 更名為 Goodnotebility","Miles Write is now Goodnotebility"],
+  "2026-12-13-goodnotebility-body":["網頁和主畫面換上了藍色筆跡與橙色鉛筆的新圖示。仍可從原來的網址開啟筆記，無需搬移畫板。原有的 .mileswrite 檔案可以繼續匯入和編輯。","Look for the orange pencil and blue strokes on the web and your Home Screen. Open your notes at the same address without moving your boards. You can still import and edit existing .mileswrite files."],
   "2026-12-13-page-ink-title":["找準投影片和文件頁碼，保留 PDF 上的筆跡","Find the right page and keep handwriting visible on PDFs"],
   "2026-12-13-page-ink-body":["調整過順序的投影片和多頁文字，搜尋結果現在會跳到對應頁面。助教查看預設排版的 PDF 時也能看到頁上的手寫批註，已擦除的內容不會重新出現。試算表每列長短不同時，也能讓助教填寫末尾的空白儲存格。","Search now opens the matching slide or text page, even after slides have been rearranged. When the tutor reads a PDF in its default layout, it can see handwritten notes and respects erasures. It can also fill blank cells at the end of shorter spreadsheet rows."],
   "2026-12-12-local-search-title":["從個人首頁開啟畫板，搜尋手寫內容","Find boards and handwriting in your library"],

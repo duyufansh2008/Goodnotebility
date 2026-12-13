@@ -2,7 +2,7 @@
 
 ## 兼容范围
 
-原生客户端用系统授权窗口登录 Google，用 URLSession 保存 Miles Write 会话。Google 控制台沿用网页已有的 HTTPS 回调 `/write/api/auth/google/callback`。iOS 的 `mileswrite://oauth/complete` 只接收本站的一次性票据，不注册为 Google 回调。管理员密码登录仍调用原有 `admin-session`。账号未登录时仍可在本机书写。
+原生客户端用系统授权窗口登录 Google，用 URLSession 保存 Goodnotebility 会话。Google 控制台沿用网页已有的 HTTPS 回调 `/write/api/auth/google/callback`。iOS 的 `mileswrite://oauth/complete` 只接收本站的一次性票据，不注册为 Google 回调。管理员密码登录仍调用原有 `admin-session`。账号未登录时仍可在本机书写。
 
 App 为每次授权生成随机 state 和 verifier。系统浏览器仅接收 state、SHA-256 challenge。服务端仍校验原有浏览器 Cookie、Google state、PKCE、用户身份和邮箱验证状态。登录完成后，App 在 60 秒内携带票据、state 和 verifier 发起一次 POST 换取会话。服务器仅在校验成功后接受授权并签发会话。URL 不包含会话 Cookie、Google 令牌或 verifier。个人资料和授权信息不得写入 CI 日志、仓库或发布包。
 

@@ -666,7 +666,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MilesWrite/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Miles Write";
+				INFOPLIST_KEY_CFBundleDisplayName = "Goodnotebility";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描纸质文件以导入画板";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -814,7 +814,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MilesWrite/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Miles Write";
+				INFOPLIST_KEY_CFBundleDisplayName = "Goodnotebility";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描纸质文件以导入画板";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

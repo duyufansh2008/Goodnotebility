@@ -150,7 +150,7 @@ export function RenderSettings() {
       {current && <p className="report-source">{title(current[1])} · {current[1].build}{current[1].build!==build && ' · '+tr('历史版本')}</p>}
       <p>{tr('画板显示最近一次采样。书写、平移或缩放至少跨两帧才有读数。网页无法强制屏幕以 120 Hz 刷新。')}</p>
       <div className="render-switch">
-        <Switch key={switchKey} label={tr('把性能统计发送给 Miles Write')} checked={settings.share} size="lg" labelSide="left"
+        <Switch key={switchKey} label={tr('把性能统计发送给 Goodnotebility')} checked={settings.share} size="lg" labelSide="left"
           onChange={share=>save({...settings,share})}/>
       </div>
       <p>{tr('上报包含设备类别、渲染版本、后端、省电模式和直方图。画板内容、触笔坐标、压力和账户标识不会写入性能记录。服务端保留 30 天。')}</p>
