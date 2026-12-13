@@ -44,6 +44,12 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(pencil.waitForExistence(timeout: 10))
         XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(start.exists)
+        let microphone = app.buttons["record-audio"].firstMatch
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(pencil.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
+        XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
+        XCTAssertFalse(app.buttons["view-zoom"].firstMatch.frame.intersects(app.buttons["redo-action"].firstMatch.frame))
         capture(app, "Home to local canvas")
     }
 

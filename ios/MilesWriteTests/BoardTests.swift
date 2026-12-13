@@ -423,3 +423,48 @@ extension BoardTests {
         XCTAssertThrowsError(try again.categorize(original, as: "English"))
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testRecordingReviewPreservesPositionAndBlocksSwitchWhileTranscribing() {
+        let voice = RecordingSession()
+        var audio = Recording()
+        audio.clips = [.init(duration: 10, audio: Data())]
+        let first = BoardBlock(kind: .recording, recording: audio)
+        let other = BoardBlock(kind: .recording, recording: audio)
+        voice.open(first, at: 4.25)
+        voice.busy = "transcribing"
+        XCTAssertTrue(voice.selectForReview(first))
+        XCTAssertFalse(voice.selectForReview(other))
+        XCTAssertEqual(voice.itemID, first.id)
+        XCTAssertEqual(voice.elapsed, 4.25)
+        voice.busy = ""
+        XCTAssertTrue(voice.selectForReview(other))
+        XCTAssertEqual(voice.itemID, other.id)
+        XCTAssertEqual(voice.elapsed, 0)
+    }
+
+    @MainActor
+    func testShelfRenameDoesNotSwitchOrReviveAnotherBoard() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let first = library.current
+        try library.categorize(first, as: "音乐")
+        try library.create(Board(), title: "Reading")
+        let active = library.current
+        try library.rename(first, to: "  乐理  ")
+        XCTAssertEqual(library.current, active)
+        let renamed = try XCTUnwrap(library.books.first { $0.id == first.id })
+        XCTAssertEqual(renamed.name, "乐理")
+        XCTAssertEqual(renamed.category, "音乐")
+        XCTAssertEqual(renamed.waitingForName, false)
+        try library.rename(renamed, to: "  \n ")
+        let reloaded = Library(root: root)
+        XCTAssertEqual(reloaded.current, active)
+        XCTAssertEqual(reloaded.books.last, renamed)
+        try library.archive(renamed)
+        XCTAssertThrowsError(try library.rename(renamed, to: "Archived"))
+        try library.activate(subject: "other-workspace")
+        XCTAssertThrowsError(try library.rename(active, to: "Cross-workspace"))
+    }
+}

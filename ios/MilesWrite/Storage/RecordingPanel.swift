@@ -47,7 +47,7 @@ struct RecordingBlock: View {
                 if voice.isCapturing(item.id) {
                     HStack {
                         Image(systemName: "record.circle.fill").foregroundStyle(.red)
-                        Text(voice.paused ? "已暂停" : "正在录音").fontWeight(.medium)
+                        Text(voice.paused ? String(localized: "已暂停") : String(localized: "正在录音")).fontWeight(.medium)
                         Spacer()
                         if !voice.marks.isEmpty {
                             Label(String(voice.marks.count), systemImage: "bookmark.fill")
@@ -100,12 +100,14 @@ struct RecordingBlock: View {
 struct RecordingPanel: View {
     @ObservedObject var voice: RecordingSession
     @ObservedObject var account: CloudAccount
+    @State private var detent = PresentationDetent.large
 
     var body: some View {
         Color.clear
             .sheet(isPresented: $voice.expanded) {
                 RecordingDocument(voice: voice, account: account)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.medium, .large], selection: $detent)
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $voice.settings) { VoiceSettings(voice: voice) }
             .alert("录音笔记", isPresented: Binding(get: {
@@ -126,6 +128,8 @@ private struct RecordingDocument: View {
     @State private var rename = false
     @State private var name = ""
     @State private var query = ""
+    @State private var matches: [Recording.Cue] = []
+    @FocusState private var searching: Bool
     @State private var follow = true
     @State private var replace = false
     @State private var exportURL: URL?
@@ -135,12 +139,10 @@ private struct RecordingDocument: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                if let data = voice.note {
-                    playback(data)
-                    document(data)
-                }
-                if !voice.error.isEmpty { Text(voice.error).font(.footnote).foregroundStyle(.red) }
+            ViewThatFits(in: .vertical) {
+                contents
+                ScrollView { contents.fixedSize(horizontal: false, vertical: true) }
+                    .scrollDismissesKeyboard(.interactively)
             }
             .padding(.horizontal)
             .navigationTitle(voice.item?.title ?? "")
@@ -153,6 +155,10 @@ private struct RecordingDocument: View {
                     Button("完成") { voice.expanded = false }
                 }
             }
+        }
+        .onChange(of: voice.tab) { _, _ in query = ""; follow = !searching }
+        .onChange(of: searching) { _, focused in
+            if focused { follow = false }
         }
         .sheet(isPresented: $documentSettings) { VoiceSettings(voice: voice) }
         .sheet(isPresented: $replay) {
@@ -170,12 +176,26 @@ private struct RecordingDocument: View {
             TextField("录音名称", text: $name)
             Button("取消", role: .cancel) {}
             Button("保存") {
-                if var item = voice.item, !name.isEmpty {
-                    item.title = String(name.prefix(120)); voice.board?.change(item.id, to: item)
+                let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if var item = voice.item, !title.isEmpty {
+                    item.title = title
+                    voice.board?.change(item.id, to: item)
                 }
-            }
+            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 120)
+        } message: {
+            Text("录音名称最多 120 个字符")
         }
         .onDisappear { if !voice.expanded { clean() } }
+    }
+
+    private var contents: some View {
+        VStack(spacing: 12) {
+            if let data = voice.note {
+                playback(data)
+                document(data).frame(minHeight: 220)
+            }
+            if !voice.error.isEmpty { Text(voice.error).font(.footnote).foregroundStyle(.red) }
+        }
     }
 
     private func playback(_ note: Recording) -> some View {
@@ -195,42 +215,49 @@ private struct RecordingDocument: View {
             HStack {
                 Text(Recording.clock(voice.elapsed)); Spacer(); Text(Recording.clock(note.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Menu {
                     ForEach([0.5,0.75,1,1.25,1.5,2,2.5] as [Float], id: \.self) { speed in
                         Button(speed.formatted()+"×") { voice.rate = speed; voice.seek(voice.elapsed) }
                     }
-                } label: { Text(voice.rate.formatted()+"×").font(.subheadline).frame(minWidth: 40, minHeight: 36) }
-                Spacer()
+                } label: {
+                    Text(voice.rate.formatted()+"×").font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                Spacer(minLength: 0)
                 control("gobackward.15", "快退 15 秒") { voice.seek(voice.elapsed-15) }
                 control(voice.playing ? "pause.circle.fill" : "play.circle.fill", "播放或暂停", action: voice.togglePlay)
                     .font(.title).foregroundStyle(Color.accentColor)
                 control("goforward.15", "快进 15 秒") { voice.seek(voice.elapsed+15) }
-                Spacer()
+                Spacer(minLength: 0)
                 control("bookmark.fill", "标记重点", action: voice.mark)
             }
             if !voice.busy.isEmpty || preparingExport {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(preparingExport ? "正在导出…" : voice.busy).font(.caption)
+                    Text(preparingExport ? String(localized: "正在导出…") : voice.busy).font(.caption)
                     if !voice.busy.isEmpty { Button("取消") { voice.cancelTask() } }
                 }
             }
         }
     }
     private func control(_ symbol: String, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(minWidth: 36, minHeight: 35).contentShape(Rectangle()) }
+        Button(action: action) { Image(systemName: symbol).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
             .accessibilityLabel(label)
     }
     @ViewBuilder private var actions: some View {
         Button("语音转文字") { requestText() }.disabled(voice.locked)
-        Button("搜索录音") { voice.expanded = true; voice.tab = 0; follow = false }
+        Button("搜索录音") {
+            voice.tab = 0
+            follow = false
+            searching = true
+        }.disabled(voice.note?.transcript.isEmpty != false)
         Button("标记重点") { voice.mark() }
         Button("查看书签") { voice.expanded = true; voice.tab = 2 }
         Button("笔记回放") { replay = true }.disabled(voice.note?.ink.isEmpty != false)
-        Button(voice.note?.locked == true ? "解锁位置" : "锁定位置") { voice.update { $0.locked.toggle() } }
-        Button(voice.followInk ? "关闭笔记回听" : "开启笔记回听") { voice.followInk.toggle() }
-        Button(voice.skipSilence ? "保留静音" : "跳过静音") { voice.skipSilence.toggle() }
+        Button(voice.note?.locked == true ? String(localized: "解锁位置") : String(localized: "锁定位置")) { voice.update { $0.locked.toggle() } }
+        Button(voice.followInk ? String(localized: "关闭笔记回听") : String(localized: "开启笔记回听")) { voice.followInk.toggle() }
+        Button(voice.skipSilence ? String(localized: "保留静音") : String(localized: "跳过静音")) { voice.skipSilence.toggle() }
         Button("继续录音") { voice.expanded = false; voice.begin(append: true) }.disabled(voice.locked)
         Button("裁剪或分割副本") { voice.pause(); rangeEditor = true }.disabled(voice.locked)
         Button("复制到画板") {
@@ -295,8 +322,21 @@ private struct RecordingDocument: View {
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("搜索录音", text: $query).font(.subheadline)
+                            .focused($searching).submitLabel(.search)
+                            .autocorrectionDisabled().frame(minHeight: 44)
                         if !query.isEmpty { control("xmark.circle", "清除搜索") { query = "" } }
-                        Button(follow ? "跟随中" : "跟随播放") { follow.toggle() }.font(.caption).foregroundStyle(Color.accentColor)
+                        Button {
+                            if !follow {
+                                searching = false
+                                query = ""
+                            }
+                            follow.toggle()
+                        } label: {
+                            Text(follow ? String(localized: "跟随中") : String(localized: "跟随播放")).font(.caption.weight(.medium))
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityAddTraits(follow ? .isSelected : [])
                     }
                     if voice.tab == 0 && note.partial { Button("有新片段，重新转写全部") { requestText() }.font(.caption) }
                     if voice.tab == 1 {
@@ -310,17 +350,25 @@ private struct RecordingDocument: View {
     }
 
     private func transcript(_ rows: [Recording.Cue]) -> some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = term.isEmpty ? rows : matches
         let active = rows.last { $0.time <= voice.elapsed }?.id
+        let target = follow && term.isEmpty ? active : nil
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(rows.filter { query.isEmpty || $0.display.localizedStandardContains(query) }) { row in
+                    if visible.isEmpty {
+                        Text("没有匹配的录音文字").font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    }
+                    ForEach(visible) { row in
                         HStack(alignment: .top, spacing: 6) {
                             Button { voice.seek(row.time, start: true) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(Recording.clock(row.time)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                                     Text(row.display).font(.subheadline).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             control("pencil.and.scribble", "定位对应笔迹") { voice.reveal(row.time) }
                         }
@@ -340,11 +388,24 @@ private struct RecordingDocument: View {
                         }
                     }
                 }
-            }.simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in follow = false })
-            .onChange(of: active, initial: true) { _, id in
-                if follow, query.isEmpty, let id { proxy.scrollTo(id, anchor: .center) }
             }
+            .frame(minHeight: 120)
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in
+                if follow { follow = false }
+            })
+            .onChange(of: target, initial: true) { _, id in
+                if let id { proxy.scrollTo(id, anchor: .center) }
+            }
+            // Keep substring matching off the 90 ms playback clock.
+            .onChange(of: term, initial: true) { updateMatches(rows, term) }
+            .onChange(of: rows) { updateMatches(rows, term) }
+            .onChange(of: voice.itemID) { _, _ in query = ""; matches = []; follow = true }
         }
+    }
+
+    private func updateMatches(_ rows: [Recording.Cue], _ term: String) {
+        matches = term.isEmpty ? [] : rows.filter { $0.display.localizedStandardContains(term) }
     }
 
     private func revise(_ row: Recording.Cue, to value: String?) {
@@ -406,7 +467,8 @@ struct RecordButton: View {
                 .frame(width: 48, height: step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
-        .accessibilityIdentifier("record-audio").accessibilityLabel(voice.capturing ? "结束录音" : "开始录音")
+        .accessibilityIdentifier("record-audio")
+        .accessibilityLabel(voice.capturing ? Text("结束录音") : Text("开始录音"))
         .contextMenu {
             if voice.capturing {
                 Button("定位录音卡片") { voice.locateRecording() }
@@ -439,11 +501,15 @@ private struct InkReplay: View {
                 }
                 if let row = voice.currentRow { Text(row.display).font(.body).lineLimit(4) }
                 Slider(value: Binding(get: { voice.elapsed }, set: { voice.seek($0) }), in: 0...note.duration)
-                HStack(spacing: 24) {
-                    Text(Recording.clock(voice.elapsed)).monospacedDigit()
-                    Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15") }
-                    Button(action: voice.togglePlay) { Image(systemName: voice.playing ? "pause.fill" : "play.fill") }
-                    Button { voice.seek(voice.elapsed + 15) } label: { Image(systemName: "goforward.15") }
+                    .accessibilityLabel("播放进度").accessibilityValue(Recording.clock(voice.elapsed))
+                HStack(spacing: 12) {
+                    Text(Recording.clock(voice.elapsed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44) }
+                        .accessibilityLabel("快退 15 秒")
+                    Button(action: voice.togglePlay) { Image(systemName: voice.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44) }
+                        .accessibilityLabel("播放或暂停")
+                    Button { voice.seek(voice.elapsed + 15) } label: { Image(systemName: "goforward.15").frame(width: 44, height: 44) }
+                        .accessibilityLabel("快进 15 秒")
                 }.font(.title3)
             }.padding().navigationTitle("笔记回放").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() } }

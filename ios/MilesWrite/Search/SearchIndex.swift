@@ -4,6 +4,12 @@ import CryptoKit
 import PDFKit
 import Vision
 
+/// Recording cues use fractional seconds and a transcript tab, never a document page.
+struct RecordingLocation: Codable, Equatable {
+    let time: Double
+    let summary: Bool
+}
+
 struct SearchHit: Identifiable {
     let id = UUID()
     let book: Notebook
@@ -14,6 +20,13 @@ struct SearchHit: Identifiable {
     let page: Int?
     var approximate = false
     var bounds: CGRect?
+    var recording: RecordingLocation?
+
+    /// Exact results from a later book can displace an earlier approximate hit.
+    static func ranked(_ existing: [SearchHit], adding batch: [SearchHit], limit: Int) -> [SearchHit] {
+        let all = existing + batch
+        return Array((all.filter { !$0.approximate } + all.filter(\.approximate)).prefix(limit))
+    }
 }
 
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
@@ -27,6 +40,7 @@ actor BoardSearchIndex {
         var block: String?
         var page: Int?
         var localRecording: Bool?
+        var recording: RecordingLocation?
         var alternatives: [String] = []
         var bounds: CGRect?
     }
@@ -191,6 +205,7 @@ actor BoardSearchIndex {
             stamp = "\(inode)-\(date)-\(attrs[.size] ?? 0)"
         }
         if ink { stamp += "-\(inkVersion)-\(engine?.model.rawValue ?? "none")" }
+        if !ink { stamp += "-cue-v2" }
         return stamp + Locale.preferredLanguages.joined(separator: ",")
     }
 
@@ -226,7 +241,9 @@ actor BoardSearchIndex {
                 content.recording?.peaks = []
                 content.pageInk = nil
                 content.documentInk = nil
-                let tag = SearchStore.hash(try PropertyListEncoder().encode(content))
+                let hash = SearchStore.hash(try PropertyListEncoder().encode(content))
+                // Refresh legacy time-as-page entries while reusing PDF and Office parts.
+                let tag = item.kind == .recording ? "cue-v2-\(Locale.preferredLanguages.first ?? "")-" + hash : hash
                 if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
         }
@@ -250,11 +267,11 @@ actor BoardSearchIndex {
                 guard hits.count < limit else { return false }
                 if let snippet = Self.excerpt(row.text, matching: query) {
                     hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
-                                          block: row.block, page: row.page, bounds: row.bounds))
+                                          block: row.block, page: row.page, bounds: row.bounds, recording: row.recording))
                 } else if recognize, similar.count < limit,
                           row.alternatives.contains(where: { Self.fold($0).contains(query) }) || Self.near(Self.fold(row.text), query) {
                     similar.append(SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
-                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds))
+                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds, recording: row.recording))
                 }
             }
             return hits.count < limit
@@ -302,10 +319,10 @@ actor BoardSearchIndex {
         for item in board.blocks {
             try Task.checkCancellation()
             let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
-            func add(_ value: String, _ label: String, _ page: Int? = nil) {
+            func add(_ value: String, _ label: String, _ page: Int? = nil, recording: RecordingLocation? = nil) {
                 if !value.isEmpty {
                     output.append(Entry(text: value, label: label, point: center, block: item.id, page: page,
-                                        localRecording: item.kind == .recording ? true : nil))
+                                        localRecording: item.kind == .recording ? true : nil, recording: recording))
                 }
             }
             add(item.title, searchText("名称"))
@@ -315,8 +332,13 @@ actor BoardSearchIndex {
             switch item.kind {
             case .recording:
                 if let audio = item.recording {
-                    for cue in audio.transcript + audio.summary {
-                        add(cue.display, "录音 " + Recording.clock(cue.time), Int(cue.time))
+                    let transcript = searchText("录音文稿")
+                    let summary = searchText("录音重点")
+                    for cue in audio.transcript {
+                        add(cue.display, transcript, recording: RecordingLocation(time: cue.time, summary: false))
+                    }
+                    for cue in audio.summary {
+                        add(cue.display, summary, recording: RecordingLocation(time: cue.time, summary: true))
                     }
                 }
             case .text: add(item.text, searchText("文字"))

@@ -36,80 +36,154 @@ extension View {
     }
 }
 
+/// Geometry is shared by the dock and its flyouts, including split-screen windows.
+struct DeskLayout {
+    let safe: CGRect
+    let dock: CGRect
+    let step: CGFloat
+    let scrolls: Bool
+
+    init(size: CGSize, insets: EdgeInsets) {
+        let left = max(14, insets.leading), top = max(12, insets.top)
+        let width = max(1, size.width - left - max(14, insets.trailing))
+        let height = max(1, size.height - top - max(12, insets.bottom))
+        safe = CGRect(x: left, y: top, width: width, height: height)
+        // File, recording, assistant and settings sit alongside the drawing tools.
+        let slots = CGFloat(Instrument.allCases.count + 4)
+        step = min(48, max(44, (height - 8) / slots))
+        let full = slots * step + 8
+        scrolls = full > height + 0.01
+        let visible = min(full, height)
+        dock = CGRect(x: safe.maxX - 56, y: safe.midY - visible / 2, width: 56, height: visible)
+    }
+
+    var workWidth: CGFloat { max(1, dock.minX - 10 - safe.minX) }
+    var workCenter: CGFloat { safe.minX + workWidth / 2 }
+    var panelWidth: CGFloat { min(256, workWidth) }
+    var footerWidth: CGFloat { min(288, max(1, workWidth - 100)) }
+    var footerCenter: CGFloat { max(safe.midX, safe.minX + 100 + footerWidth / 2) }
+
+    func pickerWidth(focused: Bool) -> CGFloat {
+        let reserved: CGFloat = 52 + (focused ? (workWidth >= 470 ? 150 : 52) : 0)
+        return max(44, min(168, workWidth - reserved))
+    }
+}
+
 extension WritingDesk {
     var deskControls: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let step = max(28, min(48, (size.height - 20) / 10))
-            let edge = max(14, geo.safeAreaInsets.trailing)
-            let top = (size.height - 10 * step - 8) / 2
-            ZStack(alignment: .topLeading) {
-                Color.clear.allowsHitTesting(false)
-                if board.palette || filesOpen {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { closePopups() }
-                }
-                HStack(spacing: 8) {
-                    Button {
-                        closePopups()
-                        if saveCurrent() { showLibrary = true }
-                    } label: {
-                        DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
-                    }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
-                    boardPicker(width: min(147, max(size.width < 420 ? 92 : 118, size.width * 0.18)))
-                    if board.isFocused { exitFocusButton(width: size.width) }
-                }
-                .foregroundStyle(Color.primary).offset(x: max(14, geo.safeAreaInsets.leading), y: max(14, geo.safeAreaInsets.top))
-                history.offset(x: max(16, geo.safeAreaInsets.leading), y: size.height - 48 - max(16, geo.safeAreaInsets.bottom))
-                statusBar(width: max(100, size.width - 224))
-                    .position(x: size.width / 2, y: size.height - max(8, geo.safeAreaInsets.bottom) - 10)
-                toolbar(step: step)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: board.instrument)
-                    .position(x: size.width - edge - 28, y: size.height / 2)
-                if board.palette {
-                    let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
-                    let y = top + max(0, min(145, CGFloat(slot) * step - 18))
-                    BrushPalette(board: board, finger: $fingerDrawing, width: min(216, max(150, size.width - 126)))
-                        .frame(width: size.width - edge - 66, alignment: .trailing)
-                        .offset(y: y)
-                }
-                if filesOpen {
-                    webFiles.transition(.scale(scale: 0.93, anchor: .trailing).combined(with: .opacity)).frame(maxHeight: size.height - 60)
-                        .position(x: size.width - edge - 64 - 128, y: size.height / 2)
-                }
-                if let staged { placement(staged, size: size) }
-                if let point = board.pencilMenu {
-                    pencilWheel(point, size: size)
-                }
-                if board.instrument == .lasso, let ink = board.inkSelection {
-                    LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
-                }
-                contextualBar.frame(width: size.width).position(x: size.width / 2, y: size.height - 92 - geo.safeAreaInsets.bottom)
-                if meter {
-                    Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
-                        .font(.caption.monospacedDigit()).padding(8).deskMaterial()
-                        .position(x: size.width / 2, y: max(30, geo.safeAreaInsets.top + 20))
-                        .allowsHitTesting(false)
-                }
-                if tutorVisible { tutor(in: size) }
-                if let block = sheetInPlace {
-                    InlineSheet(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
-                        if let result { board.apply(result, centerNew: false) }
-                        sheetInPlace = nil
-                    }.id(block.id)
-                }
-                if let block = editingInPlace {
-                    InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
-                        if var result {
-                            if result.text != block.text { result.exerciseCode = nil }
-                            board.apply(result, centerNew: false)
-                        }
-                        editingInPlace = nil
-                    }.id(block.id)
-                }
+        // Canvas coordinates span the whole window. Measure the unobscured area
+        // before expanding the overlay so the controls also avoid the camera cutout.
+        GeometryReader { available in
+            GeometryReader { canvas in
+                let window = canvas.frame(in: .global)
+                let region = available.frame(in: .global)
+                let edges = available.safeAreaInsets
+                let insets = EdgeInsets(top: region.minY - window.minY + edges.top,
+                                        leading: region.minX - window.minX + edges.leading,
+                                        bottom: window.maxY - region.maxY + edges.bottom,
+                                        trailing: window.maxX - region.maxX + edges.trailing)
+                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets))
             }
-            .buttonStyle(.plain)
+            .ignoresSafeArea(.container)
         }
-        .ignoresSafeArea(.container)
+    }
+
+    private func controls(size: CGSize, layout: DeskLayout) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.allowsHitTesting(false)
+            if board.palette || filesOpen {
+                Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
+            }
+            navigationControls(layout)
+            toolPanels(layout)
+            if let staged { placement(staged, size: size) }
+            if let point = board.pencilMenu {
+                pencilWheel(point, size: size)
+            }
+            if board.instrument == .lasso, let ink = board.inkSelection {
+                LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
+            }
+            contextualControls(layout)
+            if meter && !filesOpen && !board.palette {
+                Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
+                    .font(.caption.monospacedDigit()).padding(8).deskMaterial()
+                    .position(x: layout.workCenter, y: layout.safe.minY + (layout.workWidth < 780 ? 76 : 24))
+                    .allowsHitTesting(false)
+            }
+            if tutorVisible { tutor(in: size) }
+            if let block = sheetInPlace {
+                InlineSheet(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
+                    if let result { board.apply(result, centerNew: false) }
+                    sheetInPlace = nil
+                }.id(block.id)
+            }
+            if let block = editingInPlace {
+                InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
+                    if var result {
+                        if result.text != block.text { result.exerciseCode = nil }
+                        board.apply(result, centerNew: false)
+                    }
+                    editingInPlace = nil
+                }.id(block.id)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                closePopups()
+                if saveCurrent() { showLibrary = true }
+            } label: {
+                DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
+            }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
+            boardPicker(width: layout.pickerWidth(focused: board.isFocused))
+            if board.isFocused { exitFocusButton(width: layout.workWidth) }
+        }
+        .foregroundStyle(Color.primary).offset(x: layout.safe.minX, y: layout.safe.minY)
+        history.offset(x: layout.safe.minX, y: layout.safe.maxY - 48)
+        statusBar(width: layout.footerWidth)
+            .position(x: layout.footerCenter, y: layout.safe.maxY - 24)
+        toolbar(layout)
+            .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.2), value: board.instrument)
+            .position(x: layout.dock.midX, y: layout.dock.midY)
+    }
+
+    @ViewBuilder private func toolPanels(_ layout: DeskLayout) -> some View {
+        if board.palette {
+            let width = min(228, layout.panelWidth)
+            let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
+            let y = layout.dock.minY + min(145, max(0, CGFloat(slot) * layout.step - 18))
+            let top = min(y, max(layout.safe.minY, layout.safe.maxY - 280))
+            BrushPalette(board: board, finger: $fingerDrawing, width: width)
+                .frame(maxHeight: max(1, layout.safe.maxY - top), alignment: .top)
+                .offset(x: layout.dock.minX - 10 - width, y: top)
+        }
+        if filesOpen {
+            webFiles(width: layout.panelWidth)
+                .frame(maxHeight: layout.safe.height)
+                .position(x: layout.dock.minX - 10 - layout.panelWidth / 2, y: layout.safe.midY)
+                .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96, anchor: .trailing).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
+        if !filesOpen && !board.palette && board.pencilMenu == nil &&
+            (board.status == .unreadable || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
+            if board.status == .unreadable {
+                contextualBar.frame(width: layout.workWidth)
+                    .position(x: layout.workCenter, y: layout.safe.midY)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    contextualBar.fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) { contextualBar }
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                .frame(width: layout.workWidth, height: 54)
+                .position(x: layout.workCenter, y: layout.safe.maxY - 86)
+            }
+        }
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
@@ -142,7 +216,7 @@ extension WritingDesk {
                                   tutorVisible = false
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
                                   tutorVisible = false
-                                  openResult(hit.book, point: hit.point, id: hit.block, page: hit.page)
+                                  openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds))
                               })
         }.id(account.subject)
     }
@@ -163,9 +237,9 @@ extension WritingDesk {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "viewfinder")
-                if width >= 560 { Text("退出专注") }
+                if width >= 470 { Text("退出专注").lineLimit(1) }
             }
-            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .frame(width: width >= 470 ? 142 : 44, height: 44)
             .contentShape(Capsule()).deskMaterial()
         }
         .accessibilityLabel("退出专注").accessibilityIdentifier("focus-exit")
@@ -189,29 +263,44 @@ extension WritingDesk {
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
             fileExtras
         } label: {
-            HStack {
-                Text(verbatim: book.name).lineLimit(1).font(.system(size: 15))
-                Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                if width >= 82 {
+                    Text(verbatim: book.name).lineLimit(1).truncationMode(.middle).font(.subheadline)
+                    Spacer(minLength: 0)
+                }
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-            }.padding(.horizontal, 20).frame(width: width, height: 48).deskMaterial()
-        }.accessibilityIdentifier("board-picker")
+            }.padding(.horizontal, width >= 100 ? 14 : 8).frame(width: width, height: 48).deskMaterial()
+        }.accessibilityLabel(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
+    }
+
+    private var saveLabel: String {
+        if board.status != .saved { return NSLocalizedString(board.status.rawValue, comment: "") }
+        if !account.backupEnabled { return String(localized: "已存本机 · 同步已关闭") }
+        return account.backupMessage.isEmpty ? String(localized: "已保存到本机") : account.backupMessage
     }
 
     private func statusBar(width: CGFloat) -> some View {
-        Button {
-            if board.status == .failed { board.save() }
+        let failed = board.status == .failed
+        return Button {
+            if failed { board.save() }
+            else if board.status == .unreadable { board.restore() }
             else { board.setZoom(1) }
         } label: {
-            Group {
-                if board.status == .saved && !account.backupEnabled { Text("已存本机 · 同步已关闭") }
-                else if board.status == .saved { Text(verbatim: account.backupMessage) }
-                else { Text(LocalizedStringKey(board.status.rawValue)) }
-            }.foregroundStyle(board.status == .failed ? Color.red : Color(UIColor(inkHex: "#40566a")))
-                .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.background.opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
-                .frame(maxWidth: width)
-        }.accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
+            HStack(spacing: 6) {
+                if failed { Image(systemName: "exclamationmark.circle.fill") }
+                Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
+                if !failed && board.status != .unreadable && width >= 200 {
+                    Text(verbatim: "\(board.zoomPercent)%").monospacedDigit().fontWeight(.semibold)
+                }
+            }
+            .font(.caption).foregroundStyle(failed ? Color.red : Color.primary)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .frame(maxWidth: width, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: saveLabel))
+        .accessibilityHint(failed ? Text("重试") : board.status == .unreadable ? Text("重新读取") : Text("还原到原始缩放比例"))
+        .accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
     }
 
     private var history: some View {
@@ -234,8 +323,8 @@ extension WritingDesk {
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         } else if let staged {
             HStack {
-                Button("取消", role: .cancel) { self.staged = nil }
-                Text(verbatim: staged.title).lineLimit(1).font(.footnote)
+                Button("取消", role: .cancel) { self.staged = nil }.frame(minWidth: 44, minHeight: 44)
+                Text(verbatim: staged.title).lineLimit(1).truncationMode(.middle).font(.footnote).frame(maxWidth: 120)
                 Button("放在这里") {
                     var copy = staged
                     if let p = placementPoint {
@@ -244,7 +333,7 @@ extension WritingDesk {
                     }
                     board.apply(copy, centerNew: placementPoint == nil)
                     self.staged = nil
-                }
+                }.frame(minHeight: 44)
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
         } else if board.instrument == .lasso, let selectedInk = board.inkSelection {
             HStack(spacing: 0) {
@@ -270,7 +359,19 @@ extension WritingDesk {
         filesOpen = false
     }
 
-    private func toolbar(step: CGFloat) -> some View {
+    @ViewBuilder private func toolbar(_ layout: DeskLayout) -> some View {
+        if layout.scrolls {
+            ScrollView(.vertical) { toolButtons(step: layout.step) }
+                .frame(width: layout.dock.width, height: layout.dock.height)
+                .scrollIndicatorsFlash(onAppear: true)
+                .clipShape(Capsule())
+                .deskMaterial()
+        } else {
+            toolButtons(step: layout.step).deskMaterial()
+        }
+    }
+
+    private func toolButtons(step: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(Instrument.allCases, id: \.self) { tool in
                 if tool == .move {
@@ -292,16 +393,17 @@ extension WritingDesk {
                 showTutor(auto: false)
             }
             dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
-        }.padding(4).deskMaterial()
+        }.padding(4)
     }
 
     private func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             DeskIcon(name).frame(width: 48, height: step).contentShape(Rectangle())
-                .foregroundStyle(active ? Color(UIColor(inkHex: "#20569b")) : Color.primary.opacity(0.84))
+                .foregroundStyle(active ? Color(uiColor: .link) : Color.primary.opacity(0.84))
                 .background {
-                    if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
+                    if active && name == "search" { Lens() }
+                    else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
                 }
         }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
@@ -321,24 +423,58 @@ struct Lens: View {
 }
 
 private struct InlineEditor: View {
-    @State var block: BoardBlock
+    // Keep a private draft for this block ID. Only Done or a valid outside tap commits it.
+    @State private var block: BoardBlock
     let viewport: CGRect
     let zoom: CGFloat
     let commit: (BoardBlock?) -> Void
 
+    init(block: BoardBlock, viewport: CGRect, zoom: CGFloat, commit: @escaping (BoardBlock?) -> Void) {
+        _block = State(initialValue: block)
+        self.viewport = viewport
+        self.zoom = zoom
+        self.commit = commit
+    }
+
+    @State private var invalidSize = false
+    private var tooLong: Bool { block.text.utf16.count > 16_000 }
+    @Environment(\.colorScheme) private var scheme
+
+    // Keep the saved ink intact when a custom color is hard to see on the editor background.
+    private var editorInk: UIColor {
+        let ink = UIColor(inkHex: block.color)
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        guard ink.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return .label }
+        func linear(_ c: CGFloat) -> Double {
+            c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        let contrast = scheme == .dark ? (luminance + 0.05) / 0.05 : 1.05 / (luminance + 0.05)
+        return contrast < 4.5 ? .label : ink
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let w = min(geo.size.width - 16, max(140, block.frame.width * zoom))
-            let h = min(geo.size.height * 0.7, max(92, block.frame.height * zoom + 44))
-            Color.clear.contentShape(Rectangle()).onTapGesture { save() }
+            let w = max(1, min(geo.size.width - 16, max(208, block.frame.width * zoom)))
+            let h = max(1, min(geo.size.height - 16, max(148, min(geo.size.height * 0.7, block.frame.height * zoom + 60))))
+            Button(action: save) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             VStack(spacing: 0) {
                 NativeRichEditor(text: $block.text, size: min(80, max(10, block.size * zoom)),
-                                 color: UIColor(inkHex: block.color), autofocus: true)
+                                 color: editorInk, autofocus: true)
+                    .onChange(of: block.text) { invalidSize = false }
+                if tooLong || invalidSize {
+                    Text(tooLong ? String(localized: "文字超过 16000 字符") : String(localized: "内容超过画板支持的范围"))
+                        .font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
+                }
+                Divider()
                 HStack {
-                    Button("取消") { commit(nil) }.accessibilityIdentifier("text-cancel")
+                    Button("取消") { commit(nil) }.frame(minWidth: 44, minHeight: 44)
+                        .accessibilityIdentifier("text-cancel").keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("完成") { save() }.disabled(block.text.utf16.count > 16000)
-                }.padding(8)
+                    Button("完成") { save() }.frame(minWidth: 44, minHeight: 44)
+                        .fontWeight(.semibold).disabled(tooLong || invalidSize)
+                        .accessibilityIdentifier("text-done")
+                }.padding(.horizontal, 8)
             }.frame(width: w, height: h).background(.background, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
                 .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
@@ -347,13 +483,15 @@ private struct InlineEditor: View {
     }
 
     private func save() {
-        guard block.text.utf16.count <= 16000 else { return }
+        guard !tooLong else { return }
         if block.text.isEmpty { commit(nil); return }
-        if block.title == "文字" { block.title = String(block.text.prefix(32)) }
         let bounds = (block.text as NSString).boundingRect(with: CGSize(width: block.frame.width, height: 100000),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: block.size)], context: nil)
-        block.frame.size.height = max(32, min(100000, ceil(bounds.height) + 12))
-        commit(block)
+        var result = block
+        if result.title == "文字" { result.title = String(result.text.prefix(32)) }
+        result.frame.size.height = max(32, ceil(bounds.height) + 12)
+        guard result.valid else { invalidSize = true; return }
+        commit(result)
     }
 }
 
@@ -363,15 +501,14 @@ extension WritingDesk {
                         y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
         let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
         return ZStack {
-            Color.clear.contentShape(Rectangle()).onTapGesture { board.pencilMenu = nil }
+            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             ZStack {
                 Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
-                ForEach(items.indices, id: \.self) { i in
-                    let tool = items[i]
+                ForEach(Array(items.enumerated()), id: \.element) { i, tool in
                     let angle = CGFloat(i) * .pi / 3 - .pi / 2
                     Button {
                         board.pencilMenu = nil
-                        if tool == board.instrument { board.palette = true }
+                        if tool == board.instrument { board.palette = tool != .move && tool != .lasso }
                         else { board.instrument = tool }
                         board.cursor.confirmShape(at: point)
                     } label: {
@@ -446,14 +583,23 @@ extension WritingDesk {
 }
 
 private struct InlineSheet: View {
-    @State var block: BoardBlock
+    // The block ID scopes the draft. Only Done writes it back.
+    @State private var block: BoardBlock
     let viewport: CGRect
     let zoom: CGFloat
     let commit: (BoardBlock?) -> Void
+
+    init(block: BoardBlock, viewport: CGRect, zoom: CGFloat, commit: @escaping (BoardBlock?) -> Void) {
+        _block = State(initialValue: block)
+        self.viewport = viewport
+        self.zoom = zoom
+        self.commit = commit
+    }
+
     var body: some View {
         GeometryReader { area in
-            let w = min(area.size.width - 24, max(320, block.frame.width * zoom))
-            let h = min(area.size.height - 40, max(240, block.frame.height * zoom))
+            let w = max(1, min(area.size.width - 24, max(320, block.frame.width * zoom)))
+            let h = max(1, min(area.size.height - 40, max(240, block.frame.height * zoom)))
             VStack(spacing: 0) {
                 HStack {
                     Button("取消") { commit(nil) }.keyboardShortcut(.cancelAction)
