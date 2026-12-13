@@ -7,13 +7,13 @@ enum CloudFailure: LocalizedError {
     case service(String), invalid, exceeded, identity, conflict, transient, unmappable
     var errorDescription: String? {
         switch self {
-        case .service(let message): return message
-        case .invalid: return "无法验证服务器响应"
-        case .exceeded: return "资料超过本机处理范围，请在网页中分批导出"
-        case .identity: return "账号已变更，请重新打开"
-        case .conflict: return "云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。"
-        case .transient: return "Google Drive 暂不可用，请稍后重试。"
-        case .unmappable: return "此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。"
+        case .service(let message): return NSLocalizedString(message, comment: "")
+        case .invalid: return NSLocalizedString("无法验证服务器响应", comment: "")
+        case .exceeded: return NSLocalizedString("资料超过本机处理范围，请在网页中分批导出", comment: "")
+        case .identity: return NSLocalizedString("账号已变更，请重新打开", comment: "")
+        case .conflict: return NSLocalizedString("云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。", comment: "")
+        case .transient: return NSLocalizedString("Google Drive 暂不可用，请稍后重试。", comment: "")
+        case .unmappable: return NSLocalizedString("此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。", comment: "")
         }
     }
 }
@@ -306,7 +306,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if !backupEnabled { restoreBackup() }
         if inAccountWorkspace, !backupEnabled, !UserDefaults.standard.bool(forKey: guestHintKey),
            (try? library.guestCandidates().isEmpty) == false {
-            backupMessage = "点按选择要复制到账号的游客画板"
+            backupMessage = NSLocalizedString("点按选择要复制到账号的游客画板", comment: "")
         }
     }
 
@@ -410,7 +410,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } catch {
             throw CloudFailure.service("云端画板已另存到本机，但未开启同步。请检查存储空间。")
         }
-        message = "已另存到“我的画板”。打开新副本即可同步，原画板已保留。"
+        message = NSLocalizedString("已另存到“我的画板”。打开新副本即可同步，原画板已保留。", comment: "")
     }
 
     private nonisolated static func decode(_ data: Data) async throws -> Board {
@@ -430,7 +430,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard backupEnabled, remoteBoard == nil, let url = checkpointURL, let source else { return }
         if !checkOnly { dirty = true }
         guard task == nil else { return }
-        if !checkOnly { backupMessage = "等待同步" }
+        if !checkOnly { backupMessage = NSLocalizedString("等待同步", comment: "") }
         task = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { self.task = nil } }
@@ -459,7 +459,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     // Reserve a monotonic revision and retry keys before every upload.
                     try self.persist(checkpoint, url: url)
                     if !packs.isEmpty {
-                        self.backupMessage = "正在同步到 Drive"
+                        self.backupMessage = NSLocalizedString("正在同步到 Drive", comment: "")
                         try await client.upload(packs)
                         checkpoint.pending.removeAll()
                         try self.persist(checkpoint, url: url)
@@ -467,9 +467,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     delay = 2
                     if !checkpoint.pending.isEmpty {
                         self.dirty = true
-                        self.backupMessage = "上次同步未完成，正在重试"
+                        self.backupMessage = NSLocalizedString("上次同步未完成，正在重试", comment: "")
                     } else {
-                        self.backupMessage = "已同步到 Drive"
+                        self.backupMessage = NSLocalizedString("已同步到 Drive", comment: "")
                     }
                 } catch {
                     if Task.isCancelled { return }

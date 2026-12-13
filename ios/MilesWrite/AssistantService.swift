@@ -6,7 +6,7 @@ typealias TutorJSON = [String: Any]
 
 struct TutorError: LocalizedError {
     let errorDescription: String?
-    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = message }
+    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = NSLocalizedString(message, comment: "") }
 }
 
 extension String {

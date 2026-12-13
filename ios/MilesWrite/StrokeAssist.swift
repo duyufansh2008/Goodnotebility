@@ -183,7 +183,6 @@ final class LiveInk {
     func update(_ trace: StrokeTrace, in board: CanvasController) {
         guard let sample = trace.samples.last else { cancel(); return }
         guard !consumed else { return }
-        guard !consumed else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -224,7 +223,7 @@ final class LiveInk {
         }
         if !drawingOnMetal { renderLayers(model, dirty: dirty) }
         expiry?.invalidate()
-        if !model.predicted.isEmpty {
+        if !model.predicted.isEmpty && !(drawingOnMetal && model.instrument == .marker) {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
             expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
         } else { forecast.path = nil }

@@ -167,7 +167,7 @@ extension WritingDesk {
         } else if let text = clipboard.string {
             guard text.utf16.count <= 16000 else { board.issue = WebBoardError.large.localizedDescription; return }
             board.apply(BoardBlock(kind: .text, title: "粘贴的文字", text: text))
-        } else { board.issue = "剪贴板里没有可用的文字、图片或 PDF。" }
+        } else { board.issue = String(localized: "支持的文档可从文件或剪贴板导入。") }
     }
 
     func placePDF(_ data: Data) {

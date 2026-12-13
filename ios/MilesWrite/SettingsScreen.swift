@@ -356,6 +356,7 @@ private struct NativeSettings: View {
                     LabeledContent(settingText("第 95 百分位帧间隔"), value: String(format: "%.1f ms", report.p95 * 1000))
                 }
                 .id(measuring)
+                ShareLink(item: board.meter.summary) { Label(settingText("分享帧间隔统计"), systemImage: "square.and.arrow.up") }
                 .font(.subheadline.monospacedDigit())
             } else { note("暂无采样") }
         }
@@ -364,7 +365,7 @@ private struct NativeSettings: View {
     @ViewBuilder private var boardSettings: some View {
         card("AI 画板命名") {
             toggle("智能命名", $autoName)
-            note("开启后，可按需将画面与文字发给助教生成画板名称。")
+            note("开启后，新画板首次加入文字或文件时会在本机取名。手写画板可手动请求助教命名。")
             if autoName {
                 action("根据当前画面建议名称") { dismiss(); suggest() }
             }

@@ -2251,13 +2251,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep holding to send a canvas snapshot"
+            "value": "Keep holding to send a canvas screenshot"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "繼續按住，傳送畫布截圖"
+          }
+        }
+      }
+    },
+    "分享帧间隔统计": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share frame intervals"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享影格間隔統計"
+          }
+        }
+      }
+    },
+    "开启后，新画板首次加入文字或文件时会在本机取名。手写画板可手动请求助教命名。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New boards take a title locally from the first text or file you add. You can ask the assistant to name handwritten boards."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後，新畫板首次加入文字或檔案時會在本機取名。手寫畫板可手動請助教命名。"
           }
         }
       }

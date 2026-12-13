@@ -5,6 +5,21 @@ import PencilKit
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
+    @MainActor
+    func testAutomaticLocalTitleRespectsManualTitlesAndWorkspace() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        try library.create(Board(), title: "")
+        let bookID = library.current.id
+        let block = BoardBlock(kind: .text, title: "文字", text: " 几何方法\n第二行")
+        try library.nameIfNeeded([block], id: UUID())
+        XCTAssertTrue(library.current.waitingForName == true)
+        try library.nameIfNeeded([block], id: bookID)
+        XCTAssertEqual(library.current.name, "几何方法")
+        try library.rename("手动名称")
+        try library.nameIfNeeded([block], id: bookID)
+        XCTAssertEqual(library.current.name, "手动名称")
+    }
+
     override func setUp() {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         store = BoardStore(url: directory.appending(path: "test.mwpk"))

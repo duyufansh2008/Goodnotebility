@@ -143,7 +143,10 @@ struct WritingDesk: View {
                 if next != .active { board.liveInk.cancel(); board.save(); board.meter.stop() }
             }
             .onChange(of: board.status) { _, next in
-                if next == .saved { account.didSave() }
+                if next == .saved && book.id == library.current.id {
+                    if autoName && !showLibrary { perform { try library.nameIfNeeded(board.blocks, id: book.id) } }
+                    account.didSave()
+                }
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }

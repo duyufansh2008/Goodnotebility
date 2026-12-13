@@ -229,6 +229,18 @@ final class FrameMonitor: NSObject {
         for value in intervals { counts[limits.firstIndex { value <= $0 } ?? limits.count] += 1 }
         return labels.indices.map { Bin(label: labels[$0], count: counts[$0]) }
     }
+    var summary: String {
+        let counts = distribution.map { "\($0.label)  \($0.count)" }
+        let statistics = Activity.allCases.compactMap { mode -> String? in
+            let series = history(for: mode).sorted()
+            guard !series.isEmpty else { return nil }
+            let p95 = series[max(0, Int(ceil(Double(series.count) * 0.95)) - 1)]
+            let name = NSLocalizedString(mode.rawValue, tableName: "Settings", comment: "")
+            return name + String(format: " · %d · P95 %.2f ms", series.count, p95 * 1000)
+        }
+        return (["Miles Write · CADisplayLink"] + statistics + counts).joined(separator: "\n")
+    }
+
     private var slot = 0
     func reset() {
         stop()

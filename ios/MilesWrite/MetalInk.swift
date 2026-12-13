@@ -134,6 +134,11 @@ final class MetalInk {
         }
     }
 
+    deinit {
+        let retired = layer
+        DispatchQueue.main.async { retired.removeFromSuperlayer() }
+    }
+
     func attach(to canvas: PKCanvasView) {
         self.canvas = canvas
         canvas.layer.addSublayer(layer)
@@ -144,12 +149,12 @@ final class MetalInk {
         guard resources != nil, let canvas, !canvas.bounds.isEmpty else { return }
         let rect = canvas.bounds
         let scale = min(canvas.window?.screen.scale ?? 2, sqrt(4_194_304 / (rect.width * rect.height)))
-        guard scale > 0, scale.isFinite else { return }
+        guard scale > 0, scale.isFinite, rect.minX.isFinite, rect.minY.isFinite else { return }
         let size = CGSize(width: ceil(rect.width * scale), height: ceil(rect.height * scale))
         guard size.width <= 8192, size.height <= 8192 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.frame = rect
+        if layer.frame != rect { layer.frame = rect }
         if layer.drawableSize != size {
             reserved = nil
             layer.contentsScale = scale
@@ -165,7 +170,7 @@ final class MetalInk {
         let surface = layer
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let drawable = surface.nextDrawable()
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.acquiring = false
                 guard let drawable else { return }

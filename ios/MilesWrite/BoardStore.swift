@@ -80,9 +80,10 @@ struct Notebook: Identifiable, Codable, Hashable {
     var name: String
     var filename: String
     var archived = false
+    var waitingForName: Bool? = nil
     // Never honor a path supplied by the decoded index.
     var directory: URL = .applicationSupportDirectory
-    private enum CodingKeys: String, CodingKey { case id, name, filename, archived }
+    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName }
     var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
 }
 
@@ -127,7 +128,9 @@ final class Library: ObservableObject {
             next = try Self.index(at: destination)
         } catch CocoaError.fileReadNoSuchFile {
             let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1",
-                                 filename: "Notebook.mwpk", directory: destination)
+                                 filename: "Notebook.mwpk",
+                                 waitingForName: !FileManager.default.fileExists(atPath: destination.appending(path: "Notebook.mwpk").path),
+                                 directory: destination)
             next = [first]
             try Self.write(next, to: destination)
         }
@@ -230,8 +233,9 @@ final class Library: ObservableObject {
 
     private func add(_ board: Board, title: String, activate: Bool) throws -> Notebook {
         let id = UUID()
-        let book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
+        var book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk", directory: directory)
+        book.waitingForName = activate && title.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty
         try book.store.save(board)
         do { try persist(activate ? [book] + books : books + [book]) }
         catch {
@@ -256,11 +260,23 @@ final class Library: ObservableObject {
         try persist(next)
     }
 
+    func nameIfNeeded(_ blocks: [BoardBlock], id: UUID) throws {
+        guard current.id == id, current.waitingForName == true, let first = blocks.first else { return }
+        let source = first.kind == .text ? first.text : first.title
+        let text = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        try rename(String(title.prefix(38)))
+    }
+
     func rename(_ name: String) throws {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         var next = books
-        if let i = next.firstIndex(where: { $0.id == current.id }) { next[i].name = String(title.prefix(100)) }
+        if let i = next.firstIndex(where: { $0.id == current.id }) {
+            next[i].name = String(title.prefix(100))
+            next[i].waitingForName = false
+        }
         try persist(next)
     }
 }
