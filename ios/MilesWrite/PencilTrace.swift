@@ -58,6 +58,7 @@ final class PencilTrace: UIGestureRecognizer {
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let pen = touches.first(where: { $0.type == .pencil }) {
+            if tracked?.type == .direct { onUpdate?(StrokeTrace()) }
             tracked = pen
         } else if tracked?.type == .pencil { return }
         else if includeFinger && tracked == nil && touches.count == 1 && touches.first?.type == .direct {

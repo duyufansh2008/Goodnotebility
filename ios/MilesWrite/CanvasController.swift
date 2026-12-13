@@ -68,6 +68,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var fingerDrawing = false
     private var moving: BoardBlock?
     private let pinch = UIPinchGestureRecognizer()
+    private let turn = UIRotationGestureRecognizer()
+    private var transformSource: BoardBlock?
+    private var transformFocus = CGPoint.zero
+    private var zoomingBoard = false
     private var pinchStart: CGFloat = 1
     private var worldAnchor = CGPoint.zero
     private let drag = UIPanGestureRecognizer()
@@ -143,8 +147,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.maximumZoomScale = Board.magnification.upperBound
         canvas.bouncesZoom = false
         canvas.bounces = false
-        canvas.showsHorizontalScrollIndicator = false
-        canvas.showsVerticalScrollIndicator = false
+        turn.addTarget(self, action: #selector(turnObject(_:)))
+        turn.delegate = self
+        turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        canvas.addGestureRecognizer(turn)
         trace.delegate = self
         liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
@@ -249,7 +255,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func setFingerDrawing(_ enabled: Bool) {
         fingerDrawing = enabled
-        trace.includeFinger = enabled
+        trace.includeFinger = enabled && instrument != .move && instrument != .text
+        let editing = instrument == .move || instrument == .text
+        let canSelect = editing || !enabled
+        if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
+        let canOpen = instrument == .move || (!enabled && instrument != .text)
+        if double.isEnabled != canOpen { double.isEnabled = canOpen }
         let policy: PKCanvasViewDrawingPolicy = enabled ? .anyInput : .pencilOnly
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
         let minimum = enabled && instrument != .move && instrument != .text ? 2 : 1
@@ -272,8 +283,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
         drag.isEnabled = instrument == .move
-        pick.isEnabled = editing
-        double.isEnabled = instrument == .move
         if !editing, selected != nil { selected = nil }
         setFingerDrawing(fingerDrawing)
     }
@@ -287,10 +296,65 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         go(to: old, animated: false)
     }
 
+    private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
+        guard gesture.numberOfTouches == 2 else { return nil }
+        let targets = (0..<2).compactMap { i -> BoardBlock? in
+            let p = gesture.location(ofTouch: i, in: canvas)
+            return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
+        }
+        guard targets.count == 2, targets[0].id == targets[1].id else { return nil }
+        return targets[0]
+    }
+
+    @objc private func turnObject(_ gesture: UIRotationGestureRecognizer) { transformObject(gesture) }
+
+    private func transformObject(_ gesture: UIGestureRecognizer) {
+        if gesture.state == .began, transformSource == nil {
+            guard let block = target(for: gesture) else { return }
+            transformSource = block
+            transformFocus = point(gesture)
+            selected = block.id
+            moving = block
+            canvas.panGestureRecognizer.isEnabled = false
+            pinch.scale = 1
+            turn.rotation = 0
+        }
+        guard let source = transformSource else { return }
+        switch gesture.state {
+        case .changed:
+            let minimum = max(0.01, 32 / max(1, min(source.frame.width, source.frame.height)))
+            let zoom = min(32768 / max(source.frame.width, source.frame.height), max(minimum, pinch.scale))
+            let delta = CGPoint(x: source.frame.midX-transformFocus.x, y: source.frame.midY-transformFocus.y)
+                .applying(CGAffineTransform(rotationAngle: turn.rotation))
+            var item = source
+            item.rotation += turn.rotation
+            item.frame.size = CGSize(width: source.frame.width * zoom, height: source.frame.height * zoom)
+            if item.kind == .text { item.size = min(96, max(8, source.size * zoom)) }
+            let p = point(gesture)
+            item.center(at: CGPoint(x: p.x + zoom*delta.x, y: p.y + zoom*delta.y))
+            moving = item
+            positionObjects()
+        case .ended, .failed, .cancelled:
+            let result = moving
+            transformSource = nil
+            moving = nil
+            canvas.panGestureRecognizer.isEnabled = true
+            if gesture.state == .ended, let result, result != source { apply(result, centerNew: false) }
+            positionObjects()
+        default: break
+        }
+    }
+
     @objc private func magnify(_ gesture: UIPinchGestureRecognizer) {
+        if transformSource != nil || (gesture.state == .began && target(for: gesture) != nil) {
+            transformObject(gesture)
+            return
+        }
+        if gesture.state != .began && !zoomingBoard { return }
         let focus = gesture.location(in: view)
         switch gesture.state {
         case .began:
+            zoomingBoard = true
             pinchStart = canvas.zoomScale
             worldAnchor = CGPoint(x: (canvas.contentOffset.x + focus.x) / pinchStart,
                                   y: (canvas.contentOffset.y + focus.y) / pinchStart)
@@ -303,6 +367,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.contentOffset = CGPoint(x: worldAnchor.x * actual - focus.x, y: worldAnchor.y * actual - focus.y)
             scrollViewDidZoom(canvas)
         case .ended, .cancelled, .failed:
+            zoomingBoard = false
             canvas.panGestureRecognizer.isEnabled = true
             updateMargins()
             scrollViewDidZoom(canvas)
@@ -408,7 +473,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let layer = hosts[item.id]?.view else { continue }
             layer.bounds = CGRect(origin: .zero, size: rect.size)
             layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
-            layer.transform = CGAffineTransform(rotationAngle: item.rotation).scaledBy(x: z, y: z)
+            let angle = item.id == moving?.id ? moving!.rotation : item.rotation
+            layer.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: z, y: z)
         }
     }
 
@@ -448,7 +514,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        gestureRecognizer !== drag || hit(point(drag)) != nil
+        if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
+        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag)) != nil }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === pick || gestureRecognizer === double {
+            return touch.type != .pencil || instrument == .move || instrument == .text
+        }
+        return true
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
@@ -460,6 +535,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
     @objc private func dragBlock(_ gesture: UIPanGestureRecognizer) {
+        guard transformSource == nil else { return }
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))

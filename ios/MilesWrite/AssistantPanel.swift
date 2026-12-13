@@ -45,13 +45,13 @@ struct AssistantPanel: View {
                 }.accessibilityLabel("刷新当前画面").disabled(request != nil)
                 Spacer(minLength: 0)
                 if let search {
-                    Button { search() } label: { DeskIcon("search", size: 18).frame(width: 34, height: 44) }
+                    Button { search() } label: { DeskIcon("search", size: 18).frame(width: 36, height: 44).contentShape(Rectangle()) }
                         .accessibilityIdentifier("chat-search").accessibilityLabel("搜索画板")
                 }
                 historyMenu.disabled(request != nil || !ready)
                 Button {
                     if let close { close() } else { dismiss() }
-                } label: { DeskIcon("close", size: 18).frame(width: 36, height: 44) }
+                } label: { DeskIcon("close", size: 18).frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
             }.padding(.horizontal, 14).padding(.top, 6).foregroundStyle(.primary)
             Divider()

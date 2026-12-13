@@ -22,10 +22,21 @@ final class SettingsNavigationTests: XCTestCase {
             add(screenshot)
         }
 
+        button("tool-text").tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.20)).tap()
+        let editor = app.textViews["canvas-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        editor.typeText("Miles-write")
+        capture("Inline text")
+        button("text-cancel").tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        button("tool-pencil").tap()
         button("tool-search").tap()
         XCTAssertTrue(button("chat-close").isHittable)
         capture("Canvas assistant")
-        button("chat-close").tap()
+        let chatClose = button("chat-close")
+        chatClose.tap()
+        XCTAssertTrue(chatClose.waitForNonExistence(timeout: 4), app.debugDescription)
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)

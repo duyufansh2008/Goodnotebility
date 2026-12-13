@@ -163,7 +163,7 @@ extension WritingDesk {
             }
         } label: {
             HStack {
-                Text(verbatim: book.name).lineLimit(1).font(.system(size: 15, weight: .medium))
+                Text(verbatim: book.name).lineLimit(1).font(.system(size: 15))
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
             }.padding(.horizontal, 20).frame(width: width, height: 48).deskMaterial()
@@ -285,9 +285,9 @@ private struct InlineEditor: View {
                 TextEditor(text: $block.text).focused($focused)
                     .font(.system(size: min(80, max(10, block.size * zoom))))
                     .foregroundStyle(Color(UIColor(inkHex: block.color))).scrollContentBackground(.hidden)
-                    .accessibilityLabel("编辑画布文字")
+                    .accessibilityLabel("编辑画布文字").accessibilityIdentifier("canvas-editor")
                 HStack {
-                    Button("取消") { commit(nil) }
+                    Button("取消") { commit(nil) }.accessibilityIdentifier("text-cancel")
                     Spacer()
                     Button("完成") { save() }.disabled(block.text.utf16.count > 16000)
                 }.padding(8)
