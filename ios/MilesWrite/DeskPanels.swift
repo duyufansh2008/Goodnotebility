@@ -139,9 +139,7 @@ extension WritingDesk {
                         Text("活动期间 \(board.meter.fps) Hz · 最长间隔 \(Int(board.meter.worst * 1000)) ms")
                         Text("刷新回调间隔不等于笔尖到屏幕的延迟。").font(.footnote)
                     }
-                    Toggle("本机手写和图片识别", isOn: Binding(
-                        get: { UserDefaults.standard.bool(forKey: "localOCR") },
-                        set: { UserDefaults.standard.set($0, forKey: "localOCR") }))
+                    Toggle("本机手写和图片识别", isOn: $localOCR)
                     Text("省电模式暂停文字识别和额外的笔尖预测层，保留系统书写。").font(.footnote)
                 }
                 Section("助教") {
@@ -153,6 +151,12 @@ extension WritingDesk {
                     Text("提问或请求建议名称时，会将当前可见的画面发送给助教。").font(.footnote)
                 }
                 Section {
+                    NavigationLink("开源许可") {
+                        if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt"),
+                           let text = try? String(contentsOf: url, encoding: .utf8) {
+                            ScrollView { Text(verbatim: text).font(.footnote).textSelection(.enabled).padding() }
+                        }
+                    }
                     Link("隐私政策", destination: URL(string: "https://miles.bar/write/Privacy.html")!)
                     Link("服务条款", destination: URL(string: "https://miles.bar/write/Privacy/public")!)
                 }

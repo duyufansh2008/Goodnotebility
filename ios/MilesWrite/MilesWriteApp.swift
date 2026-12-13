@@ -56,6 +56,7 @@ struct WritingDesk: View {
     @AppStorage("lowPower") var lowPower = false
     @AppStorage("hover") var hover = true
     @AppStorage("prediction") var prediction = true
+    @AppStorage("localOCR") var localOCR = false
     @AppStorage("meter") var meter = false
     @AppStorage("askGesture") var gesture = false
     @AppStorage("autoName") var autoName = false
@@ -74,7 +75,7 @@ struct WritingDesk: View {
     @State var title = ""
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
-    @State var hint: String?
+
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
     init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>) {
@@ -197,7 +198,9 @@ struct WritingDesk: View {
                 } label: {
                     Text("\(board.zoomPercent)%").monospacedDigit().font(.subheadline.weight(.semibold))
                         .frame(minWidth: 60, minHeight: 44)
-                }.accessibilityLabel("缩放比例")
+                }.accessibilityIdentifier("view-zoom")
+                .accessibilityLabel("缩放比例")
+                .accessibilityValue(Text(verbatim: String(board.zoomPercent)))
                 Button { panel = .settings } label: { icon("gearshape") }.accessibilityLabel("设置")
             }.padding(.horizontal, 4).deskMaterial()
         }

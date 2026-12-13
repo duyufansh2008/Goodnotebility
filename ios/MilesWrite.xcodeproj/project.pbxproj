@@ -33,6 +33,7 @@
 		9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */; };
 		9AFDE8B4E061069958D6BC97 /* SearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A9C00DB0BF26B724B71AB5 /* SearchTests.swift */; };
 		9C7613DDA0115E726B05C2FF /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2302B3FD2D7915DEEBFF30AB /* Foundation.framework */; };
+		9D990DD3B0BCE5679EBCA3EC /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = A30EDB0944B521E7A2683A29 /* ThirdPartyNotices.txt */; };
 		9E273D229D9F6BA06B95AE14 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = F5FB84EB736E7F18304451FA /* ZIPFoundation */; };
 		A1B3BF884CB2C8A14366D1D0 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		A5FF2F981C0DB018FCA1E59A /* AssistantService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003E2F0368528A7F752A4113 /* AssistantService.swift */; };
@@ -96,6 +97,7 @@
 		A0F50FC22EE2632B439EF3B2 /* WebInk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebInk.swift; sourceTree = "<group>"; };
 		A267E50D73D1013D9D1F316A /* SearchView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		A299F5ED8A1E1C088442B1C5 /* DeskActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeskActions.swift; sourceTree = "<group>"; };
+		A30EDB0944B521E7A2683A29 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		A4BA59E93E91B2289325D9EE /* WebInkTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebInkTests.swift; sourceTree = "<group>"; };
 		B482AE0A324A40F0084264DA /* CanvasController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CanvasController.swift; sourceTree = "<group>"; };
 		BDE90AFFBE879D5DFF89E2FF /* MilesWriteTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilesWriteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -174,6 +176,7 @@
 				A267E50D73D1013D9D1F316A /* SearchView.swift */,
 				C75A7980065CD71A31C9BBE3 /* Localizable.xcstrings */,
 				A0F50FC22EE2632B439EF3B2 /* WebInk.swift */,
+				A30EDB0944B521E7A2683A29 /* ThirdPartyNotices.txt */,
 			);
 			name = MilesWrite;
 			path = MilesWrite;
@@ -353,6 +356,7 @@
 			files = (
 				7D26BD856E25B6D7898728D9 /* Assets.xcassets in Resources */,
 				87920CE7A9BAB615CDC2D8DB /* Localizable.xcstrings in Resources */,
+				9D990DD3B0BCE5679EBCA3EC /* ThirdPartyNotices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

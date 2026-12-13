@@ -419,6 +419,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func change(_ id: String, to block: BoardBlock?, drawing: PKDrawing? = nil) {
         guard ready else { return }
+        if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
         let before = drawing == nil ? nil : canvas.drawing

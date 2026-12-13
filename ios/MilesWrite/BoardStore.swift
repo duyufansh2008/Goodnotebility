@@ -89,7 +89,7 @@ final class Library: ObservableObject {
     private var locked = false
 
     init() {
-        let first = Notebook(id: UUID(), name: "画板 1", filename: "Notebook.mwpk")
+        let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1", filename: "Notebook.mwpk")
         current = first
         books = [first]
         do {
@@ -120,7 +120,7 @@ final class Library: ObservableObject {
 
     func create(_ board: Board, title: String) throws {
         let id = UUID()
-        let book = Notebook(id: id, name: title.isEmpty ? "画板 \(books.count + 1)" : String(title.prefix(100)),
+        let book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk")
         try book.store.save(board)
         try persist([book] + books)

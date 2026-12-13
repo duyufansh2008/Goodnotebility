@@ -26,10 +26,17 @@ final class WritingTests: XCTestCase {
         redo.tap()
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
+        let zoom = app.buttons["view-zoom"].firstMatch
+        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+        ink.pinch(withScale: 1.8, velocity: 1.3)
+        let magnification = Int(zoom.value as? String ?? "") ?? 0
+        XCTAssertGreaterThan(magnification, 110)
+        print("ZOOM_AFTER_PINCH", magnification)
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
         XCTAssertTrue(ink.waitForExistence(timeout: 10))
+        XCTAssertEqual(Int(zoom.value as? String ?? ""), magnification)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
     }
 }
