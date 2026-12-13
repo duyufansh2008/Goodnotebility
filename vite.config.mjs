@@ -6,18 +6,18 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { brotliCompressSync, constants as zlib } from 'node:zlib';
-import { policies, policyAt } from './src/policies.ts';
-import { privacyBoardPath, privacyPath } from './src/privacy-copy.ts';
-import { escapeHtml, privacyHtml, privacyPages } from './src/privacy-pages.mjs';
-import { homeContent } from './src/home.ts';
-import { appName, homePath, journalPath, settingsPath, workspacePath } from './src/routes.ts';
+import { policies, policyAt } from './src/app/policies.ts';
+import { privacyBoardPath, privacyPath } from './src/app/privacy-copy.ts';
+import { escapeHtml, privacyHtml, privacyPages } from './src/app/privacy-pages.mjs';
+import { homeContent } from './src/app/home.ts';
+import { appName, homePath, journalPath, settingsPath, workspacePath } from './shared/routes.ts';
 
 function writePolicyPages(shell,appearancePath){
   for(const [language,path] of Object.entries(privacyPages)){
     const file=path===privacyPath?path+'.html':path;
     writeFileSync('dist/'+file.slice('/write/'.length),privacyHtml(language).replace('/write/appearance.js',appearancePath));
   }
-  cpSync('src/privacy-reader.css','dist/privacy-reader.css');
+  cpSync('src/app/privacy-reader.css','dist/privacy-reader.css');
   for(const policy of policies){
     const {title,sections}=policy.copy['zh-Hans'];
     const related=policies.find(link=>link!==policy);
@@ -79,7 +79,7 @@ export default defineConfig({
           res.end(privacyHtml(reader[0]));
         }else if(url.pathname==='/write/privacy-reader.css'){
           res.setHeader('Content-Type','text/css; charset=utf-8');
-          res.end(readFileSync('src/privacy-reader.css'));
+          res.end(readFileSync('src/app/privacy-reader.css'));
         }else if([privacyBoardPath,workspacePath,settingsPath,journalPath,'/write/admin.html'].includes(url.pathname)){
           req.url='/write/index.html'+url.search;
           next();

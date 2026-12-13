@@ -1,12 +1,12 @@
 import {openRenderPerformance} from './render-performance.mjs';
-import {reportPath} from '../src/render/report-shape.mjs';
+import {reportPath} from '../shared/report-shape.mjs';
 import {googleAuth} from './google.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createPrivateKey, randomBytes, scrypt, sign, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import {journalLayout} from '../src/journal-layout.ts';
-import {releaseNotes,newestRelease} from '../src/releases.ts';
-import { validateBackup } from '../src/ink.ts';
+import {journalLayout} from '../shared/journal-layout.ts';
+import {releaseNotes,newestRelease} from '../shared/releases.ts';
+import { validateBackup } from '../src/ink/ink.ts';
 
 const derive=promisify(scrypt);
 const fail=(status,message)=>Object.assign(new Error(message),{status});

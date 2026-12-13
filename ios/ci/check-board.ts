@@ -1,4 +1,4 @@
-import { readBoardFile, boardFile } from '../../src/board-file.ts'
+import { readBoardFile, boardFile } from '../../src/storage/board-file.ts'
 import { strict as assert } from 'node:assert'
 import { readFileSync } from "node:fs"
 const file = new Blob([readFileSync(process.argv[2])])

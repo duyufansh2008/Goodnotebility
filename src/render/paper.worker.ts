@@ -1,9 +1,9 @@
-import {initializeWorkerLanguage} from '../i18n';
-import { Scene } from '../scene';
-import type { Stroke } from '../ink';
+import {initializeWorkerLanguage} from '../locales/i18n';
+import { Scene } from '../canvas/scene';
+import type { Stroke } from '../ink/ink';
 import { renderPaper } from './paper';
 import type { PaperReply, PaperRequest } from './paper-frame';
-import { canvasMath, prepareMath } from '../canvas-math';
+import { canvasMath, prepareMath } from '../text/canvas-math';
 
 const scene=new Scene();
 let output:OffscreenCanvas;

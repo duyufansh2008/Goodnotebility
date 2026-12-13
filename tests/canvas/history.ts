@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {BoardHistory} from '../../src/canvas/history';
+import type {DocumentItem} from '../../src/documents/documents';
+import type {Stroke} from '../../src/ink/ink';
+
+let counts: number[] = [];
+const history = new BoardHistory((undo, redo) => { counts = [undo, redo]; });
+const mark: Stroke = {id:'pen', tool:'pencil', size:2, angle:0, points:[]};
+const doc: DocumentItem = {id:'doc', tool:'document', kind:'pdf', name:'old.pdf', x:0, y:0, pages:[]};
+const moved = {...doc, x:50};
+history.reopen([mark, doc]);
+history.record([doc], [moved]);
+assert.equal(history.undo()?.before[0], doc);
+history.rename({...doc, name:'new.pdf'});
+const redo = history.redo()!;
+assert.deepEqual(redo.before[0], {...doc, name:'new.pdf'});
+assert.deepEqual(redo.after[0], {...moved, name:'new.pdf'});
+assert.equal(doc.name, 'old.pdf');
+history.undo();
+history.discardConflicts(new Set([doc.id]));
+assert.deepEqual(counts, [1, 0]);
+assert.equal(history.redo(), undefined);
+history.consumeMark(mark);
+assert.deepEqual(counts, [0, 0]);
+
+history.record([], [mark, doc]);
+history.consumeMark(mark);
+assert.equal(history.undo()?.before[0], mark);
+history.record([], [moved]);
+assert.equal(history.redo(), undefined);
+history.discardConflicts(new Set([mark.id]));
+assert.deepEqual(counts, [1, 0]);
+assert.equal(history.undo()?.after[0], moved);
+console.log('Reopen, redo invalidation, file rename, mark removal and remote conflicts passed');

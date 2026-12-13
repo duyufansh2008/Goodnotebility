@@ -1,5 +1,5 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
-import {homePath,settingsPath,workspacePath} from '../src/routes.ts';
+import {homePath,settingsPath,workspacePath} from '../shared/routes.ts';
 
 const drive='https://www.googleapis.com/auth/drive.appdata';
 const readonly='https://www.googleapis.com/auth/drive.readonly';

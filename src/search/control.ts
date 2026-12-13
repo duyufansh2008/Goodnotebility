@@ -1,6 +1,6 @@
-import {scoped} from '../access';
-import {tr} from '../i18n';
-import type {Item} from '../ink';
+import {scoped} from '../app/access';
+import {tr} from '../locales/i18n';
+import type {Item} from '../ink/ink';
 import type {Engine} from './search-engine';
 import type {LocalSearch,Model,Status} from './types';
 

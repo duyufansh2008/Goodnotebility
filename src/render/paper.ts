@@ -3,9 +3,9 @@ import { raster, rasterContext, type Raster } from './raster';
 import { gpuWork, type GPUStats } from './gpu-work';
 import { acquireDevice } from './device';
 import shader from './paper.wgsl?raw';
-import { pigment, nib, type Box, type Camera, type Stroke, type Point } from '../ink';
+import { pigment, nib, type Box, type Camera, type Stroke, type Point } from '../ink/ink';
 import { openBrush } from './brush';
-import type { Scene, Tile } from '../scene';
+import type { Scene, Tile } from '../canvas/scene';
 
 declare const GPUTextureUsage: {TEXTURE_BINDING:number; COPY_DST:number; RENDER_ATTACHMENT:number};
 declare const GPUBufferUsage: {VERTEX:number; COPY_DST:number; UNIFORM:number};

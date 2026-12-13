@@ -1,5 +1,4 @@
 export const settingsKey='miles-write-render-settings-v1';
-export const baselineRevision='18f22988ad5b';
 
 export function readRenderSettings() {
   // Phone defaults follow device identity, not the width of a split-screen iPad.

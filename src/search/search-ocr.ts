@@ -1,5 +1,5 @@
 import type {Operation,Reply,Row} from './types';
-import type {Box} from '../ink';
+import type {Box} from '../ink/ink';
 import {lines,renderLine} from './lines';
 
 type Ort=typeof import('onnxruntime-web');

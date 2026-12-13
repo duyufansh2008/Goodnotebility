@@ -8,13 +8,13 @@ App 为每次授权生成随机 state 和 verifier。系统浏览器仅接收 st
 
 ## 原生助教
 
-使用管理员登录后的有效会话访问 `/write/api/admin/ask` 和 `/write/api/admin/name`，服务器校验管理员身份和 X-Write-Subject。普通用户手动设置自己的兼容服务。原网页接口保留。部署时核对 `server/assistant.mjs` 对应的线上入口，只替换有变动的代码。可用 `node tests/native-admin-ai.mjs` 本地验证匿名、非管理员和会话错配都被拒绝。
+使用管理员登录后的有效会话访问 `/write/api/admin/ask` 和 `/write/api/admin/name`，服务器校验管理员身份和 X-Write-Subject。普通用户手动设置自己的兼容服务。原网页接口保留。部署时核对 `server/assistant.mjs` 对应的线上入口，只替换有变动的代码。可用 `node tests/server/native-admin-ai.mjs` 本地验证匿名、非管理员和会话错配都被拒绝。
 
 ## 发布
 
 1. 在目标机核对当前运行的 Write 服务、入口脚本、工作目录、版本和路由。仓库模板是 `deploy/milesbar-write-ai.service`，入口为 `/usr/local/lib/milesbar-write/assistant.mjs`。实际运行配置优先。确认 Google 已为网页配置且 `/write/api/` 现有代理覆盖下列端点。不要读取或输出凭据。
 2. 保留当前服务目录内 `server/access.mjs` 和 `server/google.mjs` 对应的实际模块原件、权限及校验值。核对源码差异，避免覆盖目标机独有改动。用 SQLite 在线备份接口备份该服务的日志数据库，限制备份访问权限。无需移动凭据、替换签名密钥、清空会话或改动 Nginx。
-3. 在与现有部署匹配的依赖及 Node 环境运行 `node --test tests/ios-google.mjs`。测试使用内存数据库、本机 HTTP 和模拟 Google 响应，不连接真实 Google 服务。另执行 `node --check server/access.mjs` 和 `node --check server/google.mjs`。
+3. 在与现有部署匹配的依赖及 Node 环境运行 `node --test tests/server/ios-google.mjs`。测试使用内存数据库、本机 HTTP 和模拟 Google 响应，不连接真实 Google 服务。另执行 `node --check server/access.mjs` 和 `node --check server/google.mjs`。
 4. 获准发布后，同步替换这两个模块，先校验再只重启目标服务。启动时新增两张表 `ios_google_flows` 和 `ios_google_tickets`，不改写网页已有表结构。检查服务活动状态、日志中是否出现启动异常及原有匿名会话请求。保留访问日志中对 Google 回调查询参数的屏蔽。
 5. 对裸 GET `/write/api/auth/google/ios` 验证无 state/challenge 返回 400。无正确 Origin 的 POST 应返回 403。请勿在命令或工单中放置真实票据。正式验收还需用本人授权的 Google 账号真机测试浏览器取消、拒绝 Drive 权限、授权、退出、重登、跨设备改动画板和断网恢复。
 
