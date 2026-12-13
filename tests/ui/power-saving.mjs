@@ -51,6 +51,12 @@ try{
         await button(page,'性能').tap();
         await page.getByRole('switch',{name:'省电模式'}).waitFor();
       };
+      // Power changes reload the settings route, which then returns to the library.
+      async function reopenBoard(page){
+        await button(page,'返回主页').tap();
+        await page.locator('.library [data-board]').first().tap();
+        await page.locator('canvas.paper.ready').waitFor();
+      }
       async function change(page,enabled){
         const toggle=page.getByRole('switch',{name:'省电模式'});
         assert.equal(await toggle.isChecked(),!enabled);
@@ -131,7 +137,7 @@ try{
       assert(reports.length && reports.every(g=>g.powerSaving && g.glass==='off' && g.controls==='off' && g.atlas==='off'));
       await plain(phone);
       await change(phone,false);
-      await button(phone,'返回画板').tap();
+      await reopenBoard(phone);
       await phone.locator('.tools[data-glass-ready]').waitFor();
       await button(phone,'铅笔').tap();
       assert.equal(Number(await slider.inputValue()),value);
@@ -139,7 +145,7 @@ try{
       await phone.locator('.glass-slider.ready canvas').waitFor({state:'attached'});
       await phone.keyboard.press('Escape');
       await settings(phone);await change(phone,true);
-      await button(phone,'返回画板').tap();await paper.waitFor();
+      await reopenBoard(phone);
       await phone.locator('.document-page > canvas').first().waitFor();
       await plain(phone);
       await phone.close();
@@ -151,7 +157,7 @@ try{
       await ipad.locator('.tools[data-glass-ready]').waitFor();
       await settings(ipad);await change(ipad,true);
       await shot(ipad,'ipad');
-      await button(ipad,'返回画板').tap();await ipad.locator('.paper.ready').waitFor();
+      await reopenBoard(ipad);
       assert.equal(await ipad.locator('[data-glass-host],.glass-surface,.live-lenses').count(),0);
       await shot(ipad,'board');
       assert.deepEqual(errors,[]);
