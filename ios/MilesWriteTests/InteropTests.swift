@@ -55,6 +55,7 @@ final class InteropTests: XCTestCase {
         XCTAssertNil(model.inkKnot())
     }
 
+    @MainActor
     func testToolStateSurvivesWebRoundTrip() throws {
         var board = Board()
         board.tools.lastTool = "text"

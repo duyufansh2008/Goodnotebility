@@ -294,7 +294,10 @@ private struct NativeSettings: View {
         card("书写与移动") {
             toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
             toggle("停笔整形", $shapes)
-            toggle("直尺", $ruler).onChange(of: ruler) { _, state in board.canvas.isRulerActive = state }
+            toggle("直尺", $ruler).onChange(of: ruler) { _, state in
+                board.canvas.isRulerActive = state
+                board.configureTool()
+            }
         }
         card("使用帮助") {
             row("在这里可以重新打开使用教程。", action: "查看使用教程", id: "settings-tutorial") { tutorial = true }

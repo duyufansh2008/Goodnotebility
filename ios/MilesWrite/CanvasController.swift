@@ -259,7 +259,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     var usesWebInk: Bool {
-        instrument == .marker || (instrument == .pen && tools.style == "铅笔")
+        !canvas.isRulerActive && (instrument == .marker || (instrument == .pen && tools.style == "铅笔"))
     }
 
     func configureTool() {
