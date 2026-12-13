@@ -148,26 +148,59 @@ final class InkModelTests: XCTestCase {
         model.update(samples + [sample([56, 56, 270, 0, 0, 0, 0])], ending: true)
         let stroke = try XCTUnwrap(model.stroke(color: .black))
         let archived = try PKDrawing(data: PKDrawing(strokes: [stroke]).dataRepresentation())
-        let image = try XCTUnwrap(archived.image(from: rect, scale: scale).cgImage)
-        let w = image.width, h = image.height
-        let alpha = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w,
-                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
-        alpha.translateBy(x: 0, y: CGFloat(h))
-        alpha.scaleBy(x: 1, y: -1)
-        alpha.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let bytes = try XCTUnwrap(alpha.data).assumingMemoryBound(to: UInt8.self)
-        let contour = preview.normalized(using: .winding)
-        let edge = contour.copy(strokingWithWidth: 1.5, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        var seen = 0, spill = 0
-        for y in 0..<h {
-            for x in 0..<w where bytes[(y * w + x) * 4 + 3] > 127 {
-                seen += 1
-                let p = CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)
-                if !contour.contains(p) && !edge.contains(p) { spill += 1 }
+        // PencilKit may return a UIImage backed by an inverted CGImage. Render both
+        // through UIKit in identical point coordinates before comparing their alpha.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(bounds: rect, format: format)
+        let original = renderer.image { ctx in
+            ctx.cgContext.addPath(preview)
+            ctx.cgContext.fillPath()
+        }
+        let committed = renderer.image { _ in
+            archived.image(from: rect, scale: scale).draw(in: rect)
+        }
+        func raster(_ image: UIImage) throws -> [UInt8] {
+            let cg = try XCTUnwrap(image.cgImage)
+            let w = cg.width, h = cg.height
+            let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return (0..<(w * h)).map { bytes[$0 * 4 + 3] }
+        }
+        let live = try raster(original), saved = try raster(committed)
+        let width = try XCTUnwrap(original.cgImage).width
+        let count = live.filter { $0 > 127 }.count
+        let seen = saved.filter { $0 > 127 }.count
+        let radius = Int(ceil(0.75 * scale))
+        func spill(_ foreground: [UInt8], outside reference: [UInt8]) -> Int {
+            var total = 0
+            pixel: for index in foreground.indices where foreground[index] > 127 && reference[index] <= 127 {
+                for y in -radius...radius {
+                    for x in -radius...radius where x*x + y*y <= radius*radius {
+                        let j = index + y * width + x
+                        if reference.indices.contains(j) && reference[j] > 127 { continue pixel }
+                    }
+                }
+                total += 1
+            }
+            return total
+        }
+        let extra = spill(saved, outside: live), missing = spill(live, outside: saved)
+        print("Elbow alpha pixels live=\(count) saved=\(seen) outside=\(extra) missing=\(missing)")
+        XCTAssertGreaterThan(count, 500)
+        XCTAssertLessThanOrEqual(extra, count / 100)
+        XCTAssertLessThanOrEqual(missing, count / 100)
+        XCTAssertLessThanOrEqual(abs(seen - count), count / 20)
+        if extra > 0 || missing > 0 {
+            for image in [original, committed] {
+                let attachment = XCTAttachment(image: image)
+                attachment.lifetime = .keepAlways
+                add(attachment)
             }
         }
-        XCTAssertGreaterThan(seen, 500)
-        XCTAssertLessThanOrEqual(spill, seen / 100)
     }
 
     func testHoverCursorCapsLeadAndRejectsTurns() {
