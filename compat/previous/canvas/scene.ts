@@ -113,6 +113,10 @@ export class Scene {
     }
     tile={canvas,box,revision:0};
     this.tiles.set(key,tile);
+    this.trim(tile);
+    return tile;
+  }
+  trim(tile?:Tile){
     if(this.tiles.size>64){
       for(const [oldKey,old] of this.tiles){
         if(old===tile || ('parentElement' in old.canvas && old.canvas.parentElement))continue;
@@ -120,7 +124,6 @@ export class Scene {
         if(this.tiles.size<=64)break;
       }
     }
-    return tile;
   }
   eachTile(camera: Camera, dpr: number, area: Box, visit:(tile:Tile|undefined,x:number,y:number,w:number,h:number)=>void, quality=this.tileQuality) {
     const k = camera.zoom*dpr, scale = 2**(Math.ceil(Math.log2(k*quality)*4)/4), span = tileSize/scale;

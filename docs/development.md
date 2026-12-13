@@ -7,6 +7,8 @@
 | 锁定安装 | `bun install --frozen-lockfile` | 使用仓库的 bun.lock |
 | 本机启动 | `bun run dev` | 打开终端给出的地址下的 `/write/` |
 | 类型检查 | `bun run check` | Svelte 与 TypeScript |
+| 原版渲染器类型检查 | `bun run check:previous` | 在临时目录检查覆盖后的源码 |
+| 跨端资源检查 | `bun run check:shared` | 图标、更新日志、工具定义与笔迹参考 |
 | 网页构建 | `bun run build` | `dist/`，含[两套渲染器](../compat/README.md)，支持浅克隆 |
 | 服务端构建 | `bun run build:server` | `dist-server/assistant.mjs` |
 | 浏览器环境 | `bunx playwright install chromium webkit` | Linux 如缺系统库，按 Playwright 提示安装宿主依赖 |

@@ -78,10 +78,11 @@ try{
         let replaced=0,attached=0;
         for(let run=0;run<2;run++){
           let previous=new Set(document.querySelectorAll('.navigation-paper canvas'));
-          fire('pointerdown',91,110);fire('pointerdown',92,280);
+          // Start outside the image with one finger. Two contacts on it resize the file.
+          fire('pointerdown',91,10);fire('pointerdown',92,380);
           let last=await next();
           for(let step=1;step<=64;step++){
-            const half=85*(1+.63*Math.sin(Math.PI*step/32));
+            const half=185*(1+.63*Math.sin(Math.PI*step/32));
             fire('pointermove',91,195-half);fire('pointermove',92,195+half);
             const now=await next();intervals.push(now-last);last=now;
             const visible=new Set(document.querySelectorAll('.navigation-paper canvas'));
@@ -89,7 +90,7 @@ try{
             if(previous.size && ![...previous].some(canvas=>visible.has(canvas)))replaced++;
             previous=visible;
           }
-          fire('pointerup',92,280);fire('pointerup',91,110);
+          fire('pointerup',92,380);fire('pointerup',91,10);
           for(let limit=0;limit<180 && document.querySelector('main[data-navigating]');limit++)await next();
           if(document.querySelector('main[data-navigating]'))throw Error('Pinch never settled');
           await window.paperSettled();
@@ -283,8 +284,8 @@ try{
           fire('pointerup',85,180,555);
           for(let i=0;i<180 && document.querySelector('main[data-navigating]');i++)await next();
           if(document.querySelector('main[data-navigating]'))throw Error('Gesture never settled');
-          fire('pointerdown',88,100,250);fire('pointerdown',89,290,250);
-          fire('pointermove',88,65,250);fire('pointermove',89,325,250);await next();
+          fire('pointerdown',88,10,250);fire('pointerdown',89,290,250);
+          fire('pointermove',88,-25,250);fire('pointermove',89,325,250);await next();
         });
         const point=await page.evaluate(()=>{
           const image=document.querySelector('img[alt="guide.png · 1"]').getBoundingClientRect();
@@ -298,7 +299,7 @@ try{
         await page.evaluate(()=>{
           const e=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:89,clientX:325,clientY:250});
           document.querySelector('.paper').dispatchEvent(e);
-          const other=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:88,clientX:65,clientY:250});
+          const other=new PointerEvent('pointerup',{bubbles:true,pointerType:'touch',pointerId:88,clientX:-25,clientY:250});
           document.querySelector('.paper').dispatchEvent(other);
         });
         await page.waitForFunction(()=>!document.querySelector('main[data-navigating]'));

@@ -9,6 +9,7 @@
     "build:server": "bun build server/assistant.mjs --target=node --outfile=dist-server/assistant.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node tests/smoke/browser.mjs",
+    "check:previous": "node scripts/build-renderers.mjs --check",
     "check:shared": "node ios/ci/icons.mjs --check && node ios/ci/journal.mjs --check && node ios/ci/tutor.mjs --check && bun ios/ci/check-ink-model.ts",
     "test:ink": "node scripts/test.mjs ink",
     "test:canvas": "node scripts/test.mjs canvas",

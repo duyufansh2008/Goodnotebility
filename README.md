@@ -61,6 +61,7 @@ open ios/MilesWrite.xcodeproj
 
 ```bash
 bun run check
+bun run check:previous
 bun run check:shared
 bun run build
 bunx playwright install chromium webkit

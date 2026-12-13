@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
+import {frame} from '../fixtures/chatkit-events.mjs';
 import JSZip from 'jszip';
 import {preview,enter} from '../fixtures/accounts.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
-const frame=(event,value)=>'event: '+event+'\ndata: '+JSON.stringify(value)+'\n\n';
 const sheet={kind:'sheet',place:true,title:'采购',rows:[['项目','数量'],['纸张',3],['墨水',8]]};
 const note={kind:'text',place:true,text:'整理采购需求'};
 async function run(name){

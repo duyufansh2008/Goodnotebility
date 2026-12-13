@@ -54,7 +54,10 @@ async function run(engine,name){
     await button('撤销').click();await saved();assert.equal((await rows()).at(-1).text,'第一行\nSecond line');
     await button('重做').click();await saved();assert.equal((await rows()).at(-1).text,'再次编辑');
     const mainRows=await rows();
-    await button('更新日志').click();
+    const boardTitle=await p.getByRole('combobox').innerText();
+    await p.getByRole('combobox').click();
+    await p.getByRole('option',{name:'设置',exact:true}).click();
+    await button('查看更新日志').click();
     await p.waitForFunction(()=>window.revealTrace?.elapsed>0);
     const elapsed=await p.evaluate(()=>window.revealTrace);
     assert.ok(elapsed.changes>4 && elapsed.elapsed>=950 && elapsed.elapsed<1550,JSON.stringify(elapsed));
@@ -75,7 +78,7 @@ async function run(engine,name){
     await box.press('Control+Enter');await saved();assert.ok(!(await rows()).some(s=>s.id===title.id));
     await p.reload();await saved();assert.ok(!(await rows()).some(s=>s.id===title.id));
     await button('铅笔').click();await stroke(100,350);assert.equal((await rows()).at(-1).tool,'pencil');
-    await p.getByRole('combobox').click();await p.getByRole('option',{name:'画板 1',exact:true}).click();await saved();assert.deepEqual(await rows(),mainRows);
+    await p.getByRole('combobox').click();await p.getByRole('option',{name:boardTitle,exact:true}).click();await saved();assert.deepEqual(await rows(),mainRows);
     await p.waitForFunction(()=>/\/sw-[\da-f]+\.js$/.test(navigator.serviceWorker.controller?.scriptURL??''));
     await ctx.setOffline(true);await p.goto(new URL('changes.html',url).href);await saved();
     assert.ok(!(await rows()).some(s=>s.id===title.id));

@@ -6,6 +6,6 @@
 
 - 只改新版渲染时先看 `src/render/` 与 `src/canvas/`。原版专有实现放在 `previous/` 下的对应目录。
 - 修改公共接口时检查这里是否有同路径的实现。两端行为相同的代码放回 `src/`，例如手势仲裁在 `src/canvas/navigation.ts`。不要把整份应用复制到这里。
-- 先执行 `bun run build`。用 `node tests/render/render-performance.mjs` 检查模式切换和采样，用 `WRITE_NAV_MODE=previous node tests/canvas/fast-pan.mjs` 检查旧版导航。对照另一份已构建的目录可用 `WRITE_BASE_DIST=/path/to/dist node tests/render/renderers.mjs`。
+- 先执行 `bun run check:previous` 检查覆盖后的接口，再执行 `bun run build`。用 `node tests/render/render-performance.mjs` 检查模式切换和采样，用 `WRITE_NAV_MODE=previous node tests/canvas/fast-pan.mjs` 检查旧版导航。对照另一份已构建的目录可用 `WRITE_BASE_DIST=/path/to/dist node tests/render/renderers.mjs`。
 
 性能数据和浏览器限制见 [GPU 渲染说明](../docs/gpu-rendering.md)。
