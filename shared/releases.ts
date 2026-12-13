@@ -422,6 +422,11 @@ const releases=[
     '从 Google Drive 同步 Notability',
     '以前需要手动下载备份。现在登录后，在「我的画板」点「同步 Notability」，授权后即可导入 Notability 文件夹和子文件夹里的 PDF 和 .note 手写笔迹。再次同步会跳过本机已导入的相同版本。新版本另存为画板，原来的批注会保留。录音和复杂排版暂不支持。'
   ],
+  [
+    '2026-12-13-web-audio',
+    '边写边录，点笔迹回听',
+    '现在可以在网页个人画板点麦克风，留下有波形的录音卡。下载中英语音包后，可开启实时字幕、搜索文稿或点句子回听。设备无法生成总结时显示原文摘录。录音和文稿只留在此浏览器，请导出整个画布备份。'
+  ],
 ] as const;
 
 export const newestRelease=releasePrefix+releases.at(-1)![0]+'-title';

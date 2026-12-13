@@ -102,6 +102,7 @@ export default defineConfig({
       if(process.env.WRITE_PREVIOUS_BUILD==='1')return;
       const pdfDir='assets/pdfjs-'+JSON.parse(readFileSync('node_modules/pdfjs-dist/package.json','utf8')).version;
       cpSync('node_modules/@web-ppt/core/LICENSE','dist/assets/LICENSE-web-ppt.txt');
+      cpSync('node_modules/@sherpaw/asr/LICENSE','dist/assets/LICENSE-sherpaw.txt');
       cpSync('node_modules/fflate/LICENSE','dist/assets/LICENSE-fflate.txt');
       cpSync('node_modules/katex-canvas/LICENSE','dist/assets/LICENSE-katex-canvas.txt');
       cpSync('node_modules/pdfjs-dist/wasm','dist/'+pdfDir+'/wasm',{recursive:true});

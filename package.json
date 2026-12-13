@@ -4,8 +4,8 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/search-assets.mjs && vite",
-    "build": "node scripts/search-assets.mjs && node scripts/build-renderers.mjs && node ios/ci/journal.mjs --publish",
+    "dev": "node scripts/search-assets.mjs && node scripts/voice-assets.mjs && vite",
+    "build": "node scripts/search-assets.mjs && node scripts/voice-assets.mjs && node scripts/build-renderers.mjs && node ios/ci/journal.mjs --publish",
     "build:server": "bun build server/assistant.mjs --target=node --outfile=dist-server/assistant.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node tests/smoke/browser.mjs",
@@ -42,6 +42,7 @@
     "@openuidev/lang-core": "1.1.1",
     "@openuidev/react-lang": "1.1.1",
     "@plist/binary.parse": "1.1.0",
+    "@sherpaw/asr": "0.3.0",
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
     "@web-ppt/core": "0.8.0",

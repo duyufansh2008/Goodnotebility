@@ -9,6 +9,7 @@
         "@openuidev/lang-core": "1.1.1",
         "@openuidev/react-lang": "1.1.1",
         "@plist/binary.parse": "1.1.0",
+        "@sherpaw/asr": "0.3.0",
         "@ui-sdk/core": "0.1.0-beta.13",
         "@ui-sdk/react": "0.1.0-beta.13",
         "@web-ppt/core": "0.8.0",
@@ -247,6 +248,8 @@
     "@rolldown/binding-win32-x64-msvc": ["@rolldown/binding-win32-x64-msvc@1.2.19", "https://registry.npmmirror.com/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.2.19.tgz", { "os": "win32", "cpu": "x64" }, "sha512-y/sqRRc6d7hECzOFc5n3LSeqctmIp9mMjY1Kq4s14uLPd/LZ4z7i1zrW6fMtp2mPeuQIC4e6ULMcwQzMomqQag=="],
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.2", "https://registry.npmmirror.com/@rolldown/pluginutils/-/pluginutils-1.1.2.tgz", {}, "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA=="],
+
+    "@sherpaw/asr": ["@sherpaw/asr@0.3.0", "https://registry.npmmirror.com/@sherpaw/asr/-/asr-0.3.0.tgz", { "peerDependencies": { "onnxruntime-web": "1.27.0" }, "optionalPeers": ["onnxruntime-web"] }, "sha512-zLCJk7ZUVdc/GKeUx2dCfqDkbfiuA/iWlWYsHbPz/9ltwXVwAZckUr+bDQ3Jlcbpfvoe+y+GK7WqP0oMUIkCeQ=="],
 
     "@sveltejs/acorn-typescript": ["@sveltejs/acorn-typescript@1.0.13", "https://registry.npmmirror.com/@sveltejs/acorn-typescript/-/acorn-typescript-1.0.13.tgz", { "peerDependencies": { "acorn": "^8.9.0" } }, "sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ=="],
 

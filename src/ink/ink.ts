@@ -197,6 +197,7 @@ export function validateBackup(value: unknown): Item[] {
   let count = 0;
   for (const s of v.strokes) {
     if(!s || typeof s.id!=='string' || !/^[\w-]{1,96}$/.test(s.id))throw Error(tr("画布对象无效"));
+    if(s.id.startsWith('voice-') && s.tool!=='document')throw Error(tr("画布对象无效"));
     if(s.tool==='document'){
       if((v.version!==3 && v.version!==4) || !validDocument(s,v.version===4))throw Error(tr("文档数据无效"));
       continue;

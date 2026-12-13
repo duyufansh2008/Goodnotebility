@@ -74,5 +74,6 @@ export function sameBlock(a:Block,b:Block){
   if(a.tool==='text' && b.tool==='text')return a.text===b.text && a.size===b.size && a.width===b.width && a.color===b.color;
   return a.tool==='document' && b.tool==='document' && a.kind===b.kind && a.pdfMode===b.pdfMode && a.name===b.name &&
     a.pages.length===b.pages.length && a.pages.every((p,i)=>p.width===b.pages[i].width && p.height===b.pages[i].height && p.image===b.pages[i].image) &&
-    JSON.stringify(a.rows)===JSON.stringify(b.rows) && JSON.stringify(a.notes)===JSON.stringify(b.notes);
+    JSON.stringify(a.rows)===JSON.stringify(b.rows) && JSON.stringify(a.notes)===JSON.stringify(b.notes) &&
+    (a.voice===b.voice || JSON.stringify(a.voice)===JSON.stringify(b.voice));
 }

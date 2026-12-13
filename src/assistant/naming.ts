@@ -9,6 +9,7 @@ import {genericName, previewPages} from './assistant-media';
 
 export function currentDocument(engine: Drawing, canvas: HTMLCanvasElement, documents: DocumentItem[]){
   const {x,y,zoom}=engine.camera,right=x+canvas.clientWidth/zoom,bottom=y+canvas.clientHeight/zoom;
+  documents=documents.filter(doc=>doc.kind!=='recording');
   let nearest:DocumentItem|undefined,distance=Infinity;
   for(const doc of documents)for(const {box} of pageFrames(doc)){
     if(box.right<x || box.x>right || box.bottom<y || box.y>bottom)continue;
@@ -22,6 +23,8 @@ export async function summarizeBoard(
   scene: Scene, documents: DocumentItem[], doc: DocumentItem | undefined,
   signal: AbortSignal, enabled: () => boolean
 ){
+  if(doc?.kind==='recording')doc=undefined;
+  documents=documents.filter(d=>d.kind!=='recording');
   const notes:string[]=[];
   let remaining=1600;
   for(const {stroke} of scene.entries.values())if(stroke.tool==='text' && remaining>0){

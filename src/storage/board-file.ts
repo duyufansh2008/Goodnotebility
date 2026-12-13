@@ -29,6 +29,7 @@ export function attachmentSize(items:Iterable<Item>){
   let bytes=0;
   for(const item of items)if(item.tool==='document'){
     bytes+=item.original?.length ?? 0;
+    if(item.voice)bytes+=new Blob([JSON.stringify(item.voice)]).size;
     if(item.notes)bytes+=new Blob([JSON.stringify(item.notes)]).size;
     for(const page of item.pages)bytes+=page.image?.length ?? 0;
   }

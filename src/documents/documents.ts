@@ -1,3 +1,4 @@
+import {validVoice,voicePrefix,type VoiceNote} from '../voice/recording.ts';
 import {validRows,type Rows} from '../../shared/assistant-artifacts.ts';
 import type { Box } from '../ink/ink';
 import { rotatedBounds,rotatePoint } from '../canvas/rotation.ts';
@@ -12,7 +13,7 @@ export const videoTypes=['video/mp4','video/webm','video/quicktime','video/ogg']
 export type PdfMode='single'|'double'|'flip';
 export type DocumentItem = {
   pdfMode?:PdfMode;
-  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'|'video'|'epub'; rows?:Rows;
+  id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'|'video'|'epub'|'recording'; voice?:VoiceNote; rows?:Rows;
   videoType?:string; notes?:BookNote[];
   x:number; y:number; pages:DocumentPage[]; original?:string; rotation?:number;
 };
@@ -58,8 +59,11 @@ export function visibleFrames(doc:DocumentItem,index=0){
 }
 const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && n<=max;
 export function validDocument(d:DocumentItem,lazyPdf=true) {
-  if(!['pdf','image','word','presentation','text','sheet','video','epub'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
+  if(!['pdf','image','word','presentation','text','sheet','video','epub','recording'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>(d.kind==='pdf'?pdfPageLimit:pageLimit))return false;
+  if(d.kind==='recording'){
+    if(!d.id.startsWith(voicePrefix) || !d.original || d.pages.length!==1 || !d.voice || !validVoice(d.voice))return false;
+  }else if(d.voice!==undefined || d.id?.startsWith(voicePrefix))return false;
   if(d.pdfMode!==undefined && (d.kind!=='pdf' || !['single','double','flip'].includes(d.pdfMode)))return false;
   if((d.kind==='epub' || d.kind==='video') && (!d.original || d.pages.length!==1))return false;
   if(d.kind==='video' && !videoTypes.includes(d.videoType!))return false;
