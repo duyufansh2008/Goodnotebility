@@ -5,10 +5,21 @@ final class HomeTests: XCTestCase {
     func testNativeDemoAndOpenLocalBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        // Override the first-run preference for this process only. Keep user
-        // defaults and stored notebooks intact across the other UI tests.
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-hasEntered", "NO"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["library-search"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["library-settings"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["library-account"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["home-google"].firstMatch.exists)
+        capture(app, "Personal shelf")
+        let menu = app.buttons["library-menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let intro = app.buttons["library-intro"].firstMatch
+        XCTAssertTrue(intro.waitForExistence(timeout: 5))
+        intro.tap()
         let start = app.buttons["home-start"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))

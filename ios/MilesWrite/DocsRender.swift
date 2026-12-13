@@ -49,13 +49,21 @@ extension Documents {
         case .image:
             return block.data.flatMap { thumbnail($0, maxPixel: dimension) }
         case .video, .word, .presentation:
-            if let image = block.thumbnail.flatMap({ thumbnail($0, maxPixel: dimension) }) {
+            if let pages = block.webPages, pages.indices.contains(block.page) {
+                return thumbnail(pages[block.page].image, maxPixel: dimension)
+            }
+            if block.page == 0, let image = block.thumbnail.flatMap({ thumbnail($0, maxPixel: dimension) }) {
                 return image
             }
             // Quick Look can decline to generate a thumbnail for otherwise valid documents.
             // Keep an informative preview for the board and portable export in that case.
             var content = block.title
-            if block.kind != .video, let data = block.data, let package = try? DocumentPackage(data),
+            if !block.text.isEmpty {
+                let pages = block.text.components(separatedBy: "\u{c}")
+                if pages.indices.contains(block.page) {
+                    content += "\n\n" + String(pages[block.page].prefix(3000))
+                }
+            } else if block.kind != .video, let data = block.data, let package = try? DocumentPackage(data),
                let pages = try? package.officeText(slides: block.kind == .presentation),
                let first = pages.first, !first.isEmpty {
                 content += "\n\n" + String(first.prefix(3000))

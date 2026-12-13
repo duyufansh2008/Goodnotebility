@@ -4,7 +4,7 @@ import PencilKit
 extension WritingDesk {
     var webHome: some View {
         Group {
-            if hasEntered {
+            if !showingIntro {
                 PersonalShelf(library: library, account: account, open: { item in
                     guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
                     if item.id != book.id { try library.open(item) }
@@ -12,18 +12,22 @@ extension WritingDesk {
                 }, create: {
                     try create(Board())
                     showLibrary = false
-                }, settings: {
+                }, intro: {
+                    showingIntro = true
+                }, leave: {
                     showLibrary = false
-                    showSettings = true
                 }, route: { target in
-                    showLibrary = false
                     if target == .assistant { showTutor(auto: false) } else { panel = target }
+                }, settings: {
+                    showSettings = true
+                }, content: { target in
+                    sheet(target)
                 })
             } else {
                 PublicHome(account: account, start: {
-                    hasEntered = true
+                    showingIntro = false
                     showLibrary = false
-                }, loggedIn: { hasEntered = true })
+                }, back: { showingIntro = false })
             }
         }
         .interactiveDismissDisabled()
@@ -55,7 +59,7 @@ private struct HomeBrand: View {
 private struct PublicHome: View {
     @ObservedObject var account: CloudAccount
     let start: () -> Void
-    let loggedIn: () -> Void
+    let back: () -> Void
     private let copy = HomeCopy.active
     private let muted = Color(UIColor(inkHex: "#bccae1"))
     private let mint = Color(UIColor(inkHex: "#a7f2d7"))
@@ -70,8 +74,15 @@ private struct PublicHome: View {
             let compact = width <= 790
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HomeBrand(compact: compact, wordmarkSize: min(24, max(18, width * 0.02)))
-                        .frame(height: compact ? 65 : 82)
+                    HStack {
+                        HomeBrand(compact: compact, wordmarkSize: min(24, max(18, width * 0.02)))
+                        Spacer()
+                        Button(action: back) {
+                            Label(copy.boards, systemImage: "books.vertical")
+                                .padding(.horizontal, 16).frame(minHeight: 44).deskMaterial()
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("home-shelf")
+                    }.frame(height: compact ? 65 : 82)
                     if compact {
                         VStack(alignment: .leading, spacing: 24) {
                             intro(width: width, height: frame.size.height, compact: true)
@@ -145,7 +156,7 @@ private struct PublicHome: View {
                     VStack(alignment: .leading, spacing: 8) { accessButtons }
                 }
             } else {
-                Button(action: loggedIn) { pill(copy.openWorkspace, primary: true) }
+                Button(action: back) { pill(copy.openWorkspace, primary: true) }
             }
             if !account.message.isEmpty {
                 Text(account.message).font(.footnote).foregroundStyle(muted).padding(.top, 8)
@@ -159,7 +170,7 @@ private struct PublicHome: View {
         Button {
             Task {
                 await account.perform { try await account.google() }
-                if !account.subject.isEmpty { loggedIn() }
+                if !account.subject.isEmpty { back() }
             }
         } label: {
             if account.working { ProgressView().frame(width: 165, height: 48) }
@@ -534,13 +545,19 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     }
 }
 
-private struct PersonalShelf: View {
+private struct PersonalShelf<Content: View>: View {
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
     let create: () throws -> Void
-    let settings: () -> Void
+    let intro: () -> Void
+    let leave: () -> Void
     let route: (DeskPanel) -> Void
+    let settings: () -> Void
+    @ViewBuilder let content: (DeskPanel) -> Content
+    @State private var modal: DeskPanel?
+    @State private var pending: DeskPanel?
+    @State private var openSettings = false
     @State private var failure: String?
     private let copy = HomeCopy.active
     @Environment(\.colorScheme) private var scheme
@@ -568,8 +585,13 @@ private struct PersonalShelf: View {
                             Text(copy.boards)
                                 .font(.system(size: size, weight: .bold))
                                 .tracking(-size * 0.04).accessibilityAddTraits(.isHeader)
-                            Text(account.backupMessage.isEmpty ? copy.local : account.backupMessage)
-                                .font(.system(size: 14)).foregroundStyle(muted).lineLimit(2)
+                            Button { modal = .account } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                                    Text(account.backupMessage.isEmpty ? (account.subject.isEmpty ? copy.local : copy.cloud) : account.backupMessage)
+                                    Image(systemName: "chevron.right").font(.caption2)
+                                }.font(.system(size: 14)).foregroundStyle(muted).lineLimit(2)
+                            }.accessibilityIdentifier("library-account")
                         }
                         Spacer(minLength: 5)
                         Button(action: newBook) {
@@ -595,6 +617,11 @@ private struct PersonalShelf: View {
         .buttonStyle(.plain)
         .foregroundStyle(adaptive("#172437", "#edf3ff"))
         .background(adaptive("#f6f7fa", "#1c2128").ignoresSafeArea())
+        .sheet(item: $modal) { target in content(target) }
+        .onDisappear {
+            if openSettings { settings() }
+            else if let pending { route(pending) }
+        }
         .alert("Miles Write", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -604,26 +631,41 @@ private struct PersonalShelf: View {
         do { try create() } catch { failure = error.localizedDescription }
     }
 
+    private func navigate(_ target: DeskPanel) {
+        pending = target
+        leave()
+    }
+
     private func header(compact: Bool) -> some View {
         HStack(spacing: 10) {
             Menu {
-                Button("更多画板选项", systemImage: "books.vertical") { route(.library) }
-                Button("更新日志", systemImage: "clock") { route(.journal) }
-                Button("账号与云端", systemImage: "person.crop.circle") { route(.account) }
-                Button("文件", systemImage: "folder") { route(.assets) }
-                Button("画布助教", systemImage: "bubble.left") { route(.assistant) }
-            } label: { HomeBrand(personal: true, compact: compact) }
+                Button(action: intro) { Label(copy.introMenu, systemImage: "pencil.and.scribble") }
+                    .accessibilityIdentifier("library-intro")
+                Button("使用教程", systemImage: "book") { modal = .help }
+                    .accessibilityIdentifier("library-tutorial")
+                Divider()
+                Button("更多画板选项", systemImage: "books.vertical") { navigate(.library) }
+                Button("更新日志", systemImage: "clock") { modal = .journal }
+                Button("账号与云端", systemImage: "person.crop.circle") { modal = .account }
+                Button("文件", systemImage: "folder") { navigate(.assets) }
+                Button("画布助教", systemImage: "bubble.left") { navigate(.assistant) }
+            } label: {
+                HStack(spacing: 4) {
+                    HomeBrand(personal: true, compact: compact)
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(muted)
+                }.frame(minHeight: 44)
+            }.accessibilityIdentifier("library-menu")
             Spacer(minLength: 0)
-            Button { route(.search) } label: {
+            Button { navigate(.search) } label: {
                 HStack(spacing: 7) {
                     DeskIcon("search", size: 21)
                     if !compact { Text("搜索").font(.system(size: 15, weight: .medium)) }
                 }.padding(.horizontal, compact ? 0 : 17)
                     .frame(minWidth: 44, minHeight: 44).deskMaterial()
-            }.accessibilityLabel("搜索")
-            Button(action: settings) {
+            }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
+            Button { openSettings = true; leave() } label: {
                 DeskIcon("settings", size: 21).frame(width: 44, height: 44).deskMaterial()
-            }.accessibilityLabel("设置")
+            }.accessibilityLabel("设置").accessibilityIdentifier("library-settings")
         }
     }
 

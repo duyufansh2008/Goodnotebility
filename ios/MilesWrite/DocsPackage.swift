@@ -64,10 +64,34 @@ struct DocumentPackage {
         return String(url.path.dropFirst())
     }
 
+    // A presentation's visible order is defined by sldIdLst. The numeric
+    // suffix of a slide file can predate reordering or deletion in PowerPoint.
+    private func slidePaths() throws -> [String] {
+        var ids = [String]()
+        try xml("ppt/presentation.xml") { event in
+            if case .start("sldId", let attrs) = event {
+                guard ids.count < 120, let id = attrs["r:id"] ?? attrs["id"] else { throw DocumentError.slides }
+                ids.append(id)
+            }
+        }
+        var targets = [String: String]()
+        try xml("ppt/_rels/presentation.xml.rels") { event in
+            if case .start("Relationship", let attrs) = event,
+               let id = attrs["Id"], attrs["TargetMode"] != "External",
+               let path = relative(attrs["Target"], to: "ppt/presentation.xml"),
+               path.hasPrefix("ppt/slides/"), path.hasSuffix(".xml") {
+                targets[id] = path
+            }
+        }
+        guard !ids.isEmpty else { throw DocumentError.invalid }
+        return try ids.map { id in
+            guard let path = targets[id], files[path] != nil else { throw DocumentError.invalid }
+            return path
+        }
+    }
+
     func officeText(slides: Bool) throws -> [String] {
-        let paths = slides ? files.keys.filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending } : ["word/document.xml"]
-        guard paths.count <= 120 else { throw DocumentError.slides }
+        let paths = try slides ? slidePaths() : ["word/document.xml"]
         var result: [String] = []
         for path in paths {
             try Task.checkCancellation()
@@ -77,6 +101,13 @@ struct DocumentPackage {
                 case .start("t", _): capture = true
                 case .text(let value) where capture: text += value
                 case .end("t"): capture = false
+                case .start("tab", _): text += "\t"
+                case .start("br", let attrs):
+                    if !slides && (attrs["w:type"] ?? attrs["type"]) == "page" {
+                        guard result.count < 119 else { throw DocumentError.large }
+                        result.append(text)
+                        text = ""
+                    } else { text += "\n" }
                 case .end("p"): text += "\n"
                 default: break
                 }

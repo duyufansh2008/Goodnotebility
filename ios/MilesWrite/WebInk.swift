@@ -23,6 +23,12 @@ extension WebBoard {
         private var samples = 0
         private var budget = 6_000_000
 
+        mutating func beginChunk() { samples = 0 }
+        mutating func charge(_ amount: Int) throws {
+            samples += amount
+            guard samples <= 1_500_000 else { throw WebBoardError.large }
+        }
+
         mutating func add(_ item: Object, id: String, tool: String) throws {
             let erasing = tool == "eraser"
             guard erasing || tool == "marker" || tool == "pencil" else { throw WebBoardError.unsupported }
@@ -67,8 +73,7 @@ extension WebBoard {
                     guard let shape = item["shape"] as? Object else { throw WebBoardError.invalid }
                     let middle = input[input.count / 2]
                     let path = try vertices(shape)
-                    samples += path.count
-                    guard samples <= 1_500_000 else { throw WebBoardError.large }
+                    try charge(path.count)
                     input = path.enumerated().map { i, p in
                         var point = middle
                         point.position = p.applying(transform)
@@ -100,8 +105,7 @@ extension WebBoard {
 
         private mutating func points(_ item: Object) throws -> [Object] {
             guard let raw = item["points"] as? [Object], !raw.isEmpty else { throw WebBoardError.invalid }
-            samples += raw.count
-            guard samples <= 1_500_000 else { throw WebBoardError.large }
+            try charge(raw.count)
             return raw
         }
 

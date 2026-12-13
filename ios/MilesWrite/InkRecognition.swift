@@ -15,7 +15,7 @@ struct InkRecognition: View {
     @State private var restricted = Self.energyRestricted
     @State private var busy = false
     @State private var prepared = false
-    @State private var progress: Double?
+    @State private var progress: SearchTransfer?
     @State private var error: String?
     @State private var text = ""
     @State private var retry = 0
@@ -74,9 +74,7 @@ struct InkRecognition: View {
                     Button(searchText("重新加载")) { retry += 1 }
                 } else if busy {
                     if let progress {
-                        ProgressView(value: progress, total: 1) {
-                            Text(searchText("正在准备识别文件 · %d%%", Int(progress * 100)))
-                        }
+                        SearchTransferView(transfer: progress)
                     } else {
                         ProgressView(searchText("正在本机识别"))
                     }
@@ -106,14 +104,14 @@ struct InkRecognition: View {
     private func read(_ key: Request) async {
         guard !prepared, key.canStart else { return }
         busy = true
-        progress = key.model == .vision ? nil : 0
+        progress = key.model == .vision ? nil : SearchTransfer(phase: .checking)
         error = nil
         defer { if !Task.isCancelled { busy = false } }
         do {
             let worker = BoardSearchIndex.shared
-            try await worker.prepare(key.model) { fraction in
+            try await worker.prepare(key.model) { value in
                 Task { @MainActor in
-                    if request == key && progress != nil { progress = fraction }
+                    if request == key && progress != nil { progress = value }
                 }
             }
             try Task.checkCancellation()

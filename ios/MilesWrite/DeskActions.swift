@@ -22,7 +22,7 @@ extension WritingDesk {
 
     func bindSync() {
         let id = book.id
-        account.configureSync(id: id, title: book.name) { [weak board, weak library] in
+        account.configureSync(id: id, title: book.name, library: library) { [weak board, weak library] in
             guard let board, board.ready, library?.current.id == id else { throw WebBoardError.invalid }
             return try WebBoard.export(board.scene, visible: board.visible)
         }
@@ -64,7 +64,7 @@ extension WritingDesk {
         HStack(spacing: 0) {
             Button(action: openBlock) { icon(item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
                 .accessibilityLabel("打开或编辑")
-            if item.kind == .pdf || item.kind == .epub {
+            if [.pdf, .epub, .word, .presentation].contains(item.kind) {
                 Button { page(item, -1) } label: { icon("chevron.left") }
                     .accessibilityLabel("上一页").disabled(item.page == 0)
                 Text("\(item.page + 1)").monospacedDigit()

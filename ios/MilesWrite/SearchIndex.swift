@@ -59,7 +59,7 @@ actor BoardSearchIndex {
         engine = nil
     }
 
-    func prepare(_ model: SearchModel, progress: @escaping @Sendable (Double) -> Void) async throws {
+    func prepare(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         try SearchModel.checkPower()
         if model == .vision {
             engine = nil
@@ -69,6 +69,7 @@ actor BoardSearchIndex {
         engine = nil
         try await SearchAsset.download(model, progress: progress)
         try SearchModel.checkPower()
+        progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
     }
 

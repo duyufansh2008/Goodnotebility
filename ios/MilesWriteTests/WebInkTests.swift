@@ -95,3 +95,29 @@ extension WebInkTests {
         XCTAssertThrowsError(try load(items + [ink]))
     }
 }
+
+extension WebInkTests {
+    @MainActor
+    func testSnapshotCollectsLiveInkOnFrontmostPDFOnly() throws {
+        let rect = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { renderer in
+            renderer.beginPage()
+            renderer.beginPage()
+        }
+        let back = BoardBlock(id: "back", kind: .pdf, frame: rect, data: data)
+        let front = BoardBlock(id: "front", kind: .pdf, frame: rect, data: data, page: 1)
+        var original = try load([mark("line")])
+        original.blocks = [back, front]
+        let file = try WebBoard.export(original, visible: rect, forceVersion5: true)
+        XCTAssertEqual(original.drawing.strokes.count, 1)
+        XCTAssertNil(original.blocks[1].pageInk)
+        let snapshot = try WebBoard.read(file, viewport: rect.size)
+        XCTAssertTrue(snapshot.drawing.strokes.isEmpty)
+        XCTAssertNil(snapshot.blocks[0].pageInk)
+        XCTAssertNil(snapshot.blocks[1].pageInk?[0])
+        let ink = try PKDrawing(data: XCTUnwrap(snapshot.blocks[1].pageInk?[1]))
+        XCTAssertEqual(ink.strokes.count, 1)
+        XCTAssertEqual(ink.bounds.midX, original.drawing.bounds.midX, accuracy: 1)
+        XCTAssertEqual(ink.bounds.midY, original.drawing.bounds.midY, accuracy: 1)
+    }
+}

@@ -18,6 +18,63 @@ enum WebBoard {
     private static let limit = 256 * 1024 * 1024
     private static let signature = Data("MilesWrite/5\n".utf8)
 
+    // Same batch boundaries as src/board-file.ts. Only one unencoded batch is retained,
+    // even when the document contains thousands of PencilKit paths and attachments.
+    private struct ArchiveWriter {
+        private var chunks = [Data]()
+        private var batch = [Object]()
+        private var weight = 0, points = 0, count = 0, size = 0
+        private let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+
+        mutating func append(_ item: Object, weight n: Int) throws {
+            guard n <= 1_500_000, count < 500_000 else { throw WebBoardError.large }
+            let document = item["tool"] as? String == "document"
+            if document || weight + n > 32_000 || batch.count >= 1024 { try flush() }
+            batch.append(item)
+            weight += n
+            points += n
+            count += 1
+            if document { try flush() }
+        }
+
+        private mutating func flush() throws {
+            guard !batch.isEmpty else { return }
+            let data = try autoreleasepool { try JSONSerialization.data(withJSONObject: batch, options: options) }
+            size += data.count
+            guard data.count <= limit, size <= 2_147_483_648, chunks.count < 100_000 else { throw WebBoardError.large }
+            chunks.append(data)
+            batch.removeAll(keepingCapacity: true)
+            weight = 0
+        }
+
+        mutating func finish(view: Object, forceVersion5: Bool) throws -> Data {
+            try flush()
+            if !forceVersion5 && size + 4096 <= limit && count <= 100_000 && points <= 1_500_000 {
+                var result = Data(#"{"format":"miles-write","version":4,"strokes":["#.utf8)
+                result.reserveCapacity(size + 4096)
+                for (index, chunk) in chunks.enumerated() {
+                    if index > 0 { result.append(44) }
+                    result.append(chunk.dropFirst().dropLast())
+                }
+                result.append(contentsOf: #"],"view":"#.utf8)
+                result.append(try JSONSerialization.data(withJSONObject: view, options: options))
+                result.append(125)
+                guard result.count <= limit else { throw WebBoardError.large }
+                return result
+            }
+            let metadata: Object = ["view": view, "sizes": chunks.map(\.count)]
+            let header = try JSONSerialization.data(withJSONObject: metadata, options: options)
+            let total = signature.count + 8 + header.count + size
+            guard header.count <= 1_048_576, total <= 2_147_483_648 else { throw WebBoardError.large }
+            var result = Data(capacity: total)
+            result.append(signature)
+            result.append(contentsOf: String(format: "%08d", header.count).utf8)
+            result.append(header)
+            for chunk in chunks { result.append(chunk) }
+            return result
+        }
+    }
+
     static func value(_ any: Any?, _ range: ClosedRange<Double> = -1e8...1e8) throws -> CGFloat {
         guard let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
             range.contains(n.doubleValue) else { throw WebBoardError.invalid }
@@ -38,12 +95,15 @@ enum WebBoard {
         var seen = Set<String>()
         var ink = WebInk()
         func consume(_ items: [Object]) throws {
+            guard items.count <= 100_000 else { throw WebBoardError.large }
+            ink.beginChunk()
             for item in items {
                 guard seen.count < 500000, let id = item["id"] as? String,
                       id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil,
                       seen.insert(id).inserted, let tool = item["tool"] as? String else { throw WebBoardError.invalid }
                 if tool == "text" || tool == "document" {
                     let block = try readBlock(item, id: id, text: tool == "text")
+                    if tool == "text" { try ink.charge(block.text.utf16.count) }
                     guard block.valid, scene.blocks.count < 10000 else { throw WebBoardError.invalid }
                     scene.blocks.append(block)
                 } else {
@@ -54,15 +114,17 @@ enum WebBoard {
 
         if data.starts(with: signature) {
             let start = signature.count + 8
-            guard data.count >= start,
+            guard data.count >= start, data[signature.count..<start].allSatisfy({ (48...57).contains($0) }),
                   let length = Int(String(decoding: data[signature.count..<start], as: UTF8.self)),
                   (1...1048576).contains(length), start + length <= data.count,
                   let header = try JSONSerialization.jsonObject(with: data[start..<(start+length)]) as? Object,
-                  let sizes = header["sizes"] as? [Int], sizes.count <= 100000 else { throw WebBoardError.invalid }
+                  let sizes = header["sizes"] as? [NSNumber], sizes.count <= 100000 else { throw WebBoardError.invalid }
             view = header["view"] as? Object
             var offset = start + length
-            for size in sizes {
-                guard (1...limit).contains(size), size <= data.count - offset else { throw WebBoardError.large }
+            for number in sizes {
+                let size = number.intValue
+                guard CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(size),
+                      (3...limit).contains(size), size <= data.count - offset else { throw WebBoardError.invalid }
                 try autoreleasepool {
                     guard let items = try JSONSerialization.jsonObject(with: data[offset..<(offset+size)]) as? [Object]
                     else { throw WebBoardError.invalid }
@@ -125,45 +187,104 @@ enum WebBoard {
         item.frame = try CGRect(origin: pos, size: CGSize(width: value(first["width"], 0.01...32768),
                                                          height: value(first["height"], 0.01...32768)))
         if let original = obj["original"] { item.data = try bytes(original) }
-        if let image = first["image"] { item.thumbnail = try bytes(image) }
+        guard !title.isEmpty else { throw WebBoardError.invalid }
+        if kind != .pdf {
+            guard pages.count <= 120 else { throw WebBoardError.large }
+            var length = 0
+            let previews = try pages.map { page -> DocumentPreviewPage in
+                guard let url = page["image"] as? String,
+                      url.hasPrefix("data:image/png;base64,") || url.hasPrefix("data:image/jpeg;base64,")
+                else { throw WebBoardError.invalid }
+                length += url.utf8.count
+                guard length <= 72 * 1024 * 1024 else { throw WebBoardError.large }
+                let image = try bytes(url)
+                guard Documents.thumbnail(image, maxPixel: 16) != nil else { throw WebBoardError.invalid }
+                return try DocumentPreviewPage(width: value(page["width"], 0.01...32768),
+                                               height: value(page["height"], 0.01...32768),
+                                               image: image, png: url.hasPrefix("data:image/png;"))
+            }
+            if [.word, .presentation, .text].contains(kind) { item.webPages = previews }
+            else { item.thumbnail = previews.first?.image }
+        }
         switch kind {
         case .pdf:
-            _ = try Documents.document(item.data)
+            let document = try Documents.document(item.data)
+            guard document.pageCount == pages.count else { throw WebBoardError.invalid }
+            for page in pages {
+                _ = try value(page["width"], 0.01...32768)
+                _ = try value(page["height"], 0.01...32768)
+                guard let matrix = page["pdfMatrix"] as? [Any], matrix.count == 6 else { throw WebBoardError.invalid }
+                for v in matrix { _ = try value(v, -1e10...1e10) }
+            }
             item.mode = obj["pdfMode"] as? String ?? "single"
+            guard ["single", "double", "flip"].contains(item.mode) else { throw WebBoardError.invalid }
+            if item.mode != "single", pages.count > 1 {
+                let second = try value(pages[1]["width"], 0.01...32768)
+                item.frame.size.width += second + (item.mode == "flip" ? 2 : 12)
+                item.frame.size.height = max(item.frame.height, try value(pages[1]["height"], 0.01...32768))
+            }
         case .epub:
-            guard let data = item.data else { throw WebBoardError.invalid }
+            guard pages.count == 1, let data = item.data else { throw WebBoardError.invalid }
             let book = try DocumentPackage(data).book()
             item.text = book.pages.joined(separator: "\u{c}")
             for note in obj["notes"] as? [Object] ?? [] {
-                guard let i = note["page"] as? Int, i >= 0, i < 100000,
+                guard let i = note["page"] as? Int, i >= 0, i < 100000, item.notes[i] == nil,
                       let s = note["text"] as? String, s.utf16.count <= 4000 else { throw WebBoardError.invalid }
                 item.notes[i] = s
             }
         case .sheet:
             guard let rows = obj["rows"] as? [[Any]], (1...60).contains(rows.count) else { throw WebBoardError.invalid }
-            item.rows = try rows.map { row in
+            var numbers = [Int: Double]()
+            item.rows = try rows.enumerated().map { rowIndex, row in
                 guard (1...12).contains(row.count) else { throw WebBoardError.invalid }
-                return try row.map { cell in
-                    guard let s = (cell as? String) ?? (cell as? NSNumber)?.stringValue,
-                          s.utf16.count <= 240 else { throw WebBoardError.invalid }
-                    return s
+                return try row.enumerated().map { column, cell in
+                    if let number = cell as? NSNumber {
+                        guard CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite else { throw WebBoardError.invalid }
+                        numbers[rowIndex * 12 + column] = number.doubleValue
+                        return number.stringValue
+                    }
+                    guard let string = cell as? String, string.utf16.count <= 240,
+                          !string.utf16.contains(where: { $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 })
+                    else { throw WebBoardError.invalid }
+                    return string
                 }
             }
-        case .image: item.data = item.data ?? item.thumbnail
+            item.numberCells = numbers.isEmpty ? nil : numbers
+        case .image:
+            item.data = item.data ?? item.thumbnail
+            guard let data = item.data, Documents.thumbnail(data, maxPixel: 16) != nil else { throw WebBoardError.invalid }
         case .text:
-            if let data = item.data, let s = String(data: data, encoding: .utf8) { item.text = s }
-            else { item.kind = .image; item.data = item.thumbnail }
-        default: break
+            // Rasterised web documents differ from editable "text" tool objects.
+            item.kind = .word
+            item.webTextDocument = true
+        case .video:
+            guard item.data != nil, pages.count == 1, let type = obj["videoType"] as? String,
+                  ["video/mp4", "video/webm", "video/ogg", "video/quicktime"].contains(type)
+            else { throw WebBoardError.invalid }
+            item.videoType = type
+        case .word, .presentation: break
         }
-        guard item.kind == .text || item.kind == .sheet || item.data != nil else { throw WebBoardError.unsupported }
         return item
     }
 
     @MainActor
-    static func export(_ scene: Board, visible: CGRect) throws -> Data {
-        var items = try scene.blocks.map(encodeBlock)
+    static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false) throws -> Data {
+        var writer = ArchiveWriter()
         var identifiers = Set(scene.blocks.map(\.id))
-        var count = 0
+        guard scene.blocks.count == identifiers.count else { throw WebBoardError.invalid }
+        var blocks = scene.blocks
+        var drawing = scene.drawing
+        // Attach live ink to the topmost visible page in a snapshot only. Off-page
+        // ink stays in the board layer, and saved annotations remain page-local.
+        for i in blocks.indices.reversed() where blocks[i].kind == .pdf {
+            try Documents.collectPageInk(&blocks[i], drawing: &drawing)
+        }
+        for block in blocks {
+            guard block.valid else { throw WebBoardError.invalid }
+            try autoreleasepool {
+                try writer.append(encodeBlock(block), weight: block.kind == .text ? block.text.utf16.count : 0)
+            }
+        }
         func appendInk(_ drawing: PKDrawing, book: Object? = nil) throws {
             for stroke in drawing.strokes {
                 let marker = stroke.ink.inkType == .marker
@@ -189,8 +310,7 @@ enum WebBoard {
                         }
                         if upper > lower { samples.append(stroke.path.interpolatedPoint(at: upper)) }
                     }
-                    count += samples.count
-                    guard count <= 1_500_000 else { throw WebBoardError.large }
+                    guard samples.count <= 1_500_000 else { throw WebBoardError.large }
                     let points: [Object] = samples.map { p in
                         let point = p.location.applying(stroke.transform)
                         let rotation = atan2(stroke.transform.b, stroke.transform.a)
@@ -214,12 +334,12 @@ enum WebBoard {
                     if marker { item["angle"] = first.azimuth }
                     else if stroke.ink.color.inkHex.lowercased() == "#282828" { item["customGray"] = true }
                     if let book { item["book"] = book }
-                    items.append(item)
+                    try writer.append(item, weight: points.count)
                 }
             }
         }
-        try appendInk(scene.drawing)
-        for block in scene.blocks {
+        try appendInk(drawing)
+        for block in blocks {
             guard let pages = block.pageInk, !pages.isEmpty else { continue }
             guard block.kind == .pdf else { throw WebBoardError.page }
             let pdf = try Documents.document(block.data)
@@ -240,11 +360,7 @@ enum WebBoard {
             "colors": ["pencil": tools.penColor, "marker": tools.markerColor, "text": tools.textColor ?? "#282828"],
             "sizes": ["pencil": tools.pen, "marker": tools.marker, "eraser": tools.eraser, "text": tools.textSize ?? 20]]
         if tools.penColor == "#282828" { view["customGray"] = true }
-        guard items.count <= 100000 else { throw WebBoardError.large }
-        let root: Object = ["format": "miles-write", "version": 4, "view": view, "strokes": items]
-        let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
-        guard data.count <= limit else { throw WebBoardError.large }
-        return data
+        return try writer.finish(view: view, forceVersion5: forceVersion5)
     }
 
     @MainActor
@@ -260,15 +376,31 @@ enum WebBoard {
             obj["size"] = min(96, max(8, item.size))
             return obj
         }
-        obj["kind"] = item.kind.rawValue
-        obj["name"] = item.title.isEmpty ? "Miles Write" : String(item.title.prefix(125))
+        obj["kind"] = item.webTextDocument == true ? "text" : item.kind.rawValue
+        var name = String(item.title.prefix(255))
+        while name.utf16.count > 255 { name.removeLast() }
+        obj["name"] = name.isEmpty ? "Miles Write" : name
         if let data = item.data, item.kind != .sheet {
             let mime = item.kind == .pdf ? "application/pdf" : "application/octet-stream"
             obj["original"] = "data:" + mime + ";base64," + data.base64EncodedString()
         }
         if item.kind == .pdf {
             let document = try Documents.document(item.data)
-            obj["pdfMode"] = item.rotation == 0 ? item.mode : "flip"
+            let mode = item.rotation == 0 ? item.mode : "flip"
+            obj["pdfMode"] = mode
+            // Keep the user's display scale separate from the PDF's unit-square
+            // transform, which maps overlays back to the original PDF points.
+            guard let first = document.page(at: 0) else { throw WebBoardError.invalid }
+            var dimensions = Documents.pageSize(first)
+            var available = item.frame.size
+            if mode != "single", let second = document.page(at: 1) {
+                let size = Documents.pageSize(second)
+                dimensions.width += size.width
+                dimensions.height = max(dimensions.height, size.height)
+                available.width -= mode == "flip" ? 2 : 12
+            }
+            let scale = min(available.width / dimensions.width, available.height / dimensions.height)
+            guard scale.isFinite, scale > 0 else { throw WebBoardError.invalid }
             var pages = [Object]()
             for i in 0..<document.pageCount {
                 guard let page = document.page(at: i) else { throw WebBoardError.invalid }
@@ -277,14 +409,58 @@ enum WebBoard {
                 let rect = bounds.applying(transform)
                 let inverse = transform.inverted()
                 let matrix = CGAffineTransform(scaleX: rect.width, y: rect.height).concatenating(inverse)
-                pages.append(["width": rect.width, "height": rect.height,
+                let width = rect.width * scale, height = rect.height * scale
+                guard (0.01...32768).contains(width), (0.01...32768).contains(height) else { throw WebBoardError.large }
+                pages.append(["width": width, "height": height,
                               "pdfMatrix": [matrix.a, matrix.b, matrix.c, matrix.d, matrix.tx, matrix.ty]])
             }
             obj["pages"] = pages
         } else {
-            if item.kind == .sheet { obj["rows"] = item.rows }
-            if item.kind == .video { obj["videoType"] = item.title.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4" }
-            if item.kind == .epub { obj["notes"] = item.notes.map { ["page": $0.key, "text": $0.value] as Object } }
+            if let previews = item.webPages, let first = previews.first {
+                var length = 0
+                obj["pages"] = try previews.map { page -> Object in
+                    let width = page.width * item.frame.width / first.width
+                    let height = page.height * item.frame.height / first.height
+                    let url = (page.png ? "data:image/png;base64," : "data:image/jpeg;base64,") + page.image.base64EncodedString()
+                    length += url.utf8.count
+                    guard length <= 72 * 1024 * 1024, (0.01...32768).contains(width), (0.01...32768).contains(height)
+                    else { throw WebBoardError.large }
+                    return ["image": url, "width": width, "height": height]
+                }
+                return obj
+            }
+            if (item.kind == .word || item.kind == .presentation), Documents.pageCount(item) > 1 {
+                let count = Documents.pageCount(item)
+                guard count <= 120 else { throw WebBoardError.large }
+                var length = 0
+                obj["pages"] = try (0..<count).map { index -> Object in
+                    try autoreleasepool {
+                        var current = item
+                        current.page = index
+                        guard let image = Documents.preview(current, maxSize: CGSize(width: 1024, height: 1400)),
+                              let jpeg = image.jpegData(compressionQuality: 0.86) else { throw WebBoardError.unsupported }
+                        let url = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+                        length += url.utf8.count
+                        guard length <= 72 * 1024 * 1024 else { throw WebBoardError.large }
+                        return ["width": item.frame.width, "height": item.frame.height, "image": url]
+                    }
+                }
+                return obj
+            }
+            if item.kind == .sheet {
+                obj["rows"] = item.rows.enumerated().map { index, row in
+                    row.enumerated().map { column, cell -> Any in
+                        if let value = item.numberCells?[index * 12 + column], Double(cell) == value { return value }
+                        return cell
+                    }
+                }
+            }
+            if item.kind == .video {
+                obj["videoType"] = item.videoType ?? (item.title.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4")
+            }
+            if item.kind == .epub {
+                obj["notes"] = item.notes.keys.sorted().map { ["page": $0, "text": item.notes[$0] ?? ""] as Object }
+            }
             var preview = Documents.preview(item, maxSize: CGSize(width: 1024, height: 1400))
             if item.kind == .sheet {
                 let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))

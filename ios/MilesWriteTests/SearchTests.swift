@@ -101,6 +101,39 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchModel.passes(enabled: true, paused: false), [false, true])
     }
 
+    func testTransferRateFollowsReceivedBytesAndStopsWhenStalled() throws {
+        var meter = SearchTransferMeter()
+        meter.time = 100
+        XCTAssertNil(meter.sample(100, at: 100.1))
+        XCTAssertEqual(try XCTUnwrap(meter.sample(125, at: 100.5)), 250)
+        XCTAssertEqual(try XCTUnwrap(meter.sample(625, at: 100.75)), 2_000)
+        XCTAssertNil(meter.sample(625, at: 101))
+        let transfer = SearchTransfer(phase: .downloading, received: 625, total: 2500,
+                                      bytesPerSecond: 2000, sampledAt: 100.75)
+        XCTAssertEqual(transfer.fraction, 0.25)
+        XCTAssertEqual(transfer.speed(at: 101), 2_000)
+        XCTAssertEqual(transfer.speed(at: 103), 0)
+        XCTAssertEqual(SearchTransfer.size(2_000), "2.0 KB")
+        XCTAssertEqual(SearchTransfer.size(159_859_567), "159.86 MB")
+    }
+
+    func testEnhancedFilesAndWholeLineReview() {
+        let suite = SearchAsset.suite(.quality)
+        XCTAssertEqual(suite.map(\.name), ["medium.json", "medium-det.onnx", "medium.onnx", "small.onnx"])
+        XCTAssertEqual(suite.reduce(0) { $0 + $1.bytes }, 159_859_567)
+        XCTAssertEqual(suite[2].digest, SearchAsset.suite(.medium)[2].digest)
+        XCTAssertEqual(suite[3].digest, SearchAsset.suite(.small)[2].digest)
+        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
+
+        let primary = PaddleSearch.Reading("中因文字", alternatives: [], confidence: 0.68)
+        let reviewer = PaddleSearch.Reading("中国文字", alternatives: ["中国交字"], confidence: 0.95)
+        XCTAssertEqual(primary.reviewed(by: reviewer).text, "中国文字")
+        XCTAssertTrue(primary.reviewed(by: reviewer).alternatives.contains("中因文字"))
+        XCTAssertEqual(reviewer.reviewed(by: primary).text, "中国文字")
+        let truncated = PaddleSearch.Reading("中", alternatives: [], confidence: 0.99)
+        XCTAssertEqual(primary.reviewed(by: truncated).text, "中因文字")
+    }
+
     func testPaddleSmallRealDetectionAndRecognition() async throws {
         let result = try await readSample("12345678", using: .small)
         let digits = result.filter { $0.isNumber }
@@ -111,6 +144,14 @@ final class SearchTests: XCTestCase {
         let result = try await readSample("中国文字", using: .medium)
         let compact = result.filter { !$0.isWhitespace }
         XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
+    }
+
+    func testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse() async throws {
+        let result = try await readSample("中国文字", using: .quality)
+        XCTAssertTrue(result.filter { !$0.isWhitespace }.contains("中国文字"), "PP-OCRv6 Enhanced returned \(result)")
+        try await SearchAsset.download(.quality) { transfer in
+            XCTAssertEqual(transfer.phase, .checking, "A verified cache must not trigger a new transfer")
+        }
     }
 
     // Downloads only the public model weights. Input is a generated, local test page.

@@ -6,6 +6,7 @@ struct CloudCopy: Identifiable {
     let id: String
     let title: String
     let data: Data
+    let revision: Int
 }
 
 /// Interoperate with the append-only v1 files used by the web app. Index files
@@ -33,6 +34,7 @@ struct CloudArchive {
               let items = file["strokes"] as? [Object], items.count <= 100_000 else {
             throw CloudFailure.invalid
         }
+        guard (0..<9_007_199_254_740_990).contains(checkpoint.clock) else { throw CloudFailure.invalid }
         let id = checkpoint.board
         var clipped = String(title.prefix(100))
         while clipped.utf16.count > 100 { clipped.removeLast() }
@@ -60,10 +62,11 @@ struct CloudArchive {
             if isDocument { try flush() }
         }
         try add("", header)
-        for item in items {
-            guard let key = item["id"] as? String, validKey(key), hashes[key] == nil else {
-                throw CloudFailure.invalid
-            }
+        for var item in items {
+            guard let local = item["id"] as? String, validKey(local) else { throw CloudFailure.invalid }
+            let key = checkpoint.aliases?[local] ?? local
+            guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
+            item["id"] = key
             try add(key, item)
         }
         // Replay deletions too, including an interrupted insert removed locally since.
@@ -129,7 +132,8 @@ struct CloudArchive {
             guard data.count <= Self.limit else { throw CloudFailure.exceeded }
             let fallback = id == "home" ? "主页" : "云端画板"
             let title = entries[""]?.value?["title"] as? String ?? ""
-            return CloudCopy(id: id, title: title.isEmpty ? fallback : title, data: data)
+            let revision = entries.values.map(\.revision).max() ?? 0
+            return CloudCopy(id: id, title: title.isEmpty ? fallback : title, data: data, revision: revision)
         }
     }
 }
@@ -148,7 +152,7 @@ struct CloudDrive {
                           contentSize: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         guard url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
-              grant.expires > Date().timeIntervalSince1970 * 1000, await account.subject == grant.subject else {
+              grant.expires > Date().timeIntervalSince1970 * 1000, await account.subject == grant.subject, await account.drive else {
             throw CloudFailure.identity
         }
         try Task.checkCancellation()
@@ -163,9 +167,15 @@ struct CloudDrive {
             request.setValue(String(contentSize), forHTTPHeaderField: "X-Upload-Content-Length")
         }
         let (body, response) = try await account.session.data(for: request)
-        guard await account.subject == grant.subject else { throw CloudFailure.identity }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw CloudFailure.service("Google Drive 请求失败，请检查授权、存储空间或网络连接")
+        try Task.checkCancellation()
+        guard await account.subject == grant.subject, await account.drive else { throw CloudFailure.identity }
+        guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
+        switch http.statusCode {
+        case 200..<300: break
+        case 410: throw CloudFailure.conflict
+        case 408, 429, 500...599: throw CloudFailure.transient
+        case 401, 403: throw CloudFailure.service("Google Drive 拒绝访问，请检查授权或可用空间。")
+        default: throw CloudFailure.service("Google Drive 请求失败，请检查授权、存储空间或网络连接")
         }
         return (body, http)
     }
@@ -265,6 +275,66 @@ struct CloudCheckpoint: Codable {
     var cursor: String?
     var hashes: [String: Data] = [:]
     var pending: Set<String> = []
+    // Web ink uses persistent UUIDs, while PencilKit exports stable hashes.
+    // Maintain the correspondence so an edit addresses the original object.
+    var aliases: [String: String]?
+
+    static func linked(_ remote: CloudCopy, native: Data, cursor: String) throws -> Self {
+        guard !cursor.isEmpty, remote.revision > 0, remote.revision < 9_007_199_254_740_990,
+              remote.id == "home" || UUID(uuidString: remote.id) != nil else { throw CloudFailure.invalid }
+        typealias Object = CloudArchive.Object
+        func records(_ data: Data) throws -> [Object] {
+            guard data.count <= CloudArchive.limit,
+                  let file = try JSONSerialization.jsonObject(with: data) as? Object,
+                  let items = file["strokes"] as? [Object], items.count <= 100_000 else {
+                throw CloudFailure.exceeded
+            }
+            return items
+        }
+        func layer(_ item: Object) -> String {
+            guard let book = item["book"] as? Object, let id = book["id"] as? String,
+                  let page = book["page"] as? Int else { return "" }
+            return id + "/" + String(page)
+        }
+        func isInk(_ item: Object) -> Bool {
+            ["pencil", "marker"].contains(item["tool"] as? String ?? "")
+        }
+        let input = try records(remote.data)
+        let output = try records(native)
+        // A web eraser can split one stroke into many. Such a drawing may be
+        // imported, but must not silently replace the original Drive objects.
+        guard !input.contains(where: { $0["tool"] as? String == "eraser" || $0["afterEraser"] != nil }),
+              input.count == output.count else { throw CloudFailure.unmappable }
+        let original = Dictionary(grouping: input.filter(isInk), by: layer)
+        let exported = Dictionary(grouping: output.filter(isInk), by: layer)
+        guard original.keys == exported.keys else { throw CloudFailure.unmappable }
+        var aliases = [String: String]()
+        for (layer, marks) in original {
+            let keys = marks.sorted { a, b in
+                let lhs = a["id"] as? String ?? "", rhs = b["id"] as? String ?? ""
+                let order = lhs.compare(rhs, locale: Locale(identifier: "en_US"))
+                return order == .orderedSame ? lhs < rhs : order == .orderedAscending
+            }
+            guard let serialized = exported[layer], serialized.count == keys.count else { throw CloudFailure.unmappable }
+            for (raw, converted) in zip(keys, serialized) {
+                guard let id = raw["id"] as? String, let transformed = converted["id"] as? String,
+                      raw["tool"] as? String == converted["tool"] as? String else { throw CloudFailure.unmappable }
+                if id != transformed { aliases[transformed] = id }
+            }
+        }
+        var checkpoint = Self()
+        checkpoint.board = remote.id
+        checkpoint.aliases = aliases
+        _ = try CloudArchive.delta(title: remote.title, board: native, checkpoint: &checkpoint)
+        let ids = Set(input.compactMap { $0["id"] as? String })
+        guard ids.count == input.count, Set(checkpoint.hashes.keys) == ids.union([""]) else {
+            throw CloudFailure.unmappable
+        }
+        checkpoint.pending = []
+        checkpoint.clock = remote.revision
+        checkpoint.cursor = cursor
+        return checkpoint
+    }
 
     func checkChanges(_ data: Data) throws {
         typealias Object = CloudArchive.Object
@@ -299,6 +369,7 @@ extension CloudDrive {
                     let name: String
                     let size: String?
                     let trashed: Bool?
+                    let sha256Checksum: String?
                 }
                 let removed: Bool?
                 let file: File?
@@ -308,11 +379,12 @@ extension CloudDrive {
             let newStartPageToken: String?
         }
         var seen = Set<String>()
+        var bytes = 0
         while seen.insert(token).inserted {
             let url = changes.appending(queryItems: [
                 URLQueryItem(name: "spaces", value: "appDataFolder"),
                 URLQueryItem(name: "pageToken", value: token),
-                URLQueryItem(name: "fields", value: "nextPageToken,newStartPageToken,changes(removed,file(id,name,size,trashed))")
+                URLQueryItem(name: "fields", value: "nextPageToken,newStartPageToken,changes(removed,file(id,name,size,trashed,sha256Checksum))")
             ])
             let (data, _) = try await transfer(url)
             let page = try JSONDecoder().decode(Page.self, from: data)
@@ -320,13 +392,18 @@ extension CloudDrive {
                 guard event.removed != true, let file = event.file else { throw CloudFailure.conflict }
                 guard file.name.hasPrefix("miles-write-v1-") else { continue }
                 guard file.trashed != true else { throw CloudFailure.conflict }
-                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,
+                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit - bytes,
                       file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
                     throw CloudFailure.exceeded
                 }
                 let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
                 let (batch, _) = try await transfer(url)
                 guard batch.count == size else { throw CloudFailure.invalid }
+                bytes += size
+                if let hash = file.sha256Checksum {
+                    let digest = SHA256.hash(data: batch).map { String(format: "%02x", $0) }.joined()
+                    guard digest == hash.lowercased() else { throw CloudFailure.invalid }
+                }
                 try checkpoint.checkChanges(batch)
             }
             if let next = page.nextPageToken { token = next }

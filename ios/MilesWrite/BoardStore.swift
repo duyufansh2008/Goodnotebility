@@ -118,12 +118,26 @@ final class Library: ObservableObject {
         current = active
     }
 
+    @discardableResult
+    func appendRemote(_ board: Board, title: String) throws -> Notebook {
+        try add(board, title: title, activate: false)
+    }
+
     func create(_ board: Board, title: String) throws {
+        _ = try add(board, title: title, activate: true)
+    }
+
+    private func add(_ board: Board, title: String, activate: Bool) throws -> Notebook {
         let id = UUID()
         let book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk")
         try book.store.save(board)
-        try persist([book] + books)
+        do { try persist(activate ? [book] + books : books + [book]) }
+        catch {
+            try? FileManager.default.removeItem(at: book.store.url)
+            throw error
+        }
+        return book
     }
 
     func open(_ item: Notebook) throws {

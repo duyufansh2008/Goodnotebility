@@ -7,8 +7,9 @@ final class SettingsNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
-        let firstRun = app.buttons["home-start"].firstMatch
-        if firstRun.waitForExistence(timeout: 4) { firstRun.tap() }
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
 
         func button(_ id: String) -> XCUIElement {
             let control = app.buttons[id].firstMatch

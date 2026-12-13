@@ -629,6 +629,108 @@
           }
         }
       }
+    },
+    "增强": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enhanced"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增強"
+          }
+        }
+      }
+    },
+    "正在检查本机模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking local models"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查本機模型"
+          }
+        }
+      }
+    },
+    "正在下载识别文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading model files"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下載辨識檔案"
+          }
+        }
+      }
+    },
+    "正在校验识别文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying model files"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在驗證辨識檔案"
+          }
+        }
+      }
+    },
+    "正在加载本机模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading local models"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入本機模型"
+          }
+        }
+      }
+    },
+    "增强模式使用 Medium 检测器和两套本机识别模型，耗时和内存占用更高。仅下载缺少的文件，画板不会上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enhanced mode uses the Medium detector and two on-device recognizers. It takes more time and memory. Only missing files are downloaded. Boards stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增強模式使用 Medium 偵測器和兩套本機辨識模型，耗時和記憶體用量更高。僅下載缺少的檔案，畫板不會上傳。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

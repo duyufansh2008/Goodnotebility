@@ -7,8 +7,9 @@ final class WritingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
-        let homeStart = app.buttons["home-start"].firstMatch
-        if homeStart.waitForExistence(timeout: 4) { homeStart.tap() }
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }
@@ -53,6 +54,9 @@ final class WritingTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
+        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 12))
+        recent.tap()
         XCTAssertTrue(ink.waitForExistence(timeout: 10))
         XCTAssertEqual(Int(zoom.value as? String ?? ""), magnification)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)

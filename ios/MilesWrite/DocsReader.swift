@@ -20,7 +20,8 @@ struct DocumentReader: View {
     @State private var revision = UUID()
     @State private var exporting = false
 
-    private var count: Int { pdf?.pageCount ?? chapters.count }
+    @State private var showOriginal = false
+    private var count: Int { pdf?.pageCount ?? block.webPages?.count ?? chapters.count }
 
     var body: some View {
         NavigationStack {
@@ -30,7 +31,9 @@ struct DocumentReader: View {
                         .id(block.mode + revision.uuidString)
                 } else if let player {
                     VideoPlayer(player: player)
-                } else if block.kind == .epub && chapters.indices.contains(block.page) {
+                } else if !showOriginal && block.webPages != nil {
+                    DocumentView(block: block)
+                } else if !showOriginal && chapters.indices.contains(block.page) {
                     let content = chapters[block.page]
                     if content.hasPrefix("\u{2}") {
                         DocumentView(block: block)
@@ -78,6 +81,12 @@ struct DocumentReader: View {
                             Label("本页笔记", systemImage: block.notes[block.page] == nil ? "note.text.badge.plus" : "note.text")
                         }
                     }
+                    if let source, (block.kind == .word || block.kind == .presentation),
+                       count > 0, QLPreviewController.canPreview(source as NSURL) {
+                        Button { showOriginal.toggle() } label: {
+                            Label(showOriginal ? "分页阅读" : "原文件", systemImage: showOriginal ? "book.pages" : "doc.richtext")
+                        }
+                    }
                     if let source {
                         Menu {
                             ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") }
@@ -89,7 +98,7 @@ struct DocumentReader: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if count > 1 { rail }
+                if count > 1 && !showOriginal { rail }
             }
             .sheet(isPresented: $takingNote) {
                 NavigationStack {
@@ -142,7 +151,8 @@ struct DocumentReader: View {
     private func open() async {
         guard source == nil else { return }
         guard let bytes = block.data else {
-            if ![BlockKind.text, .sheet].contains(block.kind) { error = DocumentError.invalid.localizedDescription }
+            if block.webPages != nil { block.page = max(0, min(block.page, count - 1)) }
+            else if ![BlockKind.text, .sheet].contains(block.kind) { error = DocumentError.invalid.localizedDescription }
             return
         }
         do {
@@ -167,7 +177,14 @@ struct DocumentReader: View {
                     }.value
                 }
                 chapters = block.text.components(separatedBy: "\u{c}")
-            case .video: player = AVPlayer(url: file)
+            case .word, .presentation:
+                if block.webPages == nil && !block.text.isEmpty {
+                    chapters = block.text.components(separatedBy: "\u{c}")
+                    showOriginal = QLPreviewController.canPreview(file as NSURL)
+                }
+            case .video:
+                let asset = AVURLAsset(url: file)
+                if try await asset.load(.isPlayable) { player = AVPlayer(playerItem: AVPlayerItem(asset: asset)) }
             default: break
             }
             block.page = max(0, min(block.page, count - 1))

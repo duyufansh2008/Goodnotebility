@@ -77,10 +77,13 @@ Swift wrapper mirror https://github.com/Ixznixh/onnxruntime-swift-package-manage
     SOFTWARE
 
 
-PaddlePaddle PP-OCRv6 Small and Medium ONNX recognizers, dictionaries and PP-OCRv5 Mobile detector (optional downloads)
+PaddlePaddle PP-OCRv6 Small and Medium ONNX recognizers, dictionaries and PP-OCRv5 Mobile and PP-OCRv6 Medium detectors (optional downloads)
 https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx
 https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx
 https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx
+https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx
+
+OpenAI mark from Simple Icons (CC0), via the Miles Write web artwork.
 Dictionary converted to JSON with blank and space entries.
 
 

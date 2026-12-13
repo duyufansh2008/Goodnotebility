@@ -71,6 +71,7 @@ private struct NativeSettings: View {
     @AppStorage("searchOCRModel") private var model = SearchModel.small
     @State private var rebuilding: Task<Void, Never>?
     @State private var scanProgress: Double = 0
+    @State private var transfer: SearchTransfer?
     @State private var scanStatus = ""
     @State private var energyRestricted = false
     @State private var confirmRemoval = false
@@ -416,12 +417,19 @@ private struct NativeSettings: View {
                 .onChange(of: model) { _, _ in scanStatus = "" }
                 if model == .vision {
                     note("使用设备上的 Vision 识别手写、图片和扫描件。结果仅缓存在本机内存，关闭后清空。")
+                } else if model == .quality {
+                    Text(searchText("增强模式使用 Medium 检测器和两套本机识别模型，耗时和内存占用更高。仅下载缺少的文件，画板不会上传。"))
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     note("首次查询或重建索引时下载所选模型。识别和搜索都在这台设备上完成，索引不随画板同步。")
                 }
                 if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
                 if rebuilding != nil {
-                    ProgressView(value: scanProgress)
+                    if let transfer {
+                        SearchTransferView(transfer: transfer)
+                    } else {
+                        ProgressView(value: scanProgress)
+                    }
                     action("停止") { stopRebuilding() }
                 } else {
                     HStack {
@@ -436,8 +444,7 @@ private struct NativeSettings: View {
                 note("关闭后仍可查找画板名称、文字和文档内容。")
             }
             action("搜索画板") { leave(.search) }.disabled(rebuilding != nil)
-            if SearchAsset.suite(.small).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) ||
-                SearchAsset.suite(.medium).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
+            if SearchModel.allCases.flatMap(SearchAsset.suite).contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
                 Button(settingText("删除识别文件"), role: .destructive) { confirmRemoval = true }
                     .disabled(rebuilding != nil)
                     .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
@@ -465,6 +472,7 @@ private struct NativeSettings: View {
         guard let task = rebuilding else { return }
         task.cancel()
         rebuilding = nil
+        transfer = nil
         scanStatus = ""
     }
 
@@ -474,24 +482,26 @@ private struct NativeSettings: View {
         let items = candidates
         let chosen = model
         scanProgress = 0
-        scanStatus = settingText("正在准备识别文件")
+        transfer = chosen == .vision ? nil : SearchTransfer(phase: .checking)
+        scanStatus = ""
         rebuilding = Task { @MainActor in
-            defer { if !Task.isCancelled { rebuilding = nil } }
+            defer { if !Task.isCancelled { rebuilding = nil; transfer = nil } }
             let worker = BoardSearchIndex.shared
             do {
                 await worker.clear()
                 try await worker.prepare(chosen) { value in
                     Task { @MainActor in
-                        if rebuilding != nil && model == chosen { scanProgress = max(scanProgress, min(1, value) * 0.25) }
+                        if rebuilding != nil && model == chosen && transfer != nil { transfer = value }
                     }
                 }
                 try Task.checkCancellation()
+                transfer = nil
                 for (i, book) in items.enumerated() {
                     try Task.checkCancellation()
                     scanStatus = settingText("正在建立索引") + " · " + String(i + 1) + "/" + String(items.count)
                     try await worker.rebuild(book, model: chosen)
                     try Task.checkCancellation()
-                    scanProgress = 0.25 + 0.75 * Double(i + 1) / Double(items.count)
+                    scanProgress = Double(i + 1) / Double(items.count)
                 }
                 scanStatus = settingText("索引已更新")
             } catch {

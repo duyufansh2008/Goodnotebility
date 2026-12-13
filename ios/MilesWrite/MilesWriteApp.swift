@@ -8,10 +8,11 @@ struct MilesWriteApp: App {
     @StateObject private var library = Library()
     @StateObject private var account = CloudAccount()
     @State private var target: Destination?
+    @State private var showLibrary = true
 
     var body: some Scene {
         WindowGroup {
-            WritingDesk(library: library, account: account, book: library.current, destination: $target)
+            WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.current.id)
                 .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                     Button("知道了") {}
@@ -50,9 +51,9 @@ enum DeskPanel: String, Identifiable {
 
 struct WritingDesk: View {
     @Environment(\.scenePhase) private var phase
-    @AppStorage("hasEntered") var hasEntered = false
+    @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
-    @State var showLibrary = false
+    @Binding var showLibrary: Bool
     @State var tutorVisible = false
     @State var tutorAuto = false
     @State var tutorOrigin: CGPoint?
@@ -87,18 +88,21 @@ struct WritingDesk: View {
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
-    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>) {
+    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>, showLibrary: Binding<Bool>) {
         self.library = library
         self.account = account
         self.book = book
         self._destination = destination
+        self._showLibrary = showLibrary
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
     var body: some View {
         desk
             .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
-            .fullScreenCover(isPresented: $showLibrary) { webHome }
+            .accessibilityHidden(showLibrary)
+            .allowsHitTesting(!showLibrary)
+            .overlay { if showLibrary { webHome } }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: { board.endReading(pending) }) {
@@ -134,7 +138,6 @@ struct WritingDesk: View {
             }
             .task {
                 bindSync()
-                if !hasEntered && destination == nil { showLibrary = true }
                 if let destination {
                     self.destination = nil
                     await Task.yield()

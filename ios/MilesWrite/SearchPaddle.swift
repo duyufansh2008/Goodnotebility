@@ -3,36 +3,63 @@ import OnnxRuntimeBindings
 import PencilKit
 
 /// Confined to the BoardSearchIndex actor. Like search-ocr.ts, keep separate sessions
-/// for detection and recognition. Only the latter is used for pre-segmented handwriting.
+/// for detection and recognition. Pre-segmented ink never needs to load the image detector.
 final class PaddleSearch {
     let model: SearchModel
-    private let detector: ORTSession
+    private var detector: ORTSession?
+    private let detectorPath: String
+    private let options: ORTSessionOptions
     private let recognizer: ORTSession
+    private let reviewer: ORTSession?
     private let dictionary: [String]
     private let environment: ORTEnv
     private let lineCache = NSCache<NSData, Reading>()
 
-    private final class Reading {
+    final class Reading {
         let text: String, alternatives: [String]
-        init(_ text: String, alternatives: [String]) { self.text = text; self.alternatives = alternatives }
+        let confidence: Float
+        init(_ text: String, alternatives: [String], confidence: Float) {
+            self.text = text
+            self.alternatives = alternatives
+            self.confidence = confidence
+        }
+
+        // CTC timesteps can drift between models. Compare complete lines, keeping the
+        // other hypothesis searchable instead of mixing characters at unrelated positions.
+        func reviewed(by second: Reading) -> Reading {
+            let useSecond = text.isEmpty || (text.count == second.text.count &&
+                confidence < 0.8 && second.confidence >= confidence + 0.15)
+            let best = useSecond ? second : self
+            let other = useSecond ? self : second
+            var variants = best.alternatives
+            for candidate in [other.text] + other.alternatives where
+                !candidate.isEmpty && candidate != best.text && !variants.contains(candidate) {
+                variants.append(candidate)
+            }
+            return Reading(best.text, alternatives: variants, confidence: best.confidence)
+        }
     }
 
     init(_ model: SearchModel) throws {
         let files = SearchAsset.suite(model)
-        guard files.count == 3 else { throw SearchModelError.invalid }
+        guard files.count == (model == .quality ? 4 : 3) else { throw SearchModelError.invalid }
         self.model = model
         let env = try ORTEnv(loggingLevel: .error)
         environment = env
         let options = try ORTSessionOptions()
+        self.options = options
         try options.setIntraOpNumThreads(2)
         try options.setGraphOptimizationLevel(.all)
         dictionary = try JSONDecoder().decode([String].self, from: Data(contentsOf: files[0].url))
-        detector = try ORTSession(env: env, modelPath: files[1].url.path, sessionOptions: options)
+        detectorPath = files[1].url.path
         recognizer = try ORTSession(env: env, modelPath: files[2].url.path, sessionOptions: options)
+        try SearchModel.checkPower()
+        reviewer = model == .quality ? try ORTSession(env: env, modelPath: files[3].url.path, sessionOptions: options) : nil
         lineCache.countLimit = 2500
     }
 
-    private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool) throws -> [Float] {
+    private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
+                     session: ORTSession) throws -> [Float] {
         try SearchModel.checkPower()
         let tensorWidth = detect ? width : max(320, width)
         guard width > 0, height > 0, region.width > 0, region.height > 0,
@@ -63,7 +90,6 @@ final class PaddleSearch {
                 }
             }
         }
-        let session = detect ? detector : recognizer
         guard let input = try session.inputNames().first, let name = try session.outputNames().first else {
             throw SearchModelError.invalid
         }
@@ -83,9 +109,15 @@ final class PaddleSearch {
     }
 
     static func decode(_ values: [Float], dictionary: [String]) throws -> (String, [String]) {
+        let result = try candidate(values, dictionary: dictionary)
+        return (result.text, result.alternatives)
+    }
+
+    private static func candidate(_ values: [Float], dictionary: [String]) throws -> Reading {
         let classes = dictionary.count
         guard classes > 1, values.count % classes == 0 else { throw SearchModelError.invalid }
         var tokens = [String](), choices = [(Int, String)](), previous = -1
+        var sum: Float = 0
         for offset in stride(from: 0, to: values.count, by: classes) {
             var best = 0, second = 0
             for index in 1..<classes {
@@ -101,6 +133,7 @@ final class PaddleSearch {
                     choices.append((tokens.count, dictionary[second]))
                 }
                 tokens.append(dictionary[best])
+                sum += values[offset + best]
             }
             previous = best
         }
@@ -109,22 +142,31 @@ final class PaddleSearch {
             alternate[index] = replacement
             return alternate.joined()
         }
-        return (tokens.joined().trimmingCharacters(in: .whitespacesAndNewlines), variants)
+        return Reading(tokens.joined().trimmingCharacters(in: .whitespacesAndNewlines),
+                       alternatives: variants, confidence: sum / Float(max(1, tokens.count)))
     }
 
     private func read(_ image: CGImage, region: CGRect) throws -> Reading {
         let width = Int(min(1280, max(1, ceil(48 * region.width / region.height))))
-        let scores = try run(image, region: region, width: width, height: 48, detect: false)
-        let (text, alternatives) = try Self.decode(scores, dictionary: dictionary)
-        return Reading(text, alternatives: alternatives)
+        func recognize(_ session: ORTSession) throws -> Reading {
+            try autoreleasepool {
+                let scores = try run(image, region: region, width: width, height: 48, detect: false, session: session)
+                return try Self.candidate(scores, dictionary: dictionary)
+            }
+        }
+        let primary = try recognize(recognizer)
+        guard let reviewer else { return primary }
+        return try primary.reviewed(by: recognize(reviewer))
     }
 
     /// Four-connected components, with right/left edges kept separate to avoid row wrap.
-    static func regions(_ probabilities: [Float], width: Int, height: Int) -> [CGRect] {
+    static func regions(_ probabilities: [Float], width: Int, height: Int, medium: Bool = false) -> [CGRect] {
         guard width > 0, height > 0, probabilities.count == width * height else { return [] }
+        let threshold: Float = medium ? 0.2 : 0.3
+        let confidence: Float = medium ? 0.45 : 0.55
         var values = probabilities, boxes = [CGRect]()
         var queue = [Int]()
-        for seed in values.indices where values[seed] >= 0.3 {
+        for seed in values.indices where values[seed] >= threshold {
             if boxes.count == 500 { break }
             var left = width, top = height, right = 0, bottom = 0, cursor = 0
             var sum: Float = 0
@@ -139,15 +181,15 @@ final class PaddleSearch {
                 right = max(right, x + 1)
                 bottom = max(bottom, y + 1)
                 for neighbor in [index - width, index + width, index - 1, index + 1] {
-                    if values.indices.contains(neighbor), abs(neighbor % width - x) <= 1, values[neighbor] >= 0.3 {
+                    if values.indices.contains(neighbor), abs(neighbor % width - x) <= 1, values[neighbor] >= threshold {
                         queue.append(neighbor)
                         values[neighbor] = -values[neighbor]
                     }
                 }
                 cursor += 1
             }
-            guard queue.count >= 10, sum / Float(queue.count) >= 0.55, bottom - top >= 2 else { continue }
-            let pad = CGFloat(bottom - top) * 0.65
+            guard queue.count >= 10, sum / Float(queue.count) >= confidence, bottom - top >= 2 else { continue }
+            let pad = CGFloat(bottom - top) * (medium ? 0.7 : 0.65)
             let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
                 .insetBy(dx: -pad, dy: -pad)
                 .intersection(CGRect(x: 0, y: 0, width: width, height: height))
@@ -157,12 +199,18 @@ final class PaddleSearch {
     }
 
     func scan(_ image: CGImage, frame: CGRect) throws -> [BoardSearchIndex.Entry] {
+        try SearchModel.checkPower()
+        if detector == nil {
+            detector = try ORTSession(env: environment, modelPath: detectorPath, sessionOptions: options)
+        }
+        guard let detector else { throw SearchModelError.invalid }
         let scale = min(1, 960 / CGFloat(max(image.width, image.height)))
         func dim(_ n: Int) -> Int { max(32, Int((CGFloat(n) * scale / 32).rounded()) * 32) }
         let w = dim(image.width), h = dim(image.height)
         let area = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let regions = try autoreleasepool {
-            Self.regions(try run(image, region: area, width: w, height: h, detect: true), width: w, height: h)
+            Self.regions(try run(image, region: area, width: w, height: h, detect: true, session: detector),
+                         width: w, height: h, medium: model == .quality)
         }
         var output = [BoardSearchIndex.Entry]()
         for box in regions {

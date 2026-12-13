@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftUI
 
 func searchText(_ key: String, _ number: Int? = nil) -> String {
     let text = NSLocalizedString(key, tableName: "Search", comment: "")
@@ -8,7 +9,7 @@ func searchText(_ key: String, _ number: Int? = nil) -> String {
 }
 
 enum SearchModel: String, CaseIterable {
-    case small, medium, vision
+    case small, medium, quality, vision
     static let initial = SearchModel.small
 
     // Text-only passes do not create a download task or start an ONNX session.
@@ -21,6 +22,7 @@ enum SearchModel: String, CaseIterable {
         case .vision: return "Apple Vision"
         case .small: return "PP-OCRv6 Small · 26 MB"
         case .medium: return "PP-OCRv6 Medium · 82 MB"
+        case .quality: return "PP-OCRv6 " + searchText("增强") + " · 160 MB"
         }
     }
 
@@ -29,6 +31,72 @@ enum SearchModel: String, CaseIterable {
         let process = ProcessInfo.processInfo
         guard !process.isLowPowerModeEnabled, ![.serious, .critical].contains(process.thermalState) else {
             throw CancellationError()
+        }
+    }
+}
+
+/// Only count files missing from the verified cache. Never treat cached bytes as network traffic.
+struct SearchTransfer: Sendable {
+    enum Phase: String, Sendable {
+        case checking = "正在检查本机模型"
+        case downloading = "正在下载识别文件"
+        case verifying = "正在校验识别文件"
+        case loading = "正在加载本机模型"
+    }
+    let phase: Phase
+    var received = 0
+    var total = 0
+    var bytesPerSecond: Double = 0
+    var sampledAt = ProcessInfo.processInfo.systemUptime
+
+    var fraction: Double { total > 0 ? min(1, Double(received) / Double(total)) : 0 }
+
+    func speed(at time: TimeInterval) -> Double {
+        phase == .downloading && time - sampledAt < 2 ? bytesPerSecond : 0
+    }
+
+    static func size(_ count: Double) -> String {
+        if count >= 1_000_000 { return String(format: "%.2f MB", count / 1_000_000) }
+        if count >= 1_000 { return String(format: "%.1f KB", count / 1_000) }
+        return "\(Int(count)) B"
+    }
+}
+
+/// Per-file samples use URLSession's cumulative count and monotonic time, including on slow links.
+struct SearchTransferMeter {
+    var time = ProcessInfo.processInfo.systemUptime
+    private(set) var bytes = 0
+
+    mutating func sample(_ count: Int, at now: TimeInterval) -> Double? {
+        let interval = now - time
+        guard interval >= 0.25, count > bytes else { return nil }
+        let rate = Double(count - bytes) / interval
+        bytes = count
+        time = now
+        return rate
+    }
+}
+
+struct SearchTransferView: View {
+    let transfer: SearchTransfer
+
+    var body: some View {
+        if transfer.total > 0 {
+            VStack(alignment: .leading, spacing: 7) {
+                ProgressView(value: transfer.fraction) {
+                    Text(searchText(transfer.phase.rawValue) + " · \(Int(transfer.fraction * 100))%")
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let amount = SearchTransfer.size(Double(transfer.received)) + " / " + SearchTransfer.size(Double(transfer.total))
+                    let rate = SearchTransfer.size(transfer.speed(at: ProcessInfo.processInfo.systemUptime))
+                    Text(transfer.phase == .downloading ? amount + " · " + rate + "/s" : amount)
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            ProgressView(searchText(transfer.phase.rawValue))
         }
     }
 }
@@ -55,17 +123,18 @@ struct SearchAsset {
 
     static func suite(_ model: SearchModel) -> [SearchAsset] {
         guard model != .vision else { return [] }
-        return [
-            SearchAsset(name: model.rawValue + ".json", bytes: 112373,
-                        digest: "b50d01361bea9087ccb896a6381c1a8334e2af14ae0f1036571bd06cdc3832bf"),
-            SearchAsset(name: "det.onnx", bytes: 4826518,
-                        digest: "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"),
-            model == .small
-                ? SearchAsset(name: "small.onnx", bytes: 21159378,
-                              digest: "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")
-                : SearchAsset(name: "medium.onnx", bytes: 76554979,
-                              digest: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba")
-        ]
+        let dictionary = SearchAsset(name: model == .small ? "small.json" : "medium.json", bytes: 112373,
+                                     digest: "b50d01361bea9087ccb896a6381c1a8334e2af14ae0f1036571bd06cdc3832bf")
+        let mobileDetector = SearchAsset(name: "det.onnx", bytes: 4826518,
+                                        digest: "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d")
+        let mediumDetector = SearchAsset(name: "medium-det.onnx", bytes: 62032837,
+                                        digest: "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1")
+        let small = SearchAsset(name: "small.onnx", bytes: 21159378,
+                                digest: "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")
+        let medium = SearchAsset(name: "medium.onnx", bytes: 76554979,
+                                 digest: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba")
+        if model == .quality { return [dictionary, mediumDetector, medium, small] }
+        return [dictionary, mobileDetector, model == .small ? small : medium]
     }
 
     func verified(_ file: URL) throws -> Bool {
@@ -81,23 +150,21 @@ struct SearchAsset {
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
     }
 
-    static func download(_ model: SearchModel, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let files = suite(model)
+    static func download(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
+        guard model != .vision else { return }
+        progress(SearchTransfer(phase: .checking))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let files = try suite(model).filter { try !$0.verified($0.url) }
         let total = files.reduce(0) { $0 + $1.bytes }
         var base = 0
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for file in files {
             try SearchModel.checkPower()
-            if try !file.verified(file.url) {
-                let done = base
-                try await file.fetch { bytes in progress(Double(done + bytes) / Double(total)) }
-            }
+            try await file.fetch(base: base, total: total, progress: progress)
             base += file.bytes
-            progress(Double(base) / Double(total))
         }
     }
 
-    private func fetch(progress: @escaping @Sendable (Int) -> Void) async throws {
+    private func fetch(base: Int, total: Int, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard let remote = URL(string: "https://miles.bar/write/search-v1/" + name) else { throw SearchModelError.invalid }
         let part = Self.directory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: part) }
@@ -107,14 +174,20 @@ struct SearchAsset {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         let (events, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
-        let handler = ModelDownload(target: part, expected: bytes, progress: progress, continuation: continuation)
+        let handler = ModelDownload(target: part, expected: bytes, progress: { count, rate in
+            progress(SearchTransfer(phase: .downloading, received: base + count, total: total, bytesPerSecond: rate))
+        }, continuation: continuation)
         let session = URLSession(configuration: config, delegate: handler, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let task = session.downloadTask(with: remote)
         continuation.onTermination = { _ in task.cancel() }
+        progress(SearchTransfer(phase: .downloading, received: base, total: total))
         task.resume()
         for try await _ in events {}
         try SearchModel.checkPower()
+        let size = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard size == bytes else { throw SearchModelError.integrity }
+        progress(SearchTransfer(phase: .verifying, received: base + bytes, total: total))
         guard try verified(part) else { throw SearchModelError.integrity }
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: part)
@@ -128,11 +201,11 @@ struct SearchAsset {
 private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     let target: URL
     let expected: Int
-    let progress: @Sendable (Int) -> Void
+    let progress: @Sendable (Int, Double) -> Void
     let continuation: AsyncThrowingStream<Void, Error>.Continuation
-    private var last = 0
+    private var meter = SearchTransferMeter()
 
-    init(target: URL, expected: Int, progress: @escaping @Sendable (Int) -> Void,
+    init(target: URL, expected: Int, progress: @escaping @Sendable (Int, Double) -> Void,
          continuation: AsyncThrowingStream<Void, Error>.Continuation) {
         self.target = target
         self.expected = expected
@@ -150,9 +223,8 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchec
         if totalBytesWritten > expected {
             continuation.finish(throwing: SearchModelError.integrity)
             downloadTask.cancel()
-        } else if totalBytesWritten - Int64(last) >= 262144 {
-            last = Int(totalBytesWritten)
-            progress(last)
+        } else if let rate = meter.sample(Int(totalBytesWritten), at: ProcessInfo.processInfo.systemUptime) {
+            progress(Int(totalBytesWritten), rate)
         }
     }
 

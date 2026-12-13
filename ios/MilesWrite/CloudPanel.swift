@@ -9,6 +9,9 @@ struct AccountPanel: View {
     @State private var password = ""
     @State private var copies: [CloudCopy] = []
     @State private var owner = ""
+    @State private var cursor = ""
+    @State private var selected: CloudCopy?
+    @State private var confirmingLink = false
     @State private var confirming = false
     @State private var disconnecting = false
     @State private var confirmBackup = false
@@ -44,7 +47,8 @@ struct AccountPanel: View {
             .interactiveDismissDisabled(account.working)
             .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
             .task { await account.perform { try await account.refresh() } }
-            .onChange(of: account.subject) { _, _ in copies.removeAll() }
+            .onChange(of: account.subject) { _, _ in resetList() }
+            .onChange(of: account.drive) { _, _ in resetList() }
         }
     }
 
@@ -84,21 +88,25 @@ struct AccountPanel: View {
             Section {
                 if account.drive {
                     if account.hasSource {
-                        Toggle("自动备份这块画板", isOn: Binding(
+                        Toggle("同步这块画板", isOn: Binding(
                             get: { account.backupEnabled },
                             set: { on in
                                 if on { confirmBackup = true }
                                 else { account.enableBackup(false) }
                             }
                         ))
-                        .confirmationDialog("将本机画板的笔迹、文字和附件持续备份到当前 Google Drive？", isPresented: $confirmBackup, titleVisibility: .visible) {
-                            Button("开启增量备份") { account.enableBackup(true) }
+                        .confirmationDialog("将这块画板的笔迹、文字和附件持续同步到当前 Google Drive 的新画板？", isPresented: $confirmBackup, titleVisibility: .visible) {
+                            Button("开启同步") { account.enableBackup(true) }
                         }
                         if !account.backupMessage.isEmpty {
                             Text(account.backupMessage).font(.footnote)
                         }
                         if account.backupEnabled {
-                            Button("重新核对本机改动") { account.didSave() }
+                            if let remote = account.remoteBoard {
+                                Button("查看远端版本", systemImage: "arrow.triangle.2.circlepath") { refresh(only: remote) }
+                            } else {
+                                Button("立即检查两端改动") { account.didSave() }
+                            }
                         }
                     }
                     if exportBoard != nil {
@@ -108,19 +116,7 @@ struct AccountPanel: View {
                             }
                     }
                     if importBoard != nil {
-                        Button("读取云端画板", systemImage: "icloud.and.arrow.down") {
-                            Task {
-                                await account.perform {
-                                    copies = []
-                                    owner = account.subject
-                                    let client = try await account.driveClient()
-                                    let result = try await client.pull()
-                                    guard owner == account.subject else { throw CloudFailure.identity }
-                                    copies = result
-                                    account.message = result.isEmpty ? "暂时没有云端画板" : "点按下方画板，另存到本机"
-                                }
-                            }
-                        }
+                        Button("读取云端画板", systemImage: "icloud.and.arrow.down") { refresh() }
                     }
                     Button("断开 Drive", role: .destructive) { disconnecting = true }
                         .confirmationDialog("这也会断开网页版同步，已上传的画板将保留。", isPresented: $disconnecting, titleVisibility: .visible) {
@@ -135,17 +131,42 @@ struct AccountPanel: View {
             } header: {
                 Text("Google Drive")
             } footer: {
-                Text("手动上传和导入会新建副本。自动备份仅追加本机更改，检测到其他设备修改云端副本会暂停。关闭备份会保留云端副本。")
+                Text("手动上传会新建副本。开启同步后，打开画板时会检查 Drive 并上传本机更改。远端有更新时暂停上传，待你选择是否另存。关闭同步、退出或更换账号不会删除任何画板。")
             }
             if account.drive, !copies.isEmpty, owner == account.subject {
-                Section("导入本机副本") {
+                Section("云端画板") {
                     ForEach(copies) { copy in
-                        Button(copy.title) {
-                            guard owner == account.subject, let importBoard else { return }
-                            do {
-                                try importBoard(copy.title, copy.data)
-                                dismiss()
-                            } catch { account.message = error.localizedDescription }
+                        Menu {
+                            Button("仅另存本机副本", systemImage: "arrow.down.doc") {
+                                guard owner == account.subject, account.drive, let importBoard else { return }
+                                do {
+                                    try importBoard(copy.title, copy.data)
+                                    dismiss()
+                                } catch { account.message = error.localizedDescription }
+                            }
+                            if account.hasSource {
+                                Button("另存并同步新副本", systemImage: "arrow.triangle.2.circlepath") {
+                                    selected = copy
+                                    confirmingLink = true
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(copy.title)
+                                Spacer()
+                                Image(systemName: "ellipsis.circle")
+                            }
+                        }
+                    }
+                }
+                .confirmationDialog("打开新副本后，将持续向此 Drive 画板上传新编辑。当前本机画板会保留。", isPresented: $confirmingLink, titleVisibility: .visible) {
+                    Button("另存并开启同步") {
+                        guard let selected, owner == account.subject else { return }
+                        Task {
+                            await account.perform {
+                                try await account.link(selected, cursor: cursor, owner: owner)
+                                resetList()
+                            }
                         }
                     }
                 }
@@ -154,6 +175,35 @@ struct AccountPanel: View {
         Section {
             Button("退出登录", role: .destructive) {
                 Task { await account.perform { try await account.logout() } }
+            }
+        }
+    }
+
+    private func resetList() {
+        owner = ""
+        cursor = ""
+        copies.removeAll()
+        selected = nil
+        confirmingLink = false
+    }
+
+    private func refresh(only id: String? = nil) {
+        Task {
+            await account.perform {
+                resetList()
+                owner = account.subject
+                let client = try await account.driveClient()
+                // Start before listing to detect edits concurrent with this download.
+                let start = try await client.checkedCursor(CloudCheckpoint())
+                let result = try await client.pull()
+                guard owner == account.subject, account.drive else { throw CloudFailure.identity }
+                cursor = start
+                copies = result.filter { id == nil || $0.id == id }
+                if copies.isEmpty {
+                    account.message = id == nil ? "暂时没有云端画板" : "找不到此云端画板。本机内容已保留，可关闭同步后另建云端副本。"
+                } else {
+                    account.message = "点按下方画板，选择另存方式。"
+                }
             }
         }
     }

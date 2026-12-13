@@ -11,7 +11,7 @@ struct BoardSearch: View {
     @AppStorage("lowPower") private var lowPower = false
     @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
-    @State private var loading: Double?
+    @State private var loading: SearchTransfer?
     @State private var engineError: String?
     @State private var query = ""
     @State private var hits: [SearchHit] = []
@@ -80,7 +80,7 @@ struct BoardSearch: View {
                     } header: {
                         Text(hits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", hits.count))
                     }
-                } else if progress.isEmpty {
+                } else if progress.isEmpty && loading == nil {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
                                                description: Text("可查找名称、文字、表格、笔记和文档内容。"))
@@ -120,9 +120,7 @@ struct BoardSearch: View {
                     }
                 }
                 if let loading {
-                    ProgressView(value: loading, total: 1) {
-                        Text(searchText("正在准备识别文件 · %d%%", Int(100 * loading)))
-                    }
+                    SearchTransferView(transfer: loading)
                 }
                 if let engineError {
                     Text(engineError).foregroundStyle(.secondary)
@@ -150,6 +148,8 @@ struct BoardSearch: View {
                 Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
             } else if model == .vision {
                 Text("开启后，查询时使用设备上的 Vision 识别手写、图片和扫描件。识别结果只在内存中缓存，关闭开关可清除缓存。")
+            } else if model == .quality {
+                Text(searchText("增强模式使用 Medium 检测器和两套本机识别模型，耗时和内存占用更高。仅下载缺少的文件，画板不会上传。"))
             } else {
                 Text(searchText("首次搜索时下载与网页版相同的模型。识别在设备上进行，画板与附件不会上传。"))
             }
@@ -175,7 +175,7 @@ struct BoardSearch: View {
             if ink && !active.isEmpty {
                 guard enabled, !Task.isCancelled, request == key else { return }
                 progress = ""
-                loading = key.model == .vision ? nil : 0
+                loading = key.model == .vision ? nil : SearchTransfer(phase: .checking)
                 do {
                     try await worker.prepare(key.model) { value in
                         Task { @MainActor in

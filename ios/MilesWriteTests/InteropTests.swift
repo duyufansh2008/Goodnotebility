@@ -74,3 +74,74 @@ final class InteropTests: XCTestCase {
         XCTAssertThrowsError(try WebBoard.export(board, visible: .zero))
     }
 }
+
+extension InteropTests {
+    @MainActor
+    func testChunkedArchivePreservesAllPreviewsAndNumericCells() throws {
+        typealias Object = [String: Any]
+        let rect = CGRect(x: 0, y: 0, width: 32, height: 16)
+        func page(_ color: UIColor) -> Object {
+            let bytes = UIGraphicsImageRenderer(bounds: rect).pngData { renderer in
+                color.setFill()
+                renderer.fill(rect)
+            }
+            return ["image": "data:image/png;base64," + bytes.base64EncodedString(), "width": 320, "height": 160]
+        }
+        let images = [page(.red), page(.blue)]
+        let deck: Object = ["id": "a", "tool": "document", "kind": "presentation",
+                            "name": "演示.pptx", "x": -5, "y": 80, "pages": images]
+        let sheet: Object = ["id": "b", "tool": "document", "kind": "sheet", "name": "销售",
+                             "x": 5, "y": 80, "pages": [images[0]], "rows": [[12.5, "003"] as [Any]]]
+        let root: Object = ["format": "miles-write", "version": 4, "strokes": [deck, sheet]]
+        var board = try WebBoard.read(JSONSerialization.data(withJSONObject: root), viewport: .zero)
+        XCTAssertEqual(Documents.pageCount(board.blocks[0]), 2)
+        XCTAssertNil(board.blocks[0].data)
+        XCTAssertNotEqual(board.blocks[0].webPages?.first?.image, board.blocks[0].webPages?.last?.image)
+        board.blocks[0].page = 1
+        XCTAssertNotNil(Documents.preview(board.blocks[0], maxSize: rect.size))
+        let local = try BoardStore.decode(BoardStore.encode(board))
+        XCTAssertEqual(local.blocks, board.blocks)
+        let archive = try WebBoard.export(local, visible: rect, forceVersion5: true)
+        let start = Data("MilesWrite/5\n".utf8)
+        XCTAssertTrue(archive.starts(with: start))
+        let offset = start.count + 8
+        let size = try XCTUnwrap(Int(String(decoding: archive[start.count..<offset], as: UTF8.self)))
+        let header = try XCTUnwrap(JSONSerialization.jsonObject(with: archive[offset..<(offset + size)]) as? Object)
+        let lengths = try XCTUnwrap(header["sizes"] as? [Int])
+        XCTAssertEqual(lengths.count, 2)
+        XCTAssertEqual(offset + size + lengths.reduce(0, +), archive.count)
+        let restored = try WebBoard.read(archive, viewport: rect.size)
+        XCTAssertEqual(restored.blocks.map(\.id), ["a", "b"])
+        XCTAssertEqual(restored.blocks[0].webPages, local.blocks[0].webPages)
+        XCTAssertEqual(restored.blocks[1].numberCells, [0: 12.5])
+        XCTAssertEqual(restored.blocks[1].rows, [["12.5", "003"]])
+        var broken = archive
+        broken[start.count] = 43
+        XCTAssertThrowsError(try WebBoard.read(broken, viewport: .zero))
+        XCTAssertThrowsError(try WebBoard.read(archive.dropLast(), viewport: .zero))
+    }
+
+    @MainActor
+    func testAutomaticVersionFiveThresholdAcrossChunks() throws {
+        let large = String(repeating: "A", count: 16000)
+        let blocks = (0..<94).map { BoardBlock(id: "t\($0)", kind: .text, text: large) }
+        let data = try WebBoard.export(Board(blocks: blocks), visible: .zero)
+        XCTAssertTrue(data.starts(with: Data("MilesWrite/5\n".utf8)))
+        let restored = try WebBoard.read(data, viewport: .zero)
+        XCTAssertEqual(restored.blocks.map(\.id), blocks.map(\.id))
+    }
+}
+
+extension InteropTests {
+    @MainActor
+    func testNativeOfficePagesAndResizedPDFExport() throws {
+        let page = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let pdf = UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }
+        let source = BoardBlock(kind: .pdf, frame: CGRect(x: 4, y: 14, width: 160, height: 240), data: pdf)
+        let slides = BoardBlock(kind: .presentation, title: "课件.pptx", text: "开头\u{c}总结")
+        let file = try WebBoard.export(Board(blocks: [source, slides]), visible: page)
+        let result = try WebBoard.read(file, viewport: page.size)
+        XCTAssertEqual(result.blocks[0].frame, source.frame)
+        XCTAssertEqual(result.blocks[1].webPages?.count, 2)
+    }
+}

@@ -73,6 +73,9 @@ enum Documents {
             if ext.hasSuffix("x") {
                 let package = try DocumentPackage(data)
                 try package.validateOffice(slides: block.kind == .presentation)
+                if let pages = try? package.officeText(slides: block.kind == .presentation) {
+                    block.text = pages.joined(separator: "\u{c}")
+                }
             } else if !data.starts(with: [0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]) {
                 throw DocumentError.invalid
             }
@@ -84,6 +87,7 @@ enum Documents {
             }
         case "mp4", "m4v", "mov", "webm", "ogv":
             block.kind = .video
+            block.videoType = ["webm": "video/webm", "mov": "video/quicktime", "ogv": "video/ogg"][ext] ?? "video/mp4"
             let asset = AVURLAsset(url: url)
             let tracks = try await asset.loadTracks(withMediaType: .video)
             guard !tracks.isEmpty, try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
@@ -177,7 +181,9 @@ enum Documents {
     static func pageCount(_ block: BoardBlock) -> Int {
         switch block.kind {
         case .pdf: return (try? document(block.data).pageCount) ?? 0
-        case .epub: return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }
+        case .word, .presentation, .epub:
+            if let pages = block.webPages { return pages.count }
+            return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }
         default: return 1
         }
     }

@@ -83,3 +83,61 @@ extension CloudTests {
         XCTAssertThrowsError(try cp.checkChanges(edit[0]))
     }
 }
+
+extension CloudTests {
+    @MainActor
+    func testAutomaticSyncConsentIsPerLoginAndNotebook() {
+        let id = UUID()
+        let approved = CloudAccount.consent(subject: "one", expires: 123, id: id)
+        XCTAssertEqual(approved, CloudAccount.consent(subject: "one", expires: 123, id: id))
+        XCTAssertNotEqual(approved, CloudAccount.consent(subject: "two", expires: 123, id: id))
+        XCTAssertNotEqual(approved, CloudAccount.consent(subject: "one", expires: 124, id: id))
+        XCTAssertNotEqual(approved, CloudAccount.consent(subject: "one", expires: 123, id: UUID()))
+    }
+
+    private func board(_ records: [[String: String]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["format": "miles-write", "version": 4, "strokes": records] as [String: Any])
+    }
+
+    func testLinkedDrawingDoesNotReuploadConvertedInkAndKeepsRemoteKeys() throws {
+        let wire = try board([["tool": "pencil", "id": "web-a"], ["tool": "text", "id": "note", "text": "first"]])
+        let remote = CloudCopy(id: "home", title: "练习", data: wire, revision: 18)
+        let converted = try board([["tool": "text", "id": "note", "text": "first"], ["tool": "pencil", "id": "local-hash"]])
+        let baseline = try CloudCheckpoint.linked(remote, native: converted, cursor: "page1")
+        var checkpoint = try PropertyListDecoder().decode(CloudCheckpoint.self, from: PropertyListEncoder().encode(baseline))
+        XCTAssertEqual(checkpoint.board, "home")
+        XCTAssertEqual(checkpoint.clock, 18)
+        XCTAssertTrue(checkpoint.pending.isEmpty)
+        XCTAssertEqual(checkpoint.cursor, "page1")
+        XCTAssertTrue(try CloudArchive.delta(title: "练习", board: converted, checkpoint: &checkpoint).isEmpty)
+        let edited = try board([["tool": "text", "id": "note", "text": "second"]])
+        let packs = try CloudArchive.delta(title: "练习", board: edited, checkpoint: &checkpoint)
+        XCTAssertEqual(packs.count, 1)
+        XCTAssertEqual(checkpoint.clock, 19)
+        XCTAssertEqual(checkpoint.pending, ["note", "web-a"])
+        let pack = try XCTUnwrap(JSONSerialization.jsonObject(with: packs[0]) as? [String: Any])
+        let edits = try XCTUnwrap(pack["changes"] as? [[String: Any]])
+        XCTAssertEqual(edits.count, 2)
+        XCTAssertEqual(edits.last?["key"] as? [String], ["home", "web-a"])
+        XCTAssertTrue(edits.last?["value"] is NSNull)
+        XCTAssertThrowsError(try baseline.checkChanges(packs[0]))
+        XCTAssertNoThrow(try checkpoint.checkChanges(packs[0]))
+    }
+
+    func testLinkedDrawingStopsAtUnsafeMappingOrConcurrentEdit() throws {
+        let wire = try board([["tool": "eraser", "id": "web-a"]])
+        let remote = CloudCopy(id: "home", title: "练习", data: wire, revision: 10)
+        XCTAssertThrowsError(try CloudCheckpoint.linked(remote, native: wire, cursor: "page1"))
+        let valid = try board([["tool": "text", "id": "key"]])
+        let source = CloudCopy(id: "home", title: "练习", data: valid, revision: 10)
+        XCTAssertThrowsError(try CloudCheckpoint.linked(source, native: valid, cursor: ""))
+        let checkpoint = try CloudCheckpoint.linked(source, native: valid, cursor: "start")
+        var other = CloudCheckpoint()
+        other.board = "home"
+        let foreign = try CloudArchive.delta(title: "网页改动", board: valid, checkpoint: &other)
+        XCTAssertThrowsError(try checkpoint.checkChanges(foreign[0]))
+        other = CloudCheckpoint()
+        let independent = try CloudArchive.delta(title: "无关画板", board: valid, checkpoint: &other)
+        XCTAssertNoThrow(try checkpoint.checkChanges(independent[0]))
+    }
+}
