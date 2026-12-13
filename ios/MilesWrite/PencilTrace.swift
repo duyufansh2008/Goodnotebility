@@ -33,7 +33,9 @@ final class PencilTrace: UIGestureRecognizer {
     private(set) var stroke = StrokeTrace()
     private(set) var last = StrokeTrace()
     private(set) var updateCount = 0
-    private weak var tracked: UITouch?
+    private weak var tracked: UITouch? {
+        didSet { updatePencilLatency() }
+    }
     private var anchor: CGPoint?
     private var anchorTime = TimeInterval.zero
     private var trackingPencil = false
@@ -41,7 +43,33 @@ final class PencilTrace: UIGestureRecognizer {
     var onEnd: ((StrokeTrace, Bool) -> Void)?
     var includeFinger = false
     var zoom: CGFloat = 1
-    var observePredictions = true
+    var observePredictions = true {
+        didSet { if !observePredictions { stroke.finish() } }
+    }
+    var requestsLowLatency = false {
+        didSet { if oldValue != requestsLowLatency { updatePencilLatency() } }
+    }
+    // The closure retains the iOS 18 link only for the lifetime of a Pencil stroke.
+    private var endPencilUpdates: (() -> Void)?
+    var estimatedPresentationTime: TimeInterval? {
+        guard #available(iOS 18.0, *), endPencilUpdates != nil, let view else { return nil }
+        return UIUpdateInfo.current(for: view)?.estimatedPresentationTime
+    }
+
+    private func updatePencilLatency() {
+        guard #available(iOS 18.0, *), requestsLowLatency, pencilInContact, let view else {
+            endPencilUpdates?()
+            endPencilUpdates = nil
+            return
+        }
+        guard endPencilUpdates == nil else { return }
+        let link = UIUpdateLink(view: view)
+        link.wantsLowLatencyEventDispatch = true
+        link.wantsImmediatePresentation = true
+        link.isEnabled = true
+        endPencilUpdates = { link.isEnabled = false }
+    }
+
     var trackingInput: Bool { tracked != nil }
     var pencilInContact: Bool { tracked?.type == .pencil }
     var pressureCurve = PencilPressure.standard
@@ -102,6 +130,7 @@ final class PencilTrace: UIGestureRecognizer {
     }
 
     private func cancel() {
+        stroke.finish()
         tracked = nil
         onUpdate?(StrokeTrace())
         state = .failed

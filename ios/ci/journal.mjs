@@ -1,7 +1,12 @@
 // Node 22.18+ strips TypeScript types. Never load a web runtime on the device.
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {releaseNotes, releasePrefix, newestRelease} from '../../src/releases.ts';
-import {journalMessages} from '../../src/locales/journal.ts';
+import {pathToFileURL} from 'node:url';
+
+// An iOS release can include web entries that have not reached main yet.
+const base = process.argv[2] === '--check' && process.argv[3]
+  ? pathToFileURL(process.argv[3] + '/') : new URL('../../', import.meta.url);
+const {releaseNotes, releasePrefix, newestRelease} = await import(new URL('src/releases.ts', base));
+const {journalMessages} = await import(new URL('src/locales/journal.ts', base));
 
 const url = new URL('../MilesWrite/JournalReleases.json', import.meta.url);
 const items = releaseNotes().map(item => {

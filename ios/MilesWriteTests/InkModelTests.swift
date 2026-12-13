@@ -84,22 +84,25 @@ final class InkModelTests: XCTestCase {
         }
     }
 
-    func testTrainedTrajectoryOnlyUpdatesTemporaryTip() throws {
-        let curve = [[0.0,0,0],[1,0.1,5],[2,0.3,10],[3,0.6,15],[4,1,20]].map(sample)
-        let dt = 1.0 / 120
-        let p = try XCTUnwrap(TrajectoryModel.predict(curve, zoom: 1, frameDuration: dt))
-        XCTAssertEqual(p.point.x, 5.58254890, accuracy: 1e-6)
-        XCTAssertEqual(p.point.y, 1.84720789, accuracy: 1e-6)
-        XCTAssertNil(TrajectoryModel.predict(curve + [sample([3,1,25])], zoom: 1, frameDuration: dt))
-        XCTAssertNil(TrajectoryModel.predict(curve + [sample([4,1,25])], zoom: 1, frameDuration: dt))
+    func testOnlyUIKitSamplesCanExtendTheTemporaryTip() throws {
+        let real = [[0.0,0,0], [1,0,5], [2,0,10], [3,0,15], [4,0,20]].map(sample)
+        let future = [sample([6,0,30])]
         var live = InkModel(zoom: 1, settings: ToolSettings(), instrument: .pen)
-        live.frameDuration = dt
-        live.update(curve)
+        live.update(real)
         XCTAssertTrue(live.predicted.isEmpty)
-        let real = live.points
-        live.update(curve, trackMotion: true)
-        XCTAssertFalse(live.predicted.isEmpty)
-        live.update(curve, ending: true, trackMotion: true)
+        live.update(real, predictions: future)
+        XCTAssertEqual(live.predicted, future)
+        live.update(real, predictions: future, presentationTime: 0.025)
+        let tip = try XCTUnwrap(live.predicted.last)
+        XCTAssertEqual(tip.point.x, 5, accuracy: 1e-8)
+        XCTAssertEqual(tip.time, 0.025, accuracy: 1e-8)
+        live.update(real, predictions: future, presentationTime: 0.020)
+        XCTAssertTrue(live.predicted.isEmpty)
+        live.update(real, predictions: future)
+        live.update(real)
+        XCTAssertTrue(live.predicted.isEmpty)
+        live.update(real, predictions: future, ending: true)
+        XCTAssertEqual(live.raw, real)
         XCTAssertEqual(live.points, real)
         XCTAssertTrue(live.predicted.isEmpty)
     }

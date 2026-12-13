@@ -221,7 +221,8 @@ final class LiveInk {
         let oldDeadline = model?.holdDeadline
         let dirty = model?.update(trace.samples, predictions: trace.preview,
                                   now: ProcessInfo.processInfo.systemUptime,
-                                  changedFrom: trace.dirtyIndex, trackMotion: board.trace.observePredictions) ?? 0
+                                  changedFrom: trace.dirtyIndex,
+                                  presentationTime: board.trace.estimatedPresentationTime) ?? 0
         guard let model, !model.points.isEmpty else { return }
         if drawingOnMetal {
             drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
@@ -374,7 +375,9 @@ final class EmbeddedInk {
         trace.includeFinger = view.drawingPolicy == .anyInput
         trace.zoom = max(0.01, view.zoomScale)
         let defaults = UserDefaults.standard
-        trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !defaults.bool(forKey: "lowPower")
+        let lowPower = defaults.bool(forKey: "lowPower")
+        trace.requestsLowLatency = next != nil && !lowPower
+        trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !lowPower
         trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
         if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }
         else { view.drawingGestureRecognizer.isEnabled = next == nil }
@@ -388,7 +391,7 @@ final class EmbeddedInk {
             model?.frameDuration = 1 / Double(view.window?.screen.maximumFramesPerSecond ?? 60)
         }
         model?.update(packet.samples, predictions: packet.preview, ending: ending,
-                      changedFrom: packet.dirtyIndex, trackMotion: trace.observePredictions)
+                      changedFrom: packet.dirtyIndex, presentationTime: trace.estimatedPresentationTime)
         guard let model else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

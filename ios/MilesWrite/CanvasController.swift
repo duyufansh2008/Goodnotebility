@@ -136,7 +136,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
     private var inkGroups = [String: String]()
     var shapeAssist = true
-    var lowPower = false
+    var lowPower = false {
+        didSet { trace.requestsLowLatency = usesWebInk && !lowPower }
+    }
     var askGesture = true
     var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
@@ -322,6 +324,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func configureTool() {
         liveInk.cancel()
+        trace.requestsLowLatency = usesWebInk && !lowPower
         let swapMode = ready && (usesWebInk ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.settings = tools

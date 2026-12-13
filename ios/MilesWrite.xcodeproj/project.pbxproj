@@ -64,7 +64,6 @@
 		B9001F1C70BAFF15712A760B /* CloudTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B283098834BA7E4931F92D /* CloudTests.swift */; };
 		BA4D4C9A24FB1A4F732BFE3C /* InkRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092F70354A2B641877EC8DA3 /* InkRecognition.swift */; };
 		BB97B91F0F0630476E53BE32 /* TutorFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C6385567F4ED7F10C0DC0FF /* TutorFrame.swift */; };
-		BCD96C6C25A1B7A190E07A27 /* TrajectoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3096BD4E52444DFC6D02F2CD /* TrajectoryModel.swift */; };
 		C1875F378105677DBA1D48AD /* CloudAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06117150F29C7E2E063EFE69 /* CloudAccount.swift */; };
 		C5DB06191170450FD3C5A460 /* CanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B482AE0A324A40F0084264DA /* CanvasController.swift */; };
 		D1CCE8FD40DA1AEA59685B05 /* JournalReleases.json in Resources */ = {isa = PBXBuildFile; fileRef = E88A8074E9D068E72EBEE1CC /* JournalReleases.json */; };
@@ -118,7 +117,6 @@
 		2302B3FD2D7915DEEBFF30AB /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		2702986FDED04CE7213BD1EF /* InteropTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InteropTests.swift; sourceTree = "<group>"; };
 		295E1D70EB783C28A52F037B /* JournalCanvas.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalCanvas.swift; sourceTree = "<group>"; };
-		3096BD4E52444DFC6D02F2CD /* TrajectoryModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrajectoryModel.swift; sourceTree = "<group>"; };
 		3110AB16DA54A40754A9C0FB /* StrokeAssist.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StrokeAssist.swift; sourceTree = "<group>"; };
 		338ABC64A9A9071142FD29DE /* InkModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkModelTests.swift; sourceTree = "<group>"; };
 		33EF0FF9B36B8036D44DDDBB /* DeskPanels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeskPanels.swift; sourceTree = "<group>"; };
@@ -262,7 +260,6 @@
 				65654F4F929B53F4626A220F /* SettingsTutorial.swift */,
 				999AD141EF12B8FFE6C89C4D /* Search.xcstrings */,
 				092F70354A2B641877EC8DA3 /* InkRecognition.swift */,
-				3096BD4E52444DFC6D02F2CD /* TrajectoryModel.swift */,
 				D86FD07A0656386DC7CEA2A5 /* PrivacyInfo.xcprivacy */,
 				ED5C75EC3FEC24A62890C18C /* MetalInk.swift */,
 				037638D17F50376281FF9ABE /* MetalInk.metal */,
@@ -548,7 +545,6 @@
 				B486F10DA69317551D12EC48 /* SettingsScreen.swift in Sources */,
 				52374A3AD57C39BA3EFAA87C /* SettingsTutorial.swift in Sources */,
 				BA4D4C9A24FB1A4F732BFE3C /* InkRecognition.swift in Sources */,
-				BCD96C6C25A1B7A190E07A27 /* TrajectoryModel.swift in Sources */,
 				F7A03A7ADCE53B6852997123 /* MetalInk.swift in Sources */,
 				DA7531CEA1A2D7E096444E36 /* MetalInk.metal in Sources */,
 				542FE1B1946C565199EC087F /* InkTiles.swift in Sources */,

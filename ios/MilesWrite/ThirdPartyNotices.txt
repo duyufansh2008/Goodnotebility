@@ -79,12 +79,6 @@ Swift wrapper mirror https://github.com/Ixznixh/onnxruntime-swift-package-manage
 
 The assistant symbol is the OpenAI mark from Simple Icons (CC0), via the Miles Write web artwork.
 
-Trajectory prediction uses adapted data from Ben Williams, Character Trajectories.
-UCI Machine Learning Repository, https://doi.org/10.24432/C58G7V
-CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
-We resampled the training trajectories, extracted velocities and trained a motion predictor.
-The training code and evaluation details are in ios/ci/trajectory.
-
 PaddlePaddle PP-OCRv6 Small and Medium ONNX recognizers, dictionaries and PP-OCRv5 Mobile and PP-OCRv6 Medium detectors (optional downloads)
 https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx
 https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx

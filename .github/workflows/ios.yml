@@ -55,10 +55,20 @@ jobs:
         with:
           persist-credentials: false
       - run: xcodebuild -version
+      - name: Read the iOS 1.0.1 web baseline for the bundled journal
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 68711e62b8df8f677e795440a285f815d8879078
+          path: .ios-web
+          sparse-checkout: |
+            src/releases.ts
+            src/locales/journal.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Compare native icons and release history to web sources
         run: |
           node ios/ci/icons.mjs --check
-          node ios/ci/journal.mjs --check
+          node ios/ci/journal.mjs --check .ios-web
       - name: Test on iPad simulator before main and other manual builds
         if: github.ref_type != 'tag' && github.ref != 'refs/heads/feature/write-ios' && !startsWith(github.ref, 'refs/heads/release/ios-')
         run: ios/ci/test.sh

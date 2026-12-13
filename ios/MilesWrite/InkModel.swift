@@ -57,7 +57,7 @@ struct InkModel {
     /// when joining segments). Only the pen's newest real sample depends on the next callback.
     @discardableResult
     mutating func update(_ samples: [InkSample], predictions: [InkSample] = [], now: TimeInterval? = nil,
-                         ending: Bool = false, changedFrom: Int? = nil, trackMotion: Bool = false) -> Int {
+                         ending: Bool = false, changedFrom: Int? = nil, presentationTime: TimeInterval? = nil) -> Int {
         let first = max(0, min(consumed, samples.count, changedFrom ?? consumed))
         if first < consumed {
             while let last = sourceIndexes.last, last >= first {
@@ -105,25 +105,8 @@ struct InkModel {
         let timestamp = samples.last?.time ?? 0
         predictionExpiry = timestamp + 2 * frameDuration
         predicted.removeAll(keepingCapacity: true)
-        if !ending && (now ?? timestamp) < predictionExpiry {
-            if !predictions.isEmpty { predicted = forecast(predictions) }
-            // Do not add the network's lead on top of a system prediction.
-            // Both pass through the same speed, heading and time limits.
-            if trackMotion, let proposal = TrajectoryModel.predict(raw, zoom: zoom, frameDuration: frameDuration),
-               let learned = forecast([proposal]).first, let tip = raw.last {
-                if let system = predicted.last {
-                    let duration = system.time - tip.time
-                    let blend = CGFloat(duration / (learned.time - tip.time))
-                    if blend >= 0.5 && blend <= 1 {
-                        let x = tip.point.x + (learned.point.x - tip.point.x) * blend
-                        let y = tip.point.y + (learned.point.y - tip.point.y) * blend
-                        let p = CGPoint(x: (x + system.point.x) * 0.5, y: (y + system.point.y) * 0.5)
-                        predicted = [tip.moved(to: p, time: system.time)]
-                    }
-                } else if predictions.isEmpty {
-                    predicted = [learned]
-                }
-            }
+        if !ending, !predictions.isEmpty, (now ?? timestamp) < predictionExpiry {
+            predicted = forecast(predictions, presentationTime: presentationTime)
         }
         return dirty
     }
@@ -163,7 +146,7 @@ struct InkModel {
     }
 
     // Predicted coordinates stay separate. Preserve the last measured pressure and pose.
-    private func forecast(_ future: [InkSample]) -> [InkSample] {
+    private func forecast(_ future: [InkSample], presentationTime: TimeInterval?) -> [InkSample] {
         guard raw.count >= 2, let tip = raw.last, frameDuration > 0 else { return [] }
         let first = max(0, raw.count - 9)
         let minTravel = 0.5 / zoom
@@ -177,7 +160,12 @@ struct InkModel {
         let previous = raw[anchor]
         let dx = tip.point.x - previous.point.x, dy = tip.point.y - previous.point.y
         let distance = hypot(dx, dy)
+        // Clip UIKit's preview to the upcoming presentation. Never extrapolate past its last sample.
         var horizon = frameDuration
+        if let presentationTime, presentationTime.isFinite {
+            horizon = min(horizon, presentationTime - tip.time)
+            guard horizon > 0 else { return [] }
+        }
         for i in stride(from: anchor - 1, through: first, by: -1) {
             let ax = previous.point.x - raw[i].point.x, ay = previous.point.y - raw[i].point.y
             let before = hypot(ax, ay)
