@@ -334,3 +334,25 @@ extension BoardTests {
         XCTAssertEqual(try first.store.load().zoom, 2)
     }
 }
+
+
+extension BoardTests {
+    @MainActor
+    func testRecoveryUsesLastAtomicSnapshotWithoutWritingOverOriginal() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        try book.store.save(Board(zoom: 1))
+        try book.store.save(Board(drawing: sample(), zoom: 2))
+        try book.store.save(Board(zoom: 3))
+        let damaged = Data([0, 1])
+        try damaged.write(to: book.store.url)
+        XCTAssertThrowsError(try book.store.load())
+        try library.recoverPrevious(book)
+        XCTAssertNotEqual(library.current.id, book.id)
+        let copy = try library.current.store.load()
+        XCTAssertEqual(copy.zoom, 2)
+        XCTAssertEqual(copy.drawing.strokes.count, 1)
+        XCTAssertEqual(try Data(contentsOf: book.store.url), damaged)
+        XCTAssertThrowsError(try library.recoverPrevious(book))
+    }
+}

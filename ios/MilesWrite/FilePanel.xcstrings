@@ -323,6 +323,23 @@
           }
         }
       }
+    },
+    "导入图片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Photo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "導入圖片"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

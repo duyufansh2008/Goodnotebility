@@ -41,10 +41,15 @@ struct BoardStore {
         var solidIndices: [Int]?
     }
 
+    var previousURL: URL { url.appendingPathExtension("previous") }
+
     func load() throws -> Board {
         let data: Data
         do { data = try Data(contentsOf: url, options: .mappedIfSafe) }
-        catch CocoaError.fileReadNoSuchFile { return Board() }
+        catch CocoaError.fileReadNoSuchFile {
+            if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
+            return Board()
+        }
         return try Self.decode(data)
     }
 
@@ -89,9 +94,25 @@ struct BoardStore {
     }
 
     func save(_ board: Board) throws {
+        guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
+              abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
+              board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
         let data = try Self.encode(board)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
+        // Each commit uses atomic replacement. The previous inode therefore
+        // remains immutable, even if the process stops before the next save.
+        let manager = FileManager.default
+        if manager.fileExists(atPath: url.path) {
+            let staged = previousURL.appendingPathExtension(UUID().uuidString)
+            defer { try? manager.removeItem(at: staged) }
+            try manager.linkItem(at: url, to: staged)
+            if manager.fileExists(atPath: previousURL.path) {
+                _ = try manager.replaceItemAt(previousURL, withItemAt: staged)
+            } else {
+                try manager.moveItem(at: staged, to: previousURL)
+            }
+        }
         try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 }
@@ -324,6 +345,14 @@ final class Library: ObservableObject {
               try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
         let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
         return try appendRemote(BoardStore.decode(raw), title: "恢复副本 · " + current.name)
+    }
+
+    func recoverPrevious(_ book: Notebook) throws {
+        guard !locked, current == book, book.directory == directory else { throw CocoaError(.fileReadNoPermission) }
+        let data = try Data(contentsOf: book.store.previousURL, options: .mappedIfSafe)
+        let restored = try BoardStore.decode(data)
+        try create(restored, title: String(localized: "恢复副本") + " · " + book.name)
+        problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
     }
 
     func installSync(_ changed: Board, title: String, expected: Notebook, reason: String) throws {
