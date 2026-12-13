@@ -45,7 +45,7 @@ struct TutorFrame<Content: View>: View {
     @ObservedObject var board: CanvasController
     let screen: CGSize
     let anchor: CGPoint?
-    let key: String
+    let placement: Int
     let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var pose: TutorPose?
@@ -56,18 +56,16 @@ struct TutorFrame<Content: View>: View {
     @State private var line: CGFloat = 0
     @State private var detail: CGFloat = 0
 
-    init(board: CanvasController, screen: CGSize, anchor: CGPoint?, key: String, @ViewBuilder content: () -> Content) {
+    init(board: CanvasController, screen: CGSize, anchor: CGPoint?, placement: Int, @ViewBuilder content: () -> Content) {
         self.board = board
         self.screen = screen
         self.anchor = anchor
-        self.key = key
+        self.placement = placement
         self.content = content()
     }
 
     private func save(_ value: TutorPose) {
-        guard value.valid, let data = try? JSONEncoder().encode(value) else { return }
-        pose = value
-        UserDefaults.standard.set(data, forKey: key)
+        if value.valid { pose = value }
     }
 
     private var zoom: CGFloat { board.canvas.zoomScale }
@@ -83,32 +81,14 @@ struct TutorFrame<Content: View>: View {
                     .frame(width: value.size.width, height: value.size.height)
                     .scaleEffect(value.scale * zoom, anchor: .topLeading)
                     .offset(x: frame.minX + moving.width, y: frame.minY + moving.height)
-                let viewport = CGRect(origin: .zero, size: screen).insetBy(dx: 6, dy: 6)
-                if !viewport.contains(frame) {
-                    Button {
-                        let camera = pose.reveal(in: screen, zoom: zoom)
-                        board.setZoom(camera.0)
-                        board.go(to: camera.1, animated: !reduced)
-                    } label: { Label("找回助教", systemImage: "scope").padding(.horizontal, 16).frame(height: 44).deskMaterial() }
-                        .position(x: screen.width / 2, y: 36).accessibilityIdentifier("recover-chat")
-                }
             }
         }
         .frame(width: screen.width, height: screen.height, alignment: .topLeading)
+        .onChange(of: placement, initial: true) { _, _ in
+            save(.placed(at: anchor, viewport: board.visible, zoom: zoom, screen: screen))
+        }
         .task {
             board.followsViewport = true
-            if anchor == nil, let data = UserDefaults.standard.data(forKey: key),
-               let old = try? JSONDecoder().decode(TutorPose.self, from: data), old.valid {
-                pose = old
-            } else { save(.placed(at: anchor, viewport: board.visible, zoom: zoom, screen: screen)) }
-            if !reduced && anchor != nil {
-                withAnimation(.easeInOut(duration: 0.26)) { line = 1 }
-                try? await Task.sleep(for: .milliseconds(220))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.15)) { detail = 1 }
-                try? await Task.sleep(for: .milliseconds(135))
-            }
-            guard !Task.isCancelled else { return }
             withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { visible = true }
         }
         .onDisappear { board.followsViewport = false }

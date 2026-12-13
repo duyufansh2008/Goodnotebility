@@ -40,6 +40,8 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var formulaCells: [Int: String]? = nil
     var chapterNames: [Int: String]? = nil
     var bookmarks: Set<Int>? = nil
+    // World sizes, independent of the original PDF crop boxes. Optional for old notebooks.
+    var pdfSizes: [CGSize]? = nil
 }
 
 extension BoardBlock {
@@ -63,9 +65,16 @@ extension BoardBlock {
     }
 
     var valid: Bool {
-        id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
+        if let sizes = pdfSizes {
+            guard kind == .pdf, ["single", "double", "flip"].contains(mode),
+                  (1...1000).contains(sizes.count), sizes.indices.contains(page),
+                  sizes.allSatisfy({ (0.01...32768).contains($0.width) && (0.01...32768).contains($0.height) })
+            else { return false }
+        }
+        let maxWidth: CGFloat = pdfSizes != nil && mode != "single" ? 65548 : 32768
+        return id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
         abs(frame.midX) <= 1e8 && abs(frame.midY) <= 1e8 &&
-        (0.01...32768).contains(frame.width) && (0.01...32768).contains(frame.height) &&
+        (0.01...maxWidth).contains(frame.width) && (0.01...32768).contains(frame.height) &&
         rotation.isFinite && (1...512).contains(size) && page >= 0 && page < 100000 &&
         rows.count <= 10000 && rows.allSatisfy { $0.count <= 256 } &&
         (formulaCells?.allSatisfy { (0..<720).contains($0.key) && $0.value.utf16.count <= 240 } ?? true) &&
@@ -76,5 +85,119 @@ extension BoardBlock {
     }
     mutating func center(at point: CGPoint) {
         frame.origin = CGPoint(x: point.x - frame.width / 2, y: point.y - frame.height / 2)
+    }
+}
+
+/// Same top-aligned rows as src/documents.ts pageFrames. Never size a view to the
+/// entire document. A page strip is cheap to cache and independent of PDFKit.
+struct PDFPageStrip {
+    typealias Page = (index: Int, rect: CGRect)
+    let pages: [Page]
+    private let columns: Int
+
+    init(_ item: BoardBlock) {
+        columns = item.mode == "single" ? 1 : 2
+        guard item.kind == .pdf, let sizes = item.pdfSizes, sizes.indices.contains(item.page)
+        else { pages = []; return }
+        let flip = item.mode == "flip"
+        let start = flip ? item.page - item.page % 2 : 0
+        let end = flip ? min(sizes.count, start + 2) : sizes.count
+        var result = [Page]()
+        result.reserveCapacity(end - start)
+        var y = item.frame.minY
+        for index in stride(from: start, to: end, by: columns) {
+            let left = CGRect(origin: CGPoint(x: item.frame.minX, y: y), size: sizes[index])
+            result.append((index, left))
+            var height = left.height
+            if columns == 2, index + 1 < end {
+                let origin = CGPoint(x: left.maxX + (flip ? 2 : 12), y: y)
+                let right = CGRect(origin: origin, size: sizes[index + 1])
+                result.append((index + 1, right))
+                height = max(height, right.height)
+            }
+            y += height + 16
+        }
+        pages = result
+    }
+
+    func row(at page: Int) -> CGRect? {
+        guard let first = pages.first else { return nil }
+        let i = page - page % columns - first.index
+        guard pages.indices.contains(i) else { return nil }
+        if columns == 2, i + 1 < pages.count { return pages[i].rect.union(pages[i + 1].rect) }
+        return pages[i].rect
+    }
+
+    // Binary search by row start, not page bottom. Heights within a row may differ.
+    private func start(_ y: CGFloat) -> Int {
+        var low = 0, high = (pages.count + columns - 1) / columns
+        while low < high {
+            let mid = (low + high) / 2
+            if pages[mid * columns].rect.minY > y { high = mid }
+            else { low = mid + 1 }
+        }
+        return max(0, low - 1) * columns
+    }
+
+    func visible(in viewport: CGRect) -> [Page] {
+        var result = [Page]()
+        for page in pages[start(viewport.minY)...] {
+            if page.rect.minY > viewport.maxY { break }
+            if page.rect.intersects(viewport) { result.append(page) }
+        }
+        return result
+    }
+
+    func hit(_ point: CGPoint) -> Int? {
+        pages[start(point.y)...].prefix(columns).first { $0.rect.contains(point) }?.index
+    }
+
+    /// A fitted two-page row often puts the exact viewport centre in the gutter.
+    /// Count it for reading progress and dwell, never for ink ownership or a tap.
+    func readingPage(at point: CGPoint) -> Int? {
+        if let owner = hit(point) { return owner }
+        let i = start(point.y)
+        guard columns == 2, pages.indices.contains(i + 1),
+              point.x >= pages[i].rect.maxX, point.x < pages[i + 1].rect.minX,
+              point.y >= pages[i].rect.minY, point.y <= max(pages[i].rect.maxY, pages[i + 1].rect.maxY)
+        else { return nil }
+        return pages[i].index
+    }
+
+    func nearest(_ point: CGPoint) -> Int? {
+        hit(point) ?? pages.min { abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y) }?.index
+    }
+}
+
+extension BoardBlock {
+    var continuousPDF: Bool { kind == .pdf && pdfSizes != nil && mode != "flip" }
+    var focusFrame: CGRect { PDFPageStrip(self).row(at: page) ?? frame }
+    var focusCenter: CGPoint {
+        let box = focusFrame
+        return CGPoint(x: box.midX, y: box.midY)
+    }
+
+    var worldToPDF: CGAffineTransform {
+        guard rotation != 0 else { return .identity }
+        return CGAffineTransform(translationX: frame.midX, y: frame.midY)
+            .rotated(by: -rotation).translatedBy(x: -frame.midX, y: -frame.midY)
+    }
+
+    func isVisible(in viewport: CGRect?) -> Bool {
+        guard let viewport else { return false }
+        let local = viewport.applying(worldToPDF)
+        if pdfSizes == nil { return frame.intersects(local) }
+        return !PDFPageStrip(self).visible(in: local).isEmpty
+    }
+
+    mutating func updatePDFFrame() {
+        guard let sizes = pdfSizes, sizes.indices.contains(page) else { return }
+        let i = mode == "flip" ? page - page % 2 : 0
+        var size = sizes[i]
+        if mode != "single", i + 1 < sizes.count {
+            size.width += sizes[i + 1].width + (mode == "flip" ? 2 : 12)
+            size.height = max(size.height, sizes[i + 1].height)
+        }
+        frame.size = size
     }
 }

@@ -15,7 +15,7 @@ struct DocumentReader: View {
     @State private var player: AVPlayer?
     @State private var pdf: PDFDocument?
     @State private var chapters: [String] = []
-    @State private var annotating = false
+    @State private var markupPage: BoardBlock?
     @State private var takingNote = false
     @State private var error: String?
     @State private var directory = PreviewFolder()
@@ -135,10 +135,10 @@ struct DocumentReader: View {
                     .toolbar { Button("完成") { takingNote = false } }
                 }.presentationDetents([.medium, .large])
             }
-            .fullScreenCover(isPresented: $annotating) {
-                PageMarkup(block: block, pdf: pdf) { bytes in
+            .fullScreenCover(item: $markupPage) { target in
+                PageMarkup(block: target, pdf: pdf) { bytes in
                     var map = block.markupInk ?? [:]
-                    map[block.page] = bytes
+                    map[target.page] = bytes
                     block.markupInk = map.isEmpty ? nil : map
                     revision = UUID()
                 }
@@ -174,7 +174,7 @@ struct DocumentReader: View {
             return
         }
         block.page = index
-        annotating = true
+        markupPage = block
     }
 
     private var rail: some View {
@@ -254,8 +254,10 @@ struct DocumentReader: View {
         Task {
             defer { exporting = false }
             do {
-                let bytes = try await Task.detached(priority: .userInitiated) { [drawing] in
-                    try Documents.annotatedPDF(snapshot, drawing: drawing)
+                // beginReading already anchored this PDF's desk ink to the source pages.
+                let live = snapshot.kind == .pdf ? PKDrawing() : drawing
+                let bytes = try await Task.detached(priority: .userInitiated) {
+                    try Documents.annotatedPDF(snapshot, drawing: live)
                 }.value
                 let folder = directory.url.appending(path: "Export")
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -318,6 +320,16 @@ private struct PDFReader: UIViewRepresentable {
         let selection: Binding<Int>
         let ink: [Int: Data]
         var updating = false
+
+        @objc func turn(_ gesture: UISwipeGestureRecognizer) {
+            guard let view = gesture.view as? PDFView, let document = view.document,
+                  view.scaleFactor <= view.scaleFactorForSizeToFit * 1.05 else { return }
+            let index = selection.wrappedValue
+            let target = index - index % 2 + (gesture.direction == .left ? 2 : -2)
+            guard (0..<document.pageCount).contains(target) else { return }
+            selection.wrappedValue = target
+        }
+
         init(_ page: Binding<Int>, _ ink: [Int: Data]) {
             selection = page
             self.ink = ink
@@ -337,6 +349,7 @@ private struct PDFReader: UIViewRepresentable {
                   let page = view.currentPage, let document = view.document else { return }
             let index = document.index(for: page)
             guard index != NSNotFound, selection.wrappedValue != index else { return }
+            if view.displayMode == .twoUp, index / 2 == selection.wrappedValue / 2 { return }
             selection.wrappedValue = index
         }
     }
@@ -349,6 +362,14 @@ private struct PDFReader: UIViewRepresentable {
         view.pageOverlayViewProvider = context.coordinator
         view.displayDirection = mode == "flip" ? .horizontal : .vertical
         view.autoScales = true
+        if mode == "flip" {
+            for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+                let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.turn(_:)))
+                swipe.direction = direction
+                swipe.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+                view.addGestureRecognizer(swipe)
+            }
+        }
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed(_:)),
                                                name: .PDFViewPageChanged, object: view)
         return view
@@ -357,7 +378,9 @@ private struct PDFReader: UIViewRepresentable {
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
         if view.document !== document { view.document = document }
-        if let target = document.page(at: page), target !== view.currentPage { view.go(to: target) }
+        guard (0..<document.pageCount).contains(page) else { return }
+        let start = mode == "flip" ? page - page % 2 : page
+        if let target = document.page(at: start), target !== view.currentPage { view.go(to: target) }
     }
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)

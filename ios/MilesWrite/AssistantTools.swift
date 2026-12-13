@@ -148,6 +148,16 @@ struct TutorCatalog {
     private(set) var sources: [String] = []
 
     private(set) var references: [TutorReference] = []
+    private(set) var excerpts: [TutorExcerpt] = []
+    var limit = 2
+
+    mutating func include(_ snippets: [TutorExcerpt]) {
+        guard reads.isEmpty else { return }
+        excerpts = Array(snippets.prefix(min(2, max(0, limit))))
+        for (index, entry) in excerpts.enumerated() {
+            reads.append(["ref": items.count + index + 1, "page": 1, "text": entry.text])
+        }
+    }
     private let visible: CGRect?
     private let selectedID: String?
 
@@ -161,7 +171,7 @@ struct TutorCatalog {
                 var rank = selectedID == item.id ? 8 : 0
                 if !name.isEmpty && question.localizedStandardContains(name) { rank += 4 }
                 if item.kind != .text { rank += 2 }
-                if visible?.intersects(item.frame) == true { rank += 1 }
+                if item.isVisible(in: visible) { rank += 1 }
                 return (item, rank)
             }
             items = ranked.sorted { $0.1 > $1.1 }.prefix(100).map { $0.0 }
@@ -181,14 +191,17 @@ struct TutorCatalog {
             let name = item.title.isEmpty ? String(item.text.prefix(48)) : item.title
             var result: TutorJSON = ["ref": offset + 1, "name": name.tutorLimit(255),
                 "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
-                "visible": visible?.intersects(item.frame) ?? false, "selected": selectedID == item.id]
+                "visible": item.isVisible(in: visible), "selected": selectedID == item.id]
             if item.kind != .video {
                 result["page"] = max(1, min(99_999, item.page) + 1)
                 result["pages"] = max(1, min(100_000, Documents.pageCount(item)))
             }
             return result
         }
-        return ["items": entries, "total": total, "reads": reads]
+        let snippets: [TutorJSON] = excerpts.enumerated().map { offset, value in
+            ["ref": items.count + offset + 1, "name": value.label, "kind": "excerpt", "page": 1, "pages": 1]
+        }
+        return ["items": entries + snippets, "total": total + snippets.count, "reads": reads]
     }
 
     func target(_ value: TutorJSON, current: [BoardBlock]) throws -> (Int, BoardBlock) {
@@ -203,7 +216,7 @@ struct TutorCatalog {
     mutating func inspectRequested(_ value: TutorJSON, current: [BoardBlock], allowedVideo: BoardBlock?) async throws {
         let (ref, item) = try target(value, current: current)
         guard item.kind == .video else { try inspect(value, current: current); return }
-        guard item == allowedVideo, reads.count < 2, let page = value["page"] as? Int,
+        guard item == allowedVideo, reads.count < limit, let page = value["page"] as? Int,
               (1...100_000).contains(page), !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page })
         else { throw TutorError("请先指定允许截取画面的视频。") }
         let second = page - 1
@@ -219,7 +232,7 @@ struct TutorCatalog {
     @MainActor
     mutating func inspect(_ value: TutorJSON, current: [BoardBlock]) throws {
         let (ref, item) = try target(value, current: current)
-        guard reads.count < 2, let page = value["page"] as? Int, page > 0, page <= max(1, Documents.pageCount(item)),
+        guard reads.count < limit, let page = value["page"] as? Int, page > 0, page <= max(1, Documents.pageCount(item)),
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
@@ -260,6 +273,7 @@ struct TutorCatalog {
             }
         default: read["image"] = try Tutor.preview(item, page: page)
         }
+        if let text = read["text"] as? String, !TutorWorkspace.safe(text) { throw TutorError("资料已改变，请重新提问") }
         reads.append(read)
         let title = item.title.isEmpty ? item.text.tutorLimit(42) : item.title
         let label = title + " · " + String(page)
@@ -300,5 +314,204 @@ extension Tutor {
         generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
         let result = try await generator.image(at: CMTime(value: Int64(second), timescale: 1))
         return result.image
+    }
+}
+
+/// Only ephemeral, locally matched excerpts are sent. The source identities and
+/// navigation coordinates are retained on-device for opening a citation later.
+struct TutorExcerpt: Codable, Equatable, Identifiable {
+    let bookID: UUID
+    let blockID: String?
+    let page: Int?
+    let point: CGPoint
+    let label: String
+    let text: String
+    var id: String { "\(bookID)-\(blockID ?? "")-\(page ?? -1)-\(text)" }
+
+    func hit(in books: [Notebook]) -> SearchHit? {
+        guard let book = books.first(where: { !$0.archived && $0.id == bookID }) else { return nil }
+        return SearchHit(book: book, snippet: text, label: label, point: point, block: blockID, page: page)
+    }
+}
+
+enum TutorWorkspace {
+    private static let sensitive = try? NSRegularExpression(
+        pattern: #"(?i)(?:\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|eyJ)[a-z0-9_./+=-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY|(?:bearer|private[_ -]?key|api[_ -]?key|access[_ -]?token|password|passwd|密钥|密码|口令|私钥|令牌)\s*[:=：]?\s*\S+|[a-z0-9_+-]{36,})"#)
+    static func safe(_ text: String) -> Bool {
+        guard let sensitive else { return false }
+        return sensitive.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) == nil
+    }
+
+    static func mentions(_ text: String, in question: String) -> Bool {
+        let title = (text as NSString).deletingPathExtension.tutorTrim
+        return title.count >= 2 && safe(title) && question.localizedStandardContains(title)
+    }
+
+    // Prefer quoted keywords and exact course names. Do not search for generic
+    // conversational filler such as "help me" or "explain the current page".
+    static func terms(_ question: String) -> [String] {
+        let source = question.tutorTrim.tutorLimit(2000).applyingTransform(
+            StringTransform("Traditional-Simplified"), reverse: false) ?? question.tutorTrim.tutorLimit(2000)
+        guard !source.isEmpty, safe(source) else { return [] }
+        let quoted = try? NSRegularExpression(pattern: #"[「『《“"‘]([^」』》”"’\n]{2,80})[」』》”"’]"#)
+        let ranges = quoted?.matches(in: source, range: NSRange(location: 0, length: source.utf16.count)) ?? []
+        if !ranges.isEmpty {
+            return ranges.prefix(4).map { BoardSearchIndex.fold((source as NSString).substring(with: $0.range(at: 1))) }
+                .filter { $0.count >= 2 }
+        }
+        let words = source.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let excluded: Set<String> = ["my","please","this","that","will","what","where","which","about","help","from",
+            "the","for","how","with","and","you","can","who","all","page","pages","find","board","boards","look",
+            "search","notes","note","explain","summarize","file","files","current","show","workspace","document",
+            "open","edit","change","today","hello","ppt","pdf","word","xls","xlsx","docx","pptx","用法",
+            "screen","canvas","question","understand","your","our","problem","solve","attached","attachment",
+            "image","explanation","what’s","teach","tell","why","see","contents","content"]
+        let ignored = ["请帮我理解当前画布上的内容","你好","谢谢","能否","可以","请解释","解题","这是什么","帮忙","解答","看一下","是什么","请总结附件内容","帮我理解","帮我查找","我的画板","所有画板",
+                       "其他画板","全部画板","已有资料","请帮我","能不能","我之前","我写过","告诉我","我记录","请问",
+                       "帮我","当前","画面","内容","讲解","分析","说明","相关","解释","查询","搜索","查找","找找",
+                       "找到","整理","总结","资料","笔记","画板","画布","文档","文件","这个","这里","这份","这张",
+                       "看看","这道题","这个问题","问题","我想","之前","所有","有些","如何","哪里","哪些","什么",
+                       "怎么","里面","有没有","关于","根据","一下","计算","第一","第二","全部","请","帮","里","中",
+                       "的","吗","是","在","和","了","我","要","把","上","第","页"]
+        var terms = [String]()
+        for word in words {
+            let value = String(word)
+            guard !excluded.contains(value), value.count <= 96 else { continue }
+            if value.unicodeScalars.allSatisfy({ $0.isASCII }) {
+                if value.count >= 3 && !value.allSatisfy(\.isNumber) { terms.append(value) }
+            } else {
+                var filtered = value
+                for filler in ignored { filtered = filtered.replacingOccurrences(of: filler, with: " ") }
+                let parts = filtered.split(separator: " ").map(String.init).filter { $0.count >= 2 }
+                terms.append(contentsOf: parts)
+            }
+        }
+        var seen = Set<String>()
+        return Array(terms.map(BoardSearchIndex.fold).filter { $0.count >= 2 && seen.insert($0).inserted }.prefix(5))
+    }
+
+    private static func autoPrompt(_ question: String) -> Bool {
+        [String(localized: "请帮我理解当前画布上的内容"), String(localized: "请总结附件内容"),
+         "请帮我理解当前画布上的内容", "请总结附件内容", "請幫我理解目前畫布上的內容", "請摘要附件內容",
+         "Help me understand the current canvas.", "Summarize the attachment"].contains(question.tutorTrim)
+    }
+
+    static func eligible(_ blocks: [BoardBlock], question: String, selected: String?, video: BoardBlock?) -> [BoardBlock] {
+        guard !autoPrompt(question), safe(question) else { return [] }
+        let kinds: [(BlockKind, [String])] = [
+            (.pdf, ["pdf"]), (.word, ["word", "docx"]), (.sheet, ["excel","表格","试算表","試算表","spreadsheet"]),
+            (.presentation, ["ppt","幻灯片","投影片","课件","簡報","slides"]),
+            (.epub, ["epub","电子书","電子書"]), (.image, ["图片","照片","圖片","image"]),
+            (.text, ["文字块","文字塊","文本框","text box"])
+        ]
+        let kind = kinds.first { _, words in words.contains(where: { question.localizedStandardContains($0) }) }?.0
+        let listing = ["有哪些文件","有哪些文档","列出所有文件","list files","list documents"].contains { question.localizedStandardContains($0) }
+        let editing = ["修改","编辑","更改","调整","改成","缩放","移动","旋转","选中","選取","編輯","rename","edit","rewrite","change","selected","rotate","resize"].contains { question.localizedStandardContains($0) }
+        let explicit = ["我的","这一","这个","这份","文档","附件","画板","画布","当页","当前","笔记","第","my ","this ","the ","page "].contains {
+            question.localizedStandardContains($0)
+        }
+        let matchingKind = kind.map { requested in blocks.filter { $0.kind == requested }.count } ?? 0
+        return Array(blocks.lazy.filter { item in
+            if item.kind == .video { return item == video && safe(item.title) }
+            let relevant = mentions(item.title, in: question) || (item.id == selected && (explicit || editing)) ||
+                (listing && item.kind != .text) || (item.kind == kind && matchingKind == 1 && (explicit || editing)) ||
+                (editing && blocks.count == 1)
+            guard relevant && safe(item.title) else { return false }
+            if item.kind == .text && !safe(item.text) { return false }
+            if item.kind == .sheet && !item.rows.allSatisfy({ safe($0.joined(separator: " ")) }) { return false }
+            return true
+        }.suffix(12))
+    }
+
+    /// Use existing local OCR caches/engines only. Never initiate a download or a
+    /// cloud request from the tutor's local search pass.
+    static func lookup(_ query: String, books: [Notebook], current: Notebook,
+                       blocks: [BoardBlock], recognize: Bool, model: SearchModel, limit: Int) async throws -> [TutorExcerpt] {
+        guard limit > 0, !current.archived, !autoPrompt(query), safe(query) else { return [] }
+        let tokens = terms(query)
+        let available = books.filter { book in
+            !book.archived && book.directory.standardizedFileURL == current.directory.standardizedFileURL &&
+            (book.filename == "Notebook.mwpk" || book.filename == book.id.uuidString + ".mwpk") &&
+            book.store.url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path ==
+                current.directory.resolvingSymlinksInPath().standardizedFileURL.path
+        }
+        let named = available.filter { book in
+            ![String(localized: "画板"), "画板", "新建画板", "Board"].contains(book.name) &&
+                mentions(book.name, in: query)
+        }
+        let candidates = named.isEmpty ? available : named
+        let requestedNames = ["有哪些画板","有哪些畫板","列出画板","list boards","list notebooks"].contains {
+            query.localizedStandardContains($0)
+        }
+        guard !tokens.isEmpty || !named.isEmpty || requestedNames else { return [] }
+        var ranking = [(Int, TutorExcerpt)]()
+        func append(_ book: Notebook, label: String, text: String, point: CGPoint, block: String?, page: Int?, score: Int) {
+            guard safe(book.name), safe(text), safe(label), !text.tutorTrim.isEmpty else { return }
+            let pageLabel = page.map { " · " + String($0 + 1) } ?? ""
+            let name = (book.name.tutorLimit(64) + " · " + label.tutorLimit(48) + pageLabel).tutorLimit(120)
+            let item = TutorExcerpt(bookID: book.id, blockID: block, page: page, point: point,
+                                    label: name, text: text.tutorLimit(160))
+            if ranking.contains(where: { $0.1.bookID == book.id && $0.1.blockID == block && $0.1.page == page && $0.1.text == item.text }) { return }
+            ranking.append((score, item))
+            if ranking.count > 12 { ranking.sort { $0.0 > $1.0 }; ranking.removeLast() }
+        }
+        if requestedNames {
+            for book in candidates {
+                append(book, label: searchText("画板"), text: book.name, point: .zero, block: nil, page: nil, score: 1)
+            }
+            return Array(ranking.prefix(limit).map { $0.1 })
+        }
+        for book in candidates {
+            try Task.checkCancellation()
+            let local = book.id == current.id
+            let namedBoard = named.contains { $0.id == book.id }
+            if local || namedBoard {
+                let scene: Board
+                if local { scene = Board(blocks: blocks) }
+                else if let saved = try? book.store.load() { scene = saved }
+                else { continue }
+                var rows = try BoardSearchIndex.entries(scene)
+                for item in scene.blocks where item.kind == .presentation || item.kind == .word {
+                    for (index, text) in item.text.components(separatedBy: "\u{c}").enumerated() where !text.isEmpty {
+                        rows.append(.init(text: text, label: item.title, point: CGPoint(x: item.frame.midX, y: item.frame.midY),
+                                          block: item.id, page: index))
+                    }
+                }
+                for row in rows {
+                    try Task.checkCancellation()
+                    guard safe(row.text) else { continue }
+                    let folded = BoardSearchIndex.fold(row.text)
+                    let matches = tokens.filter { folded.contains($0) }
+                    guard !matches.isEmpty || namedBoard else { continue }
+                    let snippet = matches.first.flatMap { BoardSearchIndex.excerpt(row.text, matching: $0) } ?? String(row.text.prefix(128))
+                    let score = matches.count * 12 + (namedBoard ? 10 : 0) + (row.label == searchText("名称") ? 0 : 4)
+                    append(book, label: row.label, text: snippet, point: row.point, block: row.block, page: row.page, score: score)
+                }
+            } else {
+                for token in tokens {
+                    let hits = (try? await BoardSearchIndex.shared.search(book, query: token, recognize: false, limit: 6)) ?? []
+                    for hit in hits {
+                        let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
+                        append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
+                               score: matches.count * 12 + (hit.label == searchText("名称") ? 0 : 4))
+                    }
+                }
+            }
+        }
+        if recognize && ranking.count < limit && !tokens.isEmpty {
+            for book in candidates {
+                try Task.checkCancellation()
+                guard (try? SearchModel.checkPower()) != nil else { break }
+                for token in tokens {
+                    let hits = (try? await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, model: model)) ?? []
+                    for hit in hits where !hit.approximate {
+                        append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
+                    }
+                }
+                if ranking.count >= limit { break }
+            }
+        }
+        try Task.checkCancellation()
+        return Array(ranking.sorted { $0.0 > $1.0 }.prefix(limit).map { $0.1 })
     }
 }

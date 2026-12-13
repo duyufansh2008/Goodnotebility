@@ -102,6 +102,7 @@ struct TutorTurn: Identifiable, Codable {
     var references: [TutorReference]?
     var isEdit: Bool?
     var providerID: String?
+    var snippets: [TutorExcerpt]?
 }
 
 struct TutorThread: Identifiable, Codable {

@@ -292,3 +292,183 @@ extension DocsTests {
         XCTAssertEqual(pages.last?.preview.height, 792)
     }
 }
+
+extension DocsTests {
+    func testPDFPageStripMatchesWebWithMixedSizesGapsAndOddLastPage() {
+        let sizes = [CGSize(width: 200, height: 300), CGSize(width: 400, height: 220),
+                     CGSize(width: 250, height: 150), CGSize(width: 300, height: 350),
+                     CGSize(width: 180, height: 260)]
+        var item = BoardBlock(kind: .pdf, frame: CGRect(origin: CGPoint(x: -30, y: 40), size: sizes[0]),
+                              page: 3, pdfSizes: sizes)
+        var strip = PDFPageStrip(item)
+        XCTAssertEqual(strip.pages.map { $0.rect.minY }, [40, 356, 592, 758, 1124])
+        XCTAssertEqual(item.focusFrame, strip.pages[3].rect)
+        XCTAssertNil(strip.hit(CGPoint(x: 10, y: 349)))
+        item.mode = "double"
+        item.updatePDFFrame()
+        strip = PDFPageStrip(item)
+        XCTAssertEqual(strip.pages.map { $0.rect.minY }, [40, 40, 356, 356, 722])
+        XCTAssertEqual(strip.pages.map { $0.rect.minX }, [-30, 182, -30, 232, -30])
+        XCTAssertEqual(strip.hit(CGPoint(x: 240, y: 700)), 3)
+        XCTAssertNil(strip.hit(CGPoint(x: 224, y: 385)))
+        XCTAssertEqual(item.focusFrame, CGRect(x: -30, y: 356, width: 562, height: 350))
+        XCTAssertEqual(strip.row(at: 4), strip.pages[4].rect)
+        item.mode = "flip"
+        item.updatePDFFrame()
+        strip = PDFPageStrip(item)
+        XCTAssertEqual(strip.pages.map { $0.index }, [2, 3])
+        XCTAssertEqual(strip.pages.map { $0.rect.minX }, [-30, 222])
+        XCTAssertEqual(item.frame, item.focusFrame)
+        item.page = 4
+        item.updatePDFFrame()
+        XCTAssertEqual(PDFPageStrip(item).pages.map { $0.index }, [4])
+        XCTAssertEqual(item.frame.size, sizes[4])
+    }
+
+    func testPDFStripFarViewportDoesNotMountEveryPage() {
+        let size = CGSize(width: 540, height: 720)
+        let block = BoardBlock(kind: .pdf, frame: CGRect(origin: .zero, size: size),
+                               page: 999, pdfSizes: Array(repeating: size, count: 1000))
+        let layout = PDFPageStrip(block)
+        XCTAssertTrue(block.valid)
+        XCTAssertEqual(block.focusFrame.minY, 735264)
+        XCTAssertEqual(layout.visible(in: block.focusFrame).map { $0.index }, [999])
+        XCTAssertEqual(layout.hit(block.focusCenter), 999)
+        XCTAssertTrue(layout.visible(in: CGRect(x: 600, y: 0, width: 80, height: 900)).isEmpty)
+    }
+
+    @MainActor
+    func testPDFRollReflowEditableInkWebRoundTripAndAnnotatedExport() throws {
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for _ in 0..<3 { context.beginPage() }
+        }
+        let sizes = [rect.size, CGSize(width: 100, height: 150), rect.size]
+        var item = BoardBlock(kind: .pdf, title: "Three.pdf", frame: rect, data: bytes, pdfSizes: sizes)
+        func stroke(_ x: CGFloat, _ y: CGFloat, delta: CGFloat = 4) -> PKStroke {
+            let points = (0..<5).map { i in
+                PKStrokePoint(location: CGPoint(x: x + CGFloat(i) * delta, y: y),
+                              timeOffset: Double(i) / 60, size: CGSize(width: 4, height: 4),
+                              opacity: 1, force: 0.75, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        }
+        // The last stroke starts in the margin between pages and must stay on the desk.
+        var drawing = PKDrawing(strokes: [stroke(20, 356), stroke(80, 542), stroke(4, 308)])
+        var paired = item
+        paired.mode = "double"
+        paired.updatePDFFrame()
+        let reflow = try XCTUnwrap(Documents.reflowPDF(from: item, to: paired, drawing: drawing, above: []))
+        XCTAssertEqual(reflow.strokes[0].renderBounds.midY, 40, accuracy: 1)
+        XCTAssertEqual(reflow.strokes[1].renderBounds.midY, 376, accuracy: 1)
+        XCTAssertEqual(reflow.strokes[2].renderBounds, drawing.strokes[2].renderBounds)
+        XCTAssertEqual(reflow.strokes.map { $0.path.creationDate }, drawing.strokes.map { $0.path.creationDate })
+        let covered = try XCTUnwrap(Documents.reflowPDF(from: item, to: paired, drawing: drawing, above: [item]))
+        XCTAssertEqual(covered.bounds, drawing.bounds)
+        XCTAssertTrue(try Documents.collectPageInk(&item, drawing: &drawing))
+        XCTAssertEqual(drawing.strokes.count, 1)
+        let local = try PKDrawing(data: XCTUnwrap(item.pageInk?[1]))
+        XCTAssertEqual(local.bounds.midY, 80, accuracy: 1)
+        item.mode = "double"
+        item.updatePDFFrame()
+        XCTAssertTrue(try Documents.restorePageInk(&item, drawing: &drawing))
+        XCTAssertNil(item.pageInk)
+        XCTAssertTrue(drawing.strokes.contains { abs($0.renderBounds.midX - 240) < 1 && abs($0.renderBounds.midY - 40) < 1 })
+        drawing.strokes.append(stroke(180, 72, delta: 24)) // crosses the gutter, owned by its start
+        let exported = try Documents.document(Documents.annotatedPDF(item, drawing: drawing))
+        for i in 0..<3 { XCTAssertEqual(exported.page(at: i)?.annotations.count, 1) }
+        let file = try WebBoard.export(Board(drawing: drawing, blocks: [item]), visible: rect, forceVersion5: true)
+        let decoded = try WebBoard.read(file, viewport: rect.size)
+        var copy = try XCTUnwrap(decoded.blocks.first)
+        XCTAssertEqual(copy.pdfSizes, sizes)
+        XCTAssertEqual(copy.mode, "double")
+        XCTAssertEqual(copy.pageInk?.count, 3)
+        XCTAssertEqual(decoded.drawing.strokes.count, 1)
+        var live = decoded.drawing
+        copy.mode = "flip"
+        copy.page = 2
+        copy.updatePDFFrame()
+        XCTAssertTrue(try Documents.restorePageInk(&copy, drawing: &live))
+        XCTAssertEqual(live.strokes.count, 2)
+        XCTAssertEqual(copy.pageInk?.count, 2)
+        XCTAssertNil(copy.pageInk?[2])
+    }
+
+    @MainActor
+    func testLegacyPDFKeepsVisiblePageAndInkOnMigration() throws {
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for _ in 0..<3 { context.beginPage() }
+        }
+        let item = BoardBlock(kind: .pdf, title: "Legacy.pdf", frame: rect, data: bytes, page: 2)
+        let points = (0..<6).map { i in
+            PKStrokePoint(location: CGPoint(x: 30 + 8 * i, y: 80), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 0.7, azimuth: 0, altitude: 1)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        let ink = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: path)])
+        let loaded = try BoardStore.decode(BoardStore.encode(Board(drawing: ink, blocks: [item])))
+        XCTAssertEqual(loaded.blocks[0].focusFrame, rect)
+        XCTAssertEqual(loaded.blocks[0].frame.minY, -632)
+        XCTAssertEqual(loaded.drawing.strokes.count, 1)
+        XCTAssertEqual(loaded.drawing.bounds.midY, ink.bounds.midY, accuracy: 1)
+        let again = try BoardStore.decode(BoardStore.encode(loaded))
+        XCTAssertEqual(again.blocks, loaded.blocks)
+        XCTAssertEqual(again.drawing.strokes.count, 1)
+    }
+}
+
+extension DocsTests {
+    @MainActor
+    func testCanvasPDFNavigationOnlyHostsNearbyTilesAndCommitsReaderInkOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BoardStore(url: folder.appending(path: "Test.mwpk"))
+        let canvas = CanvasController(store: store)
+        canvas.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        canvas.view.layoutIfNeeded()
+        if !canvas.ready { canvas.restore() }
+        let rect = CGRect(x: 0, y: 0, width: 410, height: 590)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for _ in 0..<37 { context.beginPage() }
+        }
+        canvas.apply(BoardBlock(kind: .pdf, title: "Long.pdf", frame: rect, data: bytes,
+                                pdfSizes: Array(repeating: rect.size, count: 37)))
+        var item = try XCTUnwrap(canvas.activeBlock)
+        item.page = 36
+        canvas.apply(item, centerNew: false)
+        XCTAssertEqual(canvas.hit(canvas.boardCenter)?.page, 36)
+        XCTAssertTrue(item.isVisible(in: canvas.visible))
+        XCTAssertFalse(item.frame.intersects(canvas.visible))
+        let views = canvas.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? PDFPageTile }
+        XCTAssertTrue((1...3).contains(views.count))
+        let ink = PKInk(.pen, color: .blue)
+        let center = canvas.boardCenter
+        let points = (0..<4).map { i in
+            PKStrokePoint(location: CGPoint(x: center.x + CGFloat(i) * 4, y: center.y), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 5, height: 5), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: ink, path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        canvas.replaceInk(PKDrawing(strokes: [stroke]))
+        var reader = try canvas.beginReading(item)
+        XCTAssertNotNil(reader.pageInk?[36])
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+        reader.mode = "flip"
+        reader.page = 2
+        canvas.endReading(reader)
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
+        var flip = try XCTUnwrap(canvas.activeBlock)
+        XCTAssertNotNil(flip.pageInk?[36])
+        XCTAssertNil(canvas.hit(flip.focusCenter))
+        XCTAssertEqual(canvas.hit(flip.focusCenter, reading: true)?.page, 2)
+        flip.mode = "double"
+        flip.page = 36
+        canvas.apply(flip, centerNew: false)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1)
+        XCTAssertNil(canvas.activeBlock?.pageInk)
+        XCTAssertEqual(canvas.hit(canvas.boardCenter)?.page, 36)
+        canvas.save()
+        XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+    }
+}

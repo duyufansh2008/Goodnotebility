@@ -11,7 +11,7 @@ enum FilePanelLayout {
     }
 
     static func scale(item: BoardBlock, viewport: CGSize) -> CGFloat {
-        let box = item.frame.applying(CGAffineTransform(rotationAngle: item.rotation)).standardized
+        let box = item.focusFrame.applying(CGAffineTransform(rotationAngle: item.rotation)).standardized
         guard min(box.width, box.height) > 0 else { return 1 }
         let fit = min((viewport.width - 112) / box.width, (viewport.height - 64) / box.height)
         return max(Board.magnification.lowerBound, min(1, fit))
@@ -216,13 +216,14 @@ extension WritingDesk {
     }
 
     // Route layout changes through the document owner to preserve ink and one-step undo.
-    private func changeMode(of original: BoardBlock, to mode: String) {
+    func changeMode(of original: BoardBlock, to mode: String) {
         guard !busy, board.blocks.contains(original), original.kind == .pdf,
               ["single", "double", "flip"].contains(mode), original.mode != mode else { return }
         var item = original
+        item.page = PDFPageStrip(item).nearest(board.boardCenter.applying(item.worldToPDF)) ?? item.page
         item.mode = mode
         item.rotation = 0
-        if mode == "double" { item.page -= item.page % 2 }
+        item.updatePDFFrame()
         board.apply(item, centerNew: false)
         guard let updated = board.activeBlock, updated.id == item.id, updated.mode == mode else { return }
         visit(updated)
@@ -235,7 +236,7 @@ extension WritingDesk {
         board.instrument = .move
         board.selected = item.id
         board.setZoom(FilePanelLayout.scale(item: item, viewport: board.canvas.bounds.size))
-        board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY), animated: false)
+        board.go(to: item.focusCenter, animated: false)
     }
 }
 

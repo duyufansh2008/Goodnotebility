@@ -5,16 +5,11 @@ func settingText(_ key: String) -> String {
 }
 
 extension WritingDesk {
-    var webSettings: some View { settings(startingAt: .paper) }
-
-    var webAccountSettings: some View {
-        settings(startingAt: .account).presentationDetents([.large])
-    }
+    var webSettings: some View { settings(startingAt: accountSettings ? .account : .paper) }
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,
                        save: saveCurrent, create: { try create(Board()) },
-                       home: { showLibrary = true },
                        open: { target in panel = target },
                        suggest: nameFromContent,
                        exportBoard: { (book.name, try exportWeb()) },
@@ -69,7 +64,6 @@ private struct NativeSettings: View {
     @State var section = PreferencePage.paper
     let save: () -> Bool
     let create: () throws -> Void
-    let home: () -> Void
     let open: (DeskPanel) -> Void
     let suggest: () -> Void
     let exportBoard: () throws -> (String, Data)
@@ -93,20 +87,20 @@ private struct NativeSettings: View {
     @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("summonAssistant") private var summon = true
     @AppStorage("metalInk") private var metal = false
-    @AppStorage("autoName") private var autoName = false
+    @AppStorage("autoName") private var autoName = true
     @State private var error = ""
     @State private var rename = false
     @State private var pendingName = ""
     @State private var removing: Notebook?
     @State private var showModelSettings = false
+    @State private var recognitionHelp = false
     @State private var clearSamples = false
     @State private var clearingSamples = false
     @State private var samplesCleared = false
     @State private var journal = false
-    @State private var returningHome = false
     @State private var tutorial = false
     @State private var measuring = false
-    @AppStorage("searchOCRModel") private var model = SearchModel.small
+    @AppStorage("searchOCRModel") private var model = SearchModel.initial
     @State private var rebuilding: Task<Void, Never>?
     @State private var scanProgress: Double = 0
     @State private var transfer: SearchTransfer?
@@ -114,6 +108,7 @@ private struct NativeSettings: View {
     @State private var energyRestricted = false
     @State private var confirmRemoval = false
     @AppStorage("focusMode") private var focusMode = false
+    @AppStorage("tutorSearchWorkspace") private var tutorSearchWorkspace = true
     @AppStorage("inkSampling") private var inkSampling = true
     @State private var showTrace = false
     @State private var navigateAfterDismiss: DeskPanel?
@@ -138,7 +133,7 @@ private struct NativeSettings: View {
             let wide = space.size.width >= 720 && !typeSize.isAccessibilitySize
             let margin: CGFloat = wide ? 36 : 16
             VStack(spacing: wide ? 22 : 14) {
-                header.disabled(account.working || account.workspaceLocked)
+                header.disabled(account.workspaceLocked)
                 if wide {
                     HStack(alignment: .top, spacing: min(28, space.size.width * 0.03)) {
                         sideNavigation
@@ -159,14 +154,13 @@ private struct NativeSettings: View {
         }
         .preferredColorScheme(Paper.appearanceScheme(appearance))
         .onAppear { checkEnergy() }
-        .interactiveDismissDisabled(account.working || account.workspaceLocked)
+        .interactiveDismissDisabled(account.workspaceLocked)
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in checkEnergy() }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in checkEnergy() }
         .onChange(of: lowPower) { _, enabled in if enabled { stopRebuilding() } }
         .onChange(of: section) { _, page in if page != .search { stopRebuilding() } }
         .onDisappear {
             stopRebuilding()
-            if returningHome { returningHome = false; home(); return }
             guard let target = navigateAfterDismiss else { return }
             navigateAfterDismiss = nil
             open(target)
@@ -217,6 +211,7 @@ private struct NativeSettings: View {
         HStack(spacing: 10) {
             Button {
                 guard save() else { error = board.issue ?? settingText("保存失败"); return }
+                if account.canCancel { account.cancelOperation() }
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
@@ -226,15 +221,6 @@ private struct NativeSettings: View {
             .accessibilityIdentifier("settings-close")
             Text(settingText("设置")).font(.system(size: 31, weight: .bold)).accessibilityAddTraits(.isHeader)
             Spacer()
-            Button {
-                if save() { returningHome = true; dismiss() }
-                else { error = board.issue ?? settingText("保存失败") }
-            } label: {
-                Label(settingText("个人主页"), systemImage: "person.crop.circle")
-                    .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
-                    .settingsGlass(lowPower: lowPower)
-            }
-            .accessibilityIdentifier("settings-home")
         }.buttonStyle(.plain)
     }
 
@@ -423,7 +409,10 @@ private struct NativeSettings: View {
             action("AI 模型") { showModelSettings = true }
                 .accessibilityIdentifier("settings-ai-models")
             Divider()
-            toggle("智能命名", $autoName)
+            toggle("允许助教按需检索画板", $tutorSearchWorkspace)
+            note("只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。")
+            Divider()
+            toggle("自动命名", $autoName)
             note("开启后，新画板首次加入文字或文件时会在本机取名。手写画板可手动请求助教命名。")
             if autoName {
                 action("根据当前画面建议名称") { dismiss(); suggest() }
@@ -505,21 +494,30 @@ private struct NativeSettings: View {
                     if !enabled { Task { await BoardSearchIndex.shared.clear() } }
                 }
             if ocr {
-                Picker(settingText("识别模型"), selection: $model) {
-                    ForEach(SearchModel.allCases, id: \.self) { choice in
-                        Text(choice.title).tag(choice)
+                HStack {
+                    Text(settingText("识别方式"))
+                    Button { recognitionHelp = true } label: {
+                        Image(systemName: "questionmark.circle").frame(width: 44, height: 44)
                     }
+                    .accessibilityLabel(settingText("两种识别方式有什么区别？"))
+                    .popover(isPresented: $recognitionHelp) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(settingText("轻量版 · 27.5 MB")).font(.headline)
+                            note("适合手写笔记。结合笔顺和字形，支持本机纠错。")
+                            Text(settingText("增强版 · 160 MB")).font(.headline)
+                            note("适合截图和扫描件。两个图像模型交叉识别，处理更慢，不使用笔顺。")
+                            note("只影响搜索和转文字，不改变笔迹或书写速度。")
+                        }.padding(20).frame(idealWidth: 320, maxWidth: 350)
+                    }
+                    Spacer()
+                    Picker(settingText("识别方式"), selection: $model) {
+                        Text(settingText("轻量版")).tag(SearchModel.temporal)
+                        Text(settingText("增强版")).tag(SearchModel.quality)
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 210)
                 }
-                .pickerStyle(.menu)
-                .disabled(rebuilding != nil)
-                .onChange(of: model) { _, _ in scanStatus = "" }
-                if model == .vision {
-                    note("使用设备上的 Vision 识别手写、图片和扫描件。结果仅缓存在本机内存，关闭后清空。")
-                } else if model == .quality {
-                    Text(searchText("增强模式使用 Medium 检测器和两套本机识别模型，耗时和内存占用更高。仅下载缺少的文件，画板不会上传。"))
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    note("首次查询或重建索引时下载所选模型。识别和搜索都在这台设备上完成，索引不随画板同步。")
+                if model != .temporal && model != .quality {
+                    Text(settingText("继续使用原有设置") + " · " + model.title)
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
                 if rebuilding != nil {
@@ -551,7 +549,7 @@ private struct NativeSettings: View {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
                                     ocr = false
-                                    model = .small
+                                    model = .initial
                                 } catch { self.error = error.localizedDescription }
                             }
                         }

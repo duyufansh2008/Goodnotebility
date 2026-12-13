@@ -38,14 +38,9 @@ enum Documents {
         switch ext {
         case "pdf":
             block.kind = .pdf
-            let pdf = try document(data)
-            for index in 0..<pdf.pageCount {
-                guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
-                let bounds = pageSize(page)
-                guard bounds.width >= 0.01, bounds.height >= 0.01,
-                      bounds.width <= 32768, bounds.height <= 32768 else { throw DocumentError.pdf }
-                if index == 0 { dimensions = bounds }
-            }
+            block.pdfSizes = try pageSizes(document(data))
+            block.updatePDFFrame()
+            return block
         case "txt", "md":
             block.kind = .text
             guard data.count <= 1_200_000 else { throw DocumentError.text }
@@ -187,9 +182,20 @@ enum Documents {
         return page.rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
     }
 
+    static func pageSizes(_ pdf: PDFDocument) throws -> [CGSize] {
+        try (0..<pdf.pageCount).map { index in
+            try Task.checkCancellation()
+            guard let page = pdf.page(at: index) else { throw DocumentError.pdf }
+            let size = pageSize(page)
+            guard (0.01...32768).contains(size.width), (0.01...32768).contains(size.height)
+            else { throw DocumentError.pdf }
+            return size
+        }
+    }
+
     static func pageCount(_ block: BoardBlock) -> Int {
         switch block.kind {
-        case .pdf: return (try? document(block.data).pageCount) ?? 0
+        case .pdf: return block.pdfSizes?.count ?? (try? document(block.data).pageCount) ?? 0
         case .word, .presentation, .epub:
             if let pages = block.webPages { return pages.count }
             return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }

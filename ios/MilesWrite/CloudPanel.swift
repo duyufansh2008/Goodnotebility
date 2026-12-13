@@ -27,15 +27,16 @@ struct AccountPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if account.working {
-                ProgressView("正在连接…").frame(minHeight: 44)
+                SettingsCard { DriveProgress(account: account) }
             } else if !account.message.isEmpty {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            if account.subject.isEmpty { signIn } else { signedIn }
+            Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
             SettingsCard("这台设备") {
                 drillDown("当前画板的历史版本", icon: "clock.arrow.circlepath", target: .history)
                     .accessibilityIdentifier("board-history")
             }
+            .disabled(account.working)
             SettingsCard("数据说明") {
                 Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -44,7 +45,6 @@ struct AccountPanel: View {
             }
         }
         .buttonStyle(.borderless)
-        .disabled(account.working)
         .sheet(item: $detail) { page in
             NavigationStack {
                 Group {
@@ -155,7 +155,13 @@ struct AccountPanel: View {
                                 Button("查看远端版本", systemImage: "arrow.triangle.2.circlepath") { refresh(only: remote) }
                                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
                             } else {
-                                Button("立即检查两端改动") { account.didSave() }.disabled(account.syncing)
+                                if account.syncing {
+                                    Button("暂停同步") { account.cancelSync() }
+                                } else if account.syncPaused {
+                                    Button("重试") { account.retrySync() }
+                                } else {
+                                    Button("立即检查两端改动") { account.retrySync() }
+                                }
                                 CloudRemoval(account: account)
                             }
                         }
@@ -507,7 +513,8 @@ private struct DriveSettingsPanel: View {
             } footer: {
                 Text("只同步外观、单指书写、形状整理、悬停、轨迹预测和低功耗偏好。权限、账号信息、识别和助教设置不参与同步。")
             }
-            if account.working { ProgressView() }
+            .disabled(account.working)
+            if account.working { DriveProgress(account: account) }
             if !account.message.isEmpty { Text(account.message) }
             if let snapshot {
                 Section("来自 Drive 的偏好") {
@@ -521,7 +528,6 @@ private struct DriveSettingsPanel: View {
                 }
             }
         }
-        .disabled(account.working)
         .navigationTitle("原生版偏好")
         .onAppear { owner = account.generation }
         .onChange(of: account.generation) { _, _ in snapshot = nil; dismiss() }
@@ -548,4 +554,17 @@ private struct DriveSettingsPanel: View {
     }
 
     private func status(_ flag: Bool) -> String { flag ? String(localized: "开") : String(localized: "关") }
+}
+
+private struct DriveProgress: View {
+    @ObservedObject var account: CloudAccount
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text(account.progress).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if account.canCancel { Button("取消") { account.cancelOperation() }.buttonStyle(.borderless) }
+        }.frame(minHeight: 44)
+    }
 }

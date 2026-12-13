@@ -60,7 +60,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case library, importFile, recognition, journal, search, editor, account, assistant, share, scanner, help, assets
+    case importFile, recognition, journal, search, editor, share, scanner
     var id: String { rawValue }
 }
 
@@ -74,6 +74,8 @@ struct WritingDesk: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace var lens
     @State var showSettings = false
+    @State var accountSettings = false
+    @State var tutorPlacement = 0
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
@@ -86,7 +88,7 @@ struct WritingDesk: View {
     @AppStorage("holdToSendScreenshot") var gesture = false
     @AppStorage("summonAssistant") var summon = true
     @AppStorage("metalInk") var metal = false
-    @AppStorage("autoName") var autoName = false
+    @AppStorage("autoName") var autoName = true
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let book: Notebook

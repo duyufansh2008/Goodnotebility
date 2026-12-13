@@ -356,3 +356,21 @@ extension BoardTests {
         XCTAssertThrowsError(try library.recoverPrevious(book))
     }
 }
+
+
+extension BoardTests {
+    @MainActor
+    func testCategoriesPersistAndCannotCrossWorkspaces() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let original = library.current
+        try library.categorize(original, as: "  数学  ")
+        let again = Library(root: root)
+        XCTAssertEqual(again.categories, ["数学"])
+        XCTAssertEqual(again.current.category, "数学")
+        try again.categorize(again.current, as: nil)
+        XCTAssertTrue(again.categories.isEmpty)
+        try again.activate(subject: "other-workspace")
+        XCTAssertThrowsError(try again.categorize(original, as: "English"))
+    }
+}

@@ -1,7 +1,7 @@
 name: Miles Write iOS
 on:
   push:
-    branches: [main, feature/write-ios, release/ios-1.0.0]
+    branches: [main, feature/write-ios, 'release/ios-*']
     tags: ['ios-v*']
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
@@ -14,12 +14,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}-${{ inputs.sign || false }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.sign }}
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
 jobs:
+  simulator:
+    if: github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test on iPad simulator
+        run: ios/ci/test.sh
+      - name: Save iPad preview
+        if: always() && (github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-'))
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-preview
+          path: |
+            ios/build/iPad.png
+            ios/build/Previews/
+            ios/build/interop-fixture.mileswrite
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     runs-on: macos-15
     timeout-minutes: 25
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - name: Check signing request
         if: inputs.sign && github.ref != 'refs/heads/main'
@@ -32,20 +59,11 @@ jobs:
         run: |
           node ios/ci/icons.mjs --check
           node ios/ci/journal.mjs --check
-      - name: Test on iPad simulator
-        if: "!startsWith(github.ref, 'refs/tags/ios-v')"
+      - name: Test on iPad simulator before main and other manual builds
+        if: github.ref_type != 'tag' && github.ref != 'refs/heads/feature/write-ios' && !startsWith(github.ref, 'refs/heads/release/ios-')
         run: ios/ci/test.sh
-      - name: Save iPad preview
-        if: always() && (github.ref == 'refs/heads/feature/write-ios' || github.ref == 'refs/heads/release/ios-1.0.0')
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: iPad-preview
-          path: |
-            ios/build/iPad.png
-            ios/build/Previews/
-            ios/build/interop-fixture.mileswrite
-          if-no-files-found: error
-          retention-days: 7
+      - name: Check CocoaPods for device build
+        run: pod --version
       - name: Build and verify unsigned device IPA
         if: ${{ !inputs.sign }}
         run: ios/ci/package.sh unsigned

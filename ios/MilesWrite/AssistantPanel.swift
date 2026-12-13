@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
     let boardID: String
     let snapshot: () -> UIImage
     let blocks: () -> [BoardBlock]
@@ -15,6 +16,7 @@ struct AssistantPanel: View {
     var locate: ((String, Int) -> Void)?
     var visible: CGRect?
     var selectedID: String?
+    var locateSearch: ((SearchHit) -> Void)? = nil
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
     @State private var showHistory = false
@@ -40,7 +42,14 @@ struct AssistantPanel: View {
     @State private var fileName = ""
     @State private var pages: [String] = []
     @State private var share: TutorShare?
-    @State private var inspect = false
+    @AppStorage("tutorSearchWorkspace") private var inspect = true
+    @AppStorage("localOCR") private var localOCR = false
+    @AppStorage("searchOCRModel") private var ocrModel = SearchModel.initial
+    @AppStorage("lowPower") private var lowPower = false
+    @State private var delivery = TutorDelivery()
+    @State private var draftID = ""
+    @State private var activeWorkspace = ""
+    @State private var activeBook: UUID?
     @State private var allowedVideo: BoardBlock?
     @State private var added = Set<UUID>()
 
@@ -100,22 +109,44 @@ struct AssistantPanel: View {
         }
         .deskGlass(radius: 26)
         .task(id: boardID) {
+            ready = false
+            cancel()
+            history = []
+            thread = TutorThread()
+            partial = ""
+            errorText = ""
+            edit = nil
+            allowedVideo = nil
+            preview = nil
+            source = nil
+            message = ""
+            pages = []
+            delivery = TutorDelivery()
+            activeWorkspace = library.workspace
+            activeBook = library.current.id
             refreshDestination()
             do {
                 history = try TutorThread.load(boardID)
                 thread = history.first ?? TutorThread()
+                draftID = boardID
+                if let draft = TutorDraftCache.take(boardID) {
+                    message = draft.text
+                    fileName = draft.name
+                    pages = draft.pages
+                }
                 ready = true
                 preview = snapshot()
                 if summoned && !didSummon {
                     didSummon = true
                     thread = TutorThread()
-                    message = String(localized: "请帮我理解当前画布上的内容")
-                    send()
+                    send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")))
                 }
             } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
         }
         .onChange(of: account.generation) { _, _ in
             cancel()
+            TutorDraftCache.clear()
+            delivery = TutorDelivery()
             speech.stop()
             refreshDestination()
             edit = nil
@@ -125,7 +156,18 @@ struct AssistantPanel: View {
             preview = nil
             modelSettings = false
         }
-        .onDisappear { cancel(); speech.stop() }
+        .onChange(of: inspect) { _, enabled in
+            if !enabled { allowedVideo = nil; if delivery.pending != nil { cancel() } }
+        }
+        .onDisappear {
+            cancel()
+            speech.stop()
+            if ready, draftID == boardID, activeWorkspace == library.workspace,
+               activeBook == library.current.id {
+                let draft = TutorInput(text: message, name: fileName, pages: pages)
+                TutorDraftCache.put(draft.isEmpty ? delivery.retry : draft, boardID: draftID)
+            }
+        }
     }
 
     private func refreshDestination() {
@@ -152,11 +194,9 @@ struct AssistantPanel: View {
         speech.stop()
         allowedVideo = nil
         thread = item
-        message = ""
+        delivery = TutorDelivery()
         partial = ""
         errorText = ""
-        pages = []
-        fileName = ""
         edit = nil
     }
 
@@ -169,10 +209,9 @@ struct AssistantPanel: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if thread.turns.isEmpty && request == nil {
+                    if thread.turns.isEmpty && request == nil && delivery.retry == nil {
                         Button {
-                            message = String(localized: "请帮我理解当前画布上的内容")
-                            send()
+                            send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")))
                         } label: {
                             Label("讲解当前画面", systemImage: "arrow.up.right")
                                 .font(.body.weight(.medium)).frame(minHeight: 44)
@@ -184,7 +223,7 @@ struct AssistantPanel: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(thread.turns) { turn in
-                        Text(turn.question).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                        Text(verbatim: turn.question).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         citations(turn)
                         if turn.isEdit == true {
@@ -198,6 +237,24 @@ struct AssistantPanel: View {
                             }
                         }
                         actions(turn)
+                    }
+                    if let outgoing = delivery.pending ?? delivery.retry {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Text(verbatim: outgoing.question).textSelection(.enabled)
+                                .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                                .accessibilityIdentifier("chat-outgoing")
+                            if !outgoing.pages.isEmpty {
+                                Label(outgoing.name, systemImage: "paperclip").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if delivery.retry != nil && request == nil {
+                                HStack {
+                                    Button("放弃") { delivery.retry = nil; errorText = "" }
+                                    Button("重试", systemImage: "arrow.clockwise") {
+                                        send(input: outgoing)
+                                    }.accessibilityIdentifier("chat-retry")
+                                }.buttonStyle(.bordered).controlSize(.small)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     if !partial.isEmpty { Text(verbatim: partial).textSelection(.enabled) }
                     if !status.isEmpty { HStack { ProgressView(); Text(LocalizedStringKey(status)).foregroundStyle(.secondary) } }
@@ -216,6 +273,8 @@ struct AssistantPanel: View {
                     Color.clear.frame(height: 1).id("latest")
                 }.padding()
             }
+            .onChange(of: delivery.pending?.id) { _, _ in reader.scrollTo("latest") }
+            .onChange(of: errorText) { _, _ in reader.scrollTo("latest") }
             .onChange(of: partial) { _, _ in reader.scrollTo("latest") }
             .onChange(of: thread.turns.count, initial: true) { _, _ in reader.scrollTo("latest") }
             .onChange(of: thread.id) { _, _ in reader.scrollTo("latest") }
@@ -228,6 +287,20 @@ struct AssistantPanel: View {
         let files = turn.sources.filter { label in !refs.contains { $0.label == label } }
         if !files.isEmpty {
             Label(files.joined(separator: "、"), systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(turn.snippets ?? []) { excerpt in
+            Button {
+                guard activeWorkspace == library.workspace, let hit = excerpt.hit(in: library.books) else {
+                    errorText = String(localized: "资料已改变，请重新提问")
+                    return
+                }
+                locateSearch?(hit)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(excerpt.label, systemImage: "arrow.up.right.square").lineLimit(1)
+                    Text(verbatim: excerpt.text).lineLimit(2).foregroundStyle(.secondary)
+                }
+            }.font(.caption).disabled(request != nil || locateSearch == nil)
         }
         ForEach(refs) { ref in
             Button {
@@ -296,9 +369,6 @@ struct AssistantPanel: View {
             if !destination.isEmpty {
                 Text(verbatim: destination).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
-            Toggle("允许助教检索此画板中的资料", isOn: $inspect)
-                .font(.footnote).disabled(request != nil)
-                .onChange(of: inspect) { _, enabled in if !enabled { allowedVideo = nil } }
             if inspect {
                 let videos = blocks().filter { $0.kind == .video }
                 if !videos.isEmpty {
@@ -312,8 +382,6 @@ struct AssistantPanel: View {
                             .font(.caption).lineLimit(1)
                     }.disabled(request != nil)
                 }
-                Text("会发送资料目录，按需读取最多两处内容。修改现有资料前会请你确认。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if !pages.isEmpty {
                 HStack {
@@ -334,15 +402,16 @@ struct AssistantPanel: View {
                 .accessibilityLabel("选择附件").disabled(request != nil)
                 TextField("询问当前画面", text: $message, axis: .vertical)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
-                    .disabled(request != nil).onChange(of: message) { _, value in
+                    .accessibilityIdentifier("chat-input")
+                    .onChange(of: message) { _, value in
                         if value.utf16.count > 2_000 { message = value.tutorLimit(2_000) }
                     }
                 if request != nil {
                     Button { cancel() } label: { Image(systemName: "stop.circle.fill").font(.title).frame(width: 40, height: 44) }
-                        .accessibilityLabel("停止")
+                        .accessibilityLabel("停止").accessibilityIdentifier("chat-stop")
                 } else {
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 40, height: 44) }
-                        .accessibilityLabel("发送").disabled(!ready || (message.tutorTrim.isEmpty && pages.isEmpty))
+                        .accessibilityLabel("发送").accessibilityIdentifier("chat-send").disabled(!ready || (message.tutorTrim.isEmpty && pages.isEmpty))
                 }
             }
         }
@@ -407,6 +476,12 @@ struct AssistantPanel: View {
         request?.cancel()
         request = nil
         status = ""
+        partial = ""
+        if let restored = delivery.cancel(hasDraft: !message.isEmpty || !pages.isEmpty) {
+            message = restored.text
+            pages = restored.pages
+            fileName = restored.name
+        }
     }
 
     private func start(_ title: String, action: @escaping @MainActor () async throws -> Void) {
@@ -418,40 +493,80 @@ struct AssistantPanel: View {
         request = Task { @MainActor in
             defer { if taskID == id { request = nil; status = ""; taskID = nil } }
             do { try await action() }
-            catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+            catch {
+                guard taskID == id, !Task.isCancelled else { return }
+                delivery.fail()
+                partial = ""
+                errorText = error.localizedDescription
+            }
         }
     }
 
-    private func send() {
-        let question = message.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : message.tutorTrim
+    private func send(input: TutorInput? = nil) {
+        guard ready, request == nil, activeBook == library.current.id,
+              activeWorkspace == library.workspace, draftID == boardID else { return }
+        let outgoing = input ?? TutorInput(text: message, name: fileName, pages: pages)
+        guard delivery.begin(outgoing) else { return }
+        let question = outgoing.question
+        let searchEnabled = inspect
+        let video = inspect ? allowedVideo : nil
+        allowedVideo = nil
         partial = ""
         edit = nil
+        if input == nil {
+            message = ""
+            pages = []
+            fileName = ""
+        }
         let route: TutorRoute
         do { route = try TutorRoute(account: account) }
         catch {
+            delivery.fail()
             errorText = error.localizedDescription
             if !account.workspaceLocked { modelSettings = true }
             return
         }
-        let video = inspect ? allowedVideo : nil
-        allowedVideo = nil
+        let context = library.workspace
+        let current = library.current
+        let books = library.books
         start("正在读取当前画面") {
+            // Render the outgoing bubble before taking a potentially expensive snapshot.
+            await Task.yield()
+            try Task.checkCancellation()
+            guard taskID != nil, delivery.pending?.id == outgoing.id else { throw CancellationError() }
             let capture = snapshot()
             preview = capture
             let picture = try Tutor.image(capture)
-            let eligible = inspect ? blocks().filter { $0.kind != .video || $0 == video } : []
+            let available = searchEnabled ? blocks() : []
+            let limit = max(0, 2 - outgoing.pages.count)
+            let eligible = limit > 0 ? TutorWorkspace.eligible(available, question: question, selected: selectedID, video: video) : []
             var catalog = TutorCatalog(eligible, question: question, visible: visible, selectedID: selectedID)
+            catalog.limit = limit
+            if searchEnabled && limit > 0 {
+                status = "正在查看资料"
+                let budget = eligible.isEmpty ? limit : 0
+                let snippets = try await TutorWorkspace.lookup(question, books: books, current: current, blocks: available,
+                                                               recognize: localOCR && !lowPower, model: ocrModel, limit: budget)
+                catalog.include(snippets)
+            }
             while true {
                 try Task.checkCancellation()
+                try route.check(account)
+                guard context == library.workspace, library.current.id == current.id,
+                      !searchEnabled || inspect,
+                      catalog.excerpts.allSatisfy({ $0.hit(in: library.books) != nil }),
+                      catalog.items.allSatisfy({ item in blocks().contains(item) }) else { throw CloudFailure.identity }
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var body: TutorJSON = ["question": question, "image": picture, "language": Tutor.language,
                     "history": thread.history(for: route.providerID), "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
-                    "pages": pages, "canvasActions": true]
-                if !catalog.items.isEmpty { body["board"] = catalog.json }
+                    "pages": outgoing.pages, "canvasActions": true]
+                if !catalog.items.isEmpty || !catalog.excerpts.isEmpty { body["board"] = catalog.json }
                 let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
-                    if !Task.isCancelled { partial = progress; status = "回答中" }
+                    if !Task.isCancelled && delivery.pending?.id == outgoing.id { partial = progress; status = "回答中" }
                 }
                 try Task.checkCancellation()
+                guard delivery.pending?.id == outgoing.id, context == library.workspace,
+                      current.id == library.current.id, !searchEnabled || inspect else { throw CloudFailure.identity }
                 if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
                 var answer = reply.answer
                 var output: BoardBlock?
@@ -472,24 +587,23 @@ struct AssistantPanel: View {
                     }
                 }
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
-                let turn = TutorTurn(question: question, answer: answer,
-                                     sources: (pages.isEmpty ? [] : [fileName]) + catalog.sources, output: output,
-                                     references: catalog.references, isEdit: edit != nil, providerID: route.providerID)
-                if let output, reply.proposal?["place"] as? Bool == true, !message.tutorTrim.isEmpty {
+                let turn = TutorTurn(id: outgoing.id, question: question, answer: answer,
+                                     sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + catalog.sources, output: output,
+                                     references: catalog.references, isEdit: edit != nil, providerID: route.providerID,
+                                     snippets: catalog.excerpts)
+                if let output, reply.proposal?["place"] as? Bool == true, !outgoing.text.tutorTrim.isEmpty {
                     if reply.proposal?["kind"] as? String == "previous", let prior = thread.turns.last {
                         if !added.contains(prior.id) { apply(output); added.insert(prior.id) }
                     } else { apply(output) }
                     added.insert(turn.id)
                 }
+                delivery.complete(outgoing.id)
                 thread.turns.append(turn)
                 thread.updated = Date()
                 history.removeAll { $0.id == thread.id }
                 history.insert(thread, at: 0)
                 save()
                 partial = ""
-                message = ""
-                pages = []
-                fileName = ""
                 break
             }
         }
@@ -843,4 +957,56 @@ struct TutorModelSettings: View {
             dismiss()
         } catch { errorText = error.localizedDescription }
     }
+}
+
+struct TutorInput: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    var name = ""
+    var pages: [String] = []
+    var isEmpty: Bool { text.tutorTrim.isEmpty && pages.isEmpty }
+    var question: String { text.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : text.tutorTrim }
+}
+
+struct TutorDelivery {
+    private(set) var pending: TutorInput?
+    var retry: TutorInput?
+
+    mutating func begin(_ input: TutorInput) -> Bool {
+        guard !input.isEmpty, pending == nil else { return false }
+        pending = input
+        retry = nil
+        return true
+    }
+
+    mutating func complete(_ id: UUID) {
+        if pending?.id == id { pending = nil }
+    }
+
+    mutating func fail() {
+        if let pending { retry = pending }
+        pending = nil
+    }
+
+    mutating func cancel(hasDraft: Bool) -> TutorInput? {
+        if hasDraft { fail(); return nil }
+        defer { pending = nil }
+        return pending
+    }
+}
+
+@MainActor
+enum TutorDraftCache {
+    private static var drafts: [(String, TutorInput)] = []
+    static func take(_ boardID: String) -> TutorInput? {
+        guard let index = drafts.firstIndex(where: { $0.0 == boardID }) else { return nil }
+        return drafts.remove(at: index).1
+    }
+    static func put(_ draft: TutorInput?, boardID: String) {
+        drafts.removeAll { $0.0 == boardID }
+        guard let draft, !draft.isEmpty else { return }
+        drafts.insert((boardID, draft), at: 0)
+        if drafts.count > 4 { drafts.removeLast() }
+    }
+    static func clear() { drafts.removeAll() }
 }

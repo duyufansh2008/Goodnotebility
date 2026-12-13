@@ -59,6 +59,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let objects = UIView()
     private var playingVideo: (id: String, host: UIHostingController<BoardVideoPlayer>)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
+    private var pdfStrips = [String: PDFPageStrip]()
+    private var pdfViews = [String: [Int: PDFPageTile]]()
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
@@ -253,7 +255,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func restore() {
         guard !ready else { return }
         do {
-            let board = try store.load()
+            var board = try store.load()
+            for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
+                // Web archives and interrupted reader sessions can contain page-local ink.
+                // Leave damaged annotations intact instead of refusing the rest of the board.
+                _ = try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)
+            }
             paper = board.paper
             tools = board.tools
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
@@ -344,7 +351,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
         }
-        guard targets.count == 2, targets[0].id == targets[1].id else { return nil }
+        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF else { return nil }
         return targets[0]
     }
 
@@ -579,12 +586,69 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateMargins()
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { trackPDFPage() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { trackPDFPage() }
+
+    private func trackPDFPage() {
+        guard let item = hit(boardCenter, reading: true), item.continuousPDF,
+              let index = blocks.firstIndex(where: { $0.id == item.id }), blocks[index].page != item.page else { return }
+        blocks[index].page = item.page
+        if selected == item.id { positionObjects() }
+        changed()
+    }
+
     private func stopVideo() {
         guard let video = playingVideo else { return }
         video.host.willMove(toParent: nil)
         video.host.view.removeFromSuperview()
         video.host.removeFromParent()
         playingVideo = nil
+    }
+
+    private func strip(for item: BoardBlock) -> PDFPageStrip {
+        if let strip = pdfStrips[item.id] { return strip }
+        let strip = PDFPageStrip(item)
+        pdfStrips[item.id] = strip
+        return strip
+    }
+
+    private func positionPDF(_ item: BoardBlock, in viewport: CGRect, depth: CGFloat) {
+        let current = item.id == moving?.id ? moving! : item
+        let z = canvas.zoomScale
+        let scale = current.frame.width / item.frame.width
+        let transform = CGAffineTransform(translationX: current.frame.midX, y: current.frame.midY)
+            .rotated(by: current.rotation).scaledBy(x: scale, y: scale)
+            .translatedBy(x: -item.frame.midX, y: -item.frame.midY)
+        let pages = strip(for: item).visible(in: viewport.applying(transform.inverted()))
+        if pages.isEmpty && pdfViews[item.id] == nil { return }
+        let indices = Set(pages.map { $0.index })
+        var views = pdfViews.removeValue(forKey: item.id) ?? [:]
+        for index in views.keys where !indices.contains(index) {
+            let tile = views.removeValue(forKey: index)
+            tile?.cancel()
+            tile?.removeFromSuperview()
+        }
+        for (index, rect) in pages {
+            let tile: PDFPageTile
+            if let existing = views[index] { tile = existing }
+            else {
+                tile = PDFPageTile(frame: .zero)
+                views[index] = tile
+                objects.addSubview(tile)
+            }
+            let center = CGPoint(x: rect.midX, y: rect.midY).applying(transform)
+            tile.bounds = CGRect(origin: .zero, size: rect.size)
+            tile.center = CGPoint(x: center.x * z - canvas.contentOffset.x, y: center.y * z - canvas.contentOffset.y)
+            tile.transform = CGAffineTransform(rotationAngle: current.rotation).scaledBy(x: z * scale, y: z * scale)
+            tile.layer.zPosition = depth
+            tile.layer.borderColor = view.tintColor.cgColor
+            tile.layer.borderWidth = selected == item.id && index == item.page ? 2 / (z * scale) : 0
+            tile.render(item, page: index, edge: max(rect.width, rect.height) * z * scale * view.traitCollection.displayScale)
+        }
+        if !views.isEmpty { pdfViews[item.id] = views }
     }
 
     private func positionObjects() {
@@ -594,7 +658,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard !blocks.isEmpty else { return }
         let z = canvas.zoomScale
         let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
-        for item in blocks {
+        for (depth, item) in blocks.enumerated() {
+            if item.pdfSizes != nil {
+                positionPDF(item, in: viewport, depth: CGFloat(depth))
+                continue
+            }
             let rect = item.id == moving?.id ? moving!.frame : item.frame
             let buffer = item.rotation == 0 ? 0 : max(rect.width, rect.height) / 2
             guard viewport.intersects(rect.insetBy(dx: -buffer, dy: -buffer)) else {
@@ -603,6 +671,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             if hosts[item.id] == nil { refresh(item.id) }
             guard let layer = hosts[item.id]?.view else { continue }
+            layer.layer.zPosition = CGFloat(depth)
             layer.bounds = CGRect(origin: .zero, size: rect.size)
             layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
             let angle = item.id == moving?.id ? moving!.rotation : item.rotation
@@ -626,6 +695,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func unload(_ id: String) {
+        pdfStrips.removeValue(forKey: id)
+        if let tiles = pdfViews.removeValue(forKey: id) {
+            for tile in tiles.values { tile.cancel(); tile.removeFromSuperview() }
+        }
         if playingVideo?.id == id { stopVideo() }
         if let host = hosts.removeValue(forKey: id) {
             host.willMove(toParent: nil)
@@ -635,6 +708,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
     private func refresh(_ id: String?) {
         guard let id, let item = blocks.first(where: { $0.id == id }) else { return }
+        guard item.pdfSizes == nil else { return }
         let layer = BlockLayer(item: item, selected: selected == id)
         if let host = hosts[id] { host.rootView = layer; return }
         let host = UIHostingController(rootView: layer)
@@ -649,12 +723,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let location = gesture.location(in: canvas)
         return CGPoint(x: location.x / canvas.zoomScale, y: location.y / canvas.zoomScale)
     }
-    func hit(_ p: CGPoint) -> BoardBlock? {
-        blocks.last { item in
+    func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
+        for var item in blocks.reversed() {
+            if item.pdfSizes != nil {
+                let layout = strip(for: item)
+                let local = p.applying(item.worldToPDF)
+                guard let page = reading ? layout.readingPage(at: local) : layout.hit(local) else { continue }
+                item.page = page
+                return item
+            }
             let delta = CGPoint(x: p.x - item.frame.midX, y: p.y - item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
-            return abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2
+            if abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2 { return item }
         }
+        return nil
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -663,7 +745,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
-        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag)) != nil }
+        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false }
         return true
     }
 
@@ -687,7 +769,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         if instrument == .text { textPoint = point(gesture); return }
-        selected = hit(point(gesture))?.id
+        let touched = hit(point(gesture))
+        if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
+           blocks[index].page != touched.page {
+            blocks[index].page = touched.page
+            changed()
+        }
+        selected = touched?.id
         if gesture === double && selected != nil {
             if activeBlock?.kind == .text { textPoint = point(gesture) }
             else { openSelected = true }
@@ -712,9 +800,36 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
         var block = incoming
-        if centerNew && !blocks.contains(where: { $0.id == block.id }) { block.center(at: boardCenter) }
+        let existing = blocks.first { $0.id == block.id }
+        if block.kind == .pdf {
+            if block.pdfSizes == nil {
+                do { block.pdfSizes = try Documents.pageSizes(Documents.document(block.data)) }
+                catch { issue = error.localizedDescription; return }
+            }
+            if let existing, block.mode == existing.mode, block.page == existing.page,
+               block.mode == "flip", existing.frame.width != block.frame.width {
+                let center = CGPoint(x: block.frame.midX, y: block.frame.midY)
+                let gap: CGFloat = (block.pdfSizes?.count ?? 0) > block.page - block.page % 2 + 1 ? 2 : 0
+                let ratio = (block.frame.width - gap) / (existing.frame.width - gap)
+                block.pdfSizes = block.pdfSizes?.map { CGSize(width: $0.width * ratio, height: $0.height * ratio) }
+                block.updatePDFFrame()
+                block.center(at: center)
+            } else { block.updatePDFFrame() }
+        }
+        if centerNew && existing == nil { block.center(at: boardCenter) }
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
-        if block.supportsMarkup, let current = blocks.first(where: { $0.id == block.id }) {
+        if block.continuousPDF, let current = existing, current.mode == block.mode,
+           current.frame == block.frame, current.page != block.page,
+           let index = blocks.firstIndex(where: { $0.id == block.id }) {
+            // Navigation doesn't move any ink or consume undo history in a continuous layout.
+            blocks[index].page = block.page
+            changed()
+        } else if let current = existing, current.continuousPDF, current.mode != block.mode,
+                  let index = blocks.firstIndex(where: { $0.id == block.id }),
+                  let reflowed = Documents.reflowPDF(from: current, to: block, drawing: drawing,
+                                                     above: Array(blocks.dropFirst(index + 1))) {
+            change(block.id, to: block, drawing: reflowed)
+        } else if block.supportsMarkup, let current = existing {
             var old = current
             var drawing = self.drawing
             do {
@@ -728,17 +843,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     change(block.id, to: block)
                 }
             } catch { issue = error.localizedDescription; return }
+        } else if block.pdfSizes != nil, block.pageInk != nil {
+            var drawing = self.drawing
+            do { try Documents.restorePageInk(&block, drawing: &drawing) }
+            catch { issue = error.localizedDescription; return }
+            change(block.id, to: block, drawing: drawing)
         } else {
             change(block.id, to: block)
         }
         instrument = .move
         selected = block.id
+        if block.pdfSizes != nil {
+            tools.selectedPDF = block.id
+            if let existing, existing.page != block.page || existing.mode != block.mode {
+                go(to: block.focusCenter, animated: false)
+            }
+        }
     }
 
     func beginReading(_ input: BoardBlock) throws -> BoardBlock {
         var current = input
         var drawing = self.drawing
-        if try Documents.collectPageInk(&current, drawing: &drawing) {
+        if try Documents.collectPageInk(&current, drawing: &drawing), current.kind != .pdf {
             change(current.id, to: current, drawing: drawing)
         }
         return current
@@ -749,8 +875,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         var current = input
         var drawing = self.drawing
         do {
+            if current.kind == .pdf, var before = blocks.first(where: { $0.id == input.id }) {
+                // The reader owns a snapshot. Commit only once so Undo restores live ink.
+                try Documents.collectPageInk(&before, drawing: &drawing)
+                if current.mode != before.mode { current.rotation = 0 }
+                current.updatePDFFrame()
+                if current == before {
+                    if let index = blocks.firstIndex(where: { $0.id == current.id }) {
+                        blocks[index].page = current.page
+                    }
+                    go(to: current.focusCenter, animated: false)
+                    return
+                }
+            }
             try Documents.restorePageInk(&current, drawing: &drawing)
             change(current.id, to: current, drawing: drawing)
+            if current.pdfSizes != nil {
+                setZoom(FilePanelLayout.scale(item: current, viewport: canvas.bounds.size))
+                go(to: current.focusCenter, animated: false)
+            }
         } catch { issue = error.localizedDescription }
     }
 
@@ -759,6 +902,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
+        if old?.pdfSizes != nil || block?.pdfSizes != nil {
+            pdfStrips.removeValue(forKey: id)
+            if old?.data != block?.data || block?.pdfSizes == nil { unload(id) }
+        }
         let before = drawing == nil ? nil : self.drawing
         if let drawing { install(drawing) }
         history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }

@@ -20,6 +20,23 @@ enum CloudFailure: LocalizedError {
 
 // Reject redirects on requests that can carry authenticated data.
 final class CloudTransport: NSObject, URLSessionTaskDelegate {
+    // URLSession's request timeout is an idle timeout. A response that
+    // trickles in can keep resetting it. Bound each exchange independently
+    // and cancel the actual request before reporting failure to the caller.
+    static func send(_ request: URLRequest, session: URLSession, deadline: Duration) async throws -> (Data, URLResponse) {
+        try Task.checkCancellation()
+        return try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+            group.addTask { try await session.data(for: request) }
+            group.addTask {
+                try await Task.sleep(for: deadline)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -92,6 +109,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var isAdmin = false
     @Published private(set) var working = false
     @Published var message = ""
+    @Published private(set) var progress = ""
+    @Published private(set) var canCancel = false
+    private var operation: Task<Void, Error>?
     private var browser: ASWebAuthenticationSession?
     private var sessionExpiry: Int64 = 0
     private(set) var generation: UInt64 = 0
@@ -102,13 +122,15 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     let session: URLSession
     private let stateDirectory: URL
     private let retryInterval: Duration
+    nonisolated let controlTimeout: Duration
 
     init(configuration: URLSessionConfiguration = .default, stateDirectory: URL = .applicationSupportDirectory,
-         retryInterval: Duration = .seconds(1)) {
+         retryInterval: Duration = .seconds(1), controlTimeout: Duration = .seconds(20)) {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 95
         self.stateDirectory = stateDirectory
         self.retryInterval = retryInterval
+        self.controlTimeout = controlTimeout
         session = URLSession(configuration: configuration, delegate: CloudTransport(), delegateQueue: nil)
         super.init()
     }
@@ -132,13 +154,34 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if request.httpBody != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        let data: Data, response: URLResponse
+        if ["session", "drive-token", "admin-session", "auth/google/ios"].contains(path) {
+            let timeout = path == "session" ? min(controlTimeout, .seconds(8)) : controlTimeout
+            request.timeoutInterval = path == "session" ? 8 : 20
+            (data, response) = try await CloudTransport.send(request, session: session, deadline: timeout)
+        } else {
+            // Journal requests may contain large documents.
+            (data, response) = try await session.data(for: request)
+        }
         try Task.checkCancellation()
         guard generation == started else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         guard http.statusCode == 200 else {
             if http.statusCode == 401 { clear() }
-            if path == "drive-token", http.statusCode == 429 || http.statusCode >= 500 { throw CloudFailure.transient }
+            if path == "drive-token" {
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    // An invalid refresh grant can coexist with a valid app
+                    // session. Preserve its local workspace and checkpoint.
+                    if http.statusCode == 403 {
+                        generation &+= 1
+                        stopBackup()
+                        drive = false
+                    }
+                    message = String(localized: "Google Drive 授权失效，请重新登录。")
+                    throw CloudFailure.service(message)
+                }
+                if http.statusCode == 408 || http.statusCode == 429 || http.statusCode >= 500 { throw CloudFailure.transient }
+            }
             let detail = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
             throw CloudFailure.service(detail ?? String(localized: "服务暂时不可用"))
         }
@@ -176,14 +219,45 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } else if switched { restoreBackup() }
     }
 
-    func perform(_ action: () async throws -> Void) async {
+    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
         guard !working else { return }
+        progress = String(localized: "正在连接…")
         working = true
         message = ""
-        defer { working = false }
-        do { try await action() }
-        catch is CancellationError { return }
-        catch { message = error.localizedDescription }
+        let running = Task { @MainActor in
+            try Task.checkCancellation()
+            try await action()
+        }
+        operation = running
+        defer {
+            operation = nil
+            canCancel = false
+            working = false
+            progress = ""
+        }
+        do {
+            try await withTaskCancellationHandler {
+                try await running.value
+            } onCancel: { running.cancel() }
+        } catch {
+            if running.isCancelled || error is CancellationError { return }
+            if (error as? URLError)?.code == .timedOut {
+                message = String(localized: "连接超时，请检查网络后重试。")
+            } else { message = error.localizedDescription }
+        }
+    }
+
+    func driveProgress(_ text: String) {
+        guard working, operation != nil, !Task.isCancelled else { return }
+        progress = text
+        canCancel = true
+    }
+
+    func cancelOperation() {
+        guard canCancel, let operation else { return }
+        canCancel = false
+        operation.cancel()
+        message = String(localized: "操作已取消。本机画板已保留，已上传的部分请在 Drive 中核对。")
     }
 
     func refresh() async throws {
@@ -259,6 +333,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var conflict: CloudMerge.Decision?
     private var resolution: CloudMerge.Decision?
     @Published private(set) var syncing = false
+    @Published private(set) var syncPaused = false
     private var dirty = false
     @Published private(set) var backupEnabled = false
     @Published private(set) var backupMessage = ""
@@ -370,6 +445,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         monitor?.cancel()
         task = nil
         monitor = nil
+        syncPaused = false
         dirty = false
         backupEnabled = false
         remoteBoard = nil
@@ -469,7 +545,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         var preview = checkpoint
         let changes = try CloudArchive.delta(title: source.title, board: source.export(), checkpoint: &preview)
         guard changes.isEmpty else { throw CloudFailure.service(String(localized: "本机有新编辑，请先同步再删除。")) }
-        let client = try await driveClient()
+        let client = try await driveClient(interactive: false)
         _ = try await client.checkedCursor(checkpoint)
         try Task.checkCancellation()
         guard checkpointURL == url, backupEnabled, task == nil, library.current.id == source.id else {
@@ -516,8 +592,28 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     func didSave() { schedule(checkOnly: false) }
 
-    private func schedule(checkOnly: Bool) {
-        guard backupEnabled, remoteBoard == nil, let url = checkpointURL, let source else { return }
+    // Pause the worker, not the Drive association. Pending receipts stay
+    // on disk so the next check can reconcile an ambiguous upload result.
+    func cancelSync() {
+        guard backupEnabled, remoteBoard == nil else { return }
+        task?.cancel()
+        task = nil
+        syncing = false
+        syncPaused = true
+        backupMessage = String(localized: "同步已暂停，点按重试可继续。")
+    }
+
+    func retrySync() {
+        guard backupEnabled, !syncing, remoteBoard == nil else { return }
+        // An explicit retry wakes an offline backoff immediately.
+        task?.cancel()
+        task = nil
+        syncPaused = false
+        schedule(checkOnly: false, immediate: true)
+    }
+
+    private func schedule(checkOnly: Bool, immediate: Bool = false) {
+        guard backupEnabled, !syncPaused, remoteBoard == nil, let url = checkpointURL, let source else { return }
         if !checkOnly { dirty = true }
         guard task == nil else { return }
         if !checkOnly { backupMessage = String(localized: "等待同步") }
@@ -529,7 +625,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     self.syncing = false
                 }
             }
-            var delay = 2
+            var delay = immediate ? 0 : 2
             var poll = checkOnly
             var checking: String?
             var firstEdit = ContinuousClock.now
@@ -550,7 +646,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     var checkpoint = try Self.validated(stored)
                     let previousCursor = checkpoint.cursor
                     checking = checkpoint.board
-                    let client = try await self.driveClient()
+                    self.backupMessage = String(localized: "正在验证 Drive 授权…")
+                    let client = try await self.driveClient(interactive: false)
+                    try Task.checkCancellation()
+                    self.backupMessage = String(localized: "正在检查 Drive 更改…")
                     let changes = try await client.changesSince(checkpoint)
                     try Task.checkCancellation()
                     guard self.checkpointURL == url else { return }
@@ -601,9 +700,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     if !packs.isEmpty {
                         for (index, pack) in packs.enumerated() {
-                            self.backupMessage = String(localized: "正在同步到 Drive · \(index + 1) / \(packs.count)")
-                            let keys = try CloudCheckpoint.keys(in: pack, board: checkpoint.board)
-                            try await client.upload([pack])
+                            let label = String(localized: "正在同步到 Drive · \(index + 1) / \(packs.count)")
+                            self.backupMessage = label
+                            let keys = try await Self.receipts(in: pack, board: checkpoint.board)
+                            try Task.checkCancellation()
+                            try await client.upload([pack]) { percent in
+                                if !Task.isCancelled { self.backupMessage = label + " · \(percent)%" }
+                            }
                             try Task.checkCancellation()
                             checkpoint.pending.subtract(keys)
                             // Persist attachment receipts immediately. Coalesce
@@ -628,7 +731,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         }
                     } else if !(error is URLError) { return }
                     self.dirty = true
-                    delay = min(120, delay * 2)
+                    delay = min(120, max(2, delay * 2))
                     self.backupMessage = String(localized: "等待网络 · \(delay) 秒后重试，改动保存在本机")
                 }
             }
@@ -681,6 +784,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
               (0..<9_007_199_254_740_990).contains(checkpoint.clock),
               checkpoint.clock == 0 || checkpoint.cursor != nil else { throw CloudFailure.invalid }
         return checkpoint
+    }
+
+    // Decoding the receipt keys still scans an entire attachment. Keep
+    // this scan off the main actor so the user can cancel during it.
+    private nonisolated static func receipts(in pack: Data, board: String) async throws -> Set<String> {
+        try Task.checkCancellation()
+        return try CloudCheckpoint.keys(in: pack, board: board)
     }
 
     private nonisolated static func prepare(_ original: CloudCheckpoint, _ title: String,

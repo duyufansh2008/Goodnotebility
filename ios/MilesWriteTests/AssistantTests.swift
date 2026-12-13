@@ -375,3 +375,94 @@ extension AssistantTests {
         XCTAssertFalse(one.contains("alpha"))
     }
 }
+
+extension AssistantTests {
+    func testDeliveryClaimsQuestionOnceRetainsRetryAndKeepsNewDraft() throws {
+        let outgoing = TutorInput(text: "  题目  ", name: "one.pdf", pages: ["first", "second"])
+        var delivery = TutorDelivery()
+        XCTAssertFalse(delivery.begin(TutorInput(text: "  ")))
+        XCTAssertTrue(delivery.begin(outgoing))
+        XCTAssertEqual(delivery.pending?.question, "题目")
+        XCTAssertFalse(delivery.begin(outgoing))
+        delivery.fail()
+        XCTAssertNil(delivery.pending)
+        let retry = try XCTUnwrap(delivery.retry)
+        XCTAssertEqual(retry, outgoing)
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertNil(delivery.retry)
+        delivery.complete(UUID())
+        XCTAssertNotNil(delivery.pending)
+        XCTAssertNil(delivery.cancel(hasDraft: true))
+        XCTAssertEqual(delivery.retry?.pages, ["first", "second"])
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertEqual(delivery.cancel(hasDraft: false), outgoing)
+        XCTAssertNil(delivery.pending)
+        XCTAssertTrue(delivery.begin(retry))
+        delivery.complete(outgoing.id)
+        XCTAssertNil(delivery.pending)
+        XCTAssertNil(delivery.retry)
+    }
+
+    @MainActor
+    func testDraftCacheIsWorkspaceScopedAndConsumedOnce() {
+        let input = TutorInput(text: "draft", name: "document", pages: ["preview"])
+        TutorDraftCache.put(input, boardID: "alpha:board")
+        XCTAssertNil(TutorDraftCache.take("beta:board"))
+        XCTAssertEqual(TutorDraftCache.take("alpha:board"), input)
+        XCTAssertNil(TutorDraftCache.take("alpha:board"))
+        TutorDraftCache.put(input, boardID: "alpha:board")
+        TutorDraftCache.clear()
+        XCTAssertNil(TutorDraftCache.take("alpha:board"))
+    }
+
+    func testRetrievalOmitsUnrelatedCatalogAndSecretMaterial() {
+        let document = BoardBlock(kind: .pdf, title: "Private notes.pdf")
+        let secret = BoardBlock(kind: .text, title: "credentials", text: "API_KEY=fixture-only")
+        let video = BoardBlock(kind: .video, title: "Movie")
+        let blocks = [document, secret, video]
+        XCTAssertTrue(TutorWorkspace.terms("请帮我理解当前画布上的内容").isEmpty)
+        XCTAssertTrue(TutorWorkspace.terms("Please explain this question").isEmpty)
+        XCTAssertTrue(TutorWorkspace.eligible(blocks, question: "What is math?", selected: nil, video: nil).isEmpty)
+        XCTAssertTrue(TutorWorkspace.eligible(blocks, question: "编辑 credentials", selected: secret.id, video: nil).isEmpty)
+        XCTAssertEqual(TutorWorkspace.eligible(blocks, question: "Read Private notes", selected: nil, video: nil), [document])
+        XCTAssertEqual(TutorWorkspace.eligible(blocks, question: "Movie", selected: nil, video: video), [video])
+        XCTAssertFalse(TutorWorkspace.safe("Bearer sample-only"))
+        XCTAssertFalse(TutorWorkspace.safe("api_key: placeholder"))
+        XCTAssertFalse(TutorWorkspace.safe("笔记 密码：placeholder"))
+        XCTAssertTrue(TutorWorkspace.safe("linear algebra"))
+    }
+
+    @MainActor
+    func testWorkspaceLookupRespectsDirectoryAndArchiveBoundaries() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func book(_ title: String, archived: Bool = false, foreign: Bool = false) throws -> Notebook {
+            let id = UUID()
+            let directory = root.appending(path: foreign ? "other" : "mine")
+            let result = Notebook(id: id, name: title, filename: id.uuidString + ".mwpk", archived: archived, directory: directory)
+            try result.store.save(Board(blocks: [BoardBlock(kind: .text, title: "摘要", text: "牛顿定律 " + title)]))
+            return result
+        }
+        let current = try book("当前")
+        let reference = try book("物理复习")
+        let hidden = try book("已移除", archived: true)
+        let other = try book("另一账号", foreign: true)
+        let results = try await TutorWorkspace.lookup("查找「牛顿定律」", books: [current, hidden, other, reference],
+                                                       current: current, blocks: [], recognize: false, model: .vision, limit: 2)
+        let first = try XCTUnwrap(results.first)
+        XCTAssertEqual(first.bookID, reference.id)
+        XCTAssertEqual(first.hit(in: [reference])?.book.id, reference.id)
+        XCTAssertNil(first.hit(in: [other]))
+        var catalog = TutorCatalog([])
+        catalog.include(results)
+        let payload = String(decoding: try JSONSerialization.data(withJSONObject: catalog.json), as: UTF8.self)
+        XCTAssertTrue(payload.contains("牛顿定律"))
+        XCTAssertFalse(payload.contains(first.bookID.uuidString))
+        XCTAssertFalse(payload.contains("已移除"))
+        XCTAssertFalse(payload.contains("另一账号"))
+        XCTAssertThrowsError(try catalog.edit(["ref": 1, "change": ["action": "rename", "name": "x"]], current: []))
+        let none = try await TutorWorkspace.lookup("请帮我理解当前画布上的内容", books: [current, reference],
+                                                   current: current, blocks: [], recognize: false, model: .vision, limit: 2)
+        XCTAssertTrue(none.isEmpty)
+    }
+}

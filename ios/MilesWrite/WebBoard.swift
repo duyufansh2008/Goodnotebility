@@ -210,19 +210,15 @@ enum WebBoard {
         case .pdf:
             let document = try Documents.document(item.data)
             guard document.pageCount == pages.count else { throw WebBoardError.invalid }
-            for page in pages {
-                _ = try value(page["width"], 0.01...32768)
-                _ = try value(page["height"], 0.01...32768)
+            item.pdfSizes = try pages.map { page in
                 guard let matrix = page["pdfMatrix"] as? [Any], matrix.count == 6 else { throw WebBoardError.invalid }
                 for v in matrix { _ = try value(v, -1e10...1e10) }
+                return try CGSize(width: value(page["width"], 0.01...32768), height: value(page["height"], 0.01...32768))
             }
             item.mode = obj["pdfMode"] as? String ?? "single"
             guard ["single", "double", "flip"].contains(item.mode) else { throw WebBoardError.invalid }
-            if item.mode != "single", pages.count > 1 {
-                let second = try value(pages[1]["width"], 0.01...32768)
-                item.frame.size.width += second + (item.mode == "flip" ? 2 : 12)
-                item.frame.size.height = max(item.frame.height, try value(pages[1]["height"], 0.01...32768))
-            }
+            if item.rotation != 0 { item.mode = "flip" }
+            item.updatePDFFrame()
         case .epub:
             guard pages.count == 1, let data = item.data else { throw WebBoardError.invalid }
             let book = try DocumentPackage(data).book()
@@ -405,7 +401,8 @@ enum WebBoard {
                 dimensions.height = max(dimensions.height, size.height)
                 available.width -= mode == "flip" ? 2 : 12
             }
-            let scale = min(available.width / dimensions.width, available.height / dimensions.height)
+            let scale = item.pdfSizes == nil ? min(available.width / dimensions.width, available.height / dimensions.height) : 1
+            guard item.pdfSizes == nil || item.pdfSizes?.count == document.pageCount else { throw WebBoardError.invalid }
             guard scale.isFinite, scale > 0 else { throw WebBoardError.invalid }
             var pages = [Object]()
             for i in 0..<document.pageCount {
@@ -415,7 +412,8 @@ enum WebBoard {
                 let rect = bounds.applying(transform)
                 let inverse = transform.inverted()
                 let matrix = CGAffineTransform(scaleX: rect.width, y: rect.height).concatenating(inverse)
-                let width = rect.width * scale, height = rect.height * scale
+                let width = item.pdfSizes?[i].width ?? rect.width * scale
+                let height = item.pdfSizes?[i].height ?? rect.height * scale
                 guard (0.01...32768).contains(width), (0.01...32768).contains(height) else { throw WebBoardError.large }
                 pages.append(["width": width, "height": height,
                               "pdfMatrix": [matrix.a, matrix.b, matrix.c, matrix.d, matrix.tx, matrix.ty]])

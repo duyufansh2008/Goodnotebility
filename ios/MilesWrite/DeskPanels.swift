@@ -5,7 +5,6 @@ extension WritingDesk {
     @ViewBuilder
     func sheet(_ target: DeskPanel) -> some View {
         switch target {
-        case .library: booksPanel
         case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
         case .recognition:
             if let selected = board.inkSelection {
@@ -20,15 +19,8 @@ extension WritingDesk {
             }
         case .search:
             BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page in
-                let focus = Destination(point: point, block: id, page: page)
-                if book.id == self.book.id { navigate(focus) }
-                else {
-                    perform {
-                        destination = focus
-                        try library.open(book)
-                    }
-                }
-            }, ask: { if !tutorVisible { showTutor(auto: false) } })
+                openResult(book, point: point, id: id, page: page)
+            }, ask: { showLibrary = false; showTutor(auto: false) })
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -45,21 +37,11 @@ extension WritingDesk {
                         }
                     }
             }
-        case .account:
-            webAccountSettings
         case .importFile:
             BoardFilePicker { url in
                 panel = nil
                 if let url { load(url, importedCopy: true) }
             }.ignoresSafeArea()
-        case .assistant:
-            AssistantPanel(account: account, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                           snapshot: { board.snapshot() }, blocks: { board.blocks },
-                           apply: { board.apply($0) })
-                .id(account.subject)
-                .presentationDetents([.fraction(0.42), .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.42)))
-                .presentationDragIndicator(.visible)
         case .scanner:
             ScanCamera { result in
                 panel = nil
@@ -67,60 +49,17 @@ extension WritingDesk {
             }.ignoresSafeArea()
         case .share:
             if let url = sharing { TutorShareSheet(url: url) }
-        case .help: SettingsTutorial()
-        case .assets:
-            NavigationStack {
-                List(board.blocks) { item in
-                    Button {
-                        board.instrument = .move
-                        board.selected = item.id
-                        board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY))
-                        panel = nil
-                    } label: {
-                        Label(item.title.isEmpty ? item.kind.rawValue : item.title, systemImage: "doc")
-                    }
-                }.overlay {
-                    if board.blocks.isEmpty { ContentUnavailableView("还没有添加文件", systemImage: "doc") }
-                }
-                .navigationTitle("画板中的文件")
-                .toolbar { Button("关闭") { panel = nil } }
-            }
         }
     }
 
-    private var booksPanel: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button("新建画板", systemImage: "plus") { perform { try create(Board()) } }
-                    Button("复制当前画板", systemImage: "square.on.square") {
-                        perform { try create(board.scene, book.name + " 副本") }
-                    }
-                }
-                ForEach([false, true], id: \.self) { archived in
-                    Section(archived ? "最近移除" : "在此设备上") {
-                        ForEach(library.books.filter { $0.archived == archived }) { item in
-                            Button {
-                                perform { try library.open(item); panel = nil }
-                            } label: {
-                                HStack {
-                                    Label(item.name, systemImage: "pencil.and.outline")
-                                    Spacer()
-                                    if archived { Text("恢复") }
-                                    else if item.id == book.id { Image(systemName: "checkmark") }
-                                }
-                            }
-                            .swipeActions {
-                                if !archived {
-                                    Button("移除", role: .destructive) { perform { try library.archive(item) } }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("所有画板")
-            .toolbar { Button("完成") { panel = nil } }
+    func openResult(_ book: Notebook, point: CGPoint, id: String?, page: Int?) {
+        guard !book.archived, book.directory == library.current.directory,
+              let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
+        let target = Destination(point: point, block: id, page: page)
+        perform {
+            if library.current.id == entry.id { navigate(target) }
+            else { try library.open(entry); destination = target }
+            showLibrary = false
         }
     }
 

@@ -58,7 +58,7 @@ struct BoardStore {
         guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
               abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
-        let blocks = file.blocks ?? []
+        var blocks = file.blocks ?? []
         let groups = file.inkGroups ?? [:]
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
               Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
@@ -78,6 +78,11 @@ struct BoardStore {
                 }
             }
             drawing = PKDrawing(strokes: strokes)
+        }
+        for index in blocks.indices.reversed() where blocks[index].kind == .pdf && blocks[index].pdfSizes == nil {
+            // A missing or unreadable source must not lock the entire legacy notebook.
+            // expandPDF stages both values and leaves the old spread intact on failure.
+            try? Documents.expandPDF(&blocks[index], drawing: &drawing)
         }
         return Board(drawing: drawing, zoom: file.zoom, center: file.center,
                      blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups)
@@ -123,9 +128,10 @@ struct Notebook: Identifiable, Codable, Hashable {
     var filename: String
     var archived = false
     var waitingForName: Bool? = nil
+    var category: String? = nil
     // Never honor a path supplied by the decoded index.
     var directory: URL = .applicationSupportDirectory
-    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName }
+    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category }
     var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
 }
 
@@ -389,6 +395,26 @@ final class Library: ObservableObject {
         if books.filter({ !$0.archived }).count == 1 && !item.archived { try create(Board(), title: "") }
         var next = books
         if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
+        try persist(next)
+    }
+
+    var categories: [String] {
+        Set(books.compactMap { $0.archived ? nil : $0.category }).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+    }
+
+    func categorize(_ book: Notebook, as label: String?) throws {
+        guard book.directory == directory,
+              let index = books.firstIndex(where: { $0.id == book.id && !$0.archived }) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let name = (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.count <= 32, !name.contains(where: \.isNewline) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        var next = books
+        next[index].category = name.isEmpty ? nil : name
         try persist(next)
     }
 

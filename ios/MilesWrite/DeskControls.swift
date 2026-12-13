@@ -109,7 +109,7 @@ extension WritingDesk {
     }
 
     func showTutor(auto: Bool) {
-        guard !tutorVisible else { return }
+        tutorPlacement &+= 1
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
         if let point = board.summonCenter {
@@ -121,23 +121,20 @@ extension WritingDesk {
 
     private func tutor(in size: CGSize) -> some View {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
-                   key: "tutor.pose." + library.workspace + "." + book.id.uuidString) {
-            AssistantPanel(account: account, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
+                   placement: tutorPlacement) {
+            AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
-                              locate: { id, index in
+                              locate: { id, page in
                                   guard let block = board.blocks.first(where: { $0.id == id }) else { return }
-                                  if index >= 0 && index != block.page && index < Documents.pageCount(block) {
-                                      var destination = block
-                                      destination.page = index
-                                      board.apply(destination, centerNew: false)
-                                  }
-                                  board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
-                                  board.instrument = .move
-                                  board.selected = id
+                                  navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
+                                                       block: id, page: page))
                                   tutorVisible = false
-                              }, visible: board.visible, selectedID: board.selected)
+                              }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
+                                  tutorVisible = false
+                                  openResult(hit.book, point: hit.point, id: hit.block, page: hit.page)
+                              })
         }.id(account.subject)
     }
 
@@ -161,18 +158,8 @@ extension WritingDesk {
                 }
             }
             Divider()
-            Button("新建画板", systemImage: "plus") { perform { try create(Board()) } }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
             fileExtras
-            Button("所有画板", systemImage: "rectangle.stack") { if saveCurrent() { panel = .library } }
-            Button("账户与云端", systemImage: "person.crop.circle") { panel = .account }
-            Button("最新更新", systemImage: "clock") { panel = .journal }
-            Button("使用教程", systemImage: "questionmark.circle") { panel = .help }
-            Menu("缩放") {
-                ForEach([25, 50, 100, 200, 400, 800], id: \.self) { scale in
-                    Button("\(scale)%") { board.setZoom(CGFloat(scale) / 100) }
-                }
-            }
         } label: {
             HStack {
                 Text(verbatim: book.name).lineLimit(1).font(.system(size: 15))
@@ -268,9 +255,9 @@ extension WritingDesk {
             }
             dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
-                if tutorVisible { tutorVisible = false } else { showTutor(auto: false) }
+                showTutor(auto: false)
             }
-            dockButton("settings", "设置", step, false) { closePopups(); showSettings = true }
+            dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
         }.padding(4).deskMaterial()
     }
 
@@ -418,8 +405,8 @@ extension WritingDesk {
         let index = items.firstIndex(where: { $0.id == board.selected }) ?? (offset > 0 ? -1 : 0)
         let item = items[(index + offset + items.count) % items.count]
         board.selected = item.id
-        if !board.visible.intersects(item.frame) {
-            board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY))
+        if !item.isVisible(in: board.visible) {
+            board.go(to: item.focusCenter)
         }
     }
 }

@@ -334,10 +334,23 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
     private static var offline = false
     private static var attempts = 0
 
-    static func update(_ data: Data?, offline: Bool) {
+    private static var hold: String?
+    private static var tokenStatus = 200
+    private static var stopped = 0
+    private static var waiting = 0
+    private static var uploadMethods: [String] = []
+    private static var partial = false
+
+    static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
         Self.offline = offline
+        Self.hold = hold
+        Self.tokenStatus = tokenStatus
+        Self.partial = partial
+        stopped = 0
+        waiting = 0
+        uploadMethods = []
         payload = data
         attempts = 0
     }
@@ -350,7 +363,17 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    static var transfers: (held: Int, cancelled: Int, methods: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (waiting, stopped, uploadMethods)
+    }
+
+    override func stopLoading() {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        if request.url?.path == Self.hold { Self.stopped += 1 }
+    }
 
     override func startLoading() {
         guard let url = request.url else {
@@ -360,8 +383,17 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         Self.lock.lock()
         let data = Self.payload
         let fail = Self.offline
+        let status = Self.tokenStatus
+        let partial = Self.partial
         if url.path == "/drive/v3/changes" { Self.attempts += 1 }
+        if url.path == "/upload/drive/v3/files" {
+            Self.uploadMethods.append(request.value(forHTTPHeaderField: "Content-Range") ?? url.query ?? "")
+        }
+        let hold = url.path == Self.hold
+        if hold { Self.waiting += 1 }
         Self.lock.unlock()
+        if hold { return } // A connection which never delivers its response.
+        var responseCode = 200
         let fixture = "drive-unittest"
         var headers = ["Content-Type": "application/json"]
         let json: [String: Any]
@@ -375,6 +407,7 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
                 return
             }
+            responseCode = status
             json = ["subject": fixture, "token": "mock", "expires": 4_000_000_000_000]
         case "/drive/v3/changes/startPageToken":
             json = ["startPageToken": "initial"]
@@ -391,13 +424,29 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         case "/drive/v3/files/mock":
             json = [:]
         case "/upload/drive/v3/files":
-            headers["Location"] = "https://www.googleapis.com/upload/drive/v3/files"
+            if let range = request.value(forHTTPHeaderField: "Content-Range") {
+                let parts = range.split(whereSeparator: { " -/".contains($0) })
+                guard parts.count == 4, let end = Int(parts[2]), let size = Int(parts[3]) else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                if end + 1 < size {
+                    responseCode = 308
+                    headers["Range"] = "bytes=0-\(partial ? end - 1 : end)"
+                }
+            } else if url.query?.contains("uploadType=multipart") == true {
+                let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
+                guard type.hasPrefix("multipart/related; boundary=") else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+            } else { headers["Location"] = "https://www.googleapis.com/upload/drive/v3/files" }
             json = ["id": "test-id"]
         default:
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+        guard let response = HTTPURLResponse(url: url, statusCode: responseCode, httpVersion: "HTTP/1.1", headerFields: headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
@@ -554,5 +603,140 @@ extension CloudTests {
         XCTAssertThrowsError(try archive.apply(pack("title", String(repeating: "a", count: 101))))
         XCTAssertThrowsError(try archive.apply(pack("writer", "00000000-0000-1000-9000-000000000000")))
         XCTAssertEqual(try archive.copies().first?.title, "练习")
+    }
+}
+
+extension CloudTests {
+    @MainActor
+    private func withDriveFixture(timeout: Duration = .seconds(10),
+                                  test: @MainActor (CloudAccount, Library, URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = Library(root: root)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.protocolClasses = [DriveSessionStub.self]
+        let account = CloudAccount(configuration: config, stateDirectory: root, retryInterval: .milliseconds(20),
+                                   controlTimeout: timeout)
+        DriveSessionStub.update(nil, offline: false)
+        defer {
+            account.enableBackup(false)
+            account.session.invalidateAndCancel()
+            DriveSessionStub.update(nil, offline: false)
+            try? FileManager.default.removeItem(at: root)
+        }
+        account.configureSync(id: library.current.id, title: "guest", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "mock")
+        let local = library.current
+        defer { UserDefaults.standard.removeObject(forKey: "Drive.bidirectional." + local.id.uuidString) }
+        let board = try textBoard(["example": "pending ink"])
+        account.configureSync(id: local.id, title: local.name, library: library, save: { true }) { board }
+        let file = root.appending(path: "Drive-" + library.workspace + "-" + local.id.uuidString + ".plist")
+        try await test(account, library, file)
+    }
+
+    @MainActor
+    func testSilentDriveTokenAndUploadReleaseSettingsAndPermitRetry() async throws {
+        try await withDriveFixture(timeout: .milliseconds(500)) { account, _, _ in
+            for path in ["/write/api/drive-token", "/upload/drive/v3/files"] {
+                DriveSessionStub.update(nil, offline: false, hold: path)
+                let attempt = Task {
+                    await account.perform {
+                        let client = try await account.driveClient()
+                        try await client.upload([Data("{}".utf8)])
+                    }
+                }
+                try await eventually { DriveSessionStub.transfers.held == 1 && account.canCancel }
+                XCTAssertTrue(account.working)
+                XCTAssertFalse(account.progress.isEmpty)
+                try await eventually { !account.working && DriveSessionStub.transfers.cancelled > 0 }
+                await attempt.value
+                XCTAssertFalse(account.canCancel)
+                XCTAssertFalse(account.message.isEmpty)
+                XCTAssertTrue(account.inAccountWorkspace)
+            }
+            DriveSessionStub.update(nil, offline: false)
+            await account.perform {
+                let client = try await account.driveClient()
+                try await client.upload([Data("{}".utf8)])
+            }
+            XCTAssertFalse(account.working)
+            XCTAssertTrue(account.message.isEmpty)
+            XCTAssertEqual(DriveSessionStub.transfers.methods, ["uploadType=multipart&fields=id"])
+        }
+    }
+
+    @MainActor
+    func testCancelManualAndAutomaticTransfersPreservesDriveCheckpoint() async throws {
+        try await withDriveFixture { account, _, file in
+            DriveSessionStub.update(nil, offline: false, hold: "/upload/drive/v3/files")
+            let attempt = Task {
+                await account.perform {
+                    let client = try await account.driveClient()
+                    try await client.upload([Data("{}".utf8)])
+                }
+            }
+            try await eventually { DriveSessionStub.transfers.held == 1 && account.canCancel }
+            account.cancelOperation()
+            try await eventually { !account.working && DriveSessionStub.transfers.cancelled > 0 }
+            await attempt.value
+            XCTAssertFalse(account.canCancel)
+            XCTAssertFalse(account.message.isEmpty)
+
+            func checkpoint() throws -> CloudCheckpoint {
+                try PropertyListDecoder().decode(CloudCheckpoint.self, from: Data(contentsOf: file))
+            }
+            account.enableBackup(true)
+            try await eventually { account.syncing && DriveSessionStub.transfers.held == 2 }
+            let pending = try checkpoint()
+            XCTAssertFalse(pending.pending.isEmpty)
+            account.cancelSync()
+            try await eventually { DriveSessionStub.transfers.cancelled >= 2 }
+            XCTAssertTrue(account.backupEnabled && account.syncPaused)
+            XCTAssertFalse(account.syncing)
+            XCTAssertEqual(try checkpoint().pending, pending.pending)
+            DriveSessionStub.update(nil, offline: false)
+            account.retrySync()
+            try await eventually { !account.syncing && (try? checkpoint().pending.isEmpty) == true }
+            XCTAssertFalse(account.syncPaused)
+            XCTAssertEqual(try checkpoint().board, pending.board)
+            XCTAssertEqual(DriveSessionStub.transfers.methods, ["uploadType=multipart&fields=id"])
+        }
+    }
+
+    @MainActor
+    func testStaleDriveGrantDoesNotLeaveUserWaitingOrSendPayload() async throws {
+        for status in [403, 401] {
+            try await withDriveFixture { account, library, _ in
+                DriveSessionStub.update(nil, offline: false, tokenStatus: status)
+                await account.perform { _ = try await account.driveClient() }
+                XCTAssertFalse(account.working || account.drive)
+                XCTAssertFalse(account.message.isEmpty)
+                XCTAssertEqual(library.workspace.isEmpty, status == 401)
+                XCTAssertTrue(DriveSessionStub.transfers.methods.isEmpty)
+            }
+        }
+    }
+
+    @MainActor
+    func testLargeUploadHonorsChunkAcknowledgements() async throws {
+        try await withDriveFixture { account, _, _ in
+            let client = try await account.driveClient()
+            var pack = Data(repeating: 32, count: 4 * 1024 * 1024)
+            pack.append(Data("{}".utf8))
+            var percentages = [Int]()
+            try await client.upload([pack]) { percentages.append($0) }
+            XCTAssertEqual(percentages, [24, 49, 74, 99])
+            let requests = DriveSessionStub.transfers.methods
+            XCTAssertEqual(requests.count, 6)
+            XCTAssertEqual(requests.first, "uploadType=resumable&fields=id")
+            XCTAssertEqual(requests.last, "bytes 4194304-4194305/4194306")
+
+            DriveSessionStub.update(nil, offline: false, partial: true)
+            do {
+                try await client.upload([pack])
+                XCTFail("A partial acknowledgement must never advance to another chunk.")
+            } catch CloudFailure.transient {}
+            XCTAssertEqual(DriveSessionStub.transfers.methods.count, 2)
+        }
     }
 }

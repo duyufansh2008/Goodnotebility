@@ -43,12 +43,22 @@ extension WritingDesk {
     }
 
     func navigate(_ target: Destination) {
-        board.go(to: target.point)
-        if let id = target.block, var item = board.blocks.first(where: { $0.id == id }) {
-            if let page = target.page { item.page = page; board.apply(item, centerNew: false) }
-            board.instrument = .move
-            board.selected = id
+        guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
+            board.go(to: target.point)
+            return
         }
+        if let page = target.page, (0..<Documents.pageCount(item)).contains(page), item.page != page {
+            item.page = page
+            board.apply(item, centerNew: false)
+        }
+        board.instrument = .move
+        board.selected = id
+        if item.pdfSizes != nil, let actual = board.activeBlock {
+            board.tools.selectedPDF = item.id
+            let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
+            let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
+            board.go(to: destination, animated: false)
+        } else { board.go(to: target.point) }
     }
 
     func editNew(_ kind: BlockKind) {
@@ -75,17 +85,24 @@ extension WritingDesk {
             Button(action: openBlock) { icon(item.kind == .text || item.kind == .sheet ? "pencil" : "book") }
                 .accessibilityLabel("打开或编辑")
             if [.pdf, .epub, .word, .presentation].contains(item.kind) {
+                let count = Documents.pageCount(item)
+                let range = Documents.spreadRange(item.page, count: count, mode: item.mode)
                 Button { page(item, -1) } label: { icon("chevron.left") }
-                    .accessibilityLabel("上一页").disabled(item.page == 0)
+                    .accessibilityLabel("上一页").disabled(range.lowerBound == 0)
                 Text("\(item.page + 1)").monospacedDigit()
-                Button { page(item, 1) } label: { icon("chevron.right") }.accessibilityLabel("下一页")
+                Button { page(item, 1) } label: { icon("chevron.right") }
+                    .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
-            Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
-            Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+            if !item.continuousPDF {
+                Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
+                Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+            }
             Menu {
-                Button("向左旋转 15°") { rotate(item, -.pi/12) }
-                Button("向右旋转 15°") { rotate(item, .pi/12) }
-                Button("转正") { rotate(item, -item.rotation) }
+                if !item.continuousPDF {
+                    Button("向左旋转 15°") { rotate(item, -.pi/12) }
+                    Button("向右旋转 15°") { rotate(item, .pi/12) }
+                    Button("转正") { rotate(item, -item.rotation) }
+                }
                 Button("复制") {
                     var copy = item
                     copy.id = UUID().uuidString
@@ -94,9 +111,13 @@ extension WritingDesk {
                 }
                 if item.supportsMarkup {
                     Button(item.mode == "double" ? "单页" : "双页") {
-                        var copy = item
-                        copy.mode = item.mode == "double" ? "single" : "double"
-                        board.apply(copy, centerNew: false)
+                        let mode = item.mode == "double" ? "single" : "double"
+                        if item.kind == .pdf { changeMode(of: item, to: mode) }
+                        else {
+                            var copy = item
+                            copy.mode = mode
+                            board.apply(copy, centerNew: false)
+                        }
                     }
                     Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.drawing) } }
                 }
@@ -107,7 +128,8 @@ extension WritingDesk {
 
     func page(_ original: BoardBlock, _ step: Int) {
         var item = original
-        let next = item.page + step * (item.mode == "double" ? 2 : 1)
+        let stride = Documents.paired(item.mode) ? 2 : 1
+        let next = item.page - item.page % stride + step * stride
         guard next >= 0, next < Documents.pageCount(item) else { return }
         item.page = next
         board.apply(item)
@@ -175,11 +197,20 @@ extension WritingDesk {
     }
 
     func placePDF(_ data: Data) {
-        perform {
-            guard data.count <= Documents.maxBytes, let first = try Documents.document(data).page(at: 0)
-            else { throw DocumentError.invalid }
-            let size = Documents.fit(first.bounds(for: .cropBox).size, in: CGSize(width: 680, height: 860))
-            staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: size), data: data)
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let sizes = try await Task.detached(priority: .userInitiated) {
+                    guard data.count <= Documents.maxBytes else { throw DocumentError.large }
+                    return try Documents.pageSizes(Documents.document(data))
+                }.value
+                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
+                      let first = sizes.first else { return }
+                staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
+                                    data: data, pdfSizes: sizes)
+            } catch { board.issue = error.localizedDescription }
         }
     }
 

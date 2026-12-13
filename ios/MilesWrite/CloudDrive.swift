@@ -117,6 +117,7 @@ struct CloudArchive {
             changes.removeAll(keepingCapacity: true)
         }
         func add(_ key: String, _ item: Object) throws {
+            try Task.checkCancellation()
             let data = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys, .withoutEscapingSlashes])
             let hash = Data(SHA256.hash(data: data))
             hashes[key] = hash
@@ -311,10 +312,12 @@ struct CloudDrive {
     let account: CloudAccount
     let grant: Grant
     let generation: UInt64
+    let interactive: Bool
     private let root = URL(string: "https://www.googleapis.com/drive/v3/files")!
 
     private func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
-                          contentSize: Int? = nil) async throws -> (Data, HTTPURLResponse) {
+                          type: String = "application/json", contentSize: Int? = nil,
+                          downloadSize: Int = 0, contentRange: String? = nil) async throws -> (Data, HTTPURLResponse) {
         guard url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
               grant.expires > Date().timeIntervalSince1970 * 1000,
@@ -327,17 +330,27 @@ struct CloudDrive {
         request.httpMethod = method
         request.httpBody = data
         request.setValue("Bearer " + grant.token, forHTTPHeaderField: "Authorization")
-        if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if data != nil { request.setValue(type, forHTTPHeaderField: "Content-Type") }
+        if let contentRange { request.setValue(contentRange, forHTTPHeaderField: "Content-Range") }
         if let contentSize {
             request.setValue("application/json", forHTTPHeaderField: "X-Upload-Content-Type")
             request.setValue(String(contentSize), forHTTPHeaderField: "X-Upload-Content-Length")
         }
-        let (body, response) = try await account.session.data(for: request)
+        if interactive, method == "GET" {
+            await account.driveProgress(String(localized: "正在读取 Drive…"))
+        }
+        // Bound both network silence and total transfer time. Actual
+        // attachment transfers get extra time proportional to payload size.
+        request.timeoutInterval = 20
+        let bytes = max(downloadSize, data?.count ?? 0)
+        let deadline = account.controlTimeout + .seconds(bytes / (96 * 1024))
+        let (body, response) = try await CloudTransport.send(request, session: account.session, deadline: deadline)
         try Task.checkCancellation()
         guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         switch http.statusCode {
         case 200..<300: break
+        case 308 where contentRange != nil: break // Drive Resume Incomplete, never follow as a redirect
         case 410: throw CloudFailure.conflict
         case 408, 429, 500...599: throw CloudFailure.transient
         case 401, 403: throw CloudFailure.service(String(localized: "Google Drive 拒绝访问，请检查授权或可用空间。"))
@@ -360,7 +373,7 @@ struct CloudDrive {
             guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
             return stored
         }
-        let (data, _) = try await transfer(url)
+        let (data, _) = try await transfer(url, downloadSize: size)
         guard data.count == size else { throw CloudFailure.invalid }
         if let digest {
             guard checksum(data) == digest else { throw CloudFailure.invalid }
@@ -419,26 +432,65 @@ struct CloudDrive {
         try await upload(CloudArchive.packs(title: title, board: board))
     }
 
-    private func postFile(name: String, data pack: Data) async throws {
+    private func postFile(name: String, data pack: Data, progress: (@MainActor (Int) -> Void)? = nil) async throws {
         let metadata: [String: Any] = ["name": name, "parents": ["appDataFolder"], "mimeType": "application/json"]
-        let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
-        let (_, response) = try await transfer(url, method: "POST",
-            data: JSONSerialization.data(withJSONObject: metadata), contentSize: pack.count)
-        guard let value = response.value(forHTTPHeaderField: "Location"),
-              let destination = URL(string: value), destination.path == "/upload/drive/v3/files" else {
-            throw CloudFailure.invalid
+        let description = try JSONSerialization.data(withJSONObject: metadata)
+        let data: Data
+        if pack.count <= 4 * 1024 * 1024 {
+            // Small stroke batches need only one round trip. Use Drive's
+            // multipart/related API, not a separate upload session per batch.
+            let boundary = "miles-" + UUID().uuidString
+            let header = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            var body = Data(header.utf8)
+            body.append(description)
+            body.append(Data(("\r\n" + header).utf8))
+            body.append(pack)
+            body.append(Data(("\r\n--" + boundary + "--\r\n").utf8))
+            let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id")!
+            data = try await transfer(url, method: "POST", data: body, type: "multipart/related; boundary=" + boundary).0
+        } else {
+            let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
+            let (_, response) = try await transfer(url, method: "POST", data: description, contentSize: pack.count)
+            guard let value = response.value(forHTTPHeaderField: "Location"), let destination = URL(string: value),
+                  destination.path == "/upload/drive/v3/files" else { throw CloudFailure.invalid }
+            // Google requires 256 KiB multiples before the last chunk. A
+            // stalled PUT therefore holds at most one MiB and has a short
+            // independent deadline. Do not advance on partial acknowledgments.
+            var offset = 0
+            while true {
+                try Task.checkCancellation()
+                let end = min(offset + 1024 * 1024, pack.count)
+                let range = "bytes \(offset)-\(end - 1)/\(pack.count)"
+                let (reply, response) = try await transfer(destination, method: "PUT",
+                    data: pack.subdata(in: offset..<end), contentRange: range)
+                if end == pack.count {
+                    guard response.statusCode != 308 else { throw CloudFailure.transient }
+                    data = reply
+                    break
+                }
+                guard response.statusCode == 308,
+                      response.value(forHTTPHeaderField: "Range") == "bytes=0-\(end - 1)" else {
+                    throw CloudFailure.transient
+                }
+                offset = end
+                await progress?(end * 100 / pack.count)
+            }
         }
-        let (data, _) = try await transfer(destination, method: "PUT", data: pack)
         guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = file["id"] as? String, !id.isEmpty else { throw CloudFailure.invalid }
     }
 
-    func upload(_ packs: [Data]) async throws {
+    func upload(_ packs: [Data], progress: (@MainActor (Int) -> Void)? = nil) async throws {
         var uploaded = 0
         do {
             for pack in packs {
+                try Task.checkCancellation()
+                if interactive {
+                    await account.driveProgress(String(localized: "正在同步到 Drive · \(uploaded + 1) / \(packs.count)"))
+                }
                 let name = "miles-write-v1-" + UUID().uuidString.lowercased() + ".json"
-                try await postFile(name: name, data: pack)
+                try await postFile(name: name, data: pack, progress: progress)
+                try Task.checkCancellation()
                 uploaded += 1
             }
         } catch {
@@ -451,12 +503,14 @@ struct CloudDrive {
 }
 
 extension CloudAccount {
-    func driveClient() async throws -> CloudDrive {
+    func driveClient(interactive: Bool = true) async throws -> CloudDrive {
         guard inAccountWorkspace, drive else { throw CloudFailure.identity }
+        if interactive { driveProgress(String(localized: "正在验证 Drive 授权…")) }
         let data = try await request("drive-token", method: "POST")
         let grant = try JSONDecoder().decode(CloudDrive.Grant.self, from: data)
         guard !subject.isEmpty, grant.subject == subject else { throw CloudFailure.identity }
-        return CloudDrive(account: self, grant: grant, generation: generation)
+        guard !grant.token.isEmpty, grant.expires > Date().timeIntervalSince1970 * 1000 else { throw CloudFailure.invalid }
+        return CloudDrive(account: self, grant: grant, generation: generation, interactive: interactive)
     }
 }
 
@@ -838,6 +892,7 @@ extension CloudDrive {
 
     func uploadPreferences(_ prefs: DrivePreferences) async throws {
         try prefs.validate()
+        if interactive { await account.driveProgress(String(localized: "正在同步到 Drive")) }
         try await postFile(name: Self.preferencesName, data: JSONEncoder().encode(prefs))
     }
 
