@@ -147,10 +147,10 @@ final class InkTiles {
 }
 
 extension PKStroke {
-    // Solid monoline and marker geometry has no texture variation. Tag only
+    // PencilKit can decode archived monoline as pen. Tag only
     // strokes whose masks describe the entire filled footprint, never imported masks.
     static let milesSolidSeed: UInt32 = 0x4D570501
     var hasMilesFootprint: Bool {
-        randomSeed == Self.milesSolidSeed && mask != nil && (ink.inkType == .monoline || ink.inkType == .marker)
+        randomSeed == Self.milesSolidSeed && mask != nil && (ink.inkType == .monoline || ink.inkType == .pen || ink.inkType == .marker)
     }
 }

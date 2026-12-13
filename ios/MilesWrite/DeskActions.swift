@@ -1,5 +1,8 @@
 import PencilKit
 import SwiftUI
+import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
 import PDFKit
 import VisionKit
 import UniformTypeIdentifiers
@@ -181,11 +184,39 @@ extension WritingDesk {
         }
     }
 
-    func load(_ url: URL) {
-        guard url.isFileURL, !busy else { return }
+    func importPhoto(_ item: PhotosPickerItem) {
+        guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { throw DocumentError.invalid }
+                guard data.count <= Documents.maxBytes else { throw DocumentError.large }
+                let block = try await Task.detached(priority: .userInitiated) {
+                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let type = CGImageSourceGetType(source),
+                          let ext = UTType(type as String)?.preferredFilenameExtension,
+                          let image = Documents.thumbnail(data, maxPixel: 1600) else { throw DocumentError.invalid }
+                    let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
+                    return BoardBlock(kind: .image, title: String(localized: "照片") + "." + ext,
+                                      frame: CGRect(origin: .zero, size: size), data: data)
+                }.value
+                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+                staged = block
+            } catch { board.issue = error.localizedDescription }
+        }
+    }
+
+    func load(_ url: URL, importedCopy: Bool = false) {
+        guard url.isFileURL, !busy else { return }
+        busy = true
+        Task {
+            defer {
+                busy = false
+                if importedCopy && url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             do {
                 let ext = url.pathExtension.lowercased()
                 if ["mwpk", "mileswrite", "json"].contains(ext) {
@@ -200,9 +231,12 @@ extension WritingDesk {
                         if ext == "mwpk" { return try BoardStore.decode(data) }
                         return try WebBoard.read(data, viewport: viewport)
                     }.value
+                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
                     try create(new, url.deletingPathExtension().lastPathComponent)
                 } else {
-                    staged = try await Documents.load(url)
+                    let file = try await Documents.load(url)
+                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+                    staged = file
                 }
             } catch { board.issue = error.localizedDescription }
         }
@@ -254,7 +288,7 @@ extension WritingDesk {
         Task {
             defer { busy = false }
             do {
-                let title = try await Tutor.name(session: account.session,
+                let title = try await Tutor.name(account: account,
                     context: "",
                     snapshot: board.snapshot())
                 guard library.current.id == id else { return }
@@ -290,5 +324,28 @@ struct ScanCamera: UIViewControllerRepresentable {
             guard let data = document.dataRepresentation() else { finished(.failure(DocumentError.invalid)); return }
             finished(.success(data))
         }
+    }
+}
+
+
+/// Import a provider-owned copy, including cloud files and custom notebook extensions.
+/// Presented through the desk's single sheet so an earlier hidden picker cannot consume the event.
+struct BoardFilePicker: UIViewControllerRepresentable {
+    let finish: (URL?) -> Void
+    func makeCoordinator() -> Delegate { Delegate(finish) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .content], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    final class Delegate: NSObject, UIDocumentPickerDelegate {
+        let finish: (URL?) -> Void
+        init(_ finish: @escaping (URL?) -> Void) { self.finish = finish }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(urls.first)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
     }
 }

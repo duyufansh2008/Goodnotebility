@@ -122,7 +122,7 @@ extension WritingDesk {
     private func tutor(in size: CGSize) -> some View {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
                    key: "tutor.pose." + library.workspace + "." + book.id.uuidString) {
-            AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
+            AssistantPanel(account: account, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },

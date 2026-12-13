@@ -72,10 +72,12 @@ struct InkRecognition: View {
                     HStack {
                         Spacer()
                         Button(searchText("复制文字")) {
+                            acceptResult()
                             UIPasteboard.general.string = text
                             dismiss()
                         }.buttonStyle(.bordered).disabled(trimmed.isEmpty)
                         Button(searchText("插入文字")) {
+                            acceptResult()
                             let value = trimmed
                             dismiss()
                             insert(value)
@@ -190,6 +192,12 @@ struct InkRecognition: View {
                 }
             } catch { correctionMessage = error.localizedDescription }
         }
+    }
+
+    private func acceptResult() {
+        guard model == .temporal, InkTrainer.enabled else { return }
+        let accepted = text, profile = workspace, original = transcript
+        Task { await BoardSearchIndex.shared.accepted(original, revised: accepted, workspace: profile) }
     }
 
     private func restart() {

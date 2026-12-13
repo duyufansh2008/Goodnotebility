@@ -17,63 +17,82 @@ struct AccountPanel: View {
     @State private var confirmBackup = false
     @State private var showingJournal = false
 
+    private enum Detail: String, Identifiable {
+        case guest, history, preferences
+        var id: String { rawValue }
+    }
+    @State private var detail: Detail?
+    @AppStorage("lowPower") private var lowPower = false
+
     var body: some View {
-        NavigationStack {
-            Form {
-                if account.working {
-                    ProgressView("正在连接…")
-                } else if !account.message.isEmpty {
-                    Text(account.message).font(.callout)
-                }
-                if account.subject.isEmpty {
-                    signIn
-                } else {
-                    signedIn
-                }
-                Section("这台设备") {
-                    NavigationLink {
-                        BoardHistoryPanel(account: account)
-                    } label: {
-                        Label("当前画板的历史版本", systemImage: "clock.arrow.circlepath")
-                    }.accessibilityIdentifier("board-history")
-                }
-                Section("数据说明") {
-                    Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
-                    Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
-                }
-                .font(.footnote)
+        VStack(alignment: .leading, spacing: 16) {
+            if account.working {
+                ProgressView("正在连接…").frame(minHeight: 44)
+            } else if !account.message.isEmpty {
+                Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            .navigationTitle("账号与云端")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.disabled(account.working)
+            if account.subject.isEmpty { signIn } else { signedIn }
+            SettingsCard("这台设备") {
+                drillDown("当前画板的历史版本", icon: "clock.arrow.circlepath", target: .history)
+                    .accessibilityIdentifier("board-history")
+            }
+            SettingsCard("数据说明") {
+                Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
+                    .font(.subheadline)
+            }
+        }
+        .buttonStyle(.borderless)
+        .disabled(account.working)
+        .sheet(item: $detail) { page in
+            NavigationStack {
+                Group {
+                    switch page {
+                    case .guest: GuestBoardPicker(account: account)
+                    case .history: BoardHistoryPanel(account: account)
+                    case .preferences: DriveSettingsPanel(account: account)
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { detail = nil }.disabled(account.working)
+                    }
                 }
             }
-            .disabled(account.working)
             .interactiveDismissDisabled(account.working)
-            .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
-            .onAppear { account.accountPanelVisible = true }
-            .onDisappear { account.accountPanelVisible = false }
-            .task { await account.perform { try await account.refresh() } }
-            .onChange(of: account.subject) { _, _ in resetList() }
-            .onChange(of: account.drive) { _, _ in resetList() }
-            .onChange(of: account.visitingGuest) { _, _ in resetList() }
-            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+        }
+        .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
+        .onAppear { account.accountPanelVisible = true }
+        .onDisappear { account.accountPanelVisible = false }
+        .task { await account.perform { try await account.refresh() } }
+        .onChange(of: account.subject) { _, _ in resetList(); detail = nil }
+        .onChange(of: account.drive) { _, _ in resetList() }
+        .onChange(of: account.visitingGuest) { _, _ in resetList(); detail = nil }
+        .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+    }
+
+    private func drillDown(_ label: LocalizedStringKey, icon: String, target: Detail) -> some View {
+        Button { detail = target } label: {
+            HStack {
+                Label(label, systemImage: icon)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
         }
     }
 
     @ViewBuilder private var signIn: some View {
-        Section {
+        SettingsCard("账户") {
             googleButton
-        } footer: {
             Text("在系统浏览器中登录 Google，可选择授权访问 Miles Write 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。")
-        }
-        Section {
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
             DisclosureGroup("管理员登录") {
                 TextField("账号", text: $username).textInputAutocapitalization(.never)
-                    .autocorrectionDisabled().textContentType(.username)
-                SecureField("密码", text: $password).textContentType(.password)
+                    .autocorrectionDisabled().textContentType(.username).textFieldStyle(.roundedBorder)
+                SecureField("密码", text: $password).textContentType(.password).textFieldStyle(.roundedBorder)
                 Button("登录") {
                     Task {
                         defer { password = "" }
@@ -87,31 +106,31 @@ struct AccountPanel: View {
     private var googleButton: some View {
         Button { Task { await account.perform { try await account.google() } } } label: {
             Label("使用 Google 登录", systemImage: "person.crop.circle")
-        }
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
+                .foregroundStyle(.white)
+                .settingsGlass(lowPower: lowPower, tinted: true)
+        }.buttonStyle(.plain).accessibilityIdentifier("settings-sign-in")
     }
 
     @ViewBuilder private var signedIn: some View {
-        Section {
-            Label(account.isAdmin ? "管理员已登录" : "已登录", systemImage: "person.crop.circle.badge.checkmark")
+        SettingsCard("账户") {
+            Label(account.isAdmin ? String(localized: "管理员已登录") : String(localized: "已登录"), systemImage: "person.crop.circle.badge.checkmark")
             Button("共享更新日志") { showingJournal = true }
-            Button(account.visitingGuest ? "返回账号画板" : "切换到游客画板") {
+            Button(account.visitingGuest ? String(localized: "返回账号画板") : String(localized: "切换到游客画板")) {
                 do { try account.changeWorkspace(guest: !account.visitingGuest) }
                 catch { account.message = error.localizedDescription }
             }.accessibilityIdentifier("workspace-switch")
         }
         if account.inAccountWorkspace {
-            Section {
-                NavigationLink {
-                    GuestBoardPicker(account: account)
-                } label: {
-                    Label("从游客空间复制画板", systemImage: "doc.on.doc")
-                }.accessibilityIdentifier("guest-copy-open")
-            } footer: {
+            SettingsCard("游客画板") {
+                drillDown("从游客空间复制画板", icon: "doc.on.doc", target: .guest)
+                    .accessibilityIdentifier("guest-copy-open")
                 Text("选择本机游客画板，复制到当前账号的书架。原件仍在游客空间，副本默认不上传。")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         if account.subject != "admin", account.inAccountWorkspace {
-            Section {
+            SettingsCard("Google Drive") {
                 if account.drive {
                     if account.hasSource {
                         LabeledContent("当前画板", value: account.sourceTitle)
@@ -150,11 +169,8 @@ struct AccountPanel: View {
                     if importBoard != nil {
                         Button("读取云端画板", systemImage: "icloud.and.arrow.down") { refresh() }
                     }
-                    NavigationLink {
-                        DriveSettingsPanel(account: account)
-                    } label: {
-                        Label("同步原生版偏好", systemImage: "slider.horizontal.3")
-                    }
+                    Divider()
+                    drillDown("同步原生版偏好", icon: "slider.horizontal.3", target: .preferences)
                     Button("断开 Drive", role: .destructive) { disconnecting = true }
                         .confirmationDialog("这也会断开网页版同步，已上传的画板将保留。", isPresented: $disconnecting, titleVisibility: .visible) {
                             Button("断开连接", role: .destructive) {
@@ -165,13 +181,11 @@ struct AccountPanel: View {
                     googleButton
                     Text("重新登录并授予 Drive 权限可传输画板。").font(.caption)
                 }
-            } header: {
-                Text("Google Drive")
-            } footer: {
                 Text("手动上传会新建副本。开启同步后，当前画板会在前台检查和上传改动。结束书写后，不同对象的改动会自动合并，冲突时可选择保留哪个版本。合并前的原件可从本机历史恢复。关闭同步、退出或切换账号会保留画板，重新登录后需再次确认同步。")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if account.drive, !copies.isEmpty, owner == account.subject {
-                Section("云端画板") {
+                SettingsCard("云端画板") {
                     ForEach(copies) { copy in
                         Menu {
                             Button("仅另存本机副本", systemImage: "arrow.down.doc") {
@@ -209,7 +223,7 @@ struct AccountPanel: View {
                 }
             }
         }
-        Section {
+        SettingsCard {
             Button("退出登录", role: .destructive) {
                 Task { await account.perform { try await account.logout() } }
             }
@@ -237,9 +251,9 @@ struct AccountPanel: View {
                 cursor = start
                 copies = result.filter { id == nil || $0.id == id }
                 if copies.isEmpty {
-                    account.message = id == nil ? "暂时没有云端画板" : "找不到此云端画板。本机内容已保留，可关闭同步后另建云端副本。"
+                    account.message = id == nil ? String(localized: "暂时没有云端画板") : String(localized: "找不到此云端画板。本机内容已保留，可关闭同步后另建云端副本。")
                 } else {
-                    account.message = "点按下方画板，选择另存方式。"
+                    account.message = String(localized: "点按下方画板，选择另存方式。")
                 }
             }
         }
@@ -252,7 +266,7 @@ struct AccountPanel: View {
                 let (title, data) = try exportBoard()
                 let client = try await account.driveClient()
                 try await client.push(title: title, board: data)
-                account.message = "副本已上传"
+                account.message = String(localized: "副本已上传")
                 copies = []
             }
         }
@@ -418,7 +432,7 @@ private struct BoardHistoryPanel: View {
                     do {
                         try account.captureHistory()
                         load()
-                        notice = "当前版本已保存在本机。"
+                        notice = String(localized: "当前版本已保存在本机。")
                     } catch { notice = error.localizedDescription }
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote) }
@@ -459,11 +473,11 @@ private struct BoardHistoryPanel: View {
 
     private func reason(_ key: String) -> String {
         switch key {
-        case "cloud": return "含远端冲突项"
-        case "merge": return "自动合并前"
-        case "conflict": return "解决冲突前"
-        case "removed": return "云端删除前"
-        default: return "手动保存"
+        case "cloud": return String(localized: "含远端冲突项")
+        case "merge": return String(localized: "自动合并前")
+        case "conflict": return String(localized: "解决冲突前")
+        case "removed": return String(localized: "云端删除前")
+        default: return String(localized: "手动保存")
         }
     }
 }
@@ -497,7 +511,7 @@ private struct DriveSettingsPanel: View {
             if !account.message.isEmpty { Text(account.message) }
             if let snapshot {
                 Section("来自 Drive 的偏好") {
-                    LabeledContent("外观", value: snapshot.appearance == "system" ? "跟随系统" : (snapshot.appearance == "dark" ? "深色" : "浅色"))
+                    LabeledContent(String(localized: "外观"), value: snapshot.appearance == "system" ? String(localized: "跟随系统") : (snapshot.appearance == "dark" ? String(localized: "深色") : String(localized: "浅色")))
                     LabeledContent("单指书写", value: status(snapshot.fingerDrawing))
                     LabeledContent("形状整理", value: status(snapshot.shapes))
                     LabeledContent("悬停", value: status(snapshot.hover))
@@ -518,7 +532,7 @@ private struct DriveSettingsPanel: View {
                         guard owner == account.generation else { throw CloudFailure.identity }
                         let client = try await account.driveClient()
                         try await client.uploadPreferences(DrivePreferences())
-                        account.message = "偏好已上传。"
+                        account.message = String(localized: "偏好已上传。")
                         snapshot = nil
                     }
                 }
@@ -527,11 +541,11 @@ private struct DriveSettingsPanel: View {
         .confirmationDialog("将六项偏好应用于这台设备？", isPresented: $download, titleVisibility: .visible) {
             Button("应用偏好") {
                 guard let snapshot, owner == account.generation, account.inAccountWorkspace else { return }
-                do { try snapshot.install(); account.message = "已应用偏好。" }
+                do { try snapshot.install(); account.message = String(localized: "已应用偏好。") }
                 catch { account.message = error.localizedDescription }
             }
         }
     }
 
-    private func status(_ flag: Bool) -> String { flag ? "开" : "关" }
+    private func status(_ flag: Bool) -> String { flag ? String(localized: "开") : String(localized: "关") }
 }

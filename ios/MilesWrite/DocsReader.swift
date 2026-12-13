@@ -6,7 +6,9 @@ import SwiftUI
 
 struct DocumentReader: View {
     @Binding var block: BoardBlock
+    @State private var leaveFocus = false
     var drawing = PKDrawing()
+    var focus = false
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
     @State private var annotated: URL?
@@ -154,6 +156,13 @@ struct DocumentReader: View {
                 Text("PDF 使用当前分页预览，排版和内容可能与原件不同。原文件和可编辑笔迹保留在画板中。")
             }
             .task { await open() }
+        }
+        .background {
+            if focus { FocusPinch { leaveFocus = true } }
+        }
+        .confirmationDialog("退出专注模式？", isPresented: $leaveFocus, titleVisibility: .visible) {
+            Button("返回画板") { dismiss() }
+            Button("继续专注", role: .cancel) {}
         }
         .onDisappear { player?.pause() }
     }
@@ -572,6 +581,7 @@ private struct DocumentVideo: View {
 
 private struct DocumentNavigator: View {
     @Binding var block: BoardBlock
+    @State private var leaveFocus = false
     let count: Int
     let chapters: [String]
     let pdf: PDFDocument?

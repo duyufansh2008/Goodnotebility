@@ -1480,23 +1480,6 @@
         }
       }
     },
-    "直尺": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ruler"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直尺"
-          }
-        }
-      }
-    },
     "省电模式": {
       "extractionState": "manual",
       "localizations": {
@@ -2564,6 +2547,278 @@
           "stringUnit": {
             "state": "translated",
             "value": "已重設視窗位置"
+          }
+        }
+      }
+    },
+    "专注模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus Mode"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "專注模式"
+          }
+        }
+      }
+    },
+    "专注阅读": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focused Reading"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "專注閱讀"
+          }
+        }
+      }
+    },
+    "文件居中停留 20 秒后，轻点「专注」即可单独阅读。双指大幅捏合即可退出。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the document centered for 20 seconds, then tap Focus to read it on its own. Pinch far inward with two fingers to exit."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件置中停留 20 秒後，輕點「專注」即可單獨閱讀。雙指大幅捏合即可退出。"
+          }
+        }
+      }
+    },
+    "AI 与画布助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI and Canvas Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 與畫布助教"
+          }
+        }
+      }
+    },
+    "AI 模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Models"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 模型"
+          }
+        }
+      }
+    },
+    "本机笔迹采样": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-Device Handwriting Samples"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機筆跡取樣"
+          }
+        }
+      }
+    },
+    "自动学习手写样本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learn from Handwriting Automatically"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動學習手寫樣本"
+          }
+        }
+      }
+    },
+    "仅在本机学习书写节奏，以及笔迹融合中高可信或你确认的单字笔形。样本不随画板同步。关闭后停止自动采样，已有样本会保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your device learns your writing rhythm and the shapes of individual characters that you confirm or that combined recognition identifies with high confidence. Samples stay on this device and do not sync with boards. Turning this off stops automatic collection and keeps existing samples."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅在本機學習書寫節奏，以及筆跡融合中高可信或你確認的單字筆形。樣本不隨畫板同步。關閉後停止自動取樣，已有樣本會保留。"
+          }
+        }
+      }
+    },
+    "清除本机手写样本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Local Handwriting Samples"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除本機手寫樣本"
+          }
+        }
+      }
+    },
+    "清除当前空间的自动学习样本和手动纠错记录？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear automatically learned samples and manual corrections for this workspace?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除目前空間的自動學習樣本和手動更正紀錄？"
+          }
+        }
+      }
+    },
+    "已清除本机手写样本，画板内容保持不变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local handwriting samples cleared. Your boards are unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除本機手寫樣本，畫板內容保持不變。"
+          }
+        }
+      }
+    },
+    "这台设备": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這部裝置"
+          }
+        }
+      }
+    },
+    "数据说明": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About Your Data"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料說明"
+          }
+        }
+      }
+    },
+    "游客画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guest Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訪客畫板"
+          }
+        }
+      }
+    },
+    "Google Drive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 雲端硬碟"
+          }
+        }
+      }
+    },
+    "云端画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端畫板"
           }
         }
       }

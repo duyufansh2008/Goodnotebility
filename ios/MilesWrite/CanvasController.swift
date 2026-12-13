@@ -78,6 +78,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let drag = UIPanGestureRecognizer()
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
+    private let rulerTap = UITapGestureRecognizer()
+    var inkWorkspace: String?
     let liveInk = LiveInk()
     private let tiles = InkTiles()
     var drawing: PKDrawing {
@@ -206,6 +208,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             self.cursor.confirmShape(at: point ?? CGPoint(x: self.canvas.bounds.midX, y: self.canvas.bounds.midY))
         }
+        rulerTap.numberOfTouchesRequired = 2
+        rulerTap.numberOfTapsRequired = 2
+        rulerTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        rulerTap.addTarget(self, action: #selector(toggleRuler))
+        rulerTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(rulerTap)
         pick.addTarget(self, action: #selector(tap(_:)))
         double.numberOfTapsRequired = 2
         double.addTarget(self, action: #selector(tap(_:)))
@@ -664,6 +672,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return touch.type != .pencil || instrument == .move || instrument == .text
         }
         return true
+    }
+
+    @objc private func toggleRuler() {
+        guard ready, !trace.trackingInput, !zoomingBoard, transformSource == nil else { return }
+        canvas.isRulerActive.toggle()
+        if canvas.isRulerActive && (instrument == .move || instrument == .text || instrument == .lasso) {
+            instrument = .pen
+        }
+        configureTool()
+        UIAccessibility.post(notification: .announcement, argument: canvas.isRulerActive
+            ? String(localized: "直尺已打开") : String(localized: "直尺已关闭"))
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {

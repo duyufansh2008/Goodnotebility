@@ -8,12 +8,12 @@ enum CloudFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .service(let message): return NSLocalizedString(message, comment: "")
-        case .invalid: return NSLocalizedString("无法验证服务器响应", comment: "")
-        case .exceeded: return NSLocalizedString("资料超过本机处理范围，请在网页中分批导出", comment: "")
-        case .identity: return NSLocalizedString("账号已变更，请重新打开", comment: "")
-        case .conflict: return NSLocalizedString("云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。", comment: "")
-        case .transient: return NSLocalizedString("Google Drive 暂不可用，请稍后重试。", comment: "")
-        case .unmappable: return NSLocalizedString("此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。", comment: "")
+        case .invalid: return String(localized: "无法验证服务器响应")
+        case .exceeded: return String(localized: "资料超过本机处理范围，请在网页中分批导出")
+        case .identity: return String(localized: "账号已变更，请重新打开")
+        case .conflict: return String(localized: "云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。")
+        case .transient: return String(localized: "Google Drive 暂不可用，请稍后重试。")
+        case .unmappable: return String(localized: "此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。")
         }
     }
 }
@@ -67,7 +67,7 @@ struct CloudLogin {
               query.first(where: { $0.name == "state" })?.value == state,
               let code = query.first(where: { $0.name == "code" })?.value,
               code.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
-            throw CloudFailure.service("Google 授权未完成，请重新登录")
+            throw CloudFailure.service(String(localized: "Google 授权未完成，请重新登录"))
         }
         return ["code": code, "state": state, "verifier": verifier]
     }
@@ -140,7 +140,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             if http.statusCode == 401 { clear() }
             if path == "drive-token", http.statusCode == 429 || http.statusCode >= 500 { throw CloudFailure.transient }
             let detail = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            throw CloudFailure.service(detail ?? "服务暂时不可用")
+            throw CloudFailure.service(detail ?? String(localized: "服务暂时不可用"))
         }
         return data
     }
@@ -213,7 +213,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             auth.presentationContextProvider = self
             auth.prefersEphemeralWebBrowserSession = true
             browser = auth
-            if !auth.start() { continuation.resume(throwing: CloudFailure.service("无法打开登录窗口")) }
+            if !auth.start() { continuation.resume(throwing: CloudFailure.service(String(localized: "无法打开登录窗口"))) }
         }
         let data = try await request("auth/google/ios", method: "POST", body: login.exchange(response))
         try accept(data)
@@ -323,7 +323,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             stopBackup()
             do {
                 guard let old = source, old.id == library.current.id, old.save() else {
-                    throw CloudFailure.service("请先保存当前画板，然后重试切换。")
+                    throw CloudFailure.service(String(localized: "请先保存当前画板，然后重试切换。"))
                 }
                 try library.activate(subject: owner)
                 source = nil
@@ -337,7 +337,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if !backupEnabled { restoreBackup() }
         if inAccountWorkspace, !backupEnabled, !UserDefaults.standard.bool(forKey: guestHintKey),
            (try? library.guestCandidates().isEmpty) == false {
-            backupMessage = NSLocalizedString("点按选择要复制到账号的游客画板", comment: "")
+            backupMessage = String(localized: "点按选择要复制到账号的游客画板")
         }
     }
 
@@ -362,7 +362,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         // The copies have new UUIDs with no Drive approval or checkpoint.
         dismissGuestHint()
-        message = "已复制 \(ids.count) 块画板到本机账号书架。游客原件已保留，未上传。"
+        message = String(localized: "已复制 \(ids.count) 块画板到本机账号书架。游客原件已保留，未上传。")
     }
 
     private func stopBackup() {
@@ -443,9 +443,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             if remoteBoard == copy.id { enableBackup(false) }
             UserDefaults.standard.set(consent(for: item.id), forKey: consentKey(item.id))
         } catch {
-            throw CloudFailure.service("云端画板已另存到本机，但未开启同步。请检查存储空间。")
+            throw CloudFailure.service(String(localized: "云端画板已另存到本机，但未开启同步。请检查存储空间。"))
         }
-        message = NSLocalizedString("已另存到“我的画板”。打开新副本即可同步，原画板已保留。", comment: "")
+        message = String(localized: "已另存到“我的画板”。打开新副本即可同步，原画板已保留。")
     }
 
     private nonisolated static func decode(_ data: Data) async throws -> Board {
@@ -462,13 +462,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     func removeCloudBoard() async throws {
         guard let url = checkpointURL, let library, let source, source.id == library.current.id,
               backupEnabled, remoteBoard == nil, task == nil, source.save() else {
-            throw CloudFailure.service("请先保存并完成同步，再删除云端画板。")
+            throw CloudFailure.service(String(localized: "请先保存并完成同步，再删除云端画板。"))
         }
         let checkpoint = try Self.validated(Data(contentsOf: url))
         let deletion = try checkpoint.tombstone()
         var preview = checkpoint
         let changes = try CloudArchive.delta(title: source.title, board: source.export(), checkpoint: &preview)
-        guard changes.isEmpty else { throw CloudFailure.service("本机有新编辑，请先同步再删除。") }
+        guard changes.isEmpty else { throw CloudFailure.service(String(localized: "本机有新编辑，请先同步再删除。")) }
         let client = try await driveClient()
         _ = try await client.checkedCursor(checkpoint)
         try Task.checkCancellation()
@@ -482,9 +482,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard !backupEnabled else { throw CloudFailure.conflict }
         do {
             try await client.upload([deletion])
-            message = "云端画板已移除。本机原件和历史版本已保留。"
+            message = String(localized: "云端画板已移除。本机原件和历史版本已保留。")
         } catch {
-            throw CloudFailure.service("无法确认云端删除结果。同步已关闭，本机原件已保留，请重新读取云端列表核对。")
+            throw CloudFailure.service(String(localized: "无法确认云端删除结果。同步已关闭，本机原件已保留，请重新读取云端列表核对。"))
         }
     }
 
@@ -502,7 +502,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     func restore(_ entry: Library.History) throws {
         guard !workspaceLocked, let library else { throw CloudFailure.identity }
         try library.restore(entry)
-        message = "已另存为本机恢复副本。当前画板保持不变。"
+        message = String(localized: "已另存为本机恢复副本。当前画板保持不变。")
     }
 
     func resolve(preferRemote: Bool) {
@@ -520,7 +520,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard backupEnabled, remoteBoard == nil, let url = checkpointURL, let source else { return }
         if !checkOnly { dirty = true }
         guard task == nil else { return }
-        if !checkOnly { backupMessage = NSLocalizedString("等待同步", comment: "") }
+        if !checkOnly { backupMessage = String(localized: "等待同步") }
         task = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -562,7 +562,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                             try? library.snapshotHistory(reason: "removed")
                         }
                         self.enableBackup(false)
-                        self.backupMessage = "云端已删除，已停止同步。本机原件已保留，重新开启会创建新画板。"
+                        self.backupMessage = String(localized: "云端已删除，已停止同步。本机原件已保留，重新开启会创建新画板。")
                         return
                     }
                     if !changes.received.isEmpty {
@@ -570,7 +570,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                             // Never retain a stale snapshot across a drag, pencil
                             // gesture, open editor, account switch or modal.
                             self.syncing = false
-                            self.backupMessage = "有远端更改，结束编辑后合并"
+                            self.backupMessage = String(localized: "有远端更改，结束编辑后合并")
                             while self.editingSuspended || self.accountPanelVisible || self.working || !source.mayReload() {
                                 try await Task.sleep(for: self.retryInterval)
                                 try Task.checkCancellation()
@@ -601,7 +601,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     if !packs.isEmpty {
                         for (index, pack) in packs.enumerated() {
-                            self.backupMessage = "正在同步到 Drive · \(index + 1) / \(packs.count)"
+                            self.backupMessage = String(localized: "正在同步到 Drive · \(index + 1) / \(packs.count)")
                             let keys = try CloudCheckpoint.keys(in: pack, board: checkpoint.board)
                             try await client.upload([pack])
                             try Task.checkCancellation()
@@ -615,7 +615,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     delay = 2
                     self.syncing = false
-                    self.backupMessage = NSLocalizedString("已同步到 Drive", comment: "")
+                    self.backupMessage = String(localized: "已同步到 Drive")
                 } catch {
                     if Task.isCancelled { return }
                     self.syncing = false
@@ -629,7 +629,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     } else if !(error is URLError) { return }
                     self.dirty = true
                     delay = min(120, delay * 2)
-                    self.backupMessage = "等待网络 · \(delay) 秒后重试，改动保存在本机"
+                    self.backupMessage = String(localized: "等待网络 · \(delay) 秒后重试，改动保存在本机")
                 }
             }
         }
@@ -649,7 +649,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         // or an out-of-date controller must not clobber a newer native board.
         let saved = try WebBoard.export(original, visible: .zero)
         guard try merge.matchesSaved(saved) else {
-            throw CloudFailure.service("本机文件与当前编辑不一致，已暂停合并。请先保存本机版本。")
+            throw CloudFailure.service(String(localized: "本机文件与当前编辑不一致，已暂停合并。请先保存本机版本。"))
         }
         let choice = resolution
         resolution = nil
@@ -671,7 +671,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         // re-binding sync. A checkpoint failure replays the old cursor safely.
         try persist(next, url: url)
         self.source = nil
-        backupMessage = "已合并远端修改，原件可从历史版本恢复"
+        backupMessage = String(localized: "已合并远端修改，原件可从历史版本恢复")
     }
 
     private static func validated(_ data: Data) throws -> CloudCheckpoint {

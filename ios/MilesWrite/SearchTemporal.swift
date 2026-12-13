@@ -58,7 +58,7 @@ final class SearchTemporal {
 
     // Parameterize by distance along pen-down segments. A lift contributes
     // no artificial straight connector. Preserve relative sampling time.
-    private static func resample(_ strokes: [Stroke], to count: Int) -> [Point] {
+    static func resample(_ strokes: [Stroke], to count: Int) -> [Point] {
         var flat = [Point]()
         var lengths = [Double]()
         var length = 0.0
@@ -133,7 +133,7 @@ final class SearchTemporal {
         }
     }
 
-    func notation(_ strokes: [Stroke], mode: Mode) -> [Candidate] {
+    func notation(_ strokes: [Stroke], mode: Mode, timing: InkTiming = InkTiming()) -> [Candidate] {
         guard !strokes.isEmpty, strokes.count <= 5 else { return [] }
         let all = strokes.flatMap { $0 }
         guard let left = all.map(\.x).min(), let top = all.map(\.y).min(),
@@ -143,10 +143,10 @@ final class SearchTemporal {
         let sample = Self.resample(strokes, to: 24)
         guard sample.count == 24 else { return [] }
         var input = [Float]()
-        for p in sample {
+        for (i, p) in sample.enumerated() {
             input.append(Float(2 * (p.x - left - w / 2) / span))
             input.append(Float(2 * (p.y - top - h / 2) / span))
-            input.append(Float(p.t))
+            input.append(Float(p.t) - timing.adjustment(i))
         }
         input.append(Float(strokes.count) / 3)
         let hidden = Self.layer(input, network.hidden, network.bias).map { max(0, $0) }
@@ -250,7 +250,7 @@ final class SearchTemporal {
     }
 
     func fuse(_ row: PaddleSearch.Line, image: String, confidence: Float,
-              mode: Mode, personal: InkCorrections) throws -> Fusion {
+              mode: Mode, personal: InkCorrections, trainer: InkTrainer? = nil) throws -> Fusion {
         let fallback = Fusion(text: image, alternatives: [], signatures: [])
         let printed = Array(image.filter { !$0.isWhitespace })
         let groups = Self.groups(row, image: printed, mode: mode)
@@ -266,18 +266,22 @@ final class SearchTemporal {
             signatures.append(signature)
             let hint = aligned ? String(printed[i]) : ""
             let cjk = chinese(signature)
-            let letters = notation(strokes, mode: mode)
+            let letters = notation(strokes, mode: mode, timing: trainer?.timing ?? InkTiming())
             let preferChinese = mode == .hanzi || (mode == .mixed &&
                 (strokes.count >= 5 || hint.first.map(Self.isChinese) == true ||
                  (strokes.count >= 3 && (cjk.first?.confidence ?? 0) > 0.85)))
             let choices = preferChinese ? cjk + letters : letters + cjk
             guard let lead = choices.first else { return fallback }
+            if mode == .mixed && aligned && hint == lead.text && confidence >= 0.96 && lead.confidence >= 0.9 {
+                trainer?.collect(signature, label: hint)
+            }
             var selected = lead.text
             if mode == .mixed && !hint.isEmpty {
                 let agreement = choices.prefix(3).contains { $0.text == hint }
                 if agreement || confidence >= 0.72 || lead.confidence < 0.8 { selected = hint }
             }
-            if let correction = personal.match(signature), mode == .mixed {
+            if let correction = personal.match(signature, allowAutomatic: hint.isEmpty || confidence < 0.85),
+               mode == .mixed {
                 selected = correction
                 learned = true
             }
@@ -311,15 +315,17 @@ final class SearchTemporal {
     }
 }
 
-/// A correction is only persisted by an explicit user action. The store has
-/// no board IDs, absolute coordinates, timestamps, query history or accounts.
+/// Manual corrections and automatic examples have separate budgets. Neither
+/// contains original coordinates, wall-clock times, board identifiers or queries.
 struct InkCorrections: Codable, Sendable {
     private struct Example: Codable, Sendable {
         let signature: Data
         let replacement: String
     }
     private var examples: [Example] = []
+    private var automatic: [Example]?
     var count: Int { examples.count }
+    var automaticCount: Int { automatic?.count ?? 0 }
 
     static func file(workspace: String) -> URL {
         let id = SHA256.hash(data: Data(workspace.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -328,19 +334,23 @@ struct InkCorrections: Codable, Sendable {
     }
 
     static func read(_ file: URL) -> Self {
-        guard let data = try? Data(contentsOf: file), data.count <= 128 * 1024,
+        guard let data = try? Data(contentsOf: file), data.count <= 256 * 1024,
               let contents = try? JSONDecoder().decode(Self.self, from: data),
-              contents.count <= 96 else { return InkCorrections() }
+              contents.count <= 96, contents.automaticCount <= 256 else { return InkCorrections() }
         return contents
     }
 
     func write(_ file: URL) throws {
+        try Self.save(self, to: file)
+    }
+
+    static func save<T: Encodable>(_ profile: T, to file: URL) throws {
         var folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var keys = URLResourceValues()
         keys.isExcludedFromBackup = true
         try folder.setResourceValues(keys)
-        try JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(profile).write(to: file, options: [.atomic, .completeFileProtection])
     }
 
     mutating func remember(_ signature: Data, as text: String) {
@@ -351,11 +361,30 @@ struct InkCorrections: Codable, Sendable {
         if examples.count > 96 { examples.removeLast() }
     }
 
-    func match(_ signature: Data) -> String? {
-        guard !signature.isEmpty else { return nil }
-        var closest = 36 * signature.count
+    @discardableResult mutating func sample(_ signature: Data, label: String, confirmed: Bool) -> Bool {
+        guard !signature.isEmpty, signature.count <= 264, label.count == 1, label.utf8.count <= 16,
+              label.first?.isWhitespace == false, !examples.contains(where: { $0.signature == signature }) else { return false }
+        if let entry = automatic?.first(where: { $0.signature == signature }) {
+            guard confirmed && entry.replacement != label else { return false }
+            automatic?.removeAll { $0.signature == signature }
+        }
+        if automatic == nil { automatic = [] }
+        automatic?.insert(Example(signature: signature, replacement: label), at: 0)
+        if automaticCount > 256 { automatic?.removeLast() }
+        return true
+    }
+
+    func match(_ signature: Data, allowAutomatic: Bool = true) -> String? {
+        guard !signature.isEmpty, signature.count <= 264 else { return nil }
+        if let manual = nearest(signature, in: examples, threshold: 36) { return manual }
+        guard allowAutomatic, let automatic else { return nil }
+        return nearest(signature, in: automatic, threshold: 16)
+    }
+
+    private func nearest(_ signature: Data, in pool: [Example], threshold: Int) -> String? {
+        var closest = threshold * signature.count
         var result: String?
-        for example in examples where example.signature.count == signature.count {
+        for example in pool where example.signature.count == signature.count {
             var distance = 0
             for (a, b) in zip(example.signature, signature) {
                 let delta = Int(a) - Int(b)
@@ -393,5 +422,86 @@ struct InkTranscript: Sendable {
             }
         }
         return changes
+    }
+}
+
+/// One running mean of relative time at 24 path fractions. No drawing is
+/// retained. At 64 observations the update becomes an exponential moving mean.
+struct InkTiming: Codable, Sendable {
+    private(set) var count = 0
+    private var drift = [Float](repeating: 0, count: 24)
+
+    static func file(workspace: String) -> URL {
+        InkCorrections.file(workspace: workspace).deletingPathExtension().appendingPathExtension("motion")
+    }
+
+    static func read(workspace: String) -> Self {
+        guard let data = try? Data(contentsOf: file(workspace: workspace)), data.count <= 4096,
+              let profile = try? JSONDecoder().decode(Self.self, from: data),
+              profile.drift.count == 24, (1...64).contains(profile.count) else { return Self() }
+        return profile
+    }
+
+    mutating func update(_ points: [InkSample]) -> Bool {
+        guard (6...2048).contains(points.count), let a = points.first, let b = points.last,
+              (0.035...3.0).contains(b.time - a.time) else { return false }
+        var path = SearchTemporal.Stroke()
+        var length = 0.0
+        for p in points {
+            let x = Double(p.point.x), y = Double(p.point.y)
+            guard x.isFinite, y.isFinite, p.time.isFinite else { return false }
+            if let previous = path.last {
+                guard previous.t < p.time else { return false }
+                length += hypot(x - previous.x, y - previous.y)
+            }
+            path.append(SearchTemporal.Point(x, y, p.time))
+        }
+        guard length >= 3, length.isFinite else { return false }
+        let sample = SearchTemporal.resample([path], to: 24)
+        guard sample.count == 24 else { return false }
+        count = min(count + 1, 64)
+        for i in sample.indices {
+            let delta = max(-0.15, min(0.15, Float(sample[i].t)))
+            drift[i] += (delta - drift[i]) / Float(count)
+        }
+        return true
+    }
+
+    func adjustment(_ index: Int) -> Float {
+        guard count >= 8, drift.indices.contains(index) else { return 0 }
+        return max(-0.04, min(0.04, drift[index] * 0.3))
+    }
+}
+
+/// One transient batch per recognition request, confined to BoardSearchIndex.
+/// Never train from the personalized prediction itself.
+final class InkTrainer {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "inkSampling") as? Bool ?? true }
+    let timing: InkTiming
+    let initial: InkCorrections
+    private let file: URL
+    private var learned: InkCorrections
+    private var changed = false
+    private var additions = 0
+
+    init(workspace: String) {
+        file = InkCorrections.file(workspace: workspace)
+        initial = InkCorrections.read(file)
+        learned = initial
+        timing = InkTiming.read(workspace: workspace)
+    }
+
+    func collect(_ signature: Data, label: String, confirmed: Bool = false) {
+        guard additions < 64, Self.enabled else { return }
+        if learned.sample(signature, label: label, confirmed: confirmed) {
+            changed = true
+            additions += 1
+        }
+    }
+
+    @discardableResult func persist() -> Bool {
+        guard changed, Self.enabled, !Task.isCancelled else { return false }
+        do { try learned.write(file); return true }
+        catch { return false }
     }
 }
