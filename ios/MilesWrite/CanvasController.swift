@@ -281,7 +281,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // A virtual scroll extent keeps negative web coordinates reachable without a giant bitmap.
         // Respect the same signed coordinate range as .mileswrite. Increasing
         // contentInset does not allocate a full-size drawing or background.
-        let edge: CGFloat = 100_000_000 * canvas.zoomScale
+        let edge: CGFloat = 98_000_000 * canvas.zoomScale
         canvas.contentInset = UIEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
     }
 
@@ -307,8 +307,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func configureTool() {
         liveInk.cancel()
-        let saved = ready && (!tiles.strokes.isEmpty || canvas.drawing.strokes.last?.hasMilesFootprint == true)
-            ? drawing : nil
+        let swapMode = ready && (usesWebInk ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.settings = tools
         cursor.tool = instrument
@@ -318,9 +317,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
         drag.isEnabled = instrument == .move
         if !editing, selected != nil { selected = nil }
-        if let saved, usesWebInk != !tiles.strokes.isEmpty {
-            install(saved)
-        }
+        if swapMode { install(drawing) }
         setFingerDrawing(fingerDrawing)
     }
 
@@ -478,14 +475,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func install(_ drawing: PKDrawing) {
         tiles.reset()
-        var split = drawing.strokes.endIndex
+        let strokes = drawing.strokes
+        var split = strokes.endIndex
         if usesWebInk {
-            while split > 0 && drawing.strokes[split - 1].hasMilesFootprint { split -= 1 }
-            for stroke in drawing.strokes[split...] { tiles.push(stroke) }
+            while split > 0 && strokes[split - 1].hasMilesFootprint { split -= 1 }
+            for stroke in strokes[split...] { tiles.push(stroke) }
         }
         let registrar = canvas.undoManager
         registrar?.disableUndoRegistration()
-        canvas.drawing = split == drawing.strokes.count ? drawing : PKDrawing(strokes: Array(drawing.strokes.prefix(split)))
+        canvas.drawing = split == strokes.count ? drawing : PKDrawing(strokes: Array(strokes.prefix(split)))
         tiles.position(canvas)
         registrar?.enableUndoRegistration()
         canvas.accessibilityValue = String(drawing.strokes.count)

@@ -36,6 +36,9 @@ struct BoardStore {
         var paper: Paper?
         var tools: ToolSettings?
         var inkGroups: [String: String]?
+        // PencilKit can discard randomSeed on non-textured strokes. Keep the
+        // classification outside its archive, alongside the original drawing.
+        var solidIndices: [Int]?
     }
 
     func load() throws -> Board {
@@ -55,13 +58,31 @@ struct BoardStore {
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
               Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
               blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
-        return Board(drawing: try PKDrawing(data: file.strokes), zoom: file.zoom, center: file.center,
+        var drawing = try PKDrawing(data: file.strokes)
+        if let indices = file.solidIndices {
+            var strokes = drawing.strokes
+            var previous = -1
+            for index in indices {
+                guard index > previous, strokes.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+                previous = index
+                let stroke = strokes[index]
+                if !stroke.hasMilesFootprint, let mask = stroke.mask,
+                   stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline {
+                    strokes[index] = PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform,
+                                              mask: mask, randomSeed: PKStroke.milesSolidSeed)
+                }
+            }
+            drawing = PKDrawing(strokes: strokes)
+        }
+        return Board(drawing: drawing, zoom: file.zoom, center: file.center,
                      blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups)
     }
 
     static func encode(_ board: Board) throws -> Data {
+        let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
-                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups)
+                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
+                        solidIndices: indices.isEmpty ? nil : indices)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(file)
