@@ -22,6 +22,8 @@ struct DocumentPackage {
         }
     }
 
+    var paths: [String] { Array(files.keys) }
+
     func read(_ path: String, limit: Int = 8 * 1024 * 1024) throws -> Data {
         guard let entry = files[path] else { throw DocumentError.invalid }
         guard entry.uncompressedSize <= UInt64(limit) else { throw DocumentError.large }

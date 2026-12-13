@@ -314,15 +314,16 @@ struct CloudDrive {
     let grant: Grant
     let generation: UInt64
     let interactive: Bool
+    var notes = false
     private let root = URL(string: "https://www.googleapis.com/drive/v3/files")!
 
-    private func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
+    func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
                           type: String = "application/json", contentSize: Int? = nil,
                           downloadSize: Int = 0, contentRange: String? = nil) async throws -> (Data, HTTPURLResponse) {
-        guard url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
+        guard !notes || method == "GET", url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
               grant.expires > Date().timeIntervalSince1970 * 1000,
-              await account.acceptsDrive(subject: grant.subject, generation: generation) else {
+              await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else {
             throw CloudFailure.identity
         }
         try Task.checkCancellation()
@@ -347,7 +348,7 @@ struct CloudDrive {
         let deadline = account.controlTimeout + .seconds(bytes / (96 * 1024))
         let (body, response) = try await CloudTransport.send(request, session: account.session, deadline: deadline)
         try Task.checkCancellation()
-        guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+        guard await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         switch http.statusCode {
         case 200..<300: break
@@ -371,7 +372,7 @@ struct CloudDrive {
         if let digest, let stored = try? Data(contentsOf: folder.appending(path: digest), options: .mappedIfSafe),
            stored.count == size, checksum(stored) == digest {
             try Task.checkCancellation()
-            guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+            guard await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else { throw CloudFailure.identity }
             return stored
         }
         let (data, _) = try await transfer(url, downloadSize: size)

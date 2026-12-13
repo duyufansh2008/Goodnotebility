@@ -8,7 +8,7 @@
 | 笔迹与套索 | `node tests/ink-stability.mjs`、`node tests/lasso-erasure.mjs` | 预览、抬笔、擦除、撤销与跨端样例 |
 | 文档与存档 | `bun tests/segmented-backup.ts`、`node tests/local-files.mjs` | 离线包就绪、批注、旧版本、清除浏览器数据后恢复 |
 | 渲染 | `node tests/renderers.mjs`、`node tests/render-performance.mjs` | 设备丢失、旧渲染模式、统计与省电模式 |
-| 云端 | `node tests/ios-google.mjs`、`node tests/drive-sync.mjs` | 会话隔离、拒绝授权、重试及冲突 |
+| 云端 | `node tests/ios-google.mjs`、`node tests/drive-sync.mjs`、`node tests/notability.mjs` | 会话隔离、拒绝授权、重试及冲突 |
 | 助教 | `node tests/ipad-tutor.mjs`、`node tests/assistant-objects.mjs` | 权限、上下文上限、编辑与撤销 |
 | 搜索 | `node tests/search-models.mjs`、`node tests/local-search.mjs` | 未开启时无模型下载、断网重开和定位 |
 

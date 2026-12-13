@@ -72,7 +72,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     // An offline receipt can unlock this device's personal boards only.
     const subject=s.subject || 'admin';
     const proof=sign(null,Buffer.from('google-personal:'+subject+':'+s.expires),privateKey).toString('base64');
-    return {role:s.role,subject,expires:s.expires,proof,drive:auth?.granted(s) || false};
+    return {role:s.role,subject,expires:s.expires,proof,drive:auth?.granted(s) || false,...(auth?.notesGranted(s) && {notability:true})};
   }
   function issue(req,res,role,subject,clear){
     const token=randomBytes(32).toString('hex'),id=sessionDigest(token),expires=Date.now()+lifetime;
@@ -101,12 +101,13 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
       const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
     }
-    if(path==='/write/api/drive-token' && auth){
+    const notes=path==='/write/api/notability-token';
+    if((notes || path==='/write/api/drive-token') && auth){
       const s=requireSession(req);
       if(s.subject==='admin' || s.subject!==req.headers['x-write-subject'])throw fail(403,'Google 账户已经切换');
-      if(req.method==='DELETE'){auth.forget(s.subject);return reply({ok:true});}
+      if(req.method==='DELETE'){auth.forget(s.subject,notes);return reply({ok:true});}
       if(req.method!=='POST')throw fail(405,'请求方法无效');
-      return reply(await auth.token(s));
+      return reply(await auth.token(s,notes));
     }
     if(path==='/write/api/session' || path==='/write/api/admin-session'){
 

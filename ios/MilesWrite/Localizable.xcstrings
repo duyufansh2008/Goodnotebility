@@ -1,6 +1,134 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "同步 Notability": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Notability"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步 Notability"
+          }
+        }
+      }
+    },
+    "从 Google Drive 的 Notability 文件夹导入 PDF 和 .note 手写笔迹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import PDFs and .note handwriting from the Notability folder in Google Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Google Drive 的 Notability 資料夾匯入 PDF 和 .note 手寫筆跡"
+          }
+        }
+      }
+    },
+    "正在检查 Google Drive 中的 Notability 备份…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Google Drive for Notability backups…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查 Google Drive 中的 Notability 備份…"
+          }
+        }
+      }
+    },
+    "未找到备份，请检查 Google Drive 的 Notability 文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No backups found. Check the Notability folder in Google Drive."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到備份，請檢查 Google Drive 的 Notability 資料夾"
+          }
+        }
+      }
+    },
+    "正在导入 %lld/%lld · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importing %lld of %lld · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在匯入 %lld/%lld · %@"
+          }
+        }
+      }
+    },
+    "已导入 %lld 份，跳过 %lld 份，失败 %lld 份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %lld, skipped %lld, failed %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已匯入 %lld 份，略過 %lld 份，失敗 %lld 份"
+          }
+        }
+      }
+    },
+    "请检查文件大小或尝试 PDF 备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check file sizes or try a PDF backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查檔案大小或嘗試 PDF 備份"
+          }
+        }
+      }
+    },
+    "已断开 Notability 连接，已导入的画板仍然保留": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected from Notability. Your imported boards are still here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已中斷 Notability 連線，已匯入的畫板仍然保留"
+          }
+        }
+      }
+    },
     "%@ · %lld 页": {
       "extractionState": "manual",
       "localizations": {

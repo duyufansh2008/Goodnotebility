@@ -16,9 +16,10 @@ test('native login binds the browser, one-use ticket, state, verifier and web se
   const {credentials}=makeAccounts({user:{username:'user',password:randomUUID()},admin:{username:'admin',password:randomUUID()}});
   const access=openAccess({filename:':memory:',origin,credentials,
     google:{client_id:'ios-fixture',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']},
-    googleRequest:async url=>url.endsWith('/userinfo')
+    googleRequest:async (url,init)=>url.endsWith('/userinfo')
       ?Response.json({sub:'fixture',email:'fixture@example.test',email_verified:true})
-      :Response.json({access_token:randomUUID(),refresh_token:randomUUID(),scope:'openid https://www.googleapis.com/auth/drive.appdata',expires_in:3600})
+      :Response.json({access_token:randomUUID(),refresh_token:init.body.get('code')==='notes'?'note-grant':randomUUID(),scope:'openid https://www.googleapis.com/auth/'+
+        (init.body.get('code')==='notes' || init.body.get('refresh_token')==='note-grant'?'drive.readonly':'drive.appdata'),expires_in:3600})
   });
   t.after(()=>{access.close();server.close();});
   const native=origin+'/write/api/auth/google/ios';
@@ -60,6 +61,28 @@ test('native login binds the browser, one-use ticket, state, verifier and web se
   assert.equal(info.subject,'fixture');
   assert.equal(info.drive,true);
   assert.equal((await post(native,params)).status,403);
+  assert.equal((await post(origin+'/write/api/drive-token',{},cookie(session))).status,200);
+  const linked=async()=>{
+    const flow=await fetch(native+'?'+new URLSearchParams({state,challenge,mode:'notability'}),{redirect:'manual'});
+    const consent=flow.headers.get('location');
+    assert.equal(new URL(consent).searchParams.get('scope'),'openid https://www.googleapis.com/auth/drive.readonly');
+    const result=await callback(consent,cookie(flow),'notes');
+    const code=new URL(result.headers.get('location')).searchParams.get('code');
+    assert.ok(code);
+    return {code,state,verifier};
+  };
+  const notes=origin+'/write/api/notability-token';
+  assert.deepEqual(await (await post(notes,{},cookie(session))).json(),{authorize:true});
+  assert.equal((await post(native,await linked())).status,403);
+  const link=await linked();
+  const linkedSession=await post(native,link,cookie(session));
+  assert.equal((await linkedSession.json()).notability,true);
+  assert.equal(linkedSession.headers.has('set-cookie'),false);
+  assert.equal((await post(native,link,cookie(session))).status,403);
+  assert.equal((await (await post(notes,{},cookie(session))).json()).subject,'fixture');
+  const unlink=await fetch(notes,{method:'DELETE',headers:{Origin:origin,Cookie:cookie(session),'X-Write-Subject':'fixture'}});
+  assert.equal(unlink.status,200);
+  assert.deepEqual(await (await post(notes,{},cookie(session))).json(),{authorize:true});
   assert.equal((await post(origin+'/write/api/drive-token',{},cookie(session))).status,200);
   const mismatch=await fetch(origin+'/write/api/drive-token',{method:'POST',
     headers:{Origin:origin,Cookie:cookie(session),'X-Write-Subject':'another-user'}});

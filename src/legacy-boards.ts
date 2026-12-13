@@ -33,7 +33,7 @@ export async function copyLegacy(personal:IDBDatabase){
       try{
         const items=await readNotebook(db,id);
         if(id===1 && !items.length && !titles[id])continue;
-        const next=await addPersonal(personal,items,titles[id] || '',id);
+        const next=await addPersonal(personal,items,titles[id] || '','legacy:'+id);
         const view=localStorage.getItem('miles-write-view-v1'+(id===1?'':'-'+id));
         if(view)localStorage.setItem(scoped('miles-write-view-v1-'+next),view);
         first ||=next;

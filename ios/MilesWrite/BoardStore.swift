@@ -129,9 +129,10 @@ struct Notebook: Identifiable, Codable, Hashable {
     var archived = false
     var waitingForName: Bool? = nil
     var category: String? = nil
+    var notabilitySource: String? = nil
     // Never honor a path supplied by the decoded index.
     var directory: URL = .applicationSupportDirectory
-    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category }
+    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category, notabilitySource }
     var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
 }
 
@@ -281,10 +282,16 @@ final class Library: ObservableObject {
         _ = try add(board, title: title, activate: true)
     }
 
-    private func add(_ board: Board, title: String, activate: Bool) throws -> Notebook {
+    func importNote(_ board: Board, title: String, source: String) throws {
+        guard !books.contains(where: { $0.notabilitySource == source }) else { return }
+        _ = try add(board, title: title, activate: false, source: source)
+    }
+
+    private func add(_ board: Board, title: String, activate: Bool, source: String? = nil) throws -> Notebook {
         let id = UUID()
         var book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk", directory: directory)
+        book.notabilitySource = source
         book.waitingForName = activate && title.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty
         try book.store.save(board)
         do { try persist(activate ? [book] + books : books + [book]) }

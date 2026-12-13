@@ -28,6 +28,7 @@
     "@openuidev/intelligent-ui-library": "0.0.1",
     "@openuidev/lang-core": "1.1.1",
     "@openuidev/react-lang": "1.1.1",
+    "@plist/binary.parse": "1.1.0",
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
     "@web-ppt/core": "0.8.0",

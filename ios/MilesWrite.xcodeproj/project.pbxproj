@@ -48,6 +48,7 @@
 		87920CE7A9BAB615CDC2D8DB /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C75A7980065CD71A31C9BBE3 /* Localizable.xcstrings */; };
 		8AE42E3CF2E699BC3686D3B5 /* InteropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2702986FDED04CE7213BD1EF /* InteropTests.swift */; };
 		8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76442BB5544F8744017C29C6 /* CloudDrive.swift */; };
+		71C07ADE0F375C451108FEFF /* Notability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C07ADE0F375C451108FEFE /* Notability.swift */; };
 		8FEFFA1166030A1CD267855B /* DeskActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A299F5ED8A1E1C088442B1C5 /* DeskActions.swift */; };
 		92F701BED8C11204F744CFF3 /* DocsRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9412826671E6762D6F3E61F /* DocsRender.swift */; };
 		9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */; };
@@ -138,6 +139,7 @@
 		6B6F43337D82F5B6E9660A93 /* HomeCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeCopy.swift; sourceTree = "<group>"; };
 		6D53415B3FF9CF7A445B0F79 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		76442BB5544F8744017C29C6 /* CloudDrive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudDrive.swift; sourceTree = "<group>"; };
+		71C07ADE0F375C451108FEFE /* Notability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notability.swift; sourceTree = "<group>"; };
 		7CDA42A0E14C9D1693692D1F /* CloudPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudPanel.swift; sourceTree = "<group>"; };
 		81AAE3B9B792E5AB1371DF14 /* AssistantBlocks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantBlocks.swift; sourceTree = "<group>"; };
 		8503F9FEE8B79BC0681A6493 /* SettingsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
@@ -234,6 +236,7 @@
 				5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */,
 				06117150F29C7E2E063EFE69 /* CloudAccount.swift */,
 				76442BB5544F8744017C29C6 /* CloudDrive.swift */,
+				71C07ADE0F375C451108FEFE /* Notability.swift */,
 				7CDA42A0E14C9D1693692D1F /* CloudPanel.swift */,
 				C436C94256A7015FFA0ACA46 /* DocsImport.swift */,
 				D6B370CBC1C5C6E772640DA9 /* DocsPackage.swift */,
@@ -529,6 +532,7 @@
 				6F5229BB4EA506F134356E7C /* AssistantWorkbook.swift in Sources */,
 				C1875F378105677DBA1D48AD /* CloudAccount.swift in Sources */,
 				8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */,
+				71C07ADE0F375C451108FEFF /* Notability.swift in Sources */,
 				15FB864FE374EF8F4FA7F89C /* CloudPanel.swift in Sources */,
 				5149E9C7A4A4CE1C57C72988 /* DocsImport.swift in Sources */,
 				EAE3640A2C4007F8324046CF /* DocsPackage.swift in Sources */,

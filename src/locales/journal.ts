@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-13-notability-drive-title":["從 Google Drive 同步 Notability","Sync Notability from Google Drive"],
+  "2026-12-13-notability-drive-body":["以前需要手動下載備份。現在登入後，在「我的畫板」點選「同步 Notability」，授權後即可匯入 Notability 資料夾和子資料夾中的 PDF 和 .note 手寫筆跡。再次同步會略過本機已匯入的相同版本。新版本另存為畫板，原有的註記會保留。暫不支援錄音和複雜排版。","You previously had to download backups by hand. Sign in, tap Sync Notability in My Boards and grant access to import PDFs and .note handwriting from the Notability folder and its subfolders. Repeat syncs skip versions already imported on this device. New versions open as separate boards so your annotations stay intact. Audio and complex layouts are unsupported."],
   "2026-12-13-goodnotebility-title":["Miles Write 更名為 Goodnotebility","Miles Write is now Goodnotebility"],
   "2026-12-13-goodnotebility-body":["網頁和主畫面換上了藍色筆跡與橙色鉛筆的新圖示。仍可從原來的網址開啟筆記，無需搬移畫板。原有的 .mileswrite 檔案可以繼續匯入和編輯。","Look for the orange pencil and blue strokes on the web and your Home Screen. Open your notes at the same address without moving your boards. You can still import and edit existing .mileswrite files."],
   "2026-12-13-page-ink-title":["找準投影片和文件頁碼，保留 PDF 上的筆跡","Find the right page and keep handwriting visible on PDFs"],

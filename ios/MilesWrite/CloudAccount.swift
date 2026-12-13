@@ -96,6 +96,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         var subject: String?
         var role: String?
         var drive: Bool?
+        var notability: Bool?
         var expires: Int64?
     }
     @Published private(set) var subject = ""
@@ -105,6 +106,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     var inAccountWorkspace: Bool {
         !workspaceLocked && !visitingGuest && !subject.isEmpty && library?.workspace == Library.key(subject)
     }
+    @Published private(set) var notability = false
     @Published private(set) var drive = false
     @Published private(set) var isAdmin = false
     @Published private(set) var working = false
@@ -116,8 +118,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var sessionExpiry: Int64 = 0
     private(set) var generation: UInt64 = 0
 
-    func acceptsDrive(subject owner: String, generation requestGeneration: UInt64) -> Bool {
-        drive && inAccountWorkspace && subject == owner && generation == requestGeneration
+    func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {
+        (notes ? notability : drive) && inAccountWorkspace && subject == owner && generation == requestGeneration
     }
     let session: URLSession
     private let stateDirectory: URL
@@ -155,7 +157,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let data: Data, response: URLResponse
-        if ["session", "drive-token", "admin-session", "auth/google/ios"].contains(path) {
+        if ["session", "drive-token", "notability-token", "admin-session", "auth/google/ios"].contains(path) {
             let timeout = path == "session" ? min(controlTimeout, .seconds(8)) : controlTimeout
             request.timeoutInterval = path == "session" ? 8 : 20
             (data, response) = try await CloudTransport.send(request, session: session, deadline: timeout)
@@ -195,6 +197,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         subject = ""
         drive = false
         isAdmin = false
+        notability = false
         try? changeWorkspace(guest: false)
     }
 
@@ -212,6 +215,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         subject = next
         sessionExpiry = identity.expires ?? 0
+        notability = !next.isEmpty && identity.notability == true
         drive = !next.isEmpty && next != "admin" && identity.drive == true
         isAdmin = identity.role == "admin"
         if changedUser {
@@ -276,11 +280,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         try accept(data)
     }
 
-    func google() async throws {
+    func google(notes: Bool = false) async throws {
+        let owner = subject, started = generation
+        if notes && !inAccountWorkspace { throw CloudFailure.identity }
         let login = try CloudLogin()
         defer { browser = nil }
+        let start = notes ? login.start.appending(queryItems: [URLQueryItem(name: "mode", value: "notability")]) : login.start
         let response: URL = try await withCheckedThrowingContinuation { continuation in
-            let auth = ASWebAuthenticationSession(url: login.start, callbackURLScheme: "mileswrite") { url, _ in
+            let auth = ASWebAuthenticationSession(url: start, callbackURLScheme: "mileswrite") { url, _ in
                 if let url { continuation.resume(returning: url) }
                 else { continuation.resume(throwing: CancellationError()) }
             }
@@ -289,8 +296,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             browser = auth
             if !auth.start() { continuation.resume(throwing: CloudFailure.service(String(localized: "无法打开登录窗口"))) }
         }
+        if notes && (subject != owner || generation != started || !inAccountWorkspace) { throw CloudFailure.identity }
         let data = try await request("auth/google/ios", method: "POST", body: login.exchange(response))
         try accept(data)
+    }
+
+    func disconnectNotes() async throws {
+        _ = try await request("notability-token", method: "DELETE")
+        notability = false
     }
 
     func disconnect() async throws {

@@ -23,6 +23,7 @@ export function testGoogle(origin){
     assert.equal(url,'https://oauth2.googleapis.com/token');
     const code=init.body.get('code') || init.body.get('refresh_token');
     assert(code);
+    if(code.endsWith('.notes'))return Response.json({access_token:code,refresh_token:code,expires_in:3600,scope:'openid https://www.googleapis.com/auth/drive.readonly'});
     const allowed=!code.endsWith('.login');
     const refresh=code.endsWith('.existing')?undefined:allowed?code.split('.')[0]+'.drive':undefined;
     return Response.json({access_token:code,refresh_token:refresh,expires_in:3600,scope:allowed?'openid email '+driveScope:'openid email'});
@@ -49,7 +50,7 @@ export function preview(config,googleAdminEmail){
     server.httpServer.on('close',()=>access?.close());
     server.middlewares.use((req,res,next)=>{
       if(req.url==='/write/offline-key.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(publicKey));return;}
-      if(!/^\/write\/api\/(?:render-performance|session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token)(?:\?|$)/.test(req.url))return next();
+      if(!/^\/write\/api\/(?:render-performance|session|admin-session|journal|auth\/google\/(?:start|callback)|drive-token|notability-token)(?:\?|$)/.test(req.url))return next();
       const origin='http://127.0.0.1:'+server.httpServer.address().port;
       access??=openAccess({filename:':memory:',credentials,origin,...testGoogle(origin)});
       res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
