@@ -122,7 +122,7 @@ struct SearchAsset {
 
     var url: URL { Self.directory.appending(path: name) }
 
-    // Immutable upstream locations for PaddlePaddle and Miles Write. No board, account,
+    // Immutable upstream locations for PaddlePaddle and Goodnotebility. No board, account,
     // search term or correction ever enters a download request.
     struct Origin {
         let url: URL

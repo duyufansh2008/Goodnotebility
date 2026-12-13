@@ -24,3 +24,7 @@ for (const [, key, path] of paths) {
   },null,2)+'\n');
 }
 console.log(paths.length+' icons from Icon.svelte');
+const brand = readFileSync(new URL('../../public/nib.svg', import.meta.url), 'utf8');
+const brandAsset = new URL('../MilesWrite/Assets.xcassets/Brand.imageset/Brand.svg', import.meta.url);
+if (!process.argv.includes('--check')) writeFileSync(brandAsset, brand);
+else if (readFileSync(brandAsset, 'utf8') !== brand) throw Error('Run node ios/ci/icons.mjs to refresh Brand.svg');

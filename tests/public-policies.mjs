@@ -63,7 +63,7 @@ try{
         const response=await first.goto(url);
         assert.equal(response.status(),200);
         assert.match(await response.text(),new RegExp('<h1>'+title+'</h1>'));
-        assert.equal(await first.title(),title+' · Miles-write');
+        assert.equal(await first.title(),title+' · Goodnotebility');
         await first.getByRole('main',{name:title,exact:true}).waitFor();
         await first.getByText(/改动仅自己可见/).waitFor();
         await first.getByRole('button',{name:'铅笔',exact:true}).waitFor();
@@ -129,7 +129,7 @@ try{
         await english.goto(new URL(path,base).href);
         if(path==='Privacy')await english.getByRole('link',{name:'Open in the board',exact:true}).click();
         await english.getByRole('main',{name:title,exact:true}).waitFor();
-        assert.equal(await english.title(),title+' · Miles-write');
+        assert.equal(await english.title(),title+' · Goodnotebility');
       }
       await english.close();
       console.log(engine,'public links, editable text and ink, tab isolation, reload, back navigation, static reading and English passed');

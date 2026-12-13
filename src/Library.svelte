@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {appName} from './routes';
   import {tick} from 'svelte';
   import {tr} from './i18n';
   import Icon from './Icon.svelte';
@@ -48,7 +49,7 @@
 <main class="library" aria-label={tr('个人主页')}>
   <div class="shelf">
     <header>
-      <div class="brand"><img alt="" src="./nib.svg" width="32" height="32"/>Miles Write</div>
+      <div class="brand"><img alt="" src="./nib.svg" width="32" height="32"/>{appName}</div>
       <div class="actions">
         <button type="button" class="find" aria-label={tr('搜索')} onclick={showSearch}><Icon name="search"/><span>{tr('搜索')}</span></button>
         <button type="button" aria-label={tr('设置')} onclick={()=>settings()}><Icon name="settings"/></button>

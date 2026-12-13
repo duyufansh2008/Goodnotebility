@@ -1,5 +1,5 @@
 [Unit]
-Description=Miles Write canvas assistant
+Description=Goodnotebility canvas assistant
 After=network-online.target
 
 [Service]

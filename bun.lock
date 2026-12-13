@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "milesbar-write",
+      "name": "goodnotebility",
       "dependencies": {
         "@openuidev/intelligent-ui-library": "0.0.1",
         "@openuidev/lang-core": "1.1.1",

@@ -699,7 +699,7 @@ private struct SettingsPaperPreview: View {
     var body: some View {
         ZStack(alignment: .leading) {
             SettingsPaper(paper: paper, scheme: scheme)
-            Text("Miles-write").font(.system(size: 24, weight: .medium, design: .rounded))
+            Text(verbatim: "Goodnotebility").lineLimit(1).minimumScaleFactor(0.7).font(.system(size: 24, weight: .medium, design: .rounded))
                 .italic().foregroundStyle(Color(uiColor: paper.foreground)).padding(.horizontal, 20)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))

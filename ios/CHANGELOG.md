@@ -1,4 +1,8 @@
-# Miles Write for iOS 更新日志
+# Goodnotebility for iOS 更新日志
+
+## 尚未发布
+
+- Miles Write 更名为 Goodnotebility。主屏幕和应用内换用蓝色笔迹与橙色铅笔图标。应用标识保持不变，原有画板、账户设置和 `.mwpk`、`.mileswrite` 文件继续使用。
 
 ## 1.2.1 · 2026-12-13
 

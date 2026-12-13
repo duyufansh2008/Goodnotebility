@@ -1,3 +1,4 @@
+import {appName} from './routes';
 import {powerSaving} from './power';
 import {TextInput} from './controls';
 import {tr} from './i18n';
@@ -38,7 +39,7 @@ function Login({enter}:{enter:Enter}){
       <header className="login-heading">
         <div className="login-brand">
           <img src="./nib.svg" alt="" width="26" height="26"/>
-          <span lang="en">Miles Write</span>
+          <span lang="en">{appName}</span>
         </div>
         <h1>{tr("旧版账户登录")}</h1>
       </header>

@@ -28,7 +28,7 @@ enum TutorWorkbook {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let stem = (block.title as NSString).deletingPathExtension.replacingOccurrences(of: #"[/\\:*?"<>|\x00-\x1f]"#, with: "_", options: .regularExpression)
-        let safe = stem.isEmpty ? "Miles Write" : stem.tutorLimit(56)
+        let safe = stem.isEmpty ? "Goodnotebility" : stem.tutorLimit(56)
         let url = directory.appendingPathComponent(safe + (excel ? ".xlsx" : ".csv"))
         guard excel else {
             try csv(block.rows).write(to: url, atomically: true, encoding: .utf8)
@@ -51,7 +51,7 @@ enum TutorWorkbook {
         try add("[Content_Types].xml", #"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#)
         try add("_rels/.rels", rel("officeDocument", "xl/workbook.xml"))
         try add("xl/_rels/workbook.xml.rels", rel("worksheet", "worksheets/sheet1.xml"))
-        try add("xl/workbook.xml", #"<workbook xmlns="\#(spreadsheet)" xmlns:r="\#(relationship)"><sheets><sheet name="Miles Write" sheetId="1" r:id="rId1"/></sheets></workbook>"#)
+        try add("xl/workbook.xml", #"<workbook xmlns="\#(spreadsheet)" xmlns:r="\#(relationship)"><sheets><sheet name="Goodnotebility" sheetId="1" r:id="rId1"/></sheets></workbook>"#)
         var content = #"<worksheet xmlns="\#(spreadsheet)"><sheetData>"#
         for (r, row) in block.rows.enumerated() {
             content += #"<row r="\#(r + 1)">"#

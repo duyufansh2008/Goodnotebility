@@ -412,6 +412,11 @@ const releases=[
     '2026-12-13-page-ink','找准幻灯片和文档页码，保留 PDF 上的笔迹',
     '调整过顺序的幻灯片和多页文本，搜索结果现在会跳到对应页面。助教查看默认排版的 PDF 时也能看到页上的手写批注，已擦除的内容不会重新出现。表格每行长短不同时，也能让助教填写末尾的空白单元格。'
   ],
+  [
+    '2026-12-13-goodnotebility',
+    'Miles Write 更名为 Goodnotebility',
+    '网页和主屏幕换上了蓝色笔迹与橙色铅笔的新图标。仍可从原来的网址打开笔记，无需迁移画板。原有的 .mileswrite 文件可以继续导入和编辑。'
+  ],
 ] as const;
 
 export const newestRelease=releasePrefix+releases.at(-1)![0]+'-title';

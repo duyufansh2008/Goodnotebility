@@ -238,7 +238,7 @@ final class FrameMonitor: NSObject {
             let name = NSLocalizedString(mode.rawValue, tableName: "Settings", comment: "")
             return name + String(format: " · %d · P95 %.2f ms", series.count, p95 * 1000)
         }
-        return (["Miles Write · CADisplayLink"] + statistics + counts).joined(separator: "\n")
+        return (["Goodnotebility · CADisplayLink"] + statistics + counts).joined(separator: "\n")
     }
 
     private var slot = 0

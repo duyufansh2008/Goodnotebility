@@ -22,14 +22,14 @@ function writePolicyPages(shell,appearancePath){
     const {title,sections}=policy.copy['zh-Hans'];
     const related=policies.find(link=>link!==policy);
     const article='<article style="max-width:42rem;max-height:100dvh;overflow:auto;margin:auto;padding:24px;line-height:1.65">'+
-      '<nav><a href="/write/">Miles-write</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
+      '<nav><a href="/write/">' + appName + '</a> · <a href="'+related.path+'">'+related.copy['zh-Hans'].title+'</a></nav>'+
       '<h1>'+escapeHtml(title)+'</h1>'+sections.map(([heading,body])=>'<h2>'+escapeHtml(heading)+'</h2>'+
         body.split('\n\n').map(paragraph=>'<p>'+escapeHtml(paragraph)+'</p>').join('')).join('')+'</article>';
     const route=policy.path===privacyPath?privacyBoardPath:policy.path+'.html';
     const path='dist/'+route.slice('/write/'.length);
     mkdirSync(dirname(path),{recursive:true});
-    writeFileSync(path,shell.replace('<title>手写画布 · Miles</title>','<title>'+escapeHtml(title)+' · Miles-write</title>')
-      .replace('content="为 Apple Pencil 设计的无限手写画布"','content="Miles-write · '+escapeHtml(title)+'"')
+    writeFileSync(path,shell.replace('<title>手写画布 · '+appName+'</title>','<title>'+escapeHtml(title)+' · '+appName+'</title>')
+      .replace('content="为 Apple Pencil 设计的无限手写画布"','content="'+appName+' · '+escapeHtml(title)+'"')
       .replace('</head>','<link rel="canonical" href="https://miles.bar'+policy.path+'"></head>')
       .replace('<div id="app"></div>','<div id="app">'+article+'</div>'));
   }
@@ -50,7 +50,7 @@ function homeHtml(shell){
       <section class="home-usage" id="google-data"><h2>${copy.useTitle}</h2><p>${copy.googleUse}</p><h2 id="ai-use">${copy.tutorTitle}</h2><p>${copy.tutorUse}</p></section>
     </div></main>`;
   return shell.replace('lang="zh-Hans"','lang="en"')
-    .replace('<title>手写画布 · Miles</title>','<title>'+appName+' · '+escapeHtml(copy.productTitle)+'</title>')
+    .replace('<title>手写画布 · '+appName+'</title>','<title>'+appName+' · '+escapeHtml(copy.productTitle)+'</title>')
     .replace('content="为 Apple Pencil 设计的无限手写画布"','content="'+escapeHtml(copy.intro)+'"')
     .replace('</head>','<link rel="canonical" href="https://miles.bar'+homePath+'"></head>')
     .replace('<div id="app"></div>','<div id="app">'+html+'</div>');
@@ -122,7 +122,7 @@ export default defineConfig({
       writeFileSync('dist/changes.html',journalHtml);
       const settingsHtml=baseHtml.replace('<title>手写画布','<title>设置');
       writeFileSync('dist/settings.html',settingsHtml);
-      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','nib.svg','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
+      const files=['index.html','open.html','admin.html','settings.html','changes.html','word.html','nib.svg','goodnotebility-192.png','goodnotebility-512.png','manifest.webmanifest','manifest.en.webmanifest','manifest.zh-Hant.webmanifest','offline-key.json',
         ...readdirSync('dist/assets',{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(5)+'/'+e.name).sort()];
       const hash=createHash('sha256');
       for(const name of files) hash.update(name).update(readFileSync('dist/'+name));

@@ -260,7 +260,7 @@ function SettingsBoard(p: Props) {
         {action !== 'drive' && (p.status.includes(tr('请重新授权 Google Drive')) || p.status.includes(tr('Google 授权需要重新连接'))) &&
           <Button size="lg" disabled={busy} onClick={() => setAction('drive')}>{tr('重新授权')}</Button>}
         {action === 'drive' && <div className="settings-confirm">
-          <p>{tr('开启后，浏览器会把此账户的画板和附件同步到你的 Google Drive 应用专用目录。Miles Write 无法读取你的普通 Drive 文件。')}</p>
+          <p>{tr('开启后，浏览器会把此账户的画板和附件同步到你的 Google Drive 应用专用目录。Goodnotebility 无法读取你的普通 Drive 文件。')}</p>
           <div className="settings-actions">
             <Button size="lg" disabled={busy} onClick={() => setAction('')}>{tr('取消')}</Button>
             <Button size="lg" disabled={busy || !p.online} onClick={() => run(() => p.toggle(true))}>{tr('同意并授权 Google Drive')}</Button>

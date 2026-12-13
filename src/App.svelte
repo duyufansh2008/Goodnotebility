@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {appName} from './routes';
   import {displayedText} from './journal-language';
   import {language,tr} from './i18n';
   import { flushSync, onMount } from 'svelte';
@@ -1215,7 +1216,7 @@
   {#if policyCopy}
     <header class="policy-header" bind:this={policyHeader}>
       <nav>
-        <a class="policy-home" href="/write/" lang="en">Miles-write</a>
+        <a class="policy-home" href="/write/" lang="en">{appName}</a>
         {#if policy?.path===privacyPath}
           <a href={language==='en'?privacyPath:privacyPath+'.'+language+'.html'}>{privacy[language].readOriginal}</a>
         {/if}

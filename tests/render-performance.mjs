@@ -98,7 +98,7 @@ try {
         for(const metric of ['frameMs','frameFps','navigationFps','writingFps'])assert(sampled(metric),variant+' '+metric);
         assert.equal(sampled('inkMs'),!!CDP,'only trusted pen events are sampled');
       }
-      const toggle=page.getByRole('switch',{name:'把性能统计发送给 Miles Write'});
+      const toggle=page.getByRole('switch',{name:'把性能统计发送给 Goodnotebility'});
       await toggle.click();
       await page.getByText('采样只保存在此浏览器',{exact:true}).waitFor();
       await ctx.setOffline(true);

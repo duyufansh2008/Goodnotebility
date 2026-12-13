@@ -170,7 +170,7 @@ struct WritingDesk: View {
                 Button("取消", role: .cancel) {}
                 Button("保存") { perform { try library.rename(title) } }
             }
-            .alert("Miles Write", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
+            .alert("Goodnotebility", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in

@@ -15,7 +15,7 @@ try{
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
       assert.equal((await page.goto(url)).status(),200);
-      await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       await page.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
       const board=page.locator('canvas.paper.ready');
       await board.waitFor();
@@ -55,6 +55,16 @@ try{
       }
 
       assert.equal(await page.locator('.home-masthead nav, .home-practice-cap, .home-demo-hint, .home-login > p').count(),0);
+      for(const width of [320,791,1440,390]){
+        await page.setViewportSize({width,height:744});
+        const fits=await page.locator('.home-intro h1').evaluate(async heading=>{
+          await document.fonts.ready;
+          const text=document.createRange();
+          text.selectNodeContents(heading);
+          return text.getClientRects().length===1 && text.getBoundingClientRect().right<=heading.getBoundingClientRect().right+1;
+        });
+        assert.ok(fits, 'Goodnotebility should fit its column at '+width+'px');
+      }
       await page.getByRole('heading',{name:'从第一笔到下一步'}).scrollIntoViewIfNeeded();
       assert.ok(await page.locator('.write-home').evaluate(el=>el.scrollTop>0));
       assert.equal(await page.getByRole('link',{name:'隐私权政策'}).getAttribute('href'),'/write/Privacy');
@@ -68,7 +78,7 @@ try{
       if(!live){
         await fixtureSession(page,url);
         await page.goto(url);
-        await page.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+        await page.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
         await page.getByRole('link',{name:'打开个人画板',exact:true}).click();
         await page.waitForURL('**/write/open.html');
         await page.getByRole('button',{name:'设置'}).waitFor();
@@ -80,7 +90,7 @@ try{
 
       const motion=await browser.newPage({locale:'en-GB',viewport:{width:1280,height:900},serviceWorkers:'block'});
       await motion.goto(url);
-      await motion.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+      await motion.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       await motion.getByRole('button',{name:'Sign in with Google'}).waitFor();
       assert.equal(await motion.locator('.home-paper-reveal').evaluate(el=>getComputedStyle(el).animationName),'home-paper');
       await motion.evaluate(()=>{
@@ -107,10 +117,10 @@ try{
       const response=await reader.goto(url);
       const markup=await response.text();
       assert.equal(response.status(),200);
-      assert.match(markup,/<h1>Miles-write<\/h1>/);
-      assert.match(markup,/handwriting, note-taking and document annotation/);
+      assert.match(markup,/<h1>Goodnotebility<\/h1>/);
+      assert.match(markup,/open-source app for handwritten notes and document annotation/);
       assert.match(markup,/non-consensual intimate imagery/);
-      await reader.getByRole('heading',{name:'Miles-write',exact:true}).waitFor();
+      await reader.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       await reader.getByRole('link',{name:'Privacy Policy',exact:true}).waitFor();
       await reader.close();
       console.log(name,'home content, true canvas ink, after-scroll placement, undo, redo, reload and motion passed');

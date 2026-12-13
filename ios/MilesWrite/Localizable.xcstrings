@@ -1021,19 +1021,19 @@
         }
       }
     },
-    "在系统浏览器中登录 Google，可选择授权访问 Miles Write 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。": {
+    "在系统浏览器中登录 Google，可选择授权访问 Goodnotebility 的 Drive 应用数据。只有你确认上传后，画板才会发送到 Drive。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in with Google through your system browser to allow access to Miles Write app data in Drive. Boards are uploaded only after you confirm."
+            "value": "Sign in with Google through your system browser to allow access to Goodnotebility app data in Drive. Boards are uploaded only after you confirm."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在系統瀏覽器中登入 Google，可選擇授權存取 Miles Write 的雲端硬碟應用程式資料。只有你確認上傳後，畫板才會傳送到雲端硬碟。"
+            "value": "在系統瀏覽器中登入 Google，可選擇授權存取 Goodnotebility 的雲端硬碟應用程式資料。只有你確認上傳後，畫板才會傳送到雲端硬碟。"
           }
         }
       }
@@ -4846,19 +4846,19 @@
         }
       }
     },
-    "请先在账户设置里登录 Miles Write": {
+    "请先在账户设置里登录 Goodnotebility": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to Miles Write in Account Settings first."
+            "value": "Sign in to Goodnotebility in Account Settings first."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請先在帳戶設定中登入 Miles Write"
+            "value": "請先在帳戶設定中登入 Goodnotebility"
           }
         }
       }
