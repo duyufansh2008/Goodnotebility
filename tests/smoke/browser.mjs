@@ -4,7 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { preview, enter } from '../fixtures/accounts.mjs';
 
-const server=process.env.WRITE_URL ? null : await preview({preview:{host:'127.0.0.1',port:0}});
+// WebKitGTK's offline emulation can reject a reload before the service worker
+// responds. Disconnect the local origin instead and prove the session API is down.
+let disconnected=false;
+const server=process.env.WRITE_URL ? null : await preview({
+  preview:{host:'127.0.0.1',port:0},
+  plugins:[{name:'offline-origin',configurePreviewServer(server){
+    server.middlewares.use((req,res,next)=>disconnected ? req.socket.destroy() : next());
+  }}]
+});
 const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address().port+'/write/';
 const engines=process.env.WRITE_BROWSER ? [process.env.WRITE_BROWSER] : ['chromium','webkit'];
 
@@ -90,11 +98,14 @@ async function test(name) {
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
     await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL===new URL(document.querySelector('meta[name="write-worker"]').content,document.baseURI).href);
-    await ctx.setOffline(true);await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);
+    if(server && name==='webkit')disconnected=true;
+    else await ctx.setOffline(true);
+    assert.equal(await page.evaluate(()=>fetch('./api/session',{cache:'no-store'}).then(()=>true,()=>false)),false);
+    await page.reload();await page.locator('canvas.ready').waitFor();assert.equal((await rows()).length,before+1);
     await btn('铅笔').click();await draw(330,380,390,380);await waitSaved();assert.equal((await rows()).length,before+2);
     await ctx.setOffline(false);
     assert.deepEqual(errors,[]);
     console.log(name,browser.version(),'PASS: tools, persistence, undo/redo, synthetic pressure/roll/hover, coalescing/prediction, barrel shadow, 64 rapid strokes, touch/pen deduplication, touch navigation, backup import/export, offline reload and editing');
-  } finally {await browser.close();}
+  } finally {disconnected=false;await browser.close();}
 }
 try {for(const name of engines)await test(name);} finally {if(server) await server.close();}
