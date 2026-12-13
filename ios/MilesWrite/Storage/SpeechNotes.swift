@@ -152,14 +152,32 @@ enum SpeechNotes {
         if #available(iOS 26, *), engine != .xasr, SpeechTranscriber.isAvailable,
            let language = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
             let module = SpeechTranscriber(locale: language, preset: .timeIndexedProgressiveTranscription)
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-                caption("正在安装系统语音资源…")
-                try await request.downloadAndInstall()
+            do {
+                try await installSystem(module, caption: caption)
+            } catch {
+                try Task.checkCancellation()
+                if engine == .automatic && XASR.installed { return try await XASR.recognize(source, caption: caption) }
+                throw error
             }
             return try await apple(source, transcriber: module, caption: caption)
         }
         if engine == .apple { throw RecordingError("当前设备或语言不支持系统转写，请在录音设置中选择 X-ASR。") }
         return try await XASR.recognize(source, caption: caption)
+    }
+
+    @available(iOS 26, *)
+    static func installSystem(_ module: SpeechTranscriber, caption: @escaping @Sendable (String) -> Void) async throws {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            let progress = request.progress
+            let meter = Task {
+                while !Task.isCancelled {
+                    caption("安装系统语音资源 · " + progress.fractionCompleted.formatted(.percent))
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { break }
+                }
+            }
+            defer { meter.cancel() }
+            try await request.downloadAndInstall()
+        }
     }
 
     @available(iOS 26, *)

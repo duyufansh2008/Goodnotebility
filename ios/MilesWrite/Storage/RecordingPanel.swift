@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import PencilKit
 
 struct AudioWave: View {
     let peaks: [UInt8]
@@ -79,6 +80,7 @@ struct RecordingPanel: View {
     @State private var replace = false
     @State private var exportURL: URL?
     @State private var rangeEditor = false
+    @State private var replay = false
     @State private var preparingExport = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -106,7 +108,7 @@ struct RecordingPanel: View {
                 }
                 .padding(.vertical, mini ? 6 : 10).padding(.horizontal, 12)
                 .frame(width: width)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .deskGlass(radius: 21)
                 .overlay(RoundedRectangle(cornerRadius: 21).stroke(.secondary.opacity(0.2)))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 .buttonStyle(.plain)
@@ -118,6 +120,9 @@ struct RecordingPanel: View {
             }
         }
         .sheet(isPresented: $voice.settings) { VoiceSettings(voice: voice) }
+        .sheet(isPresented: $replay) {
+            if let board = voice.board, let note = voice.note { InkReplay(voice: voice, source: board.drawing, note: note) }
+        }
         .sheet(isPresented: $rangeEditor) { AudioEditor(voice: voice) }
         .sheet(item: $editing) { row in revisionEditor(row) }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { clean() } })) {
@@ -179,6 +184,7 @@ struct RecordingPanel: View {
         VStack(spacing: 5) {
             AudioWave(peaks: voice.peaks, live: true).frame(height: 30).accessibilityHidden(true)
             if !voice.caption.isEmpty { Text(voice.caption).font(.caption).lineLimit(2) }
+            if !voice.marks.isEmpty { Text("已标记 " + String(voice.marks.count) + " 处").font(.caption2).foregroundStyle(.secondary) }
             HStack(spacing: 12) {
                 Text(Recording.clock(voice.elapsed)).font(.headline.monospacedDigit())
                 Spacer()
@@ -239,10 +245,20 @@ struct RecordingPanel: View {
         Button("搜索录音") { voice.expanded = true; voice.tab = 0; follow = false }
         Button("标记重点") { voice.mark() }
         Button("查看书签") { voice.expanded = true; voice.tab = 2 }
+        Button("笔记回放") { replay = true }.disabled(voice.note?.ink.isEmpty != false)
+        Button(voice.note?.locked == true ? "解锁位置" : "锁定位置") { voice.update { $0.locked.toggle() } }
         Button(voice.followInk ? "关闭笔记回听" : "开启笔记回听") { voice.followInk.toggle() }
         Button(voice.skipSilence ? "保留静音" : "跳过静音") { voice.skipSilence.toggle() }
         Button("继续录音") { voice.begin(append: true) }.disabled(voice.locked)
         Button("裁剪或分割副本") { voice.pause(); rangeEditor = true }.disabled(voice.locked)
+        Button("复制到画板") {
+            if var copy = voice.item {
+                copy.id = UUID().uuidString
+                copy.frame = copy.frame.offsetBy(dx: 20, dy: copy.frame.height + 16)
+                copy.recording?.locked = false
+                voice.board?.change(copy.id, to: copy)
+            }
+        }
         Button("重命名") { name = voice.item?.title ?? ""; rename = true }
         Button("导出音频") { export("m4a") }.disabled(preparingExport)
         if voice.note?.transcript.isEmpty == false {
@@ -397,5 +413,58 @@ struct RecordButton: View {
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio").accessibilityLabel(voice.capturing ? "显示录音" : "开始录音")
         .contextMenu { Button("录音设置") { voice.settings = true } }
+    }
+}
+
+/// Read-only replay. Playback never mutates the canvas, history or saved ink.
+private struct InkReplay: View {
+    @ObservedObject var voice: RecordingSession
+    @Environment(\.dismiss) private var dismiss
+    let source: PKDrawing
+    let note: Recording
+    @State private var strokes: [(Double, PKStroke)] = []
+    @State private var preview: UIImage?
+    @State private var end = -1
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                if let preview {
+                    Image(uiImage: preview).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("同步手写笔迹")
+                } else {
+                    ContentUnavailableView("当前时段暂无笔迹", systemImage: "pencil.line")
+                }
+                if let row = voice.currentRow { Text(row.display).font(.body).lineLimit(4) }
+                Slider(value: Binding(get: { voice.elapsed }, set: { voice.seek($0) }), in: 0...note.duration)
+                HStack(spacing: 24) {
+                    Text(Recording.clock(voice.elapsed)).monospacedDigit()
+                    Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15") }
+                    Button(action: voice.togglePlay) { Image(systemName: voice.playing ? "pause.fill" : "play.fill") }
+                    Button { voice.seek(voice.elapsed + 15) } label: { Image(systemName: "goforward.15") }
+                }.font(.title3)
+            }.padding().navigationTitle("笔记回放").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+        }
+        .onAppear {
+            strokes = source.strokes.compactMap { stroke in note.ink[stroke.groupKey].map { ($0, stroke) } }
+                .sorted { $0.0 < $1.0 }
+            render()
+        }
+        .onChange(of: voice.elapsed) { _, _ in render() }
+    }
+    private func render() {
+        var lo = 0, hi = strokes.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if strokes[mid].0 <= voice.elapsed { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo != end else { return }
+        end = lo
+        guard lo > 0 else { preview = nil; return }
+        let last = strokes[lo-1].1.renderBounds
+        let area = CGRect(x: last.midX-390, y: last.midY-260, width: 780, height: 520)
+        let group = strokes[..<lo].suffix(700).map { $0.1 }.filter { $0.renderBounds.intersects(area) }
+        preview = PKDrawing(strokes: group).image(from: area, scale: 1.5)
     }
 }

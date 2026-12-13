@@ -2,6 +2,15 @@
 
 [更新日志](CHANGELOG.md) · [自动构建](https://github.com/duyufansh2008/Goodnotebility/actions/workflows/ios.yml)
 
+## 录音笔记
+
+在画板左上角点麦克风开始，长按可打开录音设置。请先征得参与者同意。录音时可以写字、翻页、暂停、标记或最小化。来电和离开前台会暂停，返回后手动继续。离开画板前请点停止并等待转写完成。意外退出后尝试恢复已封口的完整音频段，最后未封口的一段可能丢失。
+
+- 录音保存在开始时的画板位置。用移动工具选中卡片，轻点波形或播放键。展开文稿可搜索、点句回听，长按可校对、恢复原文或添加到画板。打开录音时轻点同一时段的手写笔迹提前约三秒播放。笔记回放单独显示最近的关联笔迹，不改动原稿。
+- 录音菜单可追加、分割或裁剪副本，导出 M4A、TXT、Markdown、SRT。录音默认不转写。可开启实时字幕或录完自动转写。自动引擎优先使用 iOS 26 及以上设备可用的 Apple SpeechTranscriber。Apple 语言包首次使用需联网安装。中英混讲或较早的系统可手动下载 X-ASR 480 ms INT8 四个文件，合计约 169 MB，支持校验、取消和移除。模型来源及协议见 ThirdPartyNotices.txt。
+- 总结在支持当前语言、已启用 Apple Intelligence 且模型可用时调用本机 Foundation Models。其余情况按段选取原文重点，界面会明确标识。点击要点可回到对应的录音片段。
+- 音频、时间轴与文稿只保存在本机，画布助教不读取录音索引。含录音的整块画板暂停跨端同步，导出整个画布使用包含音频的原生 .mwpk 文件。只在 1.3.0 或更新版本恢复此类备份。网页与旧版无法读取录音块。删除录音后本机的上一版本、撤销历史与音频缓存可能继续保留已删除片段。
+
 ## 开始使用
 
 用 Xcode 27.1 打开 `ios/MilesWrite.xcodeproj`，选择 MilesWrite scheme。支持 iOS 和 iPadOS 17 及以上版本。SwiftUI、UIKit 和 PencilKit 负责工作区，未嵌入网页。Swift Package Manager 按项目中的固定提交拉取 [SwiftMath](https://github.com/mgriebling/SwiftMath) 和 [ZIPFoundation](https://github.com/weichsel/ZIPFoundation)，分别用于本地公式排版和 Office 容器读写。
@@ -36,7 +45,7 @@
 - 在 iPadOS / iOS 27 起，套索转文字、画布和文档批注检索使用 PencilKit 的 PKStrokeRecognizer。早期系统或结果为空时使用本机 Vision。套索转文字无需开启搜索。模拟器只支持拉丁字母笔迹，中文需真机验证。
 - 全局手写与图片识别默认关闭。开启时按需下载 PP-OCRv5 移动检测器、PP-OCRv6 Small 识别器及字典（约 26 MB）。复用已校验文件，优先使用官方固定版本，失败时回退到本站镜像。所有来源均核对长度和 SHA-256，进度按实际下载量显示。PDF 文字层、Word、PPT 和电子书直接提取正文，图片和无文字层的 PDF 页运行 PaddleOCR。
 - 本机 SQLite 保存可重建的索引和候选词，隔离各工作区，不参与系统备份或 Drive 同步。保存后延迟更新，搜索时校验版本，低电量或过热时暂停识别。停用旧版笔迹采样。清除索引和清除旧版纠错样本都不会修改画板。搜索本身不上传内容，向助教提问时可按助教检索设置发送匹配的资料片段。
-- 原生推理依赖固定版本的 [ONNX Runtime 1.24.2 镜像](https://github.com/Ixznixh/onnxruntime-swift-package-manager/tree/92eb129e6dda3c89a6194acceb42ce84d0ae52a8)。原始 Swift 包下载源在开发环境不可用，镜像使用原始二进制校验值。依赖说明见 [第三方许可](MilesWrite/ThirdPartyNotices.txt)。
+- 手写搜索与语音转写共用 [ONNX Runtime 1.28.2](https://github.com/csukuangfj/onnxruntime-libs/tree/1.28.2)。项目内的 NoteOCR 只负责把现有图像张量交给同一份运行库。语音解码器使用 [sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4)。
 - 原生玻璃、字体排版、套索和橡皮与浏览器渲染存在差异。首页、画板和阅读器共用笔迹曲线。主画板对连续的新笔迹进行分块绘制，旧笔迹和橡皮仍使用 PencilKit。模拟器无法测量真机压感、触觉、屏幕响应或持续书写的能耗。
 - 画一个紧凑的小圈并按住，看到收拢动效和助教徽标后继续按住可唤起助教。默认不发送截图。仅在设置 → 画板单独打开「继续按住，发送画布截图」后才自动提交，提示出现后松手可取消。上一版已主动允许截图的设备沿用该选择。语音朗读、检索、重命名和导出历史会话均为本地操作。联网提问时仅对明确选择的视频提取最多两帧。
 - 网页的公开更新日志从首方静态文件 `/write/journal-v1.json` 刷新，离线保留内置版本和已验证的缓存。静态文件只包含发布条目。原生版本的更新说明单独记在 [CHANGELOG.md](CHANGELOG.md)。

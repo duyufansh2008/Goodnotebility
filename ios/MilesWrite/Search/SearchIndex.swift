@@ -221,6 +221,9 @@ actor BoardSearchIndex {
                 try Task.checkCancellation()
                 // Avoid parsing untouched PDF and Office files on a handwriting save.
                 var content = item
+                content.recording?.clips = []
+                content.recording?.ink = [:]
+                content.recording?.peaks = []
                 content.pageInk = nil
                 content.documentInk = nil
                 let tag = SearchStore.hash(try PropertyListEncoder().encode(content))

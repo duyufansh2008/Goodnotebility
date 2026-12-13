@@ -35,10 +35,12 @@ final class RecordingSession: ObservableObject {
     private var clipBase = 0.0
     private var ink = [String: Double]()
     private var startPoint = CGPoint.zero
+    private var recordingRequest = UUID()
     private var targetID = ""
     private var appendID: String?
     private var durationBefore = 0.0
     private var lastInk: String?
+    private var timeline: [(key: String, value: Double)] = []
     private var anchor: URL?
     private var interruption: NSObjectProtocol?
     var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
@@ -118,14 +120,21 @@ final class RecordingSession: ObservableObject {
 
     func begin(append: Bool = false) {
         guard !locked, let board, board.ready, let anchor else { return }
+        if append, let data = note, data.duration >= 86398 {
+            error = "当前录音已达上限，请开始新录音。"
+            return
+        }
         if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
         preparing = true
+        let request = UUID()
+        recordingRequest = request
         Task { [weak self, weak board] in
             let granted = await AVAudioApplication.requestRecordPermission()
-            guard let self, let board else { return }
+            guard let self, let board, request == self.recordingRequest else { return }
             defer { self.preparing = false }
             guard granted else { self.error = "请在系统设置中允许 Goodnotebility 使用麦克风。"; return }
-            guard board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+            if UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(350)) }
+            guard request == self.recordingRequest, board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
             self.start(append: append, board: board, anchor: anchor)
         }
     }
@@ -177,6 +186,11 @@ final class RecordingSession: ObservableObject {
         }
     }
 
+    func cancelPendingStart() {
+        recordingRequest = UUID()
+        preparing = false
+    }
+
     func togglePause() {
         guard let audio else { return }
         do {
@@ -203,9 +217,9 @@ final class RecordingSession: ObservableObject {
         capturing = false; paused = false; minimized = false
         deactivate()
         do {
-            try checkpoint()
+            try? checkpoint()
             try commit(recovery: false)
-            if speech != nil && itemID != nil { busy = "正在完成转写…" }
+            if live && speech != nil && itemID != nil { busy = "正在完成转写…" }
             else if itemID == nil { cancelTask() }
         } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
     }
@@ -233,13 +247,17 @@ final class RecordingSession: ObservableObject {
         if offset > 0 && speech == nil { recording.partial = true }
         guard recording.valid else { throw RecordingError("录音数据需要检查") }
         item.recording = recording
+        guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
         board.change(item.id, to: item)
         board.save()
         if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
         else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
         itemID = item.id; elapsed = offset
-        if recovery { caption = "已恢复上次中断前的完整片段" }
-        if !recovery && speech == nil && UserDefaults.standard.bool(forKey: "recording.auto") { transcribe() }
+        timeline = recording.ink.sorted { $0.value < $1.value }
+        if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
+        if !recovery && speech == nil && recording.transcript.isEmpty && UserDefaults.standard.bool(forKey: "recording.auto") {
+            transcribe()
+        }
     }
 
     func update(_ edit: (inout Recording) -> Void) {
@@ -275,7 +293,11 @@ final class RecordingSession: ObservableObject {
                     Task { @MainActor in self?.caption = value }
                 }
                 try Task.checkCancellation()
-                guard let self, self.itemID == id || (liveID != nil && self.note?.take == liveID) else { return }
+                guard let self else { return }
+                guard let current = self.note, (liveID == nil ? self.itemID == id : current.take == liveID) else {
+                    self.cancelTask()
+                    return
+                }
                 guard !rows.isEmpty else { throw RecordingError("未识别到语音，原录音已保留。") }
                 self.busy = ""; self.speech = nil; self.caption = ""
                 let offset = liveID != nil ? self.durationBefore : 0
@@ -298,7 +320,8 @@ final class RecordingSession: ObservableObject {
 
     func summarize() {
         guard !locked, let data = note else { return }
-        if data.transcript.isEmpty || data.partial { transcribe(summarize: true); return }
+        if data.transcript.isEmpty { transcribe(summarize: true); return }
+        if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
         let id = itemID
         expanded = true; tab = 1; busy = "正在本机总结…"
         speech = Task { [weak self] in
@@ -315,7 +338,7 @@ final class RecordingSession: ObservableObject {
 
     func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
         guard !locked, let note = item.recording else { return }
-        if item.id != itemID { close(); itemID = item.id }
+        if item.id != itemID { close(); itemID = item.id; timeline = note.ink.sorted { $0.value < $1.value } }
         minimized = false
         if play { seek(time, start: true) }
         else if !playing { elapsed = min(note.duration, max(0, time)) }
@@ -327,6 +350,7 @@ final class RecordingSession: ObservableObject {
         expanded = false; minimized = false; more = false; tab = 0
     }
     func leave() {
+        cancelPendingStart()
         finish(); close()
     }
     private func deactivate() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
@@ -392,9 +416,13 @@ final class RecordingSession: ObservableObject {
             if Double(j-i)/scale > 0.9 { seek(Double(j)/scale - 0.12) }
         }
         guard followInk, let board else { return }
-        if let key = note.ink.filter({ abs($0.value - elapsed) < 0.5 }).min(by: {
-            abs($0.value - elapsed) < abs($1.value - elapsed)
-        })?.key, lastInk != key {
+        var lo = 0, hi = timeline.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if timeline[mid].value <= elapsed { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0, elapsed - timeline[lo-1].value < 0.5, lastInk != timeline[lo-1].key {
+            let key = timeline[lo-1].key
             lastInk = key
             if let stroke = board.drawing.strokes.first(where: { $0.groupKey == key }) { board.highlightSearch(stroke.renderBounds) }
         }

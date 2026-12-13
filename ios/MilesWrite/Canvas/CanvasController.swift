@@ -435,7 +435,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
         }
-        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF else { return nil }
+        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF, targets[0].recording?.locked != true else { return nil }
         return targets[0]
     }
 
@@ -813,7 +813,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
-        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false }
+        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false && hit(point(drag))?.recording?.locked != true }
         return true
     }
 
@@ -873,6 +873,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))
+            if moving?.recording?.locked == true { moving = nil }
             selected = moving?.id
         case .changed:
             guard let original = activeBlock else { return }
@@ -1015,7 +1016,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         format.scale = min(2, 1400 / max(1, bounds.width, bounds.height))
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            // A remote assistant may receive this snapshot. Never include a recording thumbnail or title.
+            let privateViews = blocks.filter { $0.recording != nil }.compactMap { hosts[$0.id]?.viewIfLoaded }.filter { !$0.isHidden }
+            for view in privateViews { view.isHidden = true }
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            for view in privateViews { view.isHidden = false }
             if let surface = activeSurface, surface.host is UIHostingController<BlockContent>,
                let content = surface.host.view {
                 let context = UIGraphicsGetCurrentContext()!

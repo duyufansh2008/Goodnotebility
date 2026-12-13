@@ -12,6 +12,7 @@ extension WritingDesk {
     }
 
     func saveCurrent() -> Bool {
+        board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return board.status == .unreadable }
         let dirty = board.status != .saved
@@ -105,12 +106,12 @@ extension WritingDesk {
                 Button { page(item, 1) } label: { icon("chevron.right") }
                     .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
-            if !item.continuousPDF {
+            if !item.continuousPDF && item.recording?.locked != true {
                 Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
                 Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
             }
             Menu {
-                if !item.continuousPDF {
+                if !item.continuousPDF && item.recording?.locked != true {
                     Button("向左旋转 15°") { rotate(item, -.pi/12) }
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }

@@ -56,7 +56,7 @@ extension WritingDesk {
                         DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
                     RecordButton(voice: board.voice)
-                    boardPicker(width: min(147, max(118, size.width * 0.18)))
+                    boardPicker(width: min(147, max(size.width < 420 ? 92 : 118, size.width * 0.18)))
                     if board.isFocused { exitFocusButton(width: size.width) }
                 }
                 .foregroundStyle(Color.primary).offset(x: max(14, geo.safeAreaInsets.leading), y: max(14, geo.safeAreaInsets.top))

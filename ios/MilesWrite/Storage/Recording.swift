@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 
 /// All times are seconds of captured audio. A pause never adds a gap.
@@ -6,6 +7,52 @@ struct Recording: Codable, Equatable {
     struct Clip: Codable, Equatable {
         let duration: Double
         let audio: Data
+        let digest: String
+        private enum Keys: CodingKey { case duration, audio, file }
+        static let folderKey = CodingUserInfoKey(rawValue: "bar.miles.recordingFolder")!
+
+        // Embedded audio is the portable representation. Only a trusted, app-owned
+        // BoardStore can opt into external blobs, never a file supplied by a user.
+        init(duration: Double, audio: Data) {
+            self.duration = duration
+            self.audio = audio
+            digest = SHA256.hash(data: audio).map { String(format: "%02x", $0) }.joined()
+        }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            let duration = try fields.decode(Double.self, forKey: .duration)
+            if let key = try fields.decodeIfPresent(String.self, forKey: .file) {
+                guard let root = decoder.userInfo[Self.folderKey] as? URL,
+                      key.utf8.count == 64, key.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let file = root.appending(path: key + ".m4a")
+                let meta = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                guard meta.isRegularFile == true, meta.isSymbolicLink != true,
+                      let size = meta.fileSize, size <= 512 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+                self.init(duration: duration, audio: try Data(contentsOf: file, options: .mappedIfSafe))
+                guard digest == key else { throw CocoaError(.fileReadCorruptFile) }
+            } else {
+                self.init(duration: duration, audio: try fields.decode(Data.self, forKey: .audio))
+            }
+        }
+        func encode(to encoder: Encoder) throws {
+            var fields = encoder.container(keyedBy: Keys.self)
+            try fields.encode(duration, forKey: .duration)
+            if let root = encoder.userInfo[Self.folderKey] as? URL {
+                let file = root.appending(path: digest + ".m4a")
+                if (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) != audio.count {
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                    try audio.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
+                }
+                try fields.encode(digest, forKey: .file)
+            } else {
+                try fields.encode(audio, forKey: .audio)
+            }
+        }
+        static func == (a: Self, b: Self) -> Bool {
+            a.duration == b.duration && a.digest == b.digest
+        }
     }
     struct Cue: Codable, Equatable, Identifiable {
         var id = UUID()
@@ -23,6 +70,7 @@ struct Recording: Codable, Equatable {
     var generated = false
     var take: String?
     var partial = false
+    var locked = false
     var duration: Double { clips.reduce(0) { $0 + $1.duration } }
     var valid: Bool {
         let length = duration
@@ -81,7 +129,7 @@ final class AudioCapture: @unchecked Sendable {
                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32,
+        guard format.sampleRate > 0, format.channelCount > 0, !format.isInterleaved, format.commonFormat == .pcmFormatFloat32,
               let converter = AVAudioConverter(from: format, to: mono)
         else { throw RecordingError("麦克风暂不可用") }
         self.converter = converter

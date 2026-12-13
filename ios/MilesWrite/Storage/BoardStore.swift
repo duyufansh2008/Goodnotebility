@@ -41,6 +41,7 @@ struct BoardStore {
         var solidIndices: [Int]?
     }
 
+    private var audioFolder: URL { url.appendingPathExtension("audio") }
     var previousURL: URL { url.appendingPathExtension("previous") }
 
     func load() throws -> Board {
@@ -50,11 +51,21 @@ struct BoardStore {
             if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
             return Board()
         }
-        return try Self.decode(data)
+        return try decodeLocal(data)
+    }
+
+    fileprivate func decodeLocal(_ data: Data) throws -> Board {
+        let decoder = PropertyListDecoder()
+        decoder.userInfo[Recording.Clip.folderKey] = audioFolder
+        return try Self.decode(data, decoder: decoder)
     }
 
     static func decode(_ data: Data) throws -> Board {
-        let file = try PropertyListDecoder().decode(File.self, from: data)
+        try decode(data, decoder: PropertyListDecoder())
+    }
+
+    private static func decode(_ data: Data, decoder: PropertyListDecoder) throws -> Board {
+        let file = try decoder.decode(File.self, from: data)
         guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
               abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
@@ -89,11 +100,16 @@ struct BoardStore {
     }
 
     static func encode(_ board: Board) throws -> Data {
+        try encode(board, audioFolder: nil)
+    }
+
+    private static func encode(_ board: Board, audioFolder: URL?) throws -> Data {
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
                         center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
                         solidIndices: indices.isEmpty ? nil : indices)
         let encoder = PropertyListEncoder()
+        if let audioFolder { encoder.userInfo[Recording.Clip.folderKey] = audioFolder }
         encoder.outputFormat = .binary
         return try encoder.encode(file)
     }
@@ -102,7 +118,7 @@ struct BoardStore {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
-        let data = try Self.encode(board)
+        let data = try Self.encode(board, audioFolder: audioFolder)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         // Each commit uses atomic replacement. The previous inode therefore
@@ -225,7 +241,11 @@ final class Library: ObservableObject {
             throw CocoaError(.fileReadNoPermission)
         }
         let raw = try Data(contentsOf: url, options: .mappedIfSafe)
-        _ = try BoardStore.decode(raw)
+        let snapshot = try original.store.decodeLocal(raw)
+        if snapshot.blocks.contains(where: { $0.recording != nil }) {
+            try BoardStore.encode(snapshot).write(to: copy.store.url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            return
+        }
         try Task.checkCancellation()
         // Preserve unknown fields, native ink, groups and embedded files
         // byte-for-byte. No index entry exists until all copies are ready.
@@ -343,8 +363,12 @@ final class Library: ObservableObject {
         let time = Int64(Date().timeIntervalSince1970 * 1000)
         let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
         if let scene {
-            try BoardStore(url: path).save(scene)
+            try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
         } else if FileManager.default.fileExists(atPath: original.path) {
+            if FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
+                try BoardStore.encode(current.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
+                return
+            }
             // APFS clones avoid copying unchanged attachment bytes.
             try FileManager.default.copyItem(at: original, to: path)
         } else {
@@ -363,7 +387,7 @@ final class Library: ObservableObject {
     func recoverPrevious(_ book: Notebook) throws {
         guard !locked, current == book, book.directory == directory else { throw CocoaError(.fileReadNoPermission) }
         let data = try Data(contentsOf: book.store.previousURL, options: .mappedIfSafe)
-        let restored = try BoardStore.decode(data)
+        let restored = try book.store.decodeLocal(data)
         try create(restored, title: String(localized: "恢复副本") + " · " + book.name)
         problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
     }
@@ -426,7 +450,7 @@ final class Library: ObservableObject {
     }
 
     func nameIfNeeded(_ blocks: [BoardBlock], id: UUID) throws {
-        guard current.id == id, current.waitingForName == true, let first = blocks.first else { return }
+        guard current.id == id, current.waitingForName == true, let first = blocks.first(where: { $0.recording == nil }) else { return }
         let source = first.kind == .text ? first.text : first.title
         let text = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
