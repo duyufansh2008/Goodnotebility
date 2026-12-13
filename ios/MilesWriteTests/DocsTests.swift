@@ -214,6 +214,10 @@ extension DocsTests {
         note.contents = "Keep existing"
         first.addAnnotation(note)
         let original = try XCTUnwrap(source.dataRepresentation())
+        // PDFKit may serialize a separate Popup together with the Text annotation.
+        let before = try XCTUnwrap(Documents.document(original).page(at: 0)?.annotations)
+        XCTAssertEqual(before.filter { $0.type == "Text" && $0.contents == "Keep existing" }.count, 1)
+        XCTAssertFalse(before.contains { $0.type == "Ink" })
         let page = BoardBlock(kind: .pdf, frame: bounds, data: original)
         let points = (0..<16).map { i in
             PKStrokePoint(location: CGPoint(x: CGFloat(i) * 3 + 20, y: 125), timeOffset: Double(i) / 120,
@@ -227,7 +231,9 @@ extension DocsTests {
         XCTAssertTrue(annotations.contains { $0.type == "Ink" && $0.bounds.contains(CGPoint(x: 38, y: 475)) })
         XCTAssertTrue(try XCTUnwrap(copy.string).contains("Document text"))
         XCTAssertTrue(try XCTUnwrap(copy.page(at: 1)?.annotations.isEmpty))
-        XCTAssertEqual(try Documents.document(original).page(at: 0)?.annotations.count, 1)
+        let after = try XCTUnwrap(Documents.document(original).page(at: 0)?.annotations)
+        XCTAssertEqual(after.map(\.type), before.map(\.type))
+        XCTAssertEqual(after.map(\.contents), before.map(\.contents))
         XCTAssertEqual(page.data, original)
     }
 }

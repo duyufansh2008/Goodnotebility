@@ -201,7 +201,7 @@ struct WritingDesk: View {
         .ignoresSafeArea()
         .overlay { deskControls }
         .overlay(alignment: .top) {
-            if focusMode && !editorBusy && !showLibrary && !board.palette {
+            if focusMode && !editorBusy && !showLibrary && !board.palette && !filesOpen && !account.workspaceLocked {
                 FocusOffer(board: board) { file in
                     perform {
                         pending = try board.beginReading(file)

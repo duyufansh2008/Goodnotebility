@@ -5,7 +5,6 @@ import ImageIO
 import UniformTypeIdentifiers
 import PDFKit
 import VisionKit
-import UniformTypeIdentifiers
 
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {

@@ -15,7 +15,20 @@ if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios || ${GITHUB_REF:-} == refs
   trap collect_previews EXIT
 fi
 bundle="build/Tests-$(uuidgen).xcresult"
-xcodebuild test -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+# Release branches rerun the integration checks needed to ship after feature CI.
+checks=()
+if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
+  checks=(
+    -only-testing:MilesWriteTests/AssistantTests/testSelectionFormattingRespectsUTF16AndCanBeReversed
+    -only-testing:MilesWriteTests/DocsTests/testPDFPreservesExistingAnnotationAndAddsReadableInk
+    -only-testing:MilesWriteTests/PencilTests/testQuickActionsPressureAndRealCanvasBinding
+    -only-testing:MilesWriteTests/BoardTests/testRecoveryUsesLastAtomicSnapshotWithoutWritingOverOriginal
+    -only-testing:MilesWriteTests/SearchTests/testUpstreamPinsAndLocalOnlyFallback
+    -only-testing:MilesWriteTests/SearchTests/testRealTemporalWeightsRecognizeChineseMathAndLetter
+    -only-testing:MilesWriteUITests/SettingsNavigationTests
+  )
+fi
+xcodebuild test ${checks[@]+"${checks[@]}"} -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath build/TestData -configuration Debug
 

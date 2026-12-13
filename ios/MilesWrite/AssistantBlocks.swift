@@ -344,6 +344,11 @@ enum RichSelection: Int, CaseIterable {
         let ns = source as NSString
         guard selected.location >= 0, selected.location <= ns.length, selected.length >= 0,
               selected.length <= ns.length - selected.location, Range(selected, in: source) != nil else { return nil }
+        // A zero-length NSRange inside a UTF-16 surrogate pair can bridge to
+        // a Swift range on some SDKs. Reject either endpoint inside a grapheme.
+        for offset in [selected.location, NSMaxRange(selected)] where offset < ns.length {
+            guard ns.rangeOfComposedCharacterSequence(at: offset).location == offset else { return nil }
+        }
         let size = symbol.utf16.count
         if [.bullet, .number, .quote, .heading].contains(self) {
             let range = ns.lineRange(for: selected)

@@ -10,8 +10,7 @@ struct FocusOffer: View {
     @State private var declined: String?
 
     private func candidate() -> BoardBlock? {
-        guard board.ready, !board.canvas.isDragging, !board.canvas.isDecelerating,
-              !board.canvas.isZooming else { return nil }
+        guard board.ready else { return nil }
         let viewport = board.visible
         guard viewport.width > 0, viewport.height > 0 else { return nil }
         let center = CGPoint(x: viewport.midX, y: viewport.midY)
