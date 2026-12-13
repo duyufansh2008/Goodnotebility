@@ -205,7 +205,7 @@ extension WritingDesk {
     }
 }
 
-private struct Lens: View {
+struct Lens: View {
     var body: some View {
         if #available(iOS 26, *) {
             Color.clear.glassEffect(.regular.tint(.blue.opacity(0.23)).interactive(), in: .capsule)

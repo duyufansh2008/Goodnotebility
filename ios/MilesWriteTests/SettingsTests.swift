@@ -34,7 +34,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(tools.markerColor, "#f1d53c")
         XCTAssertEqual(tools.angle, 35)
         XCTAssertTrue(tools.valid)
-        let old = #"{"pen":2.5,"marker":18,"eraser":26,"angle":30,"style":"钢笔","byStroke":false,"penColor":"#151716","markerColor":"#f4cb37"}"#
+        let old = ##"{"pen":2.5,"marker":18,"eraser":26,"angle":30,"style":"钢笔","byStroke":false,"penColor":"#151716","markerColor":"#f4cb37"}"##
         let legacy = try JSONDecoder().decode(ToolSettings.self, from: Data(old.utf8))
         XCTAssertTrue(legacy.valid)
         XCTAssertEqual(legacy.width(.text), 20)
@@ -48,10 +48,25 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sample.fps, 51)
     }
 
+    func testPDFSelectionAndViewportFit() {
+        let pdf = BoardBlock(kind: .pdf, title: "First", frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        let second = BoardBlock(kind: .pdf, title: "Second")
+        let image = BoardBlock(kind: .image)
+        let documents = [pdf, second, image]
+        XCTAssertNil(FilePanelLayout.selected([image], preferred: image.id))
+        XCTAssertEqual(FilePanelLayout.selected(documents, preferred: pdf.id)?.id, pdf.id)
+        XCTAssertEqual(FilePanelLayout.selected(documents, preferred: image.id)?.id, second.id)
+        XCTAssertEqual(FilePanelLayout.scale(item: pdf, viewport: CGSize(width: 412, height: 464)), 0.5, accuracy: 0.001)
+        var rotated = pdf
+        rotated.rotation = .pi / 2
+        XCTAssertEqual(FilePanelLayout.scale(item: rotated, viewport: CGSize(width: 412, height: 464)), 0.375, accuracy: 0.001)
+    }
+
     func testSettingsLanguageBundles() throws {
         for code in ["en", "zh-Hant"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"))
             let locale = try XCTUnwrap(Bundle(path: path))
+            XCTAssertNotEqual(locale.localizedString(forKey: "导出整个画布", value: "NOT_TRANSLATED", table: "FilePanel"), "NOT_TRANSLATED")
             for key in ["纸张", "性能", "搜索", "账户", "奶黄护眼色", "写下第一笔"] {
                 XCTAssertNotEqual(locale.localizedString(forKey: key, value: "NOT_TRANSLATED", table: "Settings"), "NOT_TRANSLATED")
             }

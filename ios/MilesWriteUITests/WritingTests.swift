@@ -7,8 +7,8 @@ final class WritingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
-        let start = app.buttons["home-start"].firstMatch
-        if start.waitForExistence(timeout: 4) { start.tap() }
+        let homeStart = app.buttons["home-start"].firstMatch
+        if homeStart.waitForExistence(timeout: 4) { homeStart.tap() }
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
         pencil.tap()

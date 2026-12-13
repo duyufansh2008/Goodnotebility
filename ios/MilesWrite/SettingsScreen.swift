@@ -68,7 +68,12 @@ private struct NativeSettings: View {
     @State private var returningHome = false
     @State private var tutorial = false
     @State private var measuring = false
-    @State private var cleared = false
+    @AppStorage("searchOCRModel") private var model = SearchModel.vision
+    @State private var rebuilding: Task<Void, Never>?
+    @State private var scanProgress: Double = 0
+    @State private var scanStatus = ""
+    @State private var energyRestricted = false
+    @State private var confirmRemoval = false
     @State private var ruler = false
     @State private var showTrace = false
     @State private var navigateAfterDismiss: DeskPanel?
@@ -113,8 +118,13 @@ private struct NativeSettings: View {
             .tint(accent)
         }
         .preferredColorScheme(Paper.appearanceScheme(appearance))
-        .onAppear { ruler = board.canvas.isRulerActive }
+        .onAppear { ruler = board.canvas.isRulerActive; checkEnergy() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in checkEnergy() }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in checkEnergy() }
+        .onChange(of: lowPower) { _, enabled in if enabled { stopRebuilding() } }
+        .onChange(of: section) { _, page in if page != .search { stopRebuilding() } }
         .onDisappear {
+            stopRebuilding()
             if returningHome { returningHome = false; home(); return }
             guard let target = navigateAfterDismiss else { return }
             navigateAfterDismiss = nil
@@ -386,20 +396,103 @@ private struct NativeSettings: View {
         card("手写识别与全局搜索") {
             toggle("本机搜索", $ocr)
                 .onChange(of: ocr) { _, enabled in
-                    cleared = false
+                    stopRebuilding()
+                    scanStatus = ""
                     if !enabled { Task { await BoardSearchIndex.shared.clear() } }
                 }
-            note("使用设备上的 Vision 识别手写、图片和扫描件。结果仅缓存在本机内存，关闭后清空。")
-            if lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled {
-                note("省电模式下仅搜索文字内容。")
-            }
-            HStack {
-                action("搜索画板", primary: true) { leave(.search) }
-                action("清除缓存") {
-                    Task { await BoardSearchIndex.shared.clear(); cleared = true }
+            if ocr {
+                Picker(settingText("识别模型"), selection: $model) {
+                    ForEach(SearchModel.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice)
+                    }
                 }
+                .pickerStyle(.menu)
+                .disabled(rebuilding != nil)
+                .onChange(of: model) { _, _ in scanStatus = "" }
+                if model == .vision {
+                    note("使用设备上的 Vision 识别手写、图片和扫描件。结果仅缓存在本机内存，关闭后清空。")
+                } else {
+                    note("首次查询或重建索引时下载所选模型。识别和搜索都在这台设备上完成，索引不随画板同步。")
+                }
+                if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
+                if rebuilding != nil {
+                    ProgressView(value: scanProgress)
+                    action("停止") { stopRebuilding() }
+                } else {
+                    HStack {
+                        action("重建索引", primary: true) { rebuild() }.disabled(lowPower || energyRestricted)
+                        action("清除缓存") {
+                            Task { await BoardSearchIndex.shared.clear(); scanStatus = settingText("缓存已清除，下次查询会重新识别。") }
+                        }
+                    }
+                }
+                if !scanStatus.isEmpty { Text(scanStatus).font(.footnote).foregroundStyle(.secondary) }
+            } else {
+                note("关闭后仍可查找画板名称、文字和文档内容。")
             }
-            if cleared { note("缓存已清除，下次查询会重新识别。") }
+            action("搜索画板") { leave(.search) }.disabled(rebuilding != nil)
+            if model != .vision {
+                Button(settingText("删除识别文件"), role: .destructive) { confirmRemoval = true }
+                    .disabled(rebuilding != nil)
+                    .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
+                        Button(settingText("删除识别文件"), role: .destructive) {
+                            Task {
+                                do {
+                                    try await BoardSearchIndex.shared.removeModels()
+                                    ocr = false
+                                    model = .vision
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func checkEnergy() {
+        let info = ProcessInfo.processInfo
+        energyRestricted = info.isLowPowerModeEnabled || [.serious, .critical].contains(info.thermalState)
+        if energyRestricted { stopRebuilding() }
+    }
+
+    private func stopRebuilding() {
+        guard let task = rebuilding else { return }
+        task.cancel()
+        rebuilding = nil
+        scanStatus = ""
+    }
+
+    private func rebuild() {
+        guard save() else { error = board.issue ?? settingText("保存失败"); return }
+        guard ocr, !lowPower, !energyRestricted, rebuilding == nil else { return }
+        let items = candidates
+        let chosen = model
+        scanProgress = 0
+        scanStatus = settingText("正在准备识别文件")
+        rebuilding = Task { @MainActor in
+            defer { if !Task.isCancelled { rebuilding = nil } }
+            let worker = BoardSearchIndex.shared
+            do {
+                await worker.clear()
+                try await worker.prepare(chosen) { value in
+                    Task { @MainActor in
+                        if rebuilding != nil && model == chosen { scanProgress = max(scanProgress, min(1, value) * 0.25) }
+                    }
+                }
+                try Task.checkCancellation()
+                for (i, book) in items.enumerated() {
+                    try Task.checkCancellation()
+                    scanStatus = settingText("正在建立索引") + " · " + String(i + 1) + "/" + String(items.count)
+                    try await worker.rebuild(book, model: chosen)
+                    try Task.checkCancellation()
+                    scanProgress = 0.25 + 0.75 * Double(i + 1) / Double(items.count)
+                }
+                scanStatus = settingText("索引已更新")
+            } catch {
+                guard !Task.isCancelled else { return }
+                scanStatus = ""
+                if !(error is CancellationError) { self.error = error.localizedDescription }
+            }
         }
     }
 

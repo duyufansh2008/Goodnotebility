@@ -188,6 +188,23 @@
         }
       }
     },
+    "停止": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
     "停止采样": {
       "extractionState": "manual",
       "localizations": {
@@ -239,6 +256,23 @@
         }
       }
     },
+    "关闭后仍可查找画板名称、文字和文档内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can still search board names, text and document contents when this is off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉後仍可尋找畫板名稱、文字和文件內容。"
+          }
+        }
+      }
+    },
     "写下第一笔": {
       "extractionState": "manual",
       "localizations": {
@@ -252,6 +286,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "寫下第一筆"
+          }
+        }
+      }
+    },
+    "删除已下载的模型和识别缓存？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete downloaded models and cached results?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除已下載的模型和辨識快取嗎？"
+          }
+        }
+      }
+    },
+    "删除识别文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Recognition Files"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除辨識檔案"
           }
         }
       }
@@ -1055,6 +1123,40 @@
         }
       }
     },
+    "正在准备识别文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing recognition files…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備辨識檔案"
+          }
+        }
+      }
+    },
+    "正在建立索引": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indexing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在建立索引"
+          }
+        }
+      }
+    },
     "毛笔": {
       "extractionState": "manual",
       "localizations": {
@@ -1412,19 +1514,19 @@
         }
       }
     },
-    "省电模式下仅搜索文字内容。": {
+    "省电模式或设备过热时仅搜索文字内容。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "While saving power, search is limited to text."
+            "value": "Only text is searched while saving power or when the device is too warm."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "省電模式下僅搜尋文字內容。"
+            "value": "省電模式或裝置過熱時僅搜尋文字內容。"
           }
         }
       }
@@ -1531,6 +1633,23 @@
         }
       }
     },
+    "索引已更新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Index updated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "索引已更新"
+          }
+        }
+      }
+    },
     "纸张": {
       "extractionState": "manual",
       "localizations": {
@@ -1629,6 +1748,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "設定"
+          }
+        }
+      }
+    },
+    "识别模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognition Model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辨識模型"
           }
         }
       }
@@ -1854,6 +1990,23 @@
         }
       }
     },
+    "重建索引": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuild Index"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重建索引"
+          }
+        }
+      }
+    },
     "重新登录并授予 Drive 权限可传输画板。": {
       "extractionState": "manual",
       "localizations": {
@@ -1901,6 +2054,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "預測軌跡預覽"
+          }
+        }
+      }
+    },
+    "首次查询或重建索引时下载所选模型。识别和搜索都在这台设备上完成，索引不随画板同步。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected model downloads on the first search or rebuild. Recognition and search run locally. The index stays on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次查詢或重建索引時下載所選模型。辨識和搜尋都在這部裝置上完成，索引不會隨畫板同步。"
           }
         }
       }

@@ -280,8 +280,10 @@ private struct HomeDemo: View {
             }
             .padding(.leading, compact ? 22 : 42).padding(.top, 34).padding(.trailing, 64)
             .frame(maxWidth: .infinity, alignment: .leading)
-            HomeDemoCanvas(canvas: canvas, index: index, undo: $undo, redo: $redo)
-                .accessibilityLabel(copy.demo)
+            GeometryReader { frame in
+                HomeDemoCanvas(canvas: canvas, index: index, size: frame.size, undo: $undo, redo: $redo)
+                    .accessibilityLabel(copy.demo)
+            }
             if index == 3 {
                 Color.clear.contentShape(Rectangle()).onTapGesture { editing = true }
             }
@@ -305,7 +307,7 @@ private struct HomeDemo: View {
                 Button { canvas.undoManager?.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44) }
                     .accessibilityLabel("撤销").disabled(!undo)
                 Button { canvas.undoManager?.redo() } label: {
-                    DeskIcon("undo", size: 20).scaleEffect(x: -1).frame(width: 44, height: 44)
+                    DeskIcon("redo", size: 20).frame(width: 44, height: 44)
                 }.accessibilityLabel("重做").disabled(!redo)
             }
             .padding(2).deskMaterial().foregroundStyle(dark)
@@ -328,6 +330,7 @@ private struct HomeDemo: View {
 private struct HomeDemoCanvas: UIViewRepresentable {
     let canvas: PKCanvasView
     let index: Int
+    let size: CGSize
     @Binding var undo: Bool
     @Binding var redo: Bool
 
@@ -358,12 +361,9 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
-        if !context.coordinator.seeded {
-            DispatchQueue.main.async { [weak canvas, weak coordinator = context.coordinator] in
-                guard let canvas, let coordinator, !coordinator.seeded, canvas.bounds.width > 0 else { return }
-                coordinator.seeded = true
-                canvas.drawing = Self.seed(canvas.bounds.size)
-            }
+        if !context.coordinator.seeded, size.width > 1, size.height > 1 {
+            context.coordinator.seeded = true
+            canvas.drawing = Self.seed(size)
         }
         guard context.coordinator.current != index else { return }
         context.coordinator.current = index

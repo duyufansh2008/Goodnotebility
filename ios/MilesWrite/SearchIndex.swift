@@ -105,9 +105,14 @@ actor BoardSearchIndex {
         return compact.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? compact
     }
 
-    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int,
-                model: SearchModel = .vision) throws -> [SearchHit] {
-        guard !book.archived, limit > 0, !query.isEmpty else { return [] }
+    func rebuild(_ book: Notebook, model: SearchModel) throws {
+        guard !book.archived else { return }
+        try SearchModel.checkPower()
+        _ = try snapshot(book, recognize: false, model: model, refresh: true)
+        _ = try snapshot(book, recognize: true, model: model, refresh: true)
+    }
+
+    private func snapshot(_ book: Notebook, recognize: Bool, model: SearchModel, refresh: Bool = false) throws -> Snapshot {
         try Task.checkCancellation()
         if recognize && model != .vision && engine?.model != model { throw SearchModelError.unavailable }
         let path = book.store.url.path
@@ -115,16 +120,19 @@ actor BoardSearchIndex {
         let identity = attributes?[.systemFileNumber] as? NSNumber
         let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let cacheKey = "\(book.id):\(identity?.uint64Value ?? 0):\(date):\(recognize ? model.rawValue : "text")" as NSString
-        let snapshot: Snapshot
-        if let cached = cache.object(forKey: cacheKey) {
-            snapshot = cached
-        } else {
-            let board = try book.store.load()
-            let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine) : Self.entries(board)
-            snapshot = Snapshot(entries: rows, center: board.center)
-            try Task.checkCancellation()
-            if snapshot.cost < cache.totalCostLimit { cache.setObject(snapshot, forKey: cacheKey, cost: snapshot.cost) }
-        }
+        if !refresh, let cached = cache.object(forKey: cacheKey) { return cached }
+        let board = try book.store.load()
+        let rows = try recognize ? Self.inkEntries(board, paddle: model == .vision ? nil : engine) : Self.entries(board)
+        let result = Snapshot(entries: rows, center: board.center)
+        try Task.checkCancellation()
+        if result.cost < cache.totalCostLimit { cache.setObject(result, forKey: cacheKey, cost: result.cost) }
+        return result
+    }
+
+    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int,
+                model: SearchModel = .vision) throws -> [SearchHit] {
+        guard !book.archived, limit > 0, !query.isEmpty else { return [] }
+        let snapshot = try self.snapshot(book, recognize: recognize, model: model)
         var hits: [SearchHit] = [], similar: [SearchHit] = []
         if !recognize && Self.fold(book.name).contains(query) {
             hits.append(SearchHit(book: book, snippet: book.name, label: "画板", point: snapshot.center, block: nil, page: nil))
