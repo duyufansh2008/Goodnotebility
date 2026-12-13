@@ -1,0 +1,306 @@
+import XCTest
+import PencilKit
+@testable import MilesWrite
+
+final class BoardTests: XCTestCase {
+    private var store: BoardStore!
+
+    @MainActor
+    func testAutomaticLocalTitleRespectsManualTitlesAndWorkspace() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        try library.create(Board(), title: "")
+        let bookID = library.current.id
+        let block = BoardBlock(kind: .text, title: "文字", text: " 几何方法\n第二行")
+        try library.nameIfNeeded([block], id: UUID())
+        XCTAssertTrue(library.current.waitingForName == true)
+        try library.nameIfNeeded([block], id: bookID)
+        XCTAssertEqual(library.current.name, "几何方法")
+        try library.rename("手动名称")
+        try library.nameIfNeeded([block], id: bookID)
+        XCTAssertEqual(library.current.name, "手动名称")
+    }
+
+    override func setUp() {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        store = BoardStore(url: directory.appending(path: "test.mwpk"))
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: store.url.deletingLastPathComponent())
+    }
+
+    private func sample() -> PKDrawing {
+        let points = (0..<12).map { index in
+            PKStrokePoint(location: CGPoint(x: 4080 + index, y: 4100),
+                          timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
+                          opacity: 1, force: 0.6, azimuth: 0, altitude: .pi / 2)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        return PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: path)])
+    }
+
+    func testFirstOpenThenSaveAndReopen() throws {
+        XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
+        try store.save(Board(drawing: sample(), zoom: 2, center: CGPoint(x: 2048, y: 2000)))
+        let loaded = try store.load()
+        XCTAssertEqual(loaded.drawing.strokes.count, 1)
+        XCTAssertEqual(loaded.drawing.strokes.first?.path.count, 12)
+        XCTAssertEqual(loaded.zoom, 2)
+        XCTAssertEqual(loaded.offset(in: CGSize(width: 800, height: 600)), CGPoint(x: 3696, y: 3700))
+        try store.save(Board())
+        XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
+    }
+
+    func testClampAtBoardEdges() {
+        let board = Board(zoom: 0.25, center: CGPoint(x: -500, y: 9000))
+        XCTAssertEqual(board.offset(in: CGSize(width: 800, height: 600)), CGPoint(x: 0, y: 1448))
+    }
+
+    @MainActor
+    private func openBoard() -> CanvasController {
+        let controller = CanvasController(store: store)
+        controller.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        return controller
+    }
+
+    @MainActor
+    func testPencilPanAndFingerOptIn() {
+        let controller = openBoard()
+        controller.setFingerDrawing(false)
+        XCTAssertEqual(controller.canvas.drawingPolicy, .pencilOnly)
+        XCTAssertEqual(controller.canvas.panGestureRecognizer.minimumNumberOfTouches, 1)
+        controller.setFingerDrawing(true)
+        XCTAssertEqual(controller.canvas.drawingPolicy, .anyInput)
+        XCTAssertEqual(controller.canvas.panGestureRecognizer.minimumNumberOfTouches, 2)
+    }
+
+    @MainActor
+    func testAutosaveAndRecovery() async throws {
+        let controller = openBoard()
+        controller.canvas.drawing = sample()
+        controller.canvas.zoomScale = 2
+        controller.canvas.contentOffset = CGPoint(x: 500, y: 650)
+        controller.canvasViewDrawingDidChange(controller.canvas)
+        let start = ContinuousClock.now
+        while controller.status == .pending && start.duration(to: .now) < .seconds(15) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("AUTOSAVE_ELAPSED", start.duration(to: .now))
+        XCTAssertEqual(controller.status, .saved)
+        let restored = openBoard()
+        XCTAssertEqual(restored.canvas.drawing.strokes.count, 1)
+        XCTAssertEqual(restored.canvas.zoomScale, 2, accuracy: 0.01)
+        XCTAssertEqual(restored.canvas.contentOffset.x, 500, accuracy: 1)
+        XCTAssertEqual(restored.canvas.contentOffset.y, 650, accuracy: 1)
+    }
+
+    @MainActor
+    func testSaveBeforeSwitchWinsAgainstQueuedSnapshot() async throws {
+        let c = openBoard()
+        c.canvas.drawing = sample()
+        c.canvasViewDrawingDidChange(c.canvas)
+        try await Task.sleep(for: .milliseconds(470))
+        c.canvas.drawing = PKDrawing()
+        c.canvas.zoomScale = 1.5
+        c.canvasViewDrawingDidChange(c.canvas)
+        c.save()
+        XCTAssertEqual(c.status, .saved)
+        let file = try store.load()
+        XCTAssertEqual(file.zoom, 1.5, accuracy: 0.01)
+        XCTAssertTrue(file.drawing.strokes.isEmpty)
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
+    }
+
+    @MainActor
+    func testBrokenFileCannotBeOverwrittenByBackgroundSave() throws {
+        try store.save(Board())
+        let damaged = Data([1, 2, 3])
+        try damaged.write(to: store.url)
+        let controller = openBoard()
+        XCTAssertEqual(controller.status, .unreadable)
+        controller.save()
+        XCTAssertEqual(try Data(contentsOf: store.url), damaged)
+    }
+
+    @MainActor
+    func testHistoryKeepsEditsAndRedoAfterReplacingDrawing() throws {
+        let controller = CanvasController(store: store)
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        controller.view.layoutIfNeeded()
+        controller.restore()
+        controller.replaceInk(sample())
+        XCTAssertEqual(controller.canvas.drawing.strokes.count, 1)
+        controller.undo()
+        XCTAssertTrue(controller.canvas.drawing.strokes.isEmpty)
+        controller.redo()
+        XCTAssertEqual(controller.canvas.drawing.strokes.count, 1)
+        controller.undo()
+        controller.apply(BoardBlock(kind: .text, frame: CGRect(x: 0, y: 0, width: 180, height: 64), text: "test"))
+        XCTAssertFalse(try XCTUnwrap(controller.undoManager).canRedo)
+        controller.undo()
+        XCTAssertTrue(controller.blocks.isEmpty)
+        controller.redo()
+        XCTAssertEqual(controller.blocks.first?.text, "test")
+        controller.save()
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testOptionalInkGroupTable() throws {
+        var board = Board(drawing: sample())
+        let old = try BoardStore.encode(board)
+        XCTAssertTrue(try BoardStore.decode(old).inkGroups.isEmpty)
+        board.inkGroups = ["1000.005": UUID().uuidString]
+        XCTAssertEqual(try BoardStore.decode(BoardStore.encode(board)).inkGroups, board.inkGroups)
+    }
+
+    @MainActor
+    func testAccountWorkspacesKeepGuestAndRemoteCopiesSeparate() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let guest = library.current
+        XCTAssertEqual(guest.store.url, root.appending(path: "Notebook.mwpk"))
+        try guest.store.save(Board(zoom: 2))
+        let original = try Data(contentsOf: guest.store.url)
+        try library.activate(subject: "account-a")
+        XCTAssertNotEqual(library.current.store.url, guest.store.url)
+        XCTAssertTrue(try library.current.store.load().drawing.strokes.isEmpty)
+        try library.create(Board(zoom: 3), title: "private")
+        let privateBoard = library.current
+        let copy = try library.appendRemote(Board(zoom: 1.5), title: "remote")
+        XCTAssertEqual(library.current, privateBoard)
+        XCTAssertThrowsError(try library.open(guest))
+        try library.activate(subject: "account-b")
+        XCTAssertFalse(library.books.contains(copy))
+        XCTAssertThrowsError(try library.open(privateBoard))
+        XCTAssertThrowsError(try library.archive(privateBoard))
+        XCTAssertEqual(library.books.count, 1)
+        try library.activate(subject: "")
+        XCTAssertEqual(guest, library.current)
+        XCTAssertEqual(try Data(contentsOf: guest.store.url), original)
+        let reopened = Library(root: root)
+        try reopened.activate(subject: "account-a")
+        XCTAssertEqual(reopened.current, privateBoard)
+        XCTAssertEqual(try reopened.current.store.load().zoom, 3)
+        XCTAssertEqual(reopened.books.last, copy)
+        XCTAssertEqual(try copy.store.load().zoom, 1.5)
+    }
+
+    @MainActor
+    func testCorruptWorkspaceDoesNotReplaceActiveLibrary() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let guest = library.current
+        try library.activate(subject: "account")
+        let index = library.current.directory.appending(path: "Library.json")
+        try library.activate(subject: "")
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to: index)
+        XCTAssertThrowsError(try library.activate(subject: "account"))
+        XCTAssertEqual(library.workspace, "")
+        XCTAssertEqual(library.current, guest)
+        XCTAssertEqual(try Data(contentsOf: index), invalid)
+    }
+
+    @MainActor
+    func testSessionLossStopsAtUnsavedNotebookAndRetries() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let guest = library.current
+        try library.activate(subject: "account")
+        let privateBoard = library.current
+        let account = CloudAccount()
+        var canSave = false
+        account.configureSync(id: privateBoard.id, title: privateBoard.name, library: library,
+                              save: { canSave }) { XCTFail("Must not export"); return Data() }
+        XCTAssertTrue(account.workspaceLocked)
+        XCTAssertFalse(account.backupEnabled)
+        XCTAssertEqual(library.current, privateBoard)
+        canSave = true
+        account.retryWorkspace()
+        XCTAssertFalse(account.workspaceLocked)
+        XCTAssertEqual(library.current, guest)
+        XCTAssertFalse(account.hasSource)
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testChooseGuestCopyWithoutChangingGuestOrActiveBoard() async throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        try library.create(Board(zoom: 2.5, inkGroups: ["1": "group"]), title: "选中的画板")
+        let guest = library.current
+        let source = try Data(contentsOf: guest.store.url)
+        try library.create(Board(), title: "已归档")
+        let archived = library.current
+        try library.archive(archived)
+        try library.create(Board(), title: "未选中")
+        let untouched = library.current
+        let index = root.appending(path: "Library.json")
+        let initial = try Data(contentsOf: index)
+        try library.activate(subject: "owner")
+        let active = library.current
+        let candidates = try library.guestCandidates()
+        XCTAssertTrue(candidates.contains(guest))
+        XCTAssertFalse(candidates.contains(archived))
+        let added = try await library.copyGuests([guest.id], into: Library.key("owner")) { true }
+        let copy = try XCTUnwrap(added.first)
+        XCTAssertEqual(added.count, 1)
+        XCTAssertEqual(library.current, active)
+        XCTAssertNotEqual(copy.id, guest.id)
+        XCTAssertNotEqual(copy.directory, guest.directory)
+        XCTAssertEqual(copy.name, guest.name)
+        XCTAssertEqual(try Data(contentsOf: copy.store.url), source)
+        XCTAssertEqual(try copy.store.load().inkGroups, ["1": "group"])
+        XCTAssertFalse(library.books.contains { $0.name == untouched.name })
+        XCTAssertEqual(try Data(contentsOf: guest.store.url), source)
+        XCTAssertEqual(try Data(contentsOf: index), initial)
+        try library.activate(subject: "another-account")
+        XCTAssertFalse(library.books.contains(copy))
+    }
+
+    @MainActor
+    func testGuestCopyCancelledAfterStagingAndFailedBatchLeaveNoVisibleOrOrphanedCopies() async throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        try library.create(Board(), title: "second")
+        let second = library.current
+        try library.create(Board(), title: "first")
+        let first = library.current
+        let original = try Data(contentsOf: first.store.url)
+        try library.activate(subject: "owner")
+        let directory = library.current.directory
+        let before = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        let owner = library.workspace
+        var checks = 0
+        do {
+            try await library.copyGuests([first.id], into: owner) {
+                checks += 1
+                return checks < 3
+            }
+            XCTFail("A stale confirmation must cancel before indexing")
+        } catch is CancellationError {}
+        XCTAssertEqual(checks, 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), before)
+        let damaged = Data([0, 1, 2, 3])
+        try damaged.write(to: second.store.url)
+        do {
+            try await library.copyGuests([first.id, second.id], into: owner) { true }
+            XCTFail("A corrupt file must reject the entire selection")
+        } catch {}
+        XCTAssertEqual(library.books.count, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), before)
+        XCTAssertEqual(try Data(contentsOf: first.store.url), original)
+        XCTAssertEqual(try Data(contentsOf: second.store.url), damaged)
+        try library.activate(subject: "other")
+        do {
+            try await library.copyGuests([first.id], into: owner) { true }
+            XCTFail("A different account must not accept a previous selection")
+        } catch is CancellationError {}
+        XCTAssertEqual(library.books.count, 1)
+    }
+}

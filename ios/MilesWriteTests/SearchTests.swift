@@ -1,0 +1,176 @@
+import PencilKit
+import XCTest
+@testable import MilesWrite
+
+final class SearchTests: XCTestCase {
+    func testFoldAndLongMixedText() {
+        let query = BoardSearchIndex.fold("ABC测试")
+        let body = String(repeating: "x", count: 1021) + "Ａｂｃ 測\n試"
+        XCTAssertEqual(query, BoardSearchIndex.fold("ＡＢＣ測 試"))
+        let snippet = BoardSearchIndex.excerpt(body, matching: query)
+        XCTAssertTrue(snippet?.contains("Ａｂｃ") == true)
+        XCTAssertNil(BoardSearchIndex.excerpt(body, matching: "none"))
+    }
+
+    func testBlockAndBookLocations() throws {
+        let book = BoardBlock(kind: .epub, frame: CGRect(x: 100, y: 120, width: 300, height: 200),
+                              text: "one\u{c}two", notes: [1: "memo"])
+        let sheet = BoardBlock(kind: .sheet, rows: [["item", "price"], ["rice", "12"]])
+        let entries = try BoardSearchIndex.entries(Board(blocks: [book, sheet]))
+        let chapter = try XCTUnwrap(entries.first { $0.text == "two" })
+        XCTAssertEqual(chapter.point, CGPoint(x: 250, y: 220))
+        XCTAssertEqual(chapter.block, book.id)
+        XCTAssertEqual(chapter.page, 1)
+        XCTAssertEqual(entries.first { $0.text == "memo" }?.page, 1)
+        XCTAssertEqual(entries.first { $0.text.contains("rice") }?.block, sheet.id)
+    }
+
+    func testNoVisionForBlankBoardAndNoArchivedResults() async throws {
+        let archived = Notebook(id: UUID(), name: "hidden", filename: UUID().uuidString, archived: true)
+        let matches = try await BoardSearchIndex.shared.search(archived, query: "hidden", recognize: false, limit: 5)
+        XCTAssertTrue(matches.isEmpty)
+        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
+    }
+
+    func testCacheReplacedOnAtomicSave() async throws {
+        let id = UUID()
+        let book = Notebook(id: id, name: "board", filename: id.uuidString + ".mwpk")
+        defer { try? FileManager.default.removeItem(at: book.store.url) }
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "before")]))
+        let worker = BoardSearchIndex()
+        let before = try await worker.search(book, query: "before", recognize: false, limit: 5)
+        XCTAssertEqual(before.count, 1)
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "after")]))
+        let after = try await worker.search(book, query: "after", recognize: false, limit: 5)
+        XCTAssertEqual(after.count, 1)
+        let removed = try await worker.search(book, query: "before", recognize: false, limit: 5)
+        XCTAssertTrue(removed.isEmpty)
+    }
+
+    func testPaddleCTCAndDetectorEdges() throws {
+        let scores: [Float] = [0.01,0.8,0.19, 0.01,0.85,0.14, 1,0,0, 0.1,0.9,0]
+        let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: ["","甲","乙"])
+        XCTAssertEqual(word, "甲甲")
+        XCTAssertEqual(alternatives, ["乙甲"])
+        XCTAssertTrue(BoardSearchIndex.near("计算方法", "记算方"))
+        XCTAssertFalse(BoardSearchIndex.near("计算方法", "记算"))
+        var map = [Float](repeating: 0, count: 32 * 16)
+        for row in 0..<8 {
+            for x in 0..<3 { map[row * 32 + x] = 0.9 }
+            for x in 29..<32 { map[row * 32 + x] = 0.95 }
+        }
+        XCTAssertEqual(PaddleSearch.regions(map, width: 32, height: 16).count, 2)
+    }
+
+    func testSearchAssetRejectsCorruption() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ref = SearchAsset(name: "test.json", bytes: 3,
+                              digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        try Data("abc".utf8).write(to: file)
+        XCTAssertTrue(try ref.verified(file))
+        try Data("abd".utf8).write(to: file)
+        XCTAssertFalse(try ref.verified(file))
+    }
+
+    func testLassoKeepsOnlySelectedInkAndPreservesSource() async throws {
+        func stroke(_ x: Int) -> PKStroke {
+            let points = (0...4).map { n -> PKStrokePoint in
+                let p = CGPoint(x: x + n, y: n + 4)
+                return PKStrokePoint(location: p, timeOffset: Double(n) / 120,
+                    size: CGSize(width: 2, height: 2), opacity: 1, force: 0.5, azimuth: 0, altitude: 1.2)
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date())
+            return PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        }
+        let drawing = PKDrawing(strokes: [stroke(10), stroke(300)])
+        let box = CGRect(x: 0, y: 0, width: 80, height: 50)
+        let selected = BoardSearchIndex.selection(drawing, rect: box)
+        XCTAssertEqual(selected.strokes.count, 1)
+        XCTAssertTrue(selected.bounds.midX < 20)
+        XCTAssertEqual(drawing.strokes.count, 2)
+        let empty = try await BoardSearchIndex.shared.transcribe(drawing, rect: box.offsetBy(dx: 90, dy: 0), model: .small)
+        XCTAssertEqual(empty, "")
+    }
+
+    func testFirstSearchUsesSmallAndInactiveSearchIsTextOnly() {
+        XCTAssertEqual(SearchModel.initial, .small)
+        XCTAssertEqual(SearchModel.passes(enabled: false, paused: false), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: false, paused: true), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: true, paused: true), [false])
+        XCTAssertEqual(SearchModel.passes(enabled: true, paused: false), [false, true])
+    }
+
+    func testTransferRateFollowsReceivedBytesAndStopsWhenStalled() throws {
+        var meter = SearchTransferMeter()
+        meter.time = 100
+        XCTAssertNil(meter.sample(100, at: 100.1))
+        XCTAssertEqual(try XCTUnwrap(meter.sample(125, at: 100.5)), 250)
+        XCTAssertEqual(try XCTUnwrap(meter.sample(625, at: 100.75)), 2_000)
+        XCTAssertNil(meter.sample(625, at: 101))
+        let transfer = SearchTransfer(phase: .downloading, received: 625, total: 2500,
+                                      bytesPerSecond: 2000, sampledAt: 100.75)
+        XCTAssertEqual(transfer.fraction, 0.25)
+        XCTAssertEqual(transfer.speed(at: 101), 2_000)
+        XCTAssertEqual(transfer.speed(at: 103), 0)
+        XCTAssertEqual(SearchTransfer.size(2_000), "2.0 KB")
+        XCTAssertEqual(SearchTransfer.size(159_859_567), "159.86 MB")
+    }
+
+    func testEnhancedFilesAndWholeLineReview() {
+        let suite = SearchAsset.suite(.quality)
+        XCTAssertEqual(suite.map(\.name), ["medium.json", "medium-det.onnx", "medium.onnx", "small.onnx"])
+        XCTAssertEqual(suite.reduce(0) { $0 + $1.bytes }, 159_859_567)
+        XCTAssertEqual(suite[2].digest, SearchAsset.suite(.medium)[2].digest)
+        XCTAssertEqual(suite[3].digest, SearchAsset.suite(.small)[2].digest)
+        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
+
+        let primary = PaddleSearch.Reading("中因文字", alternatives: [], confidence: 0.68)
+        let reviewer = PaddleSearch.Reading("中国文字", alternatives: ["中国交字"], confidence: 0.95)
+        XCTAssertEqual(primary.reviewed(by: reviewer).text, "中国文字")
+        XCTAssertTrue(primary.reviewed(by: reviewer).alternatives.contains("中因文字"))
+        XCTAssertEqual(reviewer.reviewed(by: primary).text, "中国文字")
+        let truncated = PaddleSearch.Reading("中", alternatives: [], confidence: 0.99)
+        XCTAssertEqual(primary.reviewed(by: truncated).text, "中因文字")
+    }
+
+    func testPaddleSmallRealDetectionAndRecognition() async throws {
+        let result = try await readSample("12345678", using: .small)
+        let digits = result.filter { $0.isNumber }
+        XCTAssertTrue(digits.contains("12345678"), "PP-OCRv6 Small returned \(result)")
+    }
+
+    func testPaddleMediumRealChineseRecognition() async throws {
+        let result = try await readSample("中国文字", using: .medium)
+        let compact = result.filter { !$0.isWhitespace }
+        XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
+    }
+
+    func testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse() async throws {
+        let result = try await readSample("中国文字", using: .quality)
+        XCTAssertTrue(result.filter { !$0.isWhitespace }.contains("中国文字"), "PP-OCRv6 Enhanced returned \(result)")
+        try await SearchAsset.download(.quality) { transfer in
+            XCTAssertEqual(transfer.phase, .checking, "A verified cache must not trigger a new transfer")
+        }
+    }
+
+    // Downloads only the public model weights. Input is a generated, local test page.
+    private func readSample(_ text: String, using model: SearchModel) async throws -> String {
+        try await SearchAsset.download(model) { _ in }
+        let engine = try PaddleSearch(model)
+        let size = CGSize(width: 520, height: 140)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let bounds = CGRect(origin: .zero, size: size)
+            context.cgContext.setFillColor(UIColor.white.cgColor)
+            context.cgContext.fill(bounds)
+            (text as NSString).draw(at: CGPoint(x: 40, y: 20), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 78, weight: .medium), .foregroundColor: UIColor.black
+            ])
+        }
+        let output = try engine.scan(XCTUnwrap(image.cgImage), frame: CGRect(origin: .zero, size: size))
+        return output.map(\.text).joined()
+    }
+}

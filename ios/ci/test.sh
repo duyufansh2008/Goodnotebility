@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+device=$(xcrun simctl list devices available --json | jq -er '
+  [.devices | to_entries[] | select(.key | contains(".iOS-"))
+    | .key as $runtime | .value[] | select(.name | startswith("iPad"))
+    | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
+  | sort_by(.runtime) | last | .udid')
+if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
+  collect_previews() {
+    if [[ -d $bundle ]]; then
+      xcrun xcresulttool export attachments --path $bundle --output-path build/Previews || true
+    fi
+  }
+  trap collect_previews EXIT
+fi
+bundle="build/Tests-$(uuidgen).xcresult"
+xcodebuild test -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+  -derivedDataPath build/TestData -configuration Debug
+
+if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl install "$device" build/TestData/Build/Products/Debug-iphonesimulator/MilesWrite.app
+  xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite
+  sleep 3
+  xcrun simctl io "$device" screenshot build/iPad.png
+  dir=$(xcrun simctl get_app_container "$device" bar.miles.MilesWrite data)
+  if [[ -f "$dir/Documents/interop-fixture.mileswrite" ]]; then
+    cp "$dir/Documents/interop-fixture.mileswrite" build/interop-fixture.mileswrite
+  fi
+fi
