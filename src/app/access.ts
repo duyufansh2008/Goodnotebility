@@ -2,7 +2,7 @@ import {tr} from '../locales/i18n';
 import {homePath} from '../../shared/routes';
 export type Role='user'|'admin'|'offline';
 export type AccountRole=Exclude<Role,'offline'>;
-export type Session={role:Role|null;subject?:string;expires?:number;proof?:string;drive?:boolean};
+export type Session={role:Role|null;subject?:string;expires?:number;proof?:string;drive?:boolean;notability?:boolean};
 export const receiptKey='miles-write-google-session';
 let subject='';
 export const activeSubject=()=>subject;
@@ -26,7 +26,7 @@ export async function authenticate(username:string,password:string):Promise<Acco
   if(s.subject!=='admin' || !s.role || s.role==='offline')throw Error(tr('登录失败，请重试'));
   return s.role;
 }
-export async function googleLogin(mode:'login'|'drive'){
+export async function googleLogin(mode:'login'|'drive'|'notability'){
   const {url}=await api<{url:string}>('auth/google/start','POST',{mode,subject});
   if(new URL(url).origin!=='https://accounts.google.com')throw Error('Google 登录地址无效');
   location.assign(url);

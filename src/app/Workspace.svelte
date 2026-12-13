@@ -17,7 +17,7 @@
   import {DriveSync} from '../sync/drive-sync';
   import {copyLegacy,legacyAvailable} from '../storage/legacy-boards';
   import {journalPath,settingsPath,workspacePath} from '../../shared/routes';
-  let {role,logout,driveGranted,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;authResult:string}=$props();
+  let {role,logout,driveGranted,notesConnected,authResult}:{role:Role;logout:()=>Promise<void>;driveGranted:boolean;notesConnected:boolean;authResult:string}=$props();
   const google=activeSubject()!=='admin', enabledKey=scoped('miles-write-drive-enabled');
   let enabled=$state(false),legacy=$state(false),cloudStatus=$state(tr('同步已关闭'));
   const removalKey=scoped('miles-write-drive-removal');
@@ -73,6 +73,34 @@
       sessionStorage.setItem(enabledKey,'consented');await googleLogin('drive');return;}
     localStorage.setItem(enabledKey,'no');localStorage.setItem(removalKey,'pending');configure();
     await revoking;
+  }
+  let notesBusy=$state(false),notesStatus=$state(''),notesGranted=$state(false);
+  const notesAbort=new AbortController();
+  async function syncNotes(resumed=false){
+    if(!google || !catalog || notesBusy || role==='offline')return;
+    notesBusy=true;
+    notesStatus=tr('正在检查 Google Drive 中的 Notability 备份…');
+    try{
+      const {importNotes}=await import('../sync/notability-drive');
+      const result=await importNotes(catalog,text=>notesStatus=text,notesAbort.signal,resumed);
+      if(!result)return;
+      notesStatus=result;
+      notesGranted=true;
+      await refresh();
+      channel?.postMessage('created');
+    }catch(error){
+      notesStatus=error instanceof Error?error.message:tr('同步失败，请重试');
+    }finally{notesBusy=false;}
+  }
+  async function forgetNotes(){
+    if(notesBusy)return;
+    notesBusy=true;
+    try{
+      await api('notability-token','DELETE');
+      notesGranted=false;
+      notesStatus=tr('已断开 Notability 连接，已导入的画板仍然保留');
+    }catch{notesStatus=tr('断开失败，请重试');}
+    finally{notesBusy=false;}
   }
   async function migrate(){
     if(!catalog)throw Error('本机存储未能打开');
@@ -254,6 +282,7 @@
     return !(await request(catalog.transaction('strokes').objectStore('strokes').count()));
   }
   onMount(()=>{
+    notesGranted=notesConnected;
     let gone=false;
     function prepareOffline(){
       if(!navigator.onLine || !navigator.serviceWorker?.controller)return;
@@ -295,6 +324,8 @@
             if(authResult==='login-local')localStorage.setItem(enabledKey,'local');
           }
           configure();
+          if(authResult.startsWith('notes-'))notesStatus=errorMessages[authResult.slice(6)] || errorMessages.failed;
+          if(authResult==='notability')void syncNotes(true);
           if(errorMessages[authResult])cloudStatus=errorMessages[authResult];
           if(authResult)history.replaceState(null,'',location.pathname+(entryPath===settingsPath?'#account':''));
           void legacyAvailable(catalog).then(value=>legacy=value).catch(()=>{});
@@ -305,7 +336,7 @@
       try{showTutorial=await isFirstBoard();}catch{}
       if(!gone)ready=true;
     })();
-    return ()=>{gone=true;search?.dispose();navigator.serviceWorker?.removeEventListener('controllerchange',prepareOffline);
+    return ()=>{gone=true;notesAbort.abort();search?.dispose();navigator.serviceWorker?.removeEventListener('controllerchange',prepareOffline);
       window.removeEventListener('online',prepareOffline);window.removeEventListener('online',revoke);drive?.stop();window.removeEventListener('storage',settings);window.removeEventListener('focus',update);channel?.close();catalog?.close();};
   });
 </script>
@@ -314,7 +345,8 @@
   {#if view==='settings'}
     <main class="settings-board" aria-label={tr('设置')} inert={tutorial} aria-hidden={tutorial || undefined} use:mountSettings></main>
   {:else if view==='home'}
-    <Library sync={enabled?cloudStatus:''} {boards} {titles} {recovery} {create} {open} {status} search={search?.actions}
+    <Library notes={google && role!=='offline'?()=>syncNotes():undefined} {notesBusy} {notesStatus}
+      forgetNotes={notesGranted?forgetNotes:undefined} sync={enabled?cloudStatus:''} {boards} {titles} {recovery} {create} {open} {status} search={search?.actions}
       settings={id=>{section=id??'';void navigate('settings');}}/>
   {:else if !tutorial}
     {#key view}<App hit={target} {changed} search={status.enabled?search?.actions:undefined} autoNaming={autoNaming && !recovery.includes(view)} cloudStatus={recovery.includes(view)?tr('恢复副本仅存本机，请到设置的画板页处理'):cloudStatus} {enabled} {google} {titles} {renameBoard} {role} board={view} {boards} {initialDoc} selectBoard={navigate} createBoard={create}/>{/key}

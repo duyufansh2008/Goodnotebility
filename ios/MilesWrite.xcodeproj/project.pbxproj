@@ -32,6 +32,7 @@
 		4B35693AC97A52B50A2FE51B /* PencilTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEFF35EF92366C0D0B90E9F7 /* PencilTrace.swift */; };
 		4EF52BC17A7402B34A436E3B /* WritingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FAAA14FCA9E4A5383120325 /* WritingTests.swift */; };
 		5149E9C7A4A4CE1C57C72988 /* DocsImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C436C94256A7015FFA0ACA46 /* DocsImport.swift */; };
+		71C07ADE0F375C451108FEFF /* Notability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C07ADE0F375C451108FEFE /* Notability.swift */; };
 		52374A3AD57C39BA3EFAA87C /* SettingsTutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65654F4F929B53F4626A220F /* SettingsTutorial.swift */; };
 		5378F2E1EF01589E64DB968D /* CloudCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C242DB1C873A65C66E76B3E /* CloudCheckpoint.swift */; };
 		542FE1B1946C565199EC087F /* InkTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D58B46DAB14081705D24B2 /* InkTiles.swift */; };
@@ -66,6 +67,7 @@
 		A1B3BF884CB2C8A14366D1D0 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		A5FF2F981C0DB018FCA1E59A /* AssistantService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003E2F0368528A7F752A4113 /* AssistantService.swift */; };
 		A64EF196ECF943D947007F5D /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 525B7AC95D8861C254FDB339 /* HomeView.swift */; };
+		71C07ADE0F375C451108FF01 /* NotabilityButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C07ADE0F375C451108FF02 /* NotabilityButton.swift */; };
 		A8B7786830906BCE4867BD54 /* StrokeAssist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3110AB16DA54A40754A9C0FB /* StrokeAssist.swift */; };
 		AA18123D28113C7CAC7397E3 /* AssistantPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C03FE75DC21E3B5D2E1788EE /* AssistantPanel.swift */; };
 		AF38D4BA87DA17DBBC3A7B95 /* Settings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 39B6386B4F196CB1643DCFB9 /* Settings.xcstrings */; };
@@ -143,6 +145,7 @@
 		4DC6B8EA04393062A87F0068 /* AssistantTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantTools.swift; sourceTree = "<group>"; };
 		505D700776B8C5275D74EEB1 /* CloudArchive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudArchive.swift; sourceTree = "<group>"; };
 		525B7AC95D8861C254FDB339 /* HomeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		71C07ADE0F375C451108FF02 /* NotabilityButton.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotabilityButton.swift; sourceTree = "<group>"; };
 		5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantWorkbook.swift; sourceTree = "<group>"; };
 		60BB8E89BE50210897FD429C /* BoardStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardStore.swift; sourceTree = "<group>"; };
 		65654F4F929B53F4626A220F /* SettingsTutorial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsTutorial.swift; sourceTree = "<group>"; };
@@ -179,6 +182,7 @@
 		C3032B6107B18520E6B28A3F /* InkModelShape.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkModelShape.swift; sourceTree = "<group>"; };
 		C3A1720C2CA66035287D010C /* DocsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DocsTests.swift; sourceTree = "<group>"; };
 		C436C94256A7015FFA0ACA46 /* DocsImport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DocsImport.swift; sourceTree = "<group>"; };
+		71C07ADE0F375C451108FEFE /* Notability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notability.swift; sourceTree = "<group>"; };
 		C75A7980065CD71A31C9BBE3 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		D6B370CBC1C5C6E772640DA9 /* DocsPackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DocsPackage.swift; sourceTree = "<group>"; };
 		D86FD07A0656386DC7CEA2A5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -385,6 +389,7 @@
 			isa = PBXGroup;
 			children = (
 				C436C94256A7015FFA0ACA46 /* DocsImport.swift */,
+				71C07ADE0F375C451108FEFE /* Notability.swift */,
 				D6B370CBC1C5C6E772640DA9 /* DocsPackage.swift */,
 				6B3A3AC6E2A514AFC7EE145C /* DocsReader.swift */,
 				D9412826671E6762D6F3E61F /* DocsRender.swift */,
@@ -418,6 +423,7 @@
 			children = (
 				6B6F43337D82F5B6E9660A93 /* HomeCopy.swift */,
 				525B7AC95D8861C254FDB339 /* HomeView.swift */,
+				71C07ADE0F375C451108FF02 /* NotabilityButton.swift */,
 				69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */,
 			);
 			name = App;
@@ -648,6 +654,7 @@
 				8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */,
 				15FB864FE374EF8F4FA7F89C /* CloudPanel.swift in Sources */,
 				5149E9C7A4A4CE1C57C72988 /* DocsImport.swift in Sources */,
+				71C07ADE0F375C451108FEFF /* Notability.swift in Sources */,
 				EAE3640A2C4007F8324046CF /* DocsPackage.swift in Sources */,
 				83000E229C7E3437C23D908E /* DocsReader.swift in Sources */,
 				92F701BED8C11204F744CFF3 /* DocsRender.swift in Sources */,
@@ -664,6 +671,7 @@
 				FB9ED2209F44A3D9152D1B34 /* FilePanel.swift in Sources */,
 				059AD3987E5F49A3A6845651 /* HomeCopy.swift in Sources */,
 				A64EF196ECF943D947007F5D /* HomeView.swift in Sources */,
+				71C07ADE0F375C451108FF01 /* NotabilityButton.swift in Sources */,
 				FE5A2BB20ADC974B84A04A0D /* InkModel.swift in Sources */,
 				30E7AFF1E10033370849037B /* InkModelShape.swift in Sources */,
 				7375B7861AF17C8A68174E23 /* JournalCanvas.swift in Sources */,

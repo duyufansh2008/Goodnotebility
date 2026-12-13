@@ -5,9 +5,10 @@
   import Icon from '../components/Icon.svelte';
   import type {Hit,LocalSearch,Status} from '../search/types';
 
-  let {boards,titles,recovery,create,open,settings,search,status,sync}:{
+  let {boards,titles,recovery,create,open,settings,search,status,sync,notes,notesBusy,notesStatus,forgetNotes}:{
     boards:number[];titles:Record<number,string>;recovery:number[];
     create:()=>Promise<void>;open:(id:number,hit?:Hit)=>void;
+    notes?:()=>void;notesBusy:boolean;notesStatus:string;forgetNotes?:()=>void;
     settings:(section?:string)=>void;search?:LocalSearch;status:Status;sync:string;
   }=$props();
   let query=$state(''),searching=$state(false),input=$state<HTMLInputElement>();
@@ -59,8 +60,24 @@
       <div><h1>{tr('我的画板')}</h1>
         {#if sync}<p class="library-sync" role="status">{sync}</p>{/if}
       </div>
+      <div class="commands">
+      {#if notes}
+        <button type="button" class="notes" disabled={notesBusy} onclick={notes} aria-describedby="note-info">
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/>
+          </svg>
+          {tr('同步 Notability')}
+        </button>
+      {/if}
       <button type="button" class="new" disabled={creating} onclick={add}><Icon name="plus"/>{tr('新建画板')}</button>
+      </div>
     </div>
+    {#if notes}
+      <div class="note-info" id="note-info">
+        <span role="status">{notesStatus || tr('从 Google Drive 的 Notability 文件夹导入 PDF 和 .note 手写笔迹')}</span>
+        {#if forgetNotes}<button type="button" disabled={notesBusy} onclick={forgetNotes}>{tr('断开连接')}</button>{/if}
+      </div>
+    {/if}
     {#if error}<p role="alert">{error}</p>{/if}
     {#if searching && status.enabled}
       <div class="query">
@@ -121,12 +138,18 @@
   button{height:auto;justify-items:start;font:inherit;color:inherit;border:0;background:none;cursor:pointer;justify-content:center;min-height:44px;min-width:44px;gap:7px;padding:0;touch-action:manipulation}
   button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
   .actions{gap:10px}
-  .actions button,.new,.query{background:var(--surface);border-radius:24px;box-shadow:0 1px 4px #1e355514,inset 0 0 0 1px #8192ab21;font-weight:560;font-size:15px}
+  .actions button,.new,.notes,.query{background:var(--surface);border-radius:24px;box-shadow:0 1px 4px #1e355514,inset 0 0 0 1px #8192ab21;font-weight:560;font-size:15px}
   .find{padding-inline:17px}
   .library :global(.icon){width:21px;height:21px;flex:none}
   .heading{margin:clamp(40px,8vh,88px) 0 28px}
   h1{font:680 clamp(29px,4vw,42px)/1.16 "SF Pro Display","PingFang SC","PingFang TC","Helvetica Neue",sans-serif;letter-spacing:-.04em;margin:0}
   .new{background:#155fc5;color:white;padding:0 20px;flex:none}
+  .commands,.note-info{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .notes{padding:0 16px;color:var(--blue)}
+  .notes:disabled{opacity:.65;cursor:progress}
+  .note-info{margin:-14px 0 24px;font-size:14px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+  .note-info button{color:var(--blue);font-size:inherit}
+  @media(max-width:720px){.heading{flex-wrap:wrap}.commands{width:100%}.commands button{flex:1 0 auto}}
   .library-sync{color:var(--muted);font-size:14px;margin:9px 0 0;line-height:1.45}
   .books{display:grid;grid-template-columns:repeat(auto-fill,minmax(204px,1fr));gap:36px 26px}
   .book{display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch;text-align:left;justify-content:stretch;align-content:start;gap:13px;min-width:0;border-radius:10px}

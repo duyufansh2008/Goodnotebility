@@ -1,9 +1,36 @@
 import XCTest
 import PencilKit
+import UIKit
 @testable import MilesWrite
 
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
+
+    @MainActor
+    func testNotabilityImportsEditableInkAndKeepsPreviousRevision() throws {
+        // Same two-point curve as the web import test, wrapped in a .note ZIP.
+        let data = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAR2VvbWV0cnkvU2Vzc2lvbi5wbGlzdGJwbGlzdDAw0QECWCRvYmplY3RzoQPUBAUGBwgJCgtcY3VydmVzY29sb3JzXxAPY3VydmVzbnVtcG9pbnRzXGN1cnZlc3BvaW50c1tjdXJ2ZXN3aWR0aEQyHhT/RAIAAABPEBAAAEBBAACIQQAA4EEAAAxCRAAAQEAICxQWHyw+S1dcYXQAAAAAAAABAQAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAeVBLAQIUAxQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAAAAAAAAAAACAAQAAAABHZW9tZXRyeS9TZXNzaW9uLnBsaXN0UEsFBgAAAAABAAEARAAAANkAAAAAAA=="))
+        let board = try Notability.board(data, name: "Geometry.NOTE")
+        XCTAssertEqual(board.drawing.strokes.count, 1)
+        XCTAssertEqual(board.drawing.strokes.first?.path.count, 2)
+        XCTAssertThrowsError(try Notability.board(Data("broken".utf8), name: "Broken.note"))
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let first = library.current.id
+        try library.importNote(board, title: "Geometry", source: "note:1")
+        try library.importNote(board, title: "Geometry", source: "note:1")
+        XCTAssertEqual(library.books.count, 2)
+        XCTAssertEqual(library.current.id, first)
+        let reopened = Library(root: root)
+        try reopened.importNote(board, title: "Geometry", source: "note:1")
+        try reopened.importNote(board, title: "Geometry", source: "note:2")
+        XCTAssertEqual(reopened.books.count, 3)
+        XCTAssertEqual(reopened.books.compactMap(\.notabilitySource).sorted(), ["note:1", "note:2"])
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 220, height: 320)).pdfData { $0.beginPage() }
+        let document = try Notability.board(pdf, name: "Lecture.pdf")
+        XCTAssertEqual(document.blocks.first?.data, pdf)
+        XCTAssertEqual(document.blocks.first?.pdfSizes?.count, 1)
+    }
 
     @MainActor
     func testAutomaticLocalTitleRespectsManualTitlesAndWorkspace() throws {

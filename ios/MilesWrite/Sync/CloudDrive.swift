@@ -12,15 +12,16 @@ struct CloudDrive {
     let grant: Grant
     let generation: UInt64
     let interactive: Bool
+    var notes = false
     private let root = URL(string: "https://www.googleapis.com/drive/v3/files")!
 
     private func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
                           type: String = "application/json", contentSize: Int? = nil,
                           downloadSize: Int = 0, contentRange: String? = nil) async throws -> (Data, HTTPURLResponse) {
-        guard url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
+        guard !notes || method == "GET", url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
               grant.expires > Date().timeIntervalSince1970 * 1000,
-              await account.acceptsDrive(subject: grant.subject, generation: generation) else {
+              await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else {
             throw CloudFailure.identity
         }
         try Task.checkCancellation()
@@ -45,7 +46,7 @@ struct CloudDrive {
         let deadline = account.controlTimeout + .seconds(bytes / (96 * 1024))
         let (body, response) = try await CloudTransport.send(request, session: account.session, deadline: deadline)
         try Task.checkCancellation()
-        guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+        guard await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         switch http.statusCode {
         case 200..<300: break
@@ -69,7 +70,7 @@ struct CloudDrive {
         if let digest, let stored = try? Data(contentsOf: folder.appending(path: digest), options: .mappedIfSafe),
            stored.count == size, checksum(stored) == digest {
             try Task.checkCancellation()
-            guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+            guard await account.acceptsDrive(subject: grant.subject, generation: generation, notes: notes) else { throw CloudFailure.identity }
             return stored
         }
         let (data, _) = try await transfer(url, downloadSize: size)
@@ -318,5 +319,64 @@ extension CloudDrive {
         let result = try JSONDecoder().decode(DrivePreferences.self, from: prefs)
         try result.validate()
         return result
+    }
+}
+
+extension CloudDrive {
+    struct Backup: Decodable {
+        let id, name, mimeType: String
+        let modifiedTime, size, sha256Checksum: String?
+    }
+
+    func backups() async throws -> [Backup] {
+        struct Page: Decodable {
+            let files: [Backup]
+            let nextPageToken: String?
+            let incompleteSearch: Bool?
+        }
+        let folder = "application/vnd.google-apps.folder"
+        var folders = [""], files = [Backup](), seen = Set<String>(), index = 0
+        while index < folders.count {
+            let id = folders[index]
+            index += 1
+            let query = id.isEmpty ? "mimeType = '\(folder)' and name = 'Notability'" : "'\(id)' in parents"
+            var next: String?, tokens = Set<String>()
+            repeat {
+                var parts = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
+                parts.queryItems = [
+                    URLQueryItem(name: "spaces", value: "drive"),
+                    URLQueryItem(name: "q", value: "trashed = false and " + query),
+                    URLQueryItem(name: "pageSize", value: "1000"),
+                    URLQueryItem(name: "fields", value: "nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,sha256Checksum)")
+                ]
+                if let next { parts.queryItems?.append(URLQueryItem(name: "pageToken", value: next)) }
+                guard let url = parts.url else { throw CloudFailure.invalid }
+                let (data, _) = try await transfer(url)
+                let page = try JSONDecoder().decode(Page.self, from: data)
+                guard page.incompleteSearch != true else { throw CloudFailure.transient }
+                for file in page.files where seen.insert(file.id).inserted {
+                    guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else { throw CloudFailure.invalid }
+                    if file.mimeType == folder { folders.append(file.id) }
+                    else if !id.isEmpty && ["pdf", "note"].contains((file.name as NSString).pathExtension.lowercased()) {
+                        files.append(file)
+                    }
+                }
+                next = page.nextPageToken
+                if let next, !tokens.insert(next).inserted { throw CloudFailure.invalid }
+            } while next != nil
+        }
+        return files
+    }
+
+    func downloadNote(_ file: Backup) async throws -> Board {
+        guard let size = Int(file.size ?? ""), (1...Documents.maxBytes).contains(size),
+              let url = URL(string: "https://www.googleapis.com/drive/v3/files/\(file.id)?alt=media") else { throw DocumentError.large }
+        let (data, _) = try await transfer(url, downloadSize: size)
+        guard data.count == size else { throw CloudFailure.invalid }
+        if let hash = file.sha256Checksum {
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard digest == hash else { throw CloudFailure.invalid }
+        }
+        return try Notability.board(data, name: file.name)
     }
 }

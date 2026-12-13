@@ -102,15 +102,23 @@ export async function namePersonal(db:IDBDatabase,id:number,title:string,manual=
     board.title=title;board.manual=manual;boards.put(board,id);await stamp(tx,board,['']);
   });notify(db);
 }
-export async function addPersonal(db:IDBDatabase,items:Item[],title='',legacy?:number){
+export async function addPersonal(db:IDBDatabase,items:Item[],title='',source?:string){
   const id=await transaction(db,stores,'readwrite',async tx=>{
-    const meta=tx.objectStore('meta'),key='legacy:'+legacy;
-    if(legacy){const prior=await request(meta.get(key));if(prior)return Number(prior);}
+    const meta=tx.objectStore('meta');
+    if(source){
+      const prior=await request(meta.get(source));
+      if(prior){
+        if(source.startsWith('legacy:'))return Number(prior);
+        const saved=await request(tx.objectStore('boards').get(prior));
+        if(saved && !saved.deleted)return Number(prior);
+      }
+    }
     const board:Board={uuid:writer(),title,manual:!!title};
     const id=Number(await request(tx.objectStore('boards').add(board)));
     for(const item of items)tx.objectStore('strokes').put(item,[id,item.id]);
     await stamp(tx,board,['',...items.map(i=>i.id)]);
-    if(legacy)meta.put(id,key);return id;
+    if(source)meta.put(id,source);
+    return id;
   });notify(db);return id;
 }
 export async function pendingPack(db:IDBDatabase):Promise<Pack>{

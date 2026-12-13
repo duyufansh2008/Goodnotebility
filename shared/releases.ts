@@ -417,6 +417,11 @@ const releases=[
     'Miles Write 更名为 Goodnotebility',
     '网页和主屏幕换上了蓝色笔迹与橙色铅笔的新图标。仍可从原来的网址打开笔记，无需迁移画板。原有的 .mileswrite 文件可以继续导入和编辑。'
   ],
+  [
+    '2026-12-13-notability-drive',
+    '从 Google Drive 同步 Notability',
+    '以前需要手动下载备份。现在登录后，在「我的画板」点「同步 Notability」，授权后即可导入 Notability 文件夹和子文件夹里的 PDF 和 .note 手写笔迹。再次同步会跳过本机已导入的相同版本。新版本另存为画板，原来的批注会保留。录音和复杂排版暂不支持。'
+  ],
 ] as const;
 
 export const newestRelease=releasePrefix+releases.at(-1)![0]+'-title';

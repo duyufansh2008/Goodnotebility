@@ -2,6 +2,7 @@ import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypt
 import {homePath,settingsPath,workspacePath} from '../shared/routes.ts';
 
 const drive='https://www.googleapis.com/auth/drive.appdata';
+const readonly='https://www.googleapis.com/auth/drive.readonly';
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const secret=()=>randomBytes(32).toString('base64url');
 const hash=v=>createHash('sha256').update(v).digest('base64url');
@@ -26,6 +27,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       ticket TEXT PRIMARY KEY, challenge TEXT NOT NULL, nonce TEXT NOT NULL,
       subject TEXT NOT NULL, role TEXT NOT NULL, grant TEXT NOT NULL, expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS notability_grants(subject TEXT PRIMARY KEY,refresh TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS drive_grants(subject TEXT PRIMARY KEY,refresh TEXT NOT NULL);`);
   const cookie='; Path=/write/api/auth/google/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
   async function exchange(params){
@@ -35,26 +37,32 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     return result.json();
   }
   function granted(s){return s && s.subject!=='admin' && !!db.prepare('SELECT 1 FROM drive_grants WHERE subject=?').get(s.subject);}
+  function notesGranted(s){return s && s.subject!=='admin' && !!db.prepare('SELECT 1 FROM notability_grants WHERE subject=?').get(s.subject);}
   function saveGrant(subject,tokens){
     if(!tokens.scope?.split(' ').includes(drive))return false;
     if(typeof tokens.refresh_token==='string' && tokens.refresh_token)
       db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(subject,seal(tokens.refresh_token));
     return granted({subject});
   }
-  function forget(subject){db.prepare('DELETE FROM drive_grants WHERE subject=?').run(subject);}
-  async function start(req,res,mode,subject){
+  function forget(subject,notes=false){
+    db.prepare(notes?'DELETE FROM notability_grants WHERE subject=?':'DELETE FROM drive_grants WHERE subject=?').run(subject);
+  }
+  async function start(req,res,mode,subject,native=false){
     const s=session(req);
-    if(mode!=='login' && (mode!=='drive' || !s || s.subject==='admin' || s.subject!==subject))throw fail(403,'请重新确认当前 Google 账户');
-    const state=secret(),browser=secret(),verifier=secret(),now=Date.now();
+    const notes=mode==='notability';
+    const bind=mode!=='login' && !native;
+    if(bind && ((!notes && mode!=='drive') || !s || s.subject==='admin' || s.subject!==subject))throw fail(403,'请重新确认当前 Google 账户');
+    // The purpose is part of the hashed, single-use state. It cannot be switched at callback.
+    const state=(notes?'notes.':'')+secret(),browser=secret(),verifier=secret(),now=Date.now();
     db.prepare('DELETE FROM google_flows WHERE expires<=?').run(now);
     if(db.prepare('SELECT COUNT(*) AS n FROM google_flows').get().n>=4096)throw fail(429,'请稍后重试');
-    db.prepare('INSERT INTO google_flows VALUES(?,?,?,?,?,?)').run(hash(state),hash(browser),verifier,mode==='drive'?s.subject:'',s?.id || '',now+600000);
+    db.prepare('INSERT INTO google_flows VALUES(?,?,?,?,?,?)').run(hash(state),hash(browser),verifier,bind?s.subject:'',s?.id || '',now+600000);
     res.setHeader('Set-Cookie','write_google_flow='+browser+'; Max-Age=600'+cookie);
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search=new URLSearchParams({client_id:web.client_id,redirect_uri:callback,response_type:'code',state,
       code_challenge:hash(verifier),code_challenge_method:'S256',access_type:'offline',
-      scope:mode==='drive'?'openid '+drive:'openid email '+drive,
-      ...(mode==='drive'?{prompt:'consent',login_hint:s.subject}:{prompt:'select_account consent'})}).toString();
+      scope:notes?'openid '+readonly:mode==='drive'?'openid '+drive:'openid email '+drive,
+      ...(bind?{prompt:'consent',login_hint:s.subject}:{prompt:'select_account consent'})}).toString();
     return {url:url.href};
   }
   // The system browser and URLSession have separate cookie jars. Do not
@@ -63,7 +71,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
   async function beginNative(req,res,url){
     const challenge=url.searchParams.get('challenge'),nonce=url.searchParams.get('state');
     if(!proofPattern.test(challenge) || !proofPattern.test(nonce))throw fail(400,'无效的授权请求');
-    const {url:location}=await start(req,res,'login');
+    const {url:location}=await start(req,res,url.searchParams.get('mode')==='notability'?'notability':'login',undefined,true);
     const flow=hash(new URL(location).searchParams.get('state'));
     db.prepare('INSERT INTO ios_google_flows VALUES(?,?,?)').run(flow,challenge,nonce);
     res.writeHead(303,{Location:location,'Referrer-Policy':'no-referrer'});res.end();
@@ -77,11 +85,19 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     const login=db.prepare('DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? RETURNING *')
       .get(hash(code),state,hash(verifier),Date.now());
     if(!login)throw fail(403,'授权已失效，请重新登录');
+    if(login.role==='notability'){
+      const s=session(req);
+      if(!s || !login.grant || s.subject!==login.subject || s.subject!==req.headers['x-write-subject'])
+        throw fail(403,'授权账户与画板账户不同');
+      db.prepare('INSERT OR REPLACE INTO notability_grants VALUES(?,?)').run(s.subject,login.grant);
+      return s;
+    }
     if(login.grant)db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(login.subject,login.grant);
     return issue(req,res,login.role,login.subject);
   }
   async function finish(req,res,url){
-    const digest=hash(url.searchParams.get('state') || '');
+    const state=url.searchParams.get('state') || '',digest=hash(state);
+    const notes=state.startsWith('notes.');
     const native=db.prepare('SELECT * FROM ios_google_flows WHERE flow=?').get(digest);
     const flow=db.prepare('DELETE FROM google_flows WHERE state=? AND browser=? AND expires>? RETURNING *').get(
       digest,hash(/(?:^|;\s*)write_google_flow=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || ''),Date.now());
@@ -99,21 +115,27 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         const identity=user.ok && await user.json();
         const sub=identity?.sub;
         if(typeof sub!=='string' || sub==='admin' || !/^[\w-]{1,128}$/.test(sub))throw Error();
-        if(flow.owner){
+        const noteGrant=notes && tokens.scope?.split(' ').includes(readonly) &&
+          typeof tokens.refresh_token==='string' && tokens.refresh_token?seal(tokens.refresh_token):'';
+        if(notes && !noteGrant)result='permission';
+        else if(flow.owner){
           const s=session(req);
           if(flow.owner!==sub || s?.id!==flow.session_id || s.subject!==sub)result='account';
-          else result=saveGrant(sub,tokens)?'drive':'permission';
+          else if(notes){
+            db.prepare('INSERT OR REPLACE INTO notability_grants VALUES(?,?)').run(sub,noteGrant);
+            result='notability';
+          }else result=saveGrant(sub,tokens)?'drive':'permission';
         }else{
           const admin=adminEmail && identity.email_verified===true && typeof identity.email==='string' &&
             identity.email.toLowerCase()===adminEmail;
           if(native){
-            const grant=tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
+            const grant=notes?noteGrant:tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
               && tokens.refresh_token?seal(tokens.refresh_token):'';
             const ticket=secret(),now=Date.now();
             db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
             if(db.prepare('SELECT COUNT(*) AS n FROM ios_google_tickets').get().n>=4096)throw Error();
             db.prepare('INSERT INTO ios_google_tickets VALUES(?,?,?,?,?,?,?)')
-              .run(hash(ticket),native.challenge,native.nonce,sub,admin?'admin':'user',grant,now+60000);
+              .run(hash(ticket),native.challenge,native.nonce,sub,notes?'notability':admin?'admin':'user',grant,now+60000);
             res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({code:ticket,state:native.nonce})});
             res.end();return;
           }
@@ -127,15 +149,22 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({error:result,state:native.nonce})});
       res.end();return;
     }
+    if(notes && flow?.owner){
+      res.writeHead(303,{Location:workspacePath+'?google='+(result==='notability'?result:'notes-'+result)});res.end();return;
+    }
     const landing=flow?.owner?settingsPath:result.startsWith('login-')?workspacePath:homePath;
     res.writeHead(303,{Location:landing+'?google='+result});res.end();
   }
-  async function token(s){
-    const row=db.prepare('SELECT refresh FROM drive_grants WHERE subject=?').get(s.subject);
+  async function token(s,notes=false){
+    const row=db.prepare(notes?'SELECT refresh FROM notability_grants WHERE subject=?':'SELECT refresh FROM drive_grants WHERE subject=?').get(s.subject);
+    if(notes && !row)return {authorize:true};
     if(!row)throw fail(403,'请重新授权 Google Drive');
-    const result=await exchange({grant_type:'refresh_token',refresh_token:unseal(row.refresh)});
-    if(!result.access_token || !result.scope?.split(' ').includes(drive))throw fail(403,'未获得 Google Drive 权限');
+    let result;
+    try{result=await exchange({grant_type:'refresh_token',refresh_token:unseal(row.refresh)});}
+    catch(error){if(notes && error.status===403)return {authorize:true};throw error;}
+    if(notes && !result.scope?.split(' ').includes(readonly))return {authorize:true};
+    if(!result.access_token || !result.scope?.split(' ').includes(notes?readonly:drive))throw fail(403,'未获得 Google Drive 权限');
     return {subject:s.subject,token:result.access_token,expires:Date.now()+Number(result.expires_in)*1000};
   }
-  return {start,finish,beginNative,completeNative,granted,token,forget};
+  return {start,finish,beginNative,completeNative,granted,notesGranted,token,forget};
 }
