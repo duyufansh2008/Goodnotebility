@@ -227,3 +227,67 @@ final class SearchTests: XCTestCase {
         return output.map(\.text).joined()
     }
 }
+
+extension SearchTests {
+    func testRecordingIndexRetainsFractionalTimeAndTabWithoutPageNumbers() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var recording = Recording()
+        recording.transcript = [.init(time: 7.75, text: "original", edited: "sample line")]
+        recording.summary = [.init(time: 8.25, text: "sample point")]
+        let card = BoardBlock(kind: .recording, title: "Lesson", recording: recording)
+        let entries = try BoardSearchIndex.entries(Board(blocks: [card]))
+        XCTAssertTrue(entries.allSatisfy { $0.localRecording == true && $0.page == nil })
+        XCTAssertNil(entries.first?.recording)
+        do {
+            let cache = try SearchStore(folder: folder)
+            try cache.commit("scope:book", revision: "1", center: .zero, keep: [], changes: ["card": entries])
+        }
+        let cache = try SearchStore(folder: folder)
+        var cues: [BoardSearchIndex.Entry] = []
+        try cache.candidates("scope:book", query: "sample", fuzzy: false) { rows in
+            cues += rows.filter { $0.recording != nil }
+            return true
+        }
+        XCTAssertEqual(cues.map(\.text), ["sample line", "sample point"])
+        XCTAssertEqual(cues.compactMap(\.recording), [
+            RecordingLocation(time: 7.75, summary: false), RecordingLocation(time: 8.25, summary: true)
+        ])
+        XCTAssertTrue(cues.allSatisfy { $0.page == nil && $0.block == card.id && $0.localRecording == true })
+    }
+
+    func testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var book = Notebook(id: UUID(), name: "Board", filename: "Notebook.mwpk", directory: folder)
+        var audio = Recording()
+        let data = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 0, count: 32)
+        audio.clips = [.init(duration: 10, audio: data)]
+        audio.transcript = [.init(time: 2.75, text: "private line")]
+        audio.summary = [.init(time: 3.5, text: "private point")]
+        let card = BoardBlock(kind: .recording, title: "private audio", recording: audio)
+        try book.store.save(Board(blocks: [card]))
+        let worker = BoardSearchIndex()
+        let local = try await worker.search(book, query: "private", recognize: false, limit: 5)
+        XCTAssertEqual(local.count, 3)
+        XCTAssertEqual(local.compactMap { $0.recording?.time }, [2.75, 3.5])
+        let filtered = try await worker.search(book, query: "private", recognize: false, limit: 5,
+                                               includeRecordings: false)
+        XCTAssertTrue(filtered.isEmpty)
+        book.archived = true
+        try await worker.prune([book], includeInk: false)
+    }
+
+    func testExactHitsDisplaceEarlierApproximateHitsAtLimit() {
+        let book = Notebook(id: UUID(), name: "Book", filename: "Notebook.mwpk")
+        func hit(_ text: String, _ approximate: Bool) -> SearchHit {
+            SearchHit(book: book, snippet: text, label: "Ink", point: .zero, block: nil, page: nil, approximate: approximate)
+        }
+        let early = [hit("first", false), hit("similar", true), hit("also similar", true)]
+        let late = [hit("exact", false), hit("other", true)]
+        let ranked = SearchHit.ranked(early, adding: late, limit: 3)
+        XCTAssertEqual(ranked.map(\.id), [early[0].id, late[0].id, early[1].id])
+        XCTAssertTrue(SearchHit.ranked(early, adding: late, limit: 0).isEmpty)
+    }
+}

@@ -18,12 +18,17 @@ extension WritingDesk {
                 }
             }
         case .search:
-            BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page, bounds in
-                openResult(book, point: point, id: id, page: page, bounds: bounds)
+            BoardSearch(books: library.books, navigate: { book, destination in
+                searchSelection = (book, destination)
             }, ask: { showLibrary = false; showTutor(auto: false) })
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
+                    .safeAreaInset(edge: .bottom) {
+                        if pending.kind == .text && pending.text.utf16.count > 16_000 {
+                            Text("文字超过 16000 字符").font(.footnote).foregroundStyle(.red).padding()
+                        }
+                    }
                     .navigationTitle(pending.kind == .text ? "文字" : "表格")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -33,7 +38,7 @@ extension WritingDesk {
                                 if pending.kind == .text && pending.title.tutorTrim.isEmpty { pending.title = String(pending.text.prefix(32)) }
                                 board.apply(pending)
                                 panel = nil
-                            }.disabled(pending.kind == .text && pending.text.isEmpty)
+                            }.disabled(!pending.valid || (pending.kind == .text && (pending.text.isEmpty || pending.text.utf16.count > 16_000)))
                         }
                     }
             }
@@ -52,10 +57,18 @@ extension WritingDesk {
         }
     }
 
-    func openResult(_ book: Notebook, point: CGPoint, id: String?, page: Int?, bounds: CGRect? = nil) {
+    func panelDidDismiss() {
+        cleanShare()
+        // Opening a recording or document can present another sheet immediately.
+        guard let selection = searchSelection else { return }
+        searchSelection = nil
+        guard !account.workspaceLocked else { return }
+        openResult(selection.book, selection.destination)
+    }
+
+    func openResult(_ book: Notebook, _ target: Destination) {
         guard !book.archived, book.directory == library.current.directory,
               let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
-        let target = Destination(point: point, block: id, page: page, bounds: bounds)
         perform {
             if library.current.id == entry.id { navigate(target) }
             else { try library.open(entry); destination = target }

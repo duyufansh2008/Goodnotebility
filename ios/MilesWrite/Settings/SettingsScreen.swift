@@ -11,6 +11,7 @@ extension WritingDesk {
         NativeSettings(board: board, account: account, library: library, section: page,
                        save: saveCurrent,
                        open: { target in panel = target },
+                       showBoard: { showLibrary = false },
                        suggest: nameFromContent)
     }
 }
@@ -56,10 +57,25 @@ private struct NativeSettings: View {
     @ObservedObject var board: CanvasController
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
-    @State var section = PreferencePage.paper
+    @State private var section: PreferencePage
     let save: () -> Bool
     let open: (DeskPanel) -> Void
+    let showBoard: () -> Void
     let suggest: () -> Void
+
+    init(board: CanvasController, account: CloudAccount, library: Library, section: PreferencePage,
+         save: @escaping () -> Bool, open: @escaping (DeskPanel) -> Void,
+         showBoard: @escaping () -> Void, suggest: @escaping () -> Void) {
+        self.board = board
+        self.account = account
+        self.library = library
+        // The entry point chooses only the initial page. Selection then belongs to settings.
+        _section = State(initialValue: section)
+        self.save = save
+        self.open = open
+        self.showBoard = showBoard
+        self.suggest = suggest
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -175,7 +191,9 @@ private struct NativeSettings: View {
             TextField(settingText("名称"), text: $pendingName)
             Button(settingText("取消"), role: .cancel) {}
             Button(settingText("保存")) { attempt { try library.rename(pendingName) } }
-                .disabled(pendingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(pendingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingName.count > 100)
+        } message: {
+            Text("画板名称最多 100 个字符")
         }
         .alert(settingText("移除画板"), isPresented: Binding(get: { removing != nil },
                set: { if !$0 { removing = nil } }), presenting: removing) { item in
@@ -209,7 +227,7 @@ private struct NativeSettings: View {
             }
             .accessibilityLabel(settingText("返回"))
             .accessibilityIdentifier("settings-close")
-            Text(settingText("设置")).font(.system(size: 31, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text(settingText("设置")).font(.title.bold()).accessibilityAddTraits(.isHeader)
             Spacer()
         }.buttonStyle(.plain)
     }
@@ -238,7 +256,7 @@ private struct NativeSettings: View {
             }
             .scrollIndicators(.hidden)
             .onChange(of: section, initial: true) { _, page in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { reader.scrollTo(page, anchor: .center) }
+                withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.24)) { reader.scrollTo(page, anchor: .center) }
             }
         }
     }
@@ -250,7 +268,7 @@ private struct NativeSettings: View {
         } label: {
             HStack(spacing: 10) {
                 if expanded { Image(systemName: page.symbol).frame(width: 19) }
-                Text(settingText(page.rawValue)).font(.system(size: 15, weight: selected ? .semibold : .medium))
+                Text(settingText(page.rawValue)).font(.subheadline.weight(selected ? .semibold : .medium))
                 if expanded { Spacer(minLength: 8) }
             }
             .padding(.horizontal, expanded ? 15 : 13)
@@ -450,10 +468,18 @@ private struct NativeSettings: View {
                 if current {
                     action("重命名") { pendingName = item.name; rename = true }
                 } else {
-                    action("打开") { attempt { try persist(); try library.open(item); dismiss() } }
+                    action("打开") {
+                        attempt {
+                            try persist()
+                            try library.open(item)
+                            showBoard()
+                            dismiss()
+                        }
+                    }.accessibilityIdentifier("settings-open-\(item.id)")
                 }
                 Spacer()
-                Button(settingText("移除"), role: .destructive) { removing = item }.frame(minHeight: 44)
+                Button(settingText("移除"), role: .destructive) { removing = item }
+                    .frame(minWidth: 44, minHeight: 44).accessibilityValue(Text(item.name))
             }
         }
     }
@@ -625,22 +651,26 @@ private struct NativeSettings: View {
                     .frame(minHeight: 44).foregroundStyle(.white)
                     .settingsGlass(lowPower: lowPower, tinted: true)
             } else {
-                Text(settingText(title)).foregroundStyle(accent).frame(minHeight: 44)
+                Text(settingText(title)).foregroundStyle(accent).frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
         }.buttonStyle(.plain)
     }
 
     private func selection<Items: View>(_ label: String, _ current: String, @ViewBuilder items: () -> Items) -> some View {
-        HStack(spacing: 12) {
-            Text(settingText(label))
-            Spacer()
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Text(settingText(label)).frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             Menu(content: items) {
                 HStack(spacing: 10) {
                     Text(settingText(current)).font(.subheadline.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
                 }
-                .padding(.horizontal, 15)
+                .padding(.horizontal, 15).padding(.vertical, 6)
                 .frame(minWidth: 135, minHeight: 44)
                 .settingsGlass(lowPower: lowPower)
             }

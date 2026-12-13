@@ -870,10 +870,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 }
                 return
             }
-            guard let note = item.recording, !voice.locked || voice.itemID == item.id else { return }
+            guard let note = item.recording, voice.selectForReview(item) else { return }
             if instrument == .move { selected = item.id }
-            let wasActive = voice.itemID == item.id
-            if !wasActive { voice.open(item) }
             if y < 0.3 || (y > 0.65 && x > 0.78) { voice.expanded = true }
             else if y > 0.65 {
                 if x < 0.42 { voice.seek(voice.elapsed-15) }

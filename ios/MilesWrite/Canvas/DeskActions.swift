@@ -61,8 +61,7 @@ extension WritingDesk {
         board.selected = id
         if item.kind == .recording {
             board.go(to: target.point)
-            board.voice.open(item, at: Double(target.page ?? 0))
-            board.voice.expanded = true
+            openRecording(item, location: target.recording)
             return
         }
         if item.pdfSizes != nil, let actual = board.activeBlock {
@@ -84,9 +83,20 @@ extension WritingDesk {
         panel = .editor
     }
 
+    private func openRecording(_ item: BoardBlock, location: RecordingLocation? = nil) {
+        let voice = board.voice
+        guard voice.selectForReview(item) else { return }
+        if let location {
+            voice.pause()
+            voice.seek(location.time)
+            voice.tab = location.summary ? 1 : 0
+        }
+        voice.expanded = true
+    }
+
     func openBlock() {
         guard let item = board.activeBlock else { return }
-        if item.kind == .recording { board.voice.open(item); board.voice.expanded = true; return }
+        if item.kind == .recording { openRecording(item); return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
         else if item.kind == .text { editingInPlace = item }

@@ -33,6 +33,7 @@ struct Destination {
     let block: String?
     let page: Int?
     var bounds: CGRect?
+    var recording: RecordingLocation?
 }
 
 private struct Canvas: UIViewControllerRepresentable {
@@ -97,6 +98,7 @@ struct WritingDesk: View {
     @Binding var destination: Destination?
     @StateObject var board: CanvasController
     @State var panel: DeskPanel?
+    @State var searchSelection: (book: Notebook, destination: Destination)?
     @State var pending = BoardBlock(kind: .text)
     @State var sharing: URL?
     @State var reading = false
@@ -134,13 +136,22 @@ struct WritingDesk: View {
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
-            .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
             .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+            .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
-                if locked { board.voice.leave(); panel = nil; reading = false; showSettings = false; sharing = nil; pickingPhoto = false; photo = nil }
+                if locked {
+                    searchSelection = nil
+                    board.voice.leave()
+                    panel = nil
+                    reading = false
+                    showSettings = false
+                    sharing = nil
+                    pickingPhoto = false
+                    photo = nil
+                }
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
@@ -167,6 +178,9 @@ struct WritingDesk: View {
                 TextField("名称", text: $title)
                 Button("取消", role: .cancel) {}
                 Button("保存") { perform { try library.rename(title) } }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.count > 100)
+            } message: {
+                Text("画板名称最多 100 个字符")
             }
             .alert("Goodnotebility", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
                 Button("好") { board.issue = nil }
@@ -227,7 +241,11 @@ struct WritingDesk: View {
         }
         .overlay(alignment: .top) {
             if focusMode && !board.isFocused && !editorBusy && !showLibrary && !board.palette {
-                FocusOffer(board: board)
+                GeometryReader { frame in
+                    FocusOffer(board: board)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, frame.size.width < 820 ? 60 : 0)
+                }
             }
         }
         .onChange(of: focusMode) { _, enabled in

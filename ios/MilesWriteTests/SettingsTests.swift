@@ -93,3 +93,27 @@ extension SettingsTests {
         XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
     }
 }
+
+extension SettingsTests {
+    func testDeskFitsSmallWindowsAndLandscapeSafeAreas() {
+        let windows: [(CGSize, EdgeInsets)] = [
+            (CGSize(width: 320, height: 568), EdgeInsets()),
+            (CGSize(width: 375, height: 667), EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0)),
+            (CGSize(width: 844, height: 390), EdgeInsets(top: 0, leading: 47, bottom: 21, trailing: 47)),
+            (CGSize(width: 320, height: 380), EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)),
+            (CGSize(width: 1024, height: 768), EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0))
+        ]
+        for (size, insets) in windows {
+            let layout = DeskLayout(size: size, insets: insets)
+            XCTAssertTrue(layout.safe.contains(layout.dock))
+            XCTAssertGreaterThanOrEqual(layout.step, 44)
+            XCTAssertLessThanOrEqual(layout.step, 48)
+            XCTAssertEqual(layout.scrolls, layout.safe.height < 448)
+            XCTAssertGreaterThanOrEqual(layout.dock.minX - 10 - layout.panelWidth, layout.safe.minX)
+            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: false) + 52, layout.workWidth)
+            let focusExtra: CGFloat = layout.workWidth >= 470 ? 150 : 52
+            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: true) + 52 + focusExtra, layout.workWidth)
+            XCTAssertGreaterThanOrEqual(layout.footerWidth, 44)
+        }
+    }
+}

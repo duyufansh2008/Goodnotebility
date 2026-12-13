@@ -19,7 +19,7 @@ enum FilePanelLayout {
 }
 
 extension WritingDesk {
-    var webFiles: some View {
+    func webFiles(width: CGFloat) -> some View {
         let items = board.blocks.filter { $0.kind != .text }
         let pdfs = items.filter { $0.kind == .pdf }
         let preferred = board.tools.selectedPDF ?? (board.activeBlock?.kind == .pdf ? board.selected : nil)
@@ -34,9 +34,9 @@ extension WritingDesk {
             .scrollBounceBehavior(.basedOnSize)
         }
         .padding(6)
-        .frame(width: 256)
+        .frame(width: width)
         .background { fileGlass }
-        .font(.system(size: 15, weight: .medium))
+        .font(.subheadline.weight(.medium))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(fileLabel("文档"))
         .accessibilityIdentifier("file-panel")
@@ -98,7 +98,7 @@ extension WritingDesk {
                             Text(pdf.title).lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                         }
-                        .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 40)
+                        .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
                     }
                     .menuIndicator(.hidden)
                     .accessibilityLabel(fileLabel("选择原 PDF"))
@@ -179,7 +179,7 @@ extension WritingDesk {
             ForEach(items) { item in
                 Button { visit(item) } label: {
                     fileLabelRow(item.title.isEmpty ? fileLabel("文档") : item.title,
-                                 item.kind == .image ? "photo" : "doc")
+                                 item.kind == .recording ? "waveform" : item.kind == .image ? "photo" : "doc")
                 }
                 .buttonStyle(FileRowStyle())
                 .disabled(busy)

@@ -276,7 +276,7 @@ final class RecordingSession: ObservableObject {
         do {
             try? checkpoint()
             try commit(recovery: false)
-            if live && speech != nil && itemID != nil { busy = "正在完成转写…" }
+            if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { cancelTask() }
         } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
     }
@@ -410,6 +410,17 @@ final class RecordingSession: ObservableObject {
         stopTask()
     }
     private func stopTask() { speech?.cancel(); speech = nil; busy = ""; caption = "" }
+
+    // Card taps and search must never act on a different recording while busy.
+    func selectForReview(_ item: BoardBlock) -> Bool {
+        guard item.recording != nil else { return false }
+        guard !capturing, !preparing, busy.isEmpty || itemID == item.id else {
+            board?.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
+            return false
+        }
+        if itemID != item.id { open(item) }
+        return itemID == item.id
+    }
 
     func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
         guard !locked, let note = item.recording else { return }

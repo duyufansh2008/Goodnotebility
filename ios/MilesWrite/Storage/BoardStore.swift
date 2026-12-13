@@ -459,13 +459,20 @@ final class Library: ObservableObject {
     }
 
     func rename(_ name: String) throws {
+        try rename(current, to: name)
+    }
+
+    /// A shelf action must never change the active board or follow a workspace switch.
+    func rename(_ book: Notebook, to name: String) throws {
+        guard book.directory == directory,
+              let index = books.firstIndex(where: { $0.id == book.id && !$0.archived }) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         var next = books
-        if let i = next.firstIndex(where: { $0.id == current.id }) {
-            next[i].name = String(title.prefix(100))
-            next[i].waitingForName = false
-        }
+        next[index].name = String(title.prefix(100))
+        next[index].waitingForName = false
         try persist(next)
     }
 }
