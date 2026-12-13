@@ -46,7 +46,7 @@ OPENBLAS_NUM_THREADS=1 "$work/venv/bin/python" ios/ci/inktext/train.py "$work"
 shasum -a 256 "$work"/public/*
 ```
 
-相同环境三次重训的文件哈希一致。其他环境浮点库可能不同。客户端只信任以下固定长度、SHA-256 及首方 HTTPS 路径，复用已校验的缓存，拒绝跳转和损坏文件。原始许可另由网页构建和主工程声明文件提供。
+相同环境三次重训的文件哈希一致。其他环境浮点库可能不同。客户端只信任以下固定长度、SHA-256 及固定版本的 GitHub HTTPS 路径，失败时回退到本站，复用已校验的缓存，拒绝跳转和损坏文件。原始许可另由网页构建和主工程声明文件提供。
 
 | 文件 | 字节数 | SHA-256 |
 | --- | ---: | --- |
@@ -54,4 +54,4 @@ shasum -a 256 "$work"/public/*
 | notation-v1.mwt | 145422 | 5991806d3c63ca87ef251c0d473906655a96fc3c073f9e3681a90f184b7783d1 |
 | ARPHICPL.TXT | 6901 | 3a5e90c0957524a89e48203febcd4492ca4393678abaa7e5b4d70f3ff32b386d |
 
-仓库的 assets/inktext 保留单独发布的数据文件。网页资源构建拷贝到 /write/search-v1/，不放入浏览器自动下载清单。iOS 的 SearchTests.testRealTemporalWeightsRecognizeChineseMathAndLetter 测试首方下载、字形分支、字母和数学神经分类器、纠错融合及 PencilKit 到图像识别的调用路径。
+仓库的 assets/inktext 保留单独发布的数据文件。网页资源构建拷贝到 /write/search-v1/，不放入浏览器自动下载清单。iOS 的 SearchTests.testRealTemporalWeightsRecognizeChineseMathAndLetter 测试校验下载、字形分支、字母和数学神经分类器、纠错融合及 PencilKit 到图像识别的调用路径。

@@ -19,7 +19,12 @@ final class SearchTests: XCTestCase {
                 }
             }
         }
-        XCTAssertTrue(SearchAsset.suite(.temporal).suffix(2).allSatisfy { $0.upstream == nil })
+        for file in SearchAsset.suite(.temporal).suffix(2) {
+            let origin = try XCTUnwrap(file.upstream)
+            XCTAssertEqual(origin.url.host, "raw.githubusercontent.com")
+            XCTAssertEqual(origin.url.lastPathComponent, file.name)
+            XCTAssertEqual(origin.bytes, file.bytes)
+        }
         XCTAssertTrue(SearchAsset.permitsRedirect(URL(string: "https://us.aws.cdn.hf.co/file")!))
         for url in ["https://cdn.hf.co.example.invalid/file", "https://huggingface.co:88/file",
                     "http://huggingface.co/file", "https://example.invalid"] {
@@ -298,7 +303,9 @@ final class SearchTests: XCTestCase {
             return PKStroke(ink: PKInk(.pen, color: .black), path: path)
         }
         let drawing = PKDrawing(strokes: strokes)
-        let row = PaddleSearch.Line(bounds: drawing.bounds, strokes: strokes, last: 0)
+        let authored = strokes.map { PKStroke(ink: $0.ink, path: $0.path,
+            mask: UIBezierPath(rect: $0.renderBounds), randomSeed: PKStroke.milesSolidSeed) }
+        let row = PaddleSearch.Line(bounds: drawing.bounds, strokes: authored, last: 0)
         let merged = try reader.fuse(row, image: "牛", confidence: 0.99, mode: .hanzi, personal: InkCorrections())
         XCTAssertEqual(merged.text, "中")
         XCTAssertTrue(merged.alternatives.contains("牛"))

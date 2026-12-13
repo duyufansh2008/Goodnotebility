@@ -6,7 +6,7 @@ device=$(xcrun simctl list devices available --json | jq -er '
     | .key as $runtime | .value[] | select(.name | startswith("iPad"))
     | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
   | sort_by(.runtime) | last | .udid')
-if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
+if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios || ${GITHUB_REF:-} == refs/heads/release/ios-1.0.0 ]]; then
   collect_previews() {
     if [[ -d $bundle ]]; then
       xcrun xcresulttool export attachments --path $bundle --output-path build/Previews || true
@@ -19,7 +19,7 @@ xcodebuild test -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -schem
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath build/TestData -configuration Debug
 
-if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
+if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios || ${GITHUB_REF:-} == refs/heads/release/ios-1.0.0 ]]; then
   xcrun simctl bootstatus "$device" -b
   xcrun simctl install "$device" build/TestData/Build/Products/Debug-iphonesimulator/MilesWrite.app
   xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite

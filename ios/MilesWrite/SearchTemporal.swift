@@ -191,7 +191,7 @@ final class SearchTemporal {
     private static func groups(_ row: PaddleSearch.Line, image: [Character], mode: Mode) -> [[PKStroke]] {
         let strokes = row.strokes
         guard !strokes.isEmpty, strokes.count <= 384, row.bounds.height > 0,
-              strokes.allSatisfy({ $0.mask == nil && !$0.path.isEmpty && $0.path.count <= 4096 }) else { return [] }
+              strokes.allSatisfy({ ($0.mask == nil || $0.hasMilesFootprint) && !$0.path.isEmpty && $0.path.count <= 4096 }) else { return [] }
         let ratio = row.bounds.width / row.bounds.height
         if (mode == .hanzi || image.first.map(isChinese) == true) && ratio < 1.45 && image.count <= 1 {
             return [strokes]

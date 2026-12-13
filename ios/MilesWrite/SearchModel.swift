@@ -122,7 +122,7 @@ struct SearchAsset {
 
     var url: URL { Self.directory.appending(path: name) }
 
-    // Public, revision-pinned PaddlePaddle releases only. No board, account,
+    // Immutable upstream locations for PaddlePaddle and Miles Write. No board, account,
     // search term or correction ever enters a download request.
     struct Origin {
         let url: URL
@@ -145,7 +145,10 @@ struct SearchAsset {
         case "medium.onnx", "medium.json":
             repo = "PP-OCRv6_medium_rec_onnx"
             revision = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
-        default: return nil // The two original handwriting models are only on Miles Write.
+        case "hanzi-v1.mwt", "notation-v1.mwt":
+            let root = "https://raw.githubusercontent.com/duyufansh2008/milesbar-write/894e77b73d2eb9ab5c887f37b906aa5ab2b18bac/assets/inktext/"
+            return Origin(url: URL(string: root + name)!, bytes: bytes, yamlHash: nil)
+        default: return nil
         }
         let base = "https://huggingface.co/PaddlePaddle/\(repo)/resolve/\(revision)/inference."
         if name.hasSuffix(".json") {
