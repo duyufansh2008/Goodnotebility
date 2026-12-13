@@ -68,7 +68,55 @@ final class InkTiles {
         }
     }
 
+    // A drag previews changes to the same masks the user sees. Only the final
+    // contact samples commit a drawing, so cancellation cannot erase ink.
+    private var preview = [Int: CGPath]()
+    private var processed = 0
+
+    func cancelErase() {
+        for i in preview.keys { invalidate(strokes[i].mask!.bounds.applying(strokes[i].transform)) }
+        preview.removeAll()
+        processed = 0
+    }
+
+    func erase(_ trace: StrokeTrace, width: CGFloat, whole: Bool) {
+        let samples = trace.samples
+        if samples.isEmpty || (trace.dirtyIndex ?? processed) < processed { cancelErase() }
+        guard samples.count > processed, !strokes.isEmpty else { return }
+        let start = max(0, processed - 1)
+        processed = samples.count
+        let radius = width / 2
+        let first = samples[start].point
+        let line = CGMutablePath()
+        line.move(to: first)
+        for p in samples.dropFirst(start + 1) { line.addLine(to: p.point) }
+        let sweep = line.boundingBoxOfPath.size == .zero
+            ? CGPath(ellipseIn: CGRect(x: first.x - radius, y: first.y - radius, width: width, height: width), transform: nil)
+            : line.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        for i in grid.visible(sweep.boundingBoxOfPath) {
+            let stroke = strokes[i]
+            var inverse = stroke.transform.inverted()
+            let mask = preview[i] ?? stroke.mask!.cgPath
+            guard !mask.isEmpty, let cut = sweep.copy(using: &inverse), mask.intersects(cut) else { continue }
+            preview[i] = whole ? CGMutablePath() : mask.subtracting(cut)
+            invalidate(whole ? mask.boundingBoxOfPath.applying(stroke.transform) : sweep.boundingBoxOfPath)
+        }
+    }
+
+    func erasedStrokes() -> [PKStroke]? {
+        guard !preview.isEmpty else { return nil }
+        return strokes.enumerated().compactMap { i, original in
+            guard let path = preview[i] else { return original }
+            guard !path.isEmpty else { return nil }
+            var stroke = original
+            stroke.mask = UIBezierPath(cgPath: path)
+            return stroke
+        }
+    }
+
     func reset() {
+        preview.removeAll()
+        processed = 0
         cache.values.forEach { $0.removeFromSuperlayer() }
         cache.removeAll()
         grid = InkGrid()
@@ -134,7 +182,7 @@ final class InkTiles {
                         let color = stroke.ink.color.resolvedColor(with: canvas.traitCollection)
                         g.setFillColor(color.cgColor)
                         if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
-                        g.addPath(mask.cgPath)
+                        g.addPath(preview[i] ?? mask.cgPath)
                         g.fillPath(using: mask.usesEvenOddFillRule ? .evenOdd : .winding)
                         g.restoreGState()
                     }

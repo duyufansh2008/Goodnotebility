@@ -192,7 +192,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
 
     @objc private func hovering(_ event: UIHoverGestureRecognizer) {
         guard let canvas else { return }
-        var allowed = hoverEnabled
+        var allowed = hoverEnabled && tool != .eraser
         if #available(iOS 17.5, *) {
             allowed = allowed && UIPencilInteraction.prefersHoverToolPreview
             rollAngle = event.rollAngle
@@ -227,7 +227,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         CATransaction.commit()
     }
 
-    func hideTip() { tip.path = nil }
+    func hideTip() { tip.path = nil; tracker = InkModel.Cursor() }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {

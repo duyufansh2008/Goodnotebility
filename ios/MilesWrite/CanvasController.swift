@@ -183,13 +183,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         tiles.attach(canvas)
         liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
-            guard let self, self.ready, self.usesWebInk else { return }
+            guard let self, self.ready else { return }
+            if self.instrument == .eraser {
+                self.erase(samples, commit: false)
+                return
+            }
+            guard self.usesWebInk else { return }
             self.cursor.hideTip()
             self.meter.tick(lowPower: self.lowPower, action: .writing)
             self.liveInk.update(samples, in: self)
         }
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
+            if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
             guard self.usesWebInk else { return }
             self.liveInk.finish(samples, in: self)
@@ -321,10 +327,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         !canvas.isRulerActive && (instrument == .marker || (instrument == .pen && tools.style == "铅笔"))
     }
 
+    // PencilKit continues to own native strokes and the single eraser cursor.
+    // Never transfer the visible Miles masks to its asynchronous renderer on tap.
+    private var displaysTiles: Bool { usesWebInk || instrument == .eraser }
+
+    private func erase(_ samples: StrokeTrace, commit: Bool) {
+        guard !tiles.strokes.isEmpty else { return }
+        tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
+        if commit, let strokes = tiles.erasedStrokes() {
+            replaceInk(PKDrawing(strokes: canvas.drawing.strokes + strokes))
+        } else {
+            if commit { tiles.cancelErase() }
+            tiles.position(canvas)
+        }
+    }
+
     func configureTool() {
+        cursor.hideTip()
+        tiles.cancelErase()
+        tiles.position(canvas)
         liveInk.cancel()
         trace.requestsLowLatency = usesWebInk && !lowPower
-        let swapMode = ready && (usesWebInk ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
+        let swapMode = ready && (displaysTiles ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
         canvas.tool = tools.tool(instrument, on: paper)
         cursor.settings = tools
         cursor.tool = instrument
@@ -505,7 +529,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         tiles.reset()
         let strokes = drawing.strokes
         var split = strokes.endIndex
-        if usesWebInk {
+        if displaysTiles {
             while split > 0 && strokes[split - 1].hasMilesFootprint { split -= 1 }
             for stroke in strokes[split...] { tiles.push(stroke) }
         }
