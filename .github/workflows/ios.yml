@@ -18,6 +18,8 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - name: Check signing request
         if: inputs.sign && github.ref != 'refs/heads/main'
@@ -28,6 +30,14 @@ jobs:
       - run: xcodebuild -version
       - name: Test on iPad simulator
         run: ios/ci/test.sh
+      - name: Save iPad preview
+        if: github.ref == 'refs/heads/feature/write-ios'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-preview
+          path: ios/build/iPad.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Build and verify unsigned device IPA
         if: ${{ !inputs.sign }}
         run: ios/ci/package.sh unsigned
