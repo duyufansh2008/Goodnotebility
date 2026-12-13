@@ -268,7 +268,8 @@ enum WebBoard {
             if item.kind == .epub { obj["notes"] = item.notes.map { ["page": $0.key, "text": $0.value] as Object } }
             var preview = Documents.preview(item, maxSize: CGSize(width: 1024, height: 1400))
             if item.kind == .sheet {
-                let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height))
+                let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))
+                renderer.isOpaque = true
                 renderer.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
                 preview = renderer.uiImage
             }

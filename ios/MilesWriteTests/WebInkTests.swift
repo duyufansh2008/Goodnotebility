@@ -63,3 +63,35 @@ final class WebInkTests: XCTestCase {
         XCTAssertTrue(stroke.path.contains { $0.location == CGPoint(x: 120, y: 130) })
     }
 }
+
+extension WebInkTests {
+    @MainActor
+    func testPageInkUsesLocalCoordinatesAndRejectsInvalidReferences() throws {
+        let rect = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let pdf = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            context.beginPage()
+            context.beginPage()
+        }
+        let block = BoardBlock(id: "paper", kind: .pdf, title: "paper.pdf", frame: rect, data: pdf)
+        let data = try WebBoard.export(Board(blocks: [block]), visible: rect)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)
+        let items = try XCTUnwrap(file["strokes"] as? [Object])
+        var ink = mark("01")
+        var anchor: Object = ["id": "paper", "page": 2, "x": -20, "y": 10, "rotation": 0, "scale": 1]
+        ink["book"] = anchor
+        let board = try load(items + [ink, mark("02", eraser: true)])
+        XCTAssertTrue(board.drawing.strokes.isEmpty)
+        XCTAssertNil(board.blocks.first?.pageInk?[0])
+        let strokes = try PKDrawing(data: XCTUnwrap(board.blocks.first?.pageInk?[1])).strokes
+        let annotation = try XCTUnwrap(strokes.first)
+        XCTAssertNil(annotation.mask)
+        let first = try XCTUnwrap(annotation.path.first).location.applying(annotation.transform)
+        XCTAssertEqual(first.x, 10, accuracy: 0.01)
+        XCTAssertEqual(first.y, 20, accuracy: 0.01)
+        let copy = try WebBoard.read(WebBoard.export(board, visible: rect), viewport: rect.size)
+        XCTAssertNotNil(copy.blocks.first?.pageInk?[1])
+        anchor["page"] = 3
+        ink["book"] = anchor
+        XCTAssertThrowsError(try load(items + [ink]))
+    }
+}

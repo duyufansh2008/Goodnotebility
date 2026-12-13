@@ -39,6 +39,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
         case unreadable = "无法读取画板，原文件已保留"
     }
+    private let history = UndoManager()
+    override var undoManager: UndoManager? { history }
     let canvas = PKCanvasView()
     let trace = PencilTrace()
     let cursor = PencilCursor()
@@ -159,9 +161,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         configureTool()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if ready { canvas.becomeFirstResponder() }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !ready, status != .unreadable, !canvas.bounds.isEmpty else { return }
+        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
+                     .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
+                                                    name: name, object: nil)
+        }
         restore()
     }
 
@@ -252,11 +264,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
+    @objc private func historyEvent() { updateHistory() }
+
     func updateHistory() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.canUndo = self.canvas.undoManager?.canUndo ?? false
-            self.canRedo = self.canvas.undoManager?.canRedo ?? false
+            let undo = self.canvas.undoManager?.canUndo ?? false
+            let redo = self.canvas.undoManager?.canRedo ?? false
+            if self.canUndo != undo { self.canUndo = undo }
+            if self.canRedo != redo { self.canRedo = redo }
         }
     }
 

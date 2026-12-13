@@ -263,7 +263,7 @@ struct WritingDesk: View {
     }
     private var finger: some View {
         Button { fingerDrawing.toggle() } label: { icon("hand.draw", selected: fingerDrawing) }
-            .accessibilityIdentifier("finger-input").accessibilityLabel("单指书写").accessibilityValue(fingerDrawing ? "已开启" : "已关闭")
+            .accessibilityIdentifier("finger-input").accessibilityLabel("单指书写").accessibilityValue(Text(verbatim: fingerDrawing ? "已开启" : "已关闭"))
     }
 
     func icon(_ name: String, selected: Bool = false) -> some View {
