@@ -545,13 +545,15 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let defaults = UserDefaults.standard
         let legacy = defaults.object(forKey: syncKey(.boards)) == nil && hasLegacyConsent(for: source.id)
         let exists = FileManager.default.fileExists(atPath: url.path)
-        guard (legacy && exists) || (allBoards && (exists || shelfCursor != nil)) else { return }
+        guard (legacy && exists) || allBoards else { return }
         if !exists {
+            if let book = library?.current, book.waitingForName == true,
+               let saved = try? book.store.load(), saved.drawing.strokes.isEmpty, saved.blocks.isEmpty { return }
             do { try write(CloudCheckpoint(), url: url) }
             catch { backupMessage = error.localizedDescription; return }
         }
         backupEnabled = true
-        didSave()
+        schedule(checkOnly: false)
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
@@ -593,19 +595,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let client = try await driveClient(interactive: false)
         let (incremental, cursor) = try await client.changes(after: shelfCursor)
         try Task.checkCancellation()
-        var linked = Set<String>()
-        for book in library.books {
-            let url = checkpointURL(for: book.id)
-            if let data = try? Data(contentsOf: url), let checkpoint = try? Self.validated(data) {
-                linked.insert(checkpoint.board)
-            }
-        }
         var issue = ""
-        if shelfCursor == nil || !incremental.boardIDs.isSubset(of: linked) {
+        if shelfCursor == nil || !incremental.boardIDs.isSubset(of: linkedBoards(in: library)) {
             // Read the cursor before listing so writes during discovery are
             // checked by both the next shelf scan and the new board workers.
             let archive = try await client.archive()
-            for id in archive.boardIDs.subtracting(linked).sorted() {
+            // The active worker may have assigned a cloud ID during the list.
+            for id in archive.boardIDs.subtracting(linkedBoards(in: library)).sorted() {
                 do {
                     try Task.checkCancellation()
                     let copy = try archive.copy(id: id)
@@ -656,6 +652,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         shelfIssue = issue
     }
 
+    private func linkedBoards(in library: Library) -> Set<String> {
+        Set(library.books.compactMap { book in
+            guard let data = try? Data(contentsOf: checkpointURL(for: book.id)) else { return nil }
+            return (try? Self.validated(data))?.board
+        })
+    }
+
     private func syncInactive(_ book: Notebook, library: Library, client: CloudDrive) async throws {
         let url = checkpointURL(for: book.id)
         let exists = FileManager.default.fileExists(atPath: url.path)
@@ -672,9 +675,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             return
         }
         checkpoint.pending.subtract(changes.acknowledged)
-        let state = try book.store.url.resourceValues(forKeys: [.generationIdentifierKey]).generationIdentifier
+        let modified = try book.store.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         let canvas = library.canvasID
         let original = try book.store.load()
+        if !exists, book.waitingForName == true, original.drawing.strokes.isEmpty, original.blocks.isEmpty { return }
         let snapshot = try WebBoard.export(original, visible: .zero)
         if !changes.received.isEmpty {
             let merge = try CloudMerge(pull: changes, base: checkpoint, title: book.name, snapshot: snapshot)
@@ -687,9 +691,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         checkpoint.cursor = changes.cursor
         let (next, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
-        let latest = try book.store.url.resourceValues(forKeys: [.generationIdentifierKey]).generationIdentifier
-        guard available(), canvas == library.canvasID,
-              (state == nil && latest == nil) || (state?.isEqual(latest) == true) else { return }
+        let latest = try book.store.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        guard available(), canvas == library.canvasID, modified == latest else { return }
         if !packs.isEmpty || oldCursor != next.cursor || !changes.acknowledged.isEmpty {
             try write(next, url: url)
         }
@@ -895,7 +898,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         didSave()
     }
 
-    func didSave() { schedule(checkOnly: false) }
+    func didSave() {
+        if !backupEnabled && allBoards { restoreBackup() }
+        else { schedule(checkOnly: false) }
+    }
 
     // Pause the worker, not the Drive association. Pending receipts stay
     // on disk so the next check can reconcile an ambiguous upload result.
