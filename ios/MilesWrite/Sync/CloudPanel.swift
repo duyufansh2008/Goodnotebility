@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AccountPanel: View {
     @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
     @State private var username = ""
     @State private var password = ""
     @State private var disconnecting = false
@@ -106,6 +107,11 @@ struct AccountPanel: View {
                     }.accessibilityIdentifier("workspace-switch")
                     Button("共享更新日志") { showingJournal = true }
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
+                    if account.notability {
+                        Button("断开 Notability 连接", role: .destructive) {
+                            Task { await account.perform { try await account.disconnectNotes() } }
+                        }
+                    }
                     if account.drive { Button("断开 Google Drive", role: .destructive) { disconnecting = true } }
                     Button("退出登录", role: .destructive) {
                         Task { await account.perform { try await account.logout() } }
@@ -121,6 +127,8 @@ struct AccountPanel: View {
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
+                Divider()
+                NotabilityButton(account: account, library: library)
                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
                 else if let remote = account.remoteBoard {
                     Text(account.backupMessage).font(.footnote)

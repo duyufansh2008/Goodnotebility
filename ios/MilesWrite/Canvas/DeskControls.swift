@@ -40,9 +40,9 @@ extension WritingDesk {
     var deskControls: some View {
         GeometryReader { geo in
             let size = geo.size
-            let step = max(28, min(48, (size.height - 20) / 9))
+            let step = max(28, min(48, (size.height - 20) / 10))
             let edge = max(14, geo.safeAreaInsets.trailing)
-            let top = (size.height - 9 * step - 8) / 2
+            let top = (size.height - 10 * step - 8) / 2
             ZStack(alignment: .topLeading) {
                 Color.clear.allowsHitTesting(false)
                 if board.palette || filesOpen {
@@ -55,7 +55,6 @@ extension WritingDesk {
                     } label: {
                         DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
-                    RecordButton(voice: board.voice)
                     boardPicker(width: min(147, max(size.width < 420 ? 92 : 118, size.width * 0.18)))
                     if board.isFocused { exitFocusButton(width: size.width) }
                 }
@@ -287,6 +286,7 @@ extension WritingDesk {
                     } else { board.instrument = tool }
                 }
             }
+            RecordButton(voice: board.voice, step: step, closePopups: closePopups)
             dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
                 showTutor(auto: false)

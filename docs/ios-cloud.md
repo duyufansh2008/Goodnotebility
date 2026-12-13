@@ -22,7 +22,7 @@ App 为每次授权生成随机 state 和 verifier。系统浏览器仅接收 st
 
 网页、iPhone 和 iPad 共用独立的只读授权。发布前在 Google Cloud 的 OAuth 数据访问范围中声明 `https://www.googleapis.com/auth/drive.readonly`，按 Google 对受限权限的要求完成审核或配置测试用户。沿用当前回调和 Drive API。普通登录不请求此权限。用户点击「同步 Notability」才发起授权。设备直接从 Google 下载，服务器通过 `notability-token` 按登录账号换取访问令牌，不接收备份内容。断开连接会移除单独保存的刷新令牌，不会删除文件或更改画板自动同步。
 
-同步查找名为 Notability 的目录及子目录。每个 PDF 或 .note 文件按 Drive ID 和版本在本机去重，更新后另建画板。文件上限 128 MiB。支持二进制 Session.plist 中的手写曲线及单个内嵌 PDF，笔宽、纸张和批注位置可能有差异。录音、贴纸和复杂排版不还原，建议用 PDF 保留外观。跨设备导入记录相互独立。新增画板仍适用已有的画板同步设置。
+网页查找名为 Notability 的目录及子目录。iOS 从「设置 → 账户 → 同步 Notability」打开 Drive 文件夹选择器，用户确认后读取所选目录及子目录。每个 PDF 或 .note 文件按 Drive ID 和版本在本机去重，更新后另建画板。文件上限 128 MiB。支持二进制 Session.plist 中的手写曲线及单个内嵌 PDF，笔宽、纸张和批注位置可能有差异。录音、贴纸和复杂排版不还原，建议用 PDF 保留外观。跨设备导入记录相互独立。新增画板仍适用已有的画板同步设置。
 
 ## 备份语义
 

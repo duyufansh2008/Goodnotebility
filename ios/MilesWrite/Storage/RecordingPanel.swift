@@ -36,41 +36,91 @@ struct AudioWave: View {
     }
 }
 
-/// Lightweight board thumbnail. Transport controls map to the unrotated world frame.
+// The canvas owns positioning, rotation and touch conversion for this layer.
 struct RecordingBlock: View {
     let item: BoardBlock
-    let note: Recording
+    @ObservedObject var voice: RecordingSession
+
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 7) {
-                HStack {
-                    Image(systemName: "waveform.circle.fill").foregroundStyle(Color.accentColor)
-                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Spacer()
-                    Image(systemName: "ellipsis").frame(width: 28)
+            VStack(spacing: 5) {
+                if voice.isCapturing(item.id) {
+                    HStack {
+                        Image(systemName: "record.circle.fill").foregroundStyle(.red)
+                        Text(voice.paused ? "已暂停" : "正在录音").fontWeight(.medium)
+                        Spacer()
+                        if !voice.marks.isEmpty {
+                            Label(String(voice.marks.count), systemImage: "bookmark.fill")
+                        }
+                    }
+                    if voice.caption.isEmpty {
+                        AudioWave(peaks: voice.peaks, live: true).frame(height: 38)
+                    } else {
+                        Text(voice.caption).font(.caption).lineLimit(2)
+                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                    }
+                    HStack(spacing: 0) {
+                        Text(Recording.clock(voice.elapsed)).monospacedDigit()
+                        Spacer()
+                        Image(systemName: "bookmark.fill").frame(width: 60)
+                        Image(systemName: voice.paused ? "play.fill" : "pause.fill").frame(width: 60)
+                        Image(systemName: "stop.circle.fill").foregroundStyle(.red).frame(width: 46)
+                    }.font(.title3).frame(height: 38)
+                } else if let note = item.recording {
+                    let active = voice.itemID == item.id
+                    let elapsed = active ? voice.elapsed : 0
+                    HStack {
+                        Image(systemName: "waveform.circle.fill").foregroundStyle(Color.accentColor)
+                        Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Spacer()
+                        Text(Recording.clock(note.duration)).font(.caption.monospacedDigit())
+                    }
+                    AudioWave(peaks: note.peaks, fraction: elapsed / note.duration, marks: note.marks,
+                              duration: note.duration).frame(height: 38)
+                    HStack(spacing: 34) {
+                        Image(systemName: "gobackward.15")
+                        Image(systemName: active && voice.playing ? "pause.fill" : "play.fill")
+                        Image(systemName: "goforward.15")
+                    }.font(.title3).frame(maxWidth: .infinity, minHeight: 38)
+                    .overlay(alignment: .leading) { Text(Recording.clock(elapsed)).font(.caption.monospacedDigit()) }
+                    .overlay(alignment: .trailing) {
+                        if active && !voice.busy.isEmpty { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "text.alignleft").foregroundStyle(Color.accentColor) }
+                    }
                 }
-                AudioWave(peaks: note.peaks, marks: note.marks, duration: note.duration).frame(height: 38)
-                HStack(spacing: 32) {
-                    Image(systemName: "gobackward.15")
-                    Image(systemName: "play.fill")
-                    Image(systemName: "goforward.15")
-                }.font(.title3)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .leading) { Text(Recording.clock(note.duration)).font(.caption.monospacedDigit()) }
-                .overlay(alignment: .trailing) { Image(systemName: note.transcript.isEmpty ? "chevron.down" : "text.alignleft") }
             }
             .padding(.horizontal, 14).frame(width: 340, height: 126)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(.secondary.opacity(0.28)))
             .scaleEffect(x: geo.size.width / 340, y: geo.size.height / 126, anchor: .topLeading)
-        }.accessibilityElement(children: .ignore).accessibilityLabel(item.title + " " + Recording.clock(note.duration))
+        }
     }
 }
 
 struct RecordingPanel: View {
     @ObservedObject var voice: RecordingSession
-    @State private var offset = CGSize.zero
-    @GestureState private var delta = CGSize.zero
+    @ObservedObject var account: CloudAccount
+
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: $voice.expanded) {
+                RecordingDocument(voice: voice, account: account)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $voice.settings) { VoiceSettings(voice: voice) }
+            .alert("录音笔记", isPresented: Binding(get: {
+                !voice.error.isEmpty && !voice.expanded && !voice.settings
+            }, set: { if !$0 { voice.error = "" } })) {
+                Button("好", role: .cancel) {}
+                Button("转写设置") { voice.settings = true }
+            } message: { Text(voice.error) }
+    }
+}
+
+private struct RecordingDocument: View {
+    @ObservedObject var voice: RecordingSession
+    @ObservedObject var account: CloudAccount
+    @State private var documentSettings = false
     @State private var editing: Recording.Cue?
     @State private var revision = ""
     @State private var rename = false
@@ -82,44 +132,29 @@ struct RecordingPanel: View {
     @State private var rangeEditor = false
     @State private var replay = false
     @State private var preparingExport = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        GeometryReader { geo in
-            if voice.active {
-                let w = min(438, max(220, geo.size.width-68))
-                let mini = voice.minimized
-                let width = mini ? min(w, 238) : w
-                let slide = min(geo.size.width - width - 10, max(10, 16+offset.width+delta.width))
-                let top = geo.safeAreaInsets.top + 62
-                let room = max(0, geo.size.height-top-geo.safeAreaInsets.bottom-24)
-                let listHeight = min(340, max(94, room - 275))
-                let height: CGFloat = mini ? 56.0 : voice.capturing ? 145.0 : (voice.expanded ? listHeight+257 : 170)
-                VStack(spacing: 8) {
-                    if mini { compact }
-                    else {
-                        header
-                        if voice.capturing { capture }
-                        else if let data = voice.note {
-                            playback(data)
-                            if voice.expanded { document(data).frame(height: listHeight) }
-                        }
-                    }
+        NavigationStack {
+            VStack(spacing: 12) {
+                if let data = voice.note {
+                    playback(data)
+                    document(data)
                 }
-                .padding(.vertical, mini ? 6 : 10).padding(.horizontal, 12)
-                .frame(width: width)
-                .deskGlass(radius: 21)
-                .overlay(RoundedRectangle(cornerRadius: 21).stroke(.secondary.opacity(0.2)))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                .buttonStyle(.plain)
-                .offset(x: slide, y: min(max(geo.safeAreaInsets.top+4, geo.size.height-height-12), max(6, top+offset.height+delta.height)))
-                .animation(reduced ? nil : .snappy(duration: 0.24), value: voice.expanded)
-                .animation(reduced ? nil : .snappy(duration: 0.21), value: voice.minimized)
-                .transition(.opacity)
-                .onChange(of: voice.itemID) { _, _ in query = ""; follow = true; offset = .zero }
+                if !voice.error.isEmpty { Text(voice.error).font(.footnote).foregroundStyle(.red) }
+            }
+            .padding(.horizontal)
+            .navigationTitle(voice.item?.title ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Menu("录音操作") { actions }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { voice.expanded = false }
+                }
             }
         }
-        .sheet(isPresented: $voice.settings) { VoiceSettings(voice: voice) }
+        .sheet(isPresented: $documentSettings) { VoiceSettings(voice: voice) }
         .sheet(isPresented: $replay) {
             if let board = voice.board, let note = voice.note { InkReplay(voice: voice, source: board.drawing, note: note) }
         }
@@ -128,7 +163,6 @@ struct RecordingPanel: View {
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { clean() } })) {
             if let url = exportURL { VoiceShare(url: url) }
         }
-        .confirmationDialog("录音操作", isPresented: $voice.more, titleVisibility: .hidden) { actions }
         .confirmationDialog("重新转写会替换现有文稿及修订。", isPresented: $replace) {
             Button("重新转写", role: .destructive) { voice.transcribe() }
         }
@@ -141,60 +175,9 @@ struct RecordingPanel: View {
                 }
             }
         }
-        .alert("录音笔记", isPresented: Binding(get: { !voice.error.isEmpty && !voice.settings }, set: { if !$0 { voice.error = "" } })) {
-            Button("好", role: .cancel) {}
-            Button("转写设置") { voice.settings = true }
-        } message: { Text(voice.error) }
-        .onDisappear { clean() }
+        .onDisappear { if !voice.expanded { clean() } }
     }
 
-    private var move: some Gesture {
-        DragGesture(minimumDistance: 5).updating($delta) { value, state, _ in state = value.translation }
-            .onEnded { value in
-                offset.width = min(1024, max(-10, offset.width+value.translation.width))
-                offset.height = min(1024, max(-64, offset.height+value.translation.height))
-            }
-    }
-
-    private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: voice.capturing ? "record.circle.fill" : "waveform")
-                .foregroundStyle(voice.capturing ? Color.red : Color.accentColor)
-            Text(voice.capturing ? (voice.paused ? "已暂停" : "正在录音") : voice.item?.title ?? "")
-                .font(.subheadline.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).gesture(move)
-            control("minus", "最小化") { voice.minimized = true }
-            if !voice.capturing {
-                Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 34, height: 32) }
-                    .accessibilityLabel("录音操作")
-                control("xmark", "关闭") { voice.close() }
-            }
-        }
-    }
-    private var compact: some View {
-        HStack(spacing: 8) {
-            if voice.capturing { Circle().fill(.red).frame(width: 9, height: 9) }
-            else { control(voice.playing ? "pause.fill" : "play.fill", "播放或暂停", action: voice.togglePlay) }
-            Text(Recording.clock(voice.elapsed)).monospacedDigit().frame(maxWidth: .infinity).gesture(move)
-            if voice.capturing { control("stop.fill", "结束录音", action: voice.finish).foregroundStyle(.red) }
-            control("arrow.up.left.and.arrow.down.right", "展开录音") { voice.minimized = false; offset = .zero }
-        }
-    }
-    private var capture: some View {
-        VStack(spacing: 5) {
-            AudioWave(peaks: voice.peaks, live: true).frame(height: 30).accessibilityHidden(true)
-            if !voice.caption.isEmpty { Text(voice.caption).font(.caption).lineLimit(2) }
-            if !voice.marks.isEmpty { Text("已标记 " + String(voice.marks.count) + " 处").font(.caption2).foregroundStyle(.secondary) }
-            HStack(spacing: 12) {
-                Text(Recording.clock(voice.elapsed)).font(.headline.monospacedDigit())
-                Spacer()
-                control("bookmark.fill", "标记重点", action: voice.mark)
-                    .accessibilityValue(String(voice.marks.count))
-                control(voice.paused ? "play.fill" : "pause.fill", "暂停或继续", action: voice.togglePause)
-                control("stop.circle.fill", "结束录音", action: voice.finish).foregroundStyle(.red).font(.title2)
-            }
-        }
-    }
     private func playback(_ note: Recording) -> some View {
         VStack(spacing: 3) {
             AudioWave(peaks: note.peaks, fraction: voice.elapsed/note.duration, marks: note.marks, duration: note.duration)
@@ -224,7 +207,7 @@ struct RecordingPanel: View {
                     .font(.title).foregroundStyle(Color.accentColor)
                 control("goforward.15", "快进 15 秒") { voice.seek(voice.elapsed+15) }
                 Spacer()
-                control(voice.expanded ? "chevron.up" : "chevron.down", "展开或收起文稿") { voice.expanded.toggle() }
+                control("bookmark.fill", "标记重点", action: voice.mark)
             }
             if !voice.busy.isEmpty || preparingExport {
                 HStack {
@@ -240,7 +223,6 @@ struct RecordingPanel: View {
             .accessibilityLabel(label)
     }
     @ViewBuilder private var actions: some View {
-        Button("总结录音") { voice.summarize() }.disabled(voice.locked)
         Button("语音转文字") { requestText() }.disabled(voice.locked)
         Button("搜索录音") { voice.expanded = true; voice.tab = 0; follow = false }
         Button("标记重点") { voice.mark() }
@@ -249,7 +231,7 @@ struct RecordingPanel: View {
         Button(voice.note?.locked == true ? "解锁位置" : "锁定位置") { voice.update { $0.locked.toggle() } }
         Button(voice.followInk ? "关闭笔记回听" : "开启笔记回听") { voice.followInk.toggle() }
         Button(voice.skipSilence ? "保留静音" : "跳过静音") { voice.skipSilence.toggle() }
-        Button("继续录音") { voice.begin(append: true) }.disabled(voice.locked)
+        Button("继续录音") { voice.expanded = false; voice.begin(append: true) }.disabled(voice.locked)
         Button("裁剪或分割副本") { voice.pause(); rangeEditor = true }.disabled(voice.locked)
         Button("复制到画板") {
             if var copy = voice.item {
@@ -266,7 +248,7 @@ struct RecordingPanel: View {
             Button("导出 Markdown") { export("md") }
             Button("导出字幕 SRT") { export("srt") }
         }
-        Button("转写设置") { voice.settings = true }
+        Button("转写设置") { documentSettings = true }
     }
     private func requestText() {
         if voice.note?.transcript.isEmpty == false { replace = true }
@@ -277,7 +259,7 @@ struct RecordingPanel: View {
         VStack(spacing: 6) {
             Picker("录音文档", selection: $voice.tab) {
                 Text("转写文稿").tag(0)
-                Text(note.generated ? "AI 总结" : "重点摘录").tag(1)
+                Text("AI 总结").tag(1)
                 Text("书签").tag(2)
             }.pickerStyle(.segmented)
             if voice.tab == 2 {
@@ -301,7 +283,13 @@ struct RecordingPanel: View {
                     Spacer()
                     if !voice.busy.isEmpty { Text(voice.caption).font(.caption).lineLimit(3) }
                     else if voice.tab == 0 { Button("在本机转写") { requestText() }.foregroundStyle(Color.accentColor) }
-                    else { Button("总结录音") { voice.summarize() }.foregroundStyle(Color.accentColor) }
+                    else if note.transcript.isEmpty || note.partial {
+                        Button("先完成转写") { requestText() }
+                    } else {
+                        Button("发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }
+                            .buttonStyle(.borderedProminent)
+                        Text("仅发送转写文字，音频留在本机。").font(.footnote).foregroundStyle(.secondary)
+                    }
                     Spacer()
                 } else {
                     HStack {
@@ -311,7 +299,10 @@ struct RecordingPanel: View {
                         Button(follow ? "跟随中" : "跟随播放") { follow.toggle() }.font(.caption).foregroundStyle(Color.accentColor)
                     }
                     if voice.tab == 0 && note.partial { Button("有新片段，重新转写全部") { requestText() }.font(.caption) }
-                    if voice.tab == 1 && !note.generated { Text("设备端 AI 不可用，以下为原文摘录").font(.caption2).foregroundStyle(.secondary) }
+                    if voice.tab == 1 {
+                        if !note.generated { Text("重点摘录").font(.caption).foregroundStyle(.secondary) }
+                        Button("重新发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }.disabled(voice.locked)
+                    }
                     transcript(rows)
                 }
             }
@@ -343,7 +334,7 @@ struct RecordingPanel: View {
                                 var text = BoardBlock(kind: .text, title: Recording.clock(row.time), text: row.display)
                                 text.center(at: board.boardCenter)
                                 board.apply(text, centerNew: false)
-                                voice.minimized = true
+                                voice.expanded = false
                             }
                             if row.edited != nil { Button("恢复原文") { revise(row, to: nil) } }
                         }
@@ -400,19 +391,30 @@ struct VoiceShare: UIViewControllerRepresentable {
 
 struct RecordButton: View {
     @ObservedObject var voice: RecordingSession
+    let step: CGFloat
+    let closePopups: () -> Void
+
     var body: some View {
         Button {
-            if voice.capturing { voice.minimized = false }
+            closePopups()
+            if voice.capturing { voice.finish() }
             else { voice.begin() }
         } label: {
-            Image(systemName: voice.capturing ? "record.circle.fill" : "mic.fill")
-                .font(.system(size: 19, weight: .medium))
+            Image(systemName: voice.capturing ? "stop.circle.fill" : "mic.fill")
+                .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(voice.capturing ? Color.red : Color.primary)
-                .frame(width: 44, height: 44).contentShape(Circle()).deskMaterial()
+                .frame(width: 48, height: step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
-        .accessibilityIdentifier("record-audio").accessibilityLabel(voice.capturing ? "显示录音" : "开始录音")
-        .contextMenu { Button("录音设置") { voice.settings = true } }
+        .accessibilityIdentifier("record-audio").accessibilityLabel(voice.capturing ? "结束录音" : "开始录音")
+        .contextMenu {
+            if voice.capturing {
+                Button("定位录音卡片") { voice.locateRecording() }
+                Button("暂停或继续") { voice.togglePause() }
+                Button("标记重点") { voice.mark() }
+            }
+            Button("录音设置") { voice.settings = true }
+        }
     }
 }
 

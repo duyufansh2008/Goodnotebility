@@ -3,60 +3,70 @@ import SwiftUI
 struct NotabilityButton: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
+    @State private var drive: CloudDrive?
+    @State private var browsing = false
     @State private var status = ""
-    @State private var active = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button {
-                    run(disconnect: false)
-                } label: {
-                    Label("同步 Notability", systemImage: "arrow.triangle.2.circlepath")
+        Button {
+            let owner = account.subject
+            status = ""
+            Task {
+                await account.perform {
+                    let client = try await authorize(owner: owner)
+                    drive = client
+                    browsing = true
                 }
-                .buttonStyle(.bordered)
-                if account.notability {
-                    Button("断开连接") { run(disconnect: true) }.font(.footnote)
-                }
-            }.disabled(account.working || active)
-            if status.isEmpty {
-                Text("从 Google Drive 的 Notability 文件夹导入 PDF 和 .note 手写笔迹")
-            } else { Text(status) }
-        }
-        .font(.subheadline)
-        .onChange(of: account.subject) { _, _ in status = "" }
-    }
-
-    private func run(disconnect: Bool) {
-        active = true
-        let owner = account.subject
-        Task { @MainActor in
-            defer { active = false }
-            await account.perform {
-                guard account.subject == owner else { throw CloudFailure.identity }
-                if disconnect {
-                    try await account.disconnectNotes()
-                    status = String(localized: "已断开 Notability 连接，已导入的画板仍然保留")
-                } else { try await sync() }
             }
-            if owner != account.subject { status = "" }
-            else if !account.message.isEmpty { status = account.message }
+        } label: {
+            HStack {
+                Label("同步 Notability", systemImage: "folder.badge.plus")
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+            }
         }
+        .accessibilityIdentifier("notability-import")
+        .sheet(isPresented: $browsing, onDismiss: { drive = nil }) {
+            if let drive {
+                DriveFolderPicker(drive: drive) { folder in
+                    browsing = false
+                    Task {
+                        await account.perform {
+                            try await sync(drive: drive, folder: folder)
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: account.generation) { _, generation in
+            // The consent flow can refresh this same account's session.
+            if drive?.generation != generation { browsing = false; status = "" }
+        }
+        if !status.isEmpty { Text(status).font(.footnote) }
     }
 
     @MainActor
-    private func sync() async throws {
-        status = String(localized: "正在检查 Google Drive 中的 Notability 备份…")
+    private func authorize(owner: String) async throws -> CloudDrive {
+        guard account.subject == owner, account.inAccountWorkspace else { throw CloudFailure.identity }
         var data = try await account.request("notability-token", method: "POST")
         if !account.notability || (try? JSONDecoder().decode(CloudDrive.Grant.self, from: data)) == nil {
             try await account.google(notes: true)
             data = try await account.request("notability-token", method: "POST")
         }
-        let grant = try JSONDecoder().decode(CloudDrive.Grant.self, from: data)
-        let drive = CloudDrive(account: account, grant: grant, generation: account.generation, interactive: false, notes: true)
-        let files = try await drive.backups()
+        guard let grant = try? JSONDecoder().decode(CloudDrive.Grant.self, from: data),
+              account.notability, account.subject == owner, grant.subject == owner else {
+            throw CloudFailure.service(String(localized: "请使用当前 Google 账号授权读取 Drive 文件夹。"))
+        }
+        return CloudDrive(account: account, grant: grant, generation: account.generation, interactive: false, notes: true)
+    }
+
+    @MainActor
+    private func sync(drive: CloudDrive, folder: String) async throws {
+        let grant = drive.grant
+        account.driveProgress(String(localized: "正在检查 Google Drive 中的 Notability 备份…"))
+        let files = try await drive.backups(in: folder)
         if files.isEmpty {
-            status = String(localized: "未找到备份，请检查 Google Drive 的 Notability 文件夹")
+            status = String(localized: "所选文件夹及其子文件夹中没有 PDF 或 .note 备份")
             return
         }
         var imported = 0, skipped = 0, errors = [String]()
@@ -66,7 +76,7 @@ struct NotabilityButton: View {
             guard let version = file.sha256Checksum ?? file.modifiedTime else { errors.append(file.name); continue }
             let source = file.id + ":" + version
             if library.books.contains(where: { $0.notabilitySource == source }) { skipped += 1; continue }
-            status = String(format: String(localized: "正在导入 %lld/%lld · %@"), index+1, files.count, file.name)
+            account.driveProgress(String(format: String(localized: "正在导入 %lld/%lld · %@"), index+1, files.count, file.name))
             do {
                 let board = try await drive.downloadNote(file)
                 try Task.checkCancellation()
@@ -81,5 +91,78 @@ struct NotabilityButton: View {
         if !errors.isEmpty {
             status += " · " + errors.prefix(3).joined(separator: "、") + " · " + String(localized: "请检查文件大小或尝试 PDF 备份")
         }
+    }
+}
+
+private struct DriveFolderPicker: View {
+    let drive: CloudDrive
+    let select: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var path = [CloudDrive.Backup]()
+    @State private var folders = [CloudDrive.Backup]()
+    @State private var error = ""
+    @State private var loading = true
+    @State private var retry = 0
+    private var current: String { path.last?.id ?? "root" }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if !path.isEmpty {
+                        Button { path.removeLast() } label: {
+                            Label("上一级文件夹", systemImage: "arrow.up")
+                        }
+                    }
+                    if loading {
+                        ProgressView("正在读取 Drive…")
+                    } else if !error.isEmpty {
+                        Text(error)
+                        Button("重试") { retry += 1 }
+                    } else if folders.isEmpty {
+                        Text("没有子文件夹").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(folders) { folder in
+                            Button { path.append(folder) } label: {
+                                HStack {
+                                    Label(folder.name, systemImage: "folder.fill")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text(path.last?.name ?? String(localized: "我的云端硬盘")).textCase(nil)
+                } footer: {
+                    Text("打开 Notability 备份所在的文件夹。导入范围包括子文件夹中的 PDF 和 .note 文件。")
+                }
+            }
+            .navigationTitle("Google Drive")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button("导入此文件夹") { select(current) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(loading || !error.isEmpty || path.isEmpty).padding()
+            }
+            .task(id: current + ":" + String(retry)) {
+                let id = current
+                loading = true
+                error = ""
+                do {
+                    let results = try await drive.entries(in: id, foldersOnly: true)
+                    try Task.checkCancellation()
+                    folders = results.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                } catch {
+                    if Task.isCancelled { return }
+                    self.error = error.localizedDescription
+                }
+                loading = false
+            }
+        }
+        .buttonStyle(.automatic)
     }
 }

@@ -601,10 +601,6 @@ private struct PersonalShelf<Content: View>: View {
                         }.fixedSize().accessibilityIdentifier("library-create")
                     }.padding(.top, compact ? 36 : min(88, max(40, frame.size.height * 0.08)))
                         .padding(.bottom, compact ? 22 : 28)
-                    if account.inAccountWorkspace {
-                        NotabilityButton(account: account, library: library)
-                            .padding(.bottom, 20)
-                    }
                     if !library.categories.isEmpty {
                         filters.padding(.bottom, 20)
                     }

@@ -4,51 +4,60 @@ import AVFoundation
 struct VoiceSettings: View {
     @ObservedObject var voice: RecordingSession
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("recording.engine") private var engine = VoiceEngine.automatic.rawValue
-    @AppStorage("recording.language") private var language = "zh-CN"
-    @AppStorage("recording.live") private var live = false
-    @AppStorage("recording.auto") private var auto = false
-    @AppStorage("recording.summary") private var summary = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Toggle("实时字幕", isOn: $live)
-                    Toggle("结束后自动转写", isOn: $auto)
-                    Toggle("转写完成后总结", isOn: $summary)
-                    Picker("转写引擎", selection: $engine) {
-                        ForEach(VoiceEngine.allCases, id: \.rawValue) { option in Text(option.label).tag(option.rawValue) }
-                    }
-                    if engine != VoiceEngine.xasr.rawValue {
-                        Picker("系统识别语言", selection: $language) {
-                            Text("普通话").tag("zh-CN")
-                            Text("粵語").tag("zh-HK")
-                            Text("English").tag("en-US")
-                            Text("日本語").tag("ja-JP")
-                        }
-                    }
-                } header: { Text("录音与转写") }
-                footer: {
-                    Text("自动模式优先使用 iOS 26 设备端语音识别，首次使用可能安装语言资源。不支持时请下载 X-ASR。录音前请征得同意。离开画板会结束录音。")
+            Form { VoicePreferences(voice: voice) }
+                .navigationTitle("录音设置")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("完成") { voice.error = ""; dismiss() } }
+        }
+    }
+}
+
+struct VoicePreferences: View {
+    @ObservedObject var voice: RecordingSession
+    @AppStorage("recording.engine") private var engine = VoiceEngine.automatic.rawValue
+    @AppStorage("recording.language") private var language = "zh-CN"
+    @AppStorage("recording.live") private var live = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("录音与转写").font(.headline)
+            Picker("转写模型", selection: $engine) {
+                ForEach(VoiceEngine.allCases, id: \.rawValue) { option in
+                    Text(LocalizedStringKey(option.label)).tag(option.rawValue)
                 }
-                Section {
-                    if let p = voice.progress {
-                        ProgressView(value: p) { Text("下载中 · " + p.formatted(.percent.precision(.fractionLength(0)))) }
-                        Button("取消下载") { voice.cancelDownload() }
-                    } else if voice.installed {
-                        Label("X-ASR 已安装", systemImage: "checkmark.circle")
-                        Button("删除语音包", role: .destructive) { voice.removeModel() }.disabled(voice.locked)
-                    } else {
-                        Button("下载 X-ASR · 约 169 MB") { voice.install() }.disabled(voice.locked)
-                    }
-                    if !voice.error.isEmpty { Text(voice.error).foregroundStyle(.red) }
-                } header: { Text("中文与英语混合识别") }
-                footer: {
-                    Text("从 Hugging Face 下载并校验 X-ASR 480 ms INT8。音频、文稿和总结在本机处理。设备端生成模型不可用时返回原文摘录。含录音画板请用 .mwpk 原生备份。")
+            }
+            .pickerStyle(.menu).accessibilityIdentifier("voice-engine")
+            if engine != VoiceEngine.xasr.rawValue {
+                Picker("系统识别语言", selection: $language) {
+                    Text("普通话").tag("zh-CN")
+                    Text("粵語").tag("zh-HK")
+                    Text("English").tag("en-US")
+                    Text("日本語").tag("ja-JP")
+                }.pickerStyle(.menu)
+            }
+            Toggle("实时字幕", isOn: $live)
+            Text("录音结束后自动转写。自动模式优先使用 Apple 设备端模型，系统不支持时使用已下载的 X-ASR INT8。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider()
+            if let progress = voice.progress {
+                ProgressView(value: progress) {
+                    Text("X-ASR INT8 · " + progress.formatted(.percent.precision(.fractionLength(0))))
                 }
-            }.navigationTitle("录音设置").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { voice.error = ""; dismiss() } }
+                Button("取消下载") { voice.cancelDownload() }
+            } else if voice.installed {
+                Label("X-ASR INT8 已安装", systemImage: "checkmark.circle")
+                Button("删除语音包", role: .destructive) {
+                    voice.removeModel()
+                    if !voice.installed && engine == VoiceEngine.xasr.rawValue { engine = VoiceEngine.automatic.rawValue }
+                }.disabled(voice.locked)
+            } else {
+                Button("下载 X-ASR INT8 · 约 169 MB") { voice.install() }
+                    .disabled(voice.locked).accessibilityIdentifier("download-xasr")
+            }
+            if !voice.error.isEmpty { Text(voice.error).font(.footnote).foregroundStyle(.red) }
         }
     }
 }
