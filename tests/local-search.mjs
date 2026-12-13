@@ -35,7 +35,12 @@ try{
     return 'data:application/octet-stream;base64,'+await archive.generateAsync({type:'base64'});
   }
   const word=await zip({'word/document.xml':'<w:document xmlns:w="urn:word"><w:p><w:t>Calorimetry</w:t></w:p></w:document>'});
-  const slides=await zip({'ppt/slides/slide1.xml':'<slide><t>Constellations</t></slide>'});
+  const slides=await zip({
+    'ppt/presentation.xml':'<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldIdLst><p:sldId id="22" r:id="second"/><p:sldId id="21" r:id="first"/></p:sldIdLst></p:presentation>',
+    'ppt/_rels/presentation.xml.rels':'<Relationships><Relationship Id="first" Target="slides/slide1.xml"/><Relationship Id="second" Target="/ppt/slides/slide2.xml"/></Relationships>',
+    'ppt/slides/slide1.xml':'<slide><t>Constellations</t></slide>',
+    'ppt/slides/slide2.xml':'<slide><t>Nebula</t></slide>'
+  });
   const book=await zip({
     'META-INF/container.xml':'<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
     'book.opf':'<package><metadata><title>Test</title></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
@@ -55,7 +60,7 @@ try{
     const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,520,136);ctx.fillStyle='black';ctx.font='50px sans-serif';ctx.fillText('Pencil Notes 2026',26,88);
     add(3,{id:'photo',tool:'document',kind:'image',name:'scan.png',x:0,y:100,pages:[{width:520,height:136,image:canvas.toDataURL()}]});
     for(const [kind,original] of [['word',word],['presentation',slides],['epub',book],['sheet',null]]){
-      add(3,{id:kind,tool:'document',name:kind,kind,x:220,y:660,pages:[{width:520,height:136,image:canvas.toDataURL()}],
+      add(3,{id:kind,tool:'document',name:kind,kind,x:220,y:660,pages:Array(kind==='presentation'?2:1).fill({width:520,height:136,image:canvas.toDataURL()}),
         ...(original?{original}:{rows:[['Refraction','光学']]})});
     }
     const marks=[[[100,90],[100,145]],[[100,90],[138,90]],[[100,116],[130,116]],[[100,145],[138,145]],
@@ -103,6 +108,7 @@ try{
   async function find(word){
     await input.fill(word);
     await first.waitFor();
+    if(word==='Constellations')await first.filter({hasText:/第 2 页/}).waitFor();
     console.log(word,(await first.innerText()).split('\n').join(' '));
   }
   for(const word of ['Calorimetry','Constellations','Photosynthesis','Refraction'])await find(word);
