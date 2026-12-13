@@ -35,6 +35,57 @@
         }
       }
     },
+    "0.1 · 原生书写": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0.1 · Native Ink"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0.1 · 原生書寫"
+          }
+        }
+      }
+    },
+    "0.2 · 原生预览版": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0.2 · Native Preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0.2 · 原生預覽版"
+          }
+        }
+      }
+    },
+    "Apple Pencil 直接落笔，单指移动画面。点按手指图标后，单指也能写，双指仍可移动和缩放。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write with Apple Pencil and pan with one finger. Tap the hand icon to draw with one finger and pan or zoom with two."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Apple Pencil 直接書寫，以單指移動畫面。點一下手指圖示後，單指也能書寫，雙指仍可移動和縮放。"
+          }
+        }
+      }
+    },
     "上一页": {
       "extractionState": "manual",
       "localizations": {
@@ -116,6 +167,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "下一頁"
+          }
+        }
+      }
+    },
+    "书写与移动": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drawing and Moving"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書寫與移動"
+          }
+        }
+      }
+    },
+    "书写层采用 PencilKit，支持合并采样、压力修正、悬停与笔杆角度。iOS 26 使用系统 Liquid Glass。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PencilKit supports coalesced samples, pressure corrections, hover and barrel angle. iOS 26 uses native Liquid Glass."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書寫層採用 PencilKit，支援合併取樣、壓力修正、懸浮與筆桿角度。iOS 26 使用系統 Liquid Glass。"
           }
         }
       }
@@ -205,6 +290,23 @@
         }
       }
     },
+    "使用原生备份保留页面笔迹和画笔细节。跨端导出会将画笔转换为网页格式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native backups preserve page annotations and brush details. Cross-platform exports convert brushes to the web format."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用原生備份可保留頁面筆跡和畫筆細節。跨平台匯出會將畫筆轉換為網頁格式。"
+          }
+        }
+      }
+    },
     "使用指南与更新记录": {
       "extractionState": "manual",
       "localizations": {
@@ -218,6 +320,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用指南與更新記錄"
+          }
+        }
+      }
+    },
+    "侧旋": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barrel Roll"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆桿旋轉"
           }
         }
       }
@@ -273,6 +392,40 @@
         }
       }
     },
+    "修正次数": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrections"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修正次數"
+          }
+        }
+      }
+    },
+    "倾角": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilt"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傾角"
+          }
+        }
+      }
+    },
     "停止": {
       "extractionState": "manual",
       "localizations": {
@@ -286,6 +439,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止"
+          }
+        }
+      }
+    },
+    "停笔整形": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snap to Shape"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停筆整形"
+          }
+        }
+      }
+    },
+    "允许 AI 建议画板名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow AI to Suggest Board Names"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許 AI 建議畫板名稱"
           }
         }
       }
@@ -358,6 +545,23 @@
         }
       }
     },
+    "再次点按画笔调整颜色和粗细。画完直线或封闭图形后停顿片刻再抬笔，可自动整形。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a pen again to adjust color and thickness. Pause before lifting the tip to straighten a line or refine a closed shape."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再點一下畫筆即可調整顏色和粗細。畫完直線或封閉圖形後稍停片刻再抬筆，即可自動整形。"
+          }
+        }
+      }
+    },
     "准备附件": {
       "extractionState": "manual",
       "localizations": {
@@ -426,6 +630,40 @@
         }
       }
     },
+    "刷新回调间隔不等于笔尖到屏幕的延迟。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The display callback interval doesn’t measure pen-to-screen latency."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新整理回呼間隔不等於筆尖到螢幕的延遲。"
+          }
+        }
+      }
+    },
+    "剪贴板中没有图片或 PDF。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No image or PDF on the clipboard."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪貼簿中沒有圖片或 PDF。"
+          }
+        }
+      }
+    },
     "加入画板": {
       "extractionState": "manual",
       "localizations": {
@@ -439,6 +677,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "加入畫板"
+          }
+        }
+      }
+    },
+    "助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教"
           }
         }
       }
@@ -511,6 +766,23 @@
         }
       }
     },
+    "压力": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pressure"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壓力"
+          }
+        }
+      }
+    },
     "原生备份": {
       "extractionState": "manual",
       "localizations": {
@@ -524,6 +796,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "原生備份"
+          }
+        }
+      }
+    },
+    "双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-tap and squeeze follow your system settings. Available actions depend on your Apple Pencil and iPad models."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點兩下和擠壓會依系統偏好設定執行，具體功能取決於 Apple Pencil 和 iPad 機型。"
           }
         }
       }
@@ -647,6 +936,40 @@
         }
       }
     },
+    "向右旋转 15°": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Right 15°"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右旋轉 15°"
+          }
+        }
+      }
+    },
+    "向左旋转 15°": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Left 15°"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左旋轉 15°"
+          }
+        }
+      }
+    },
     "回到原点": {
       "extractionState": "manual",
       "localizations": {
@@ -677,6 +1000,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "回答中"
+          }
+        }
+      }
+    },
+    "在画板书写一笔后再查看。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw a stroke on the board to see its samples."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在畫板寫一筆後再查看。"
           }
         }
       }
@@ -728,6 +1068,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "複製"
+          }
+        }
+      }
+    },
+    "复制当前画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate This Board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製目前畫板"
           }
         }
       }
@@ -1089,6 +1446,23 @@
         }
       }
     },
+    "归档": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封存"
+          }
+        }
+      }
+    },
     "待保存": {
       "extractionState": "manual",
       "localizations": {
@@ -1136,6 +1510,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "思考中"
+          }
+        }
+      }
+    },
+    "性能与搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Performance and Search"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "效能與搜尋"
+          }
+        }
+      }
+    },
+    "恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還原"
+          }
+        }
+      }
+    },
+    "悬停笔尖": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hover Preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "懸浮筆尖"
           }
         }
       }
@@ -1191,6 +1616,23 @@
         }
       }
     },
+    "打开或编辑": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open or Edit"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開或編輯"
+          }
+        }
+      }
+    },
     "扫描文档": {
       "extractionState": "manual",
       "localizations": {
@@ -1242,6 +1684,23 @@
         }
       }
     },
+    "折线表示实际采样的压力变化。预测点只用于实时预览。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The line shows sampled pressure. Predicted points are used only in the live preview."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折線表示實際取樣的壓力變化。預測點僅用於即時預覽。"
+          }
+        }
+      }
+    },
     "护眼纸": {
       "extractionState": "manual",
       "localizations": {
@@ -1255,6 +1714,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "護眼紙"
+          }
+        }
+      }
+    },
+    "按加号添加内容。箭头工具可选择和移动对象，双击打开编辑器或阅读器。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap plus to add content. Use the arrow to select and move objects. Double-tap to edit or read."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按加號加入內容。箭頭工具可選取和移動物件，點兩下打開編輯器或閱讀器。"
+          }
+        }
+      }
+    },
+    "提问或请求建议名称时，会将当前可见的画面发送给助教。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you ask a question or request a name suggestion, the tutor receives the current view."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提問或要求建議名稱時，會將目前可見的畫面傳送給助教。"
           }
         }
       }
@@ -1327,6 +1820,23 @@
         }
       }
     },
+    "支持本机画板、缩放、撤销和自动保存。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local boards with zoom, undo and autosave."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支援本機畫板、縮放、復原與自動儲存。"
+          }
+        }
+      }
+    },
     "放在当前视野": {
       "extractionState": "manual",
       "localizations": {
@@ -1340,6 +1850,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "放在目前視野"
+          }
+        }
+      }
+    },
+    "放大": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enlarge"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大"
           }
         }
       }
@@ -1391,6 +1918,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "整理成可編輯表格"
+          }
+        }
+      }
+    },
+    "整笔擦除": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erase Whole Strokes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整筆擦除"
+          }
+        }
+      }
+    },
+    "文件和对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files and Objects"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案和物件"
+          }
+        }
+      }
+    },
+    "文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字"
           }
         }
       }
@@ -1463,6 +2041,23 @@
         }
       }
     },
+    "新增多画板、纸张、文档阅读与批注、手写搜索、文字与表格、助教和单独开启的云备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds multiple boards, paper styles, document reading and markup, handwriting search, text, tables, tutoring and optional cloud backups."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增多畫板、紙張、文件閱讀與註記、手寫搜尋、文字與表格、助教及可單獨啟用的雲端備份。"
+          }
+        }
+      }
+    },
     "新对话": {
       "extractionState": "manual",
       "localizations": {
@@ -1493,6 +2088,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建畫板"
+          }
+        }
+      }
+    },
+    "方位角": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azimuth"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方位角"
           }
         }
       }
@@ -1565,6 +2177,57 @@
         }
       }
     },
+    "更多操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多操作"
+          }
+        }
+      }
+    },
+    "最近一笔": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Stroke"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一筆"
+          }
+        }
+      }
+    },
+    "服务条款": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terms of Service"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服務條款"
+          }
+        }
+      }
+    },
     "本机历史": {
       "extractionState": "manual",
       "localizations": {
@@ -1583,6 +2246,23 @@
       }
     },
     "本机手写与图片识别": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-Device Handwriting and Image Recognition"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機手寫與圖片辨識"
+          }
+        }
+      }
+    },
+    "本机手写和图片识别": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1680,6 +2360,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "標題"
+          }
+        }
+      }
+    },
+    "根据当前画面建议名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggest a Name from This View"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "依目前畫面建議名稱"
           }
         }
       }
@@ -1990,6 +2687,23 @@
         }
       }
     },
+    "画小团团打开助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw a Small Scribble to Open the Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫個小圈圈打開助教"
+          }
+        }
+      }
+    },
     "画布助教": {
       "extractionState": "manual",
       "localizations": {
@@ -2003,6 +2717,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "畫布助教"
+          }
+        }
+      }
+    },
+    "画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板"
           }
         }
       }
@@ -2092,6 +2823,57 @@
         }
       }
     },
+    "直尺": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruler"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直尺"
+          }
+        }
+      }
+    },
+    "省电模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Power Mode"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省電模式"
+          }
+        }
+      }
+    },
+    "省电模式暂停文字识别和额外的笔尖预测层，保留系统书写。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Power saving pauses text recognition and the extra tip prediction layer. Native ink stays available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省電模式暫停文字辨識和額外的筆尖預測層，保留系統書寫。"
+          }
+        }
+      }
+    },
     "知道了": {
       "extractionState": "manual",
       "localizations": {
@@ -2105,6 +2887,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "知道了"
+          }
+        }
+      }
+    },
+    "移除": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除"
           }
         }
       }
@@ -2139,6 +2938,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除最後一列"
+          }
+        }
+      }
+    },
+    "笔型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pen Style"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆型"
           }
         }
       }
@@ -2245,6 +3061,74 @@
         }
       }
     },
+    "粘贴图片或 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Image or PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼上圖片或 PDF"
+          }
+        }
+      }
+    },
+    "粘贴的 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼上的 PDF"
+          }
+        }
+      }
+    },
+    "粘贴的图片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted Image"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼上的圖片"
+          }
+        }
+      }
+    },
+    "纸张": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paper"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紙張"
+          }
+        }
+      }
+    },
     "编辑": {
       "extractionState": "manual",
       "localizations": {
@@ -2258,6 +3142,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "編輯"
+          }
+        }
+      }
+    },
+    "缩小": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shrink"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮小"
           }
         }
       }
@@ -2330,6 +3231,23 @@
         }
       }
     },
+    "自定义": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂"
+          }
+        }
+      }
+    },
     "芦苇笔": {
       "extractionState": "manual",
       "localizations": {
@@ -2394,6 +3312,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "列與欄"
+          }
+        }
+      }
+    },
+    "表格": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Table"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
           }
         }
       }
@@ -2517,6 +3452,23 @@
         }
       }
     },
+    "转正": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Rotation"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉正"
+          }
+        }
+      }
+    },
     "输入关键词": {
       "extractionState": "manual",
       "localizations": {
@@ -2530,6 +3482,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "輸入關鍵字"
+          }
+        }
+      }
+    },
+    "还没有添加文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Files Yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未加入檔案"
           }
         }
       }
@@ -2632,6 +3601,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "部分資料無法讀取，重新搜尋"
+          }
+        }
+      }
+    },
+    "采样与笔迹追踪": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sampling and Stroke Tracking"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取樣與筆跡追蹤"
+          }
+        }
+      }
+    },
+    "采样屏幕刷新率": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measure Refresh Rate"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取樣螢幕更新率"
+          }
+        }
+      }
+    },
+    "采样点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samples"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取樣點"
           }
         }
       }
@@ -2789,6 +3809,23 @@
         }
       }
     },
+    "隐私政策": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Policy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱私權政策"
+          }
+        }
+      }
+    },
     "页码": {
       "extractionState": "manual",
       "localizations": {
@@ -2802,6 +3839,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "頁碼"
+          }
+        }
+      }
+    },
+    "预测轨迹预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Predicted Stroke Preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預測軌跡預覽"
           }
         }
       }

@@ -254,16 +254,16 @@ struct WritingDesk: View {
     private var history: some View {
         Group {
             Button { board.canvas.undoManager?.undo(); board.updateHistory() } label: { icon("arrow.uturn.backward") }
-                .accessibilityLabel("撤销").disabled(!board.canUndo)
+                .accessibilityIdentifier("undo-action").accessibilityLabel("撤销").disabled(!board.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
             Button { board.canvas.undoManager?.redo(); board.updateHistory() } label: { icon("arrow.uturn.forward") }
-                .accessibilityLabel("重做").disabled(!board.canRedo)
+                .accessibilityIdentifier("redo-action").accessibilityLabel("重做").disabled(!board.canRedo)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
         }
     }
     private var finger: some View {
         Button { fingerDrawing.toggle() } label: { icon("hand.draw", selected: fingerDrawing) }
-            .accessibilityLabel("单指书写").accessibilityValue(fingerDrawing ? "已开启" : "已关闭")
+            .accessibilityIdentifier("finger-input").accessibilityLabel("单指书写").accessibilityValue(fingerDrawing ? "已开启" : "已关闭")
     }
 
     func icon(_ name: String, selected: Bool = false) -> some View {

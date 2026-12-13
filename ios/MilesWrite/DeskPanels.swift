@@ -27,7 +27,7 @@ extension WritingDesk {
                         ToolbarItem(placement: .cancellationAction) { Button("取消") { panel = nil } }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") {
-                                if pending.kind == .text { pending.title = String(pending.text.prefix(32)) }
+                                if pending.kind == .text && pending.title.tutorTrim.isEmpty { pending.title = String(pending.text.prefix(32)) }
                                 board.apply(pending)
                                 panel = nil
                             }.disabled(pending.kind == .text && pending.text.isEmpty)

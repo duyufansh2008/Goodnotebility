@@ -101,6 +101,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         background.isUserInteractionEnabled = false
         objects.isUserInteractionEnabled = false
         objects.clipsToBounds = true
+        canvas.accessibilityIdentifier = "writing-surface"
+        canvas.isAccessibilityElement = true
+        canvas.accessibilityLabel = "书写画板"
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.contentInsetAdjustmentBehavior = .never
@@ -169,6 +172,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             blocks = board.blocks
             canvas.drawing = board.drawing
             lastStrokeCount = board.drawing.strokes.count
+            canvas.accessibilityValue = String(lastStrokeCount)
             canvas.zoomScale = board.zoom
             trace.zoom = board.zoom
             updateMargins()
@@ -241,6 +245,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        canvas.accessibilityValue = String(canvasView.drawing.strokes.count)
         changed()
         updateHistory()
     }

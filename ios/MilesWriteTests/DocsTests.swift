@@ -37,6 +37,49 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try Documents.annotatedPDF(block, drawing: PKDrawing()))
     }
 
+    @MainActor
+    func testPageInkRoundTripRotationGutterAndCorruptRollback() throws {
+        let page = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let data = UIGraphicsPDFRenderer(bounds: page).pdfData { pdf in
+            pdf.beginPage()
+            pdf.beginPage()
+        }
+        let frame = CGRect(x: 1000, y: 1300, width: 816, height: 600)
+        var item = BoardBlock(kind: .pdf, frame: frame, rotation: .pi / 2, data: data, mode: "double")
+        func stroke(_ spreadX: CGFloat) -> PKStroke {
+            // Rotate the double-page spread around its centre by 90 degrees at 2x scale.
+            let points = (0...4).map { index in
+                PKStrokePoint(location: CGPoint(x: frame.midX + CGFloat(index) - 2, y: frame.midY + (spreadX - 204) * 2),
+                              timeOffset: Double(index) / 50, size: CGSize(width: 3, height: 3),
+                              opacity: 1, force: 0.8, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        }
+        var ink = PKDrawing(strokes: [stroke(75), stroke(300), stroke(204), stroke(500)])
+        let before = ink.strokes.map(\.renderBounds)
+        item.pageInk = [1: Data([1, 2])]
+        XCTAssertThrowsError(try Documents.collectPageInk(&item, drawing: &ink))
+        XCTAssertNil(item.pageInk?[0])
+        XCTAssertEqual(ink.strokes.count, 4)
+        item.pageInk = nil
+        XCTAssertTrue(try Documents.collectPageInk(&item, drawing: &ink))
+        XCTAssertEqual(ink.strokes.count, 2)
+        XCTAssertEqual(item.pageInk?.count, 2)
+        let left = try PKDrawing(data: XCTUnwrap(item.pageInk?[0]))
+        let right = try PKDrawing(data: XCTUnwrap(item.pageInk?[1]))
+        XCTAssertEqual(left.bounds.midX, 75, accuracy: 1)
+        XCTAssertEqual(right.bounds.midX, 92, accuracy: 1)
+        XCTAssertFalse(try Documents.collectPageInk(&item, drawing: &ink))
+        XCTAssertTrue(try Documents.restorePageInk(&item, drawing: &ink))
+        XCTAssertNil(item.pageInk)
+        XCTAssertEqual(ink.strokes.count, 4)
+        let after = ink.strokes.map(\.renderBounds)
+        for target in before {
+            XCTAssertTrue(after.contains { abs($0.midX-target.midX) < 1 && abs($0.midY-target.midY) < 1 })
+        }
+        XCTAssertFalse(try Documents.restorePageInk(&item, drawing: &ink))
+    }
+
     func testWorkbookRoundTrip() async throws {
         let rows = [["名称", "数值"], ["多行\nA&B", "12.5"], ["=text()", "003"]]
         let file = try TutorWorkbook.write(BoardBlock(kind: .sheet, title: "测试表格", rows: rows), excel: true)
@@ -50,6 +93,13 @@ final class DocsTests: XCTestCase {
         let data = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAATUVUQS1JTkYvY29udGFpbmVyLnhtbLNJzs8rSczMSy2ysynKzy9Jy8xJVUgrzcnRLUgsybBV8g8I1gcpSc0r0csvSFPSt7PRR2gBAFBLAwQUAAAACABhGY1doaZAxVgAAACfAAAADwAAAE9QUy9jb250ZW50Lm9wZk2O0Q2AIAwFVyEdwC4A7FKwCFEIET4cX4IS+O3dvVRmsicdrGWkFByXqmWoHEXYFRAIf7NTYD3S9vgaL8CFm4WbyXFOlRwSf0UTW9R1M1aWG/Xy93F89QJQSwMEFAAAAAgAYRmNXbSEo3w0AAAAPQAAAA4AAABPUFMvY2gvYS54aHRtbLPJKMnNsbPJSE1MscvITElJzbPRB3NskvJTKu1sCuycMxILSlKLFBxt9AvsbPQhwvpgbQBQSwMEFAAAAAgAYRmNXQ2V2E05AAAAQwAAAA4AAABPUFMvY2gvYi54aHRtbLPJKMnNsbNJyk+ptLMpTi7KLCixy8hMSUnN09C00YcK2BTYOWckFpSkFik42egX2NnoQ9TrgzUDAFBLAQIUAxQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAAAAAAAAAAAACAAQAAAABNRVRBLUlORi9jb250YWluZXIueG1sUEsBAhQDFAAAAAgAYRmNXaGmQMVYAAAAnwAAAA8AAAAAAAAAAAAAAIABagAAAE9QUy9jb250ZW50Lm9wZlBLAQIUAxQAAAAIAGEZjV20hKN8NAAAAD0AAAAOAAAAAAAAAAAAAACAAe8AAABPUFMvY2gvYS54aHRtbFBLAQIUAxQAAAAIAGEZjV0NldhNOQAAAEMAAAAOAAAAAAAAAAAAAACAAU8BAABPUFMvY2gvYi54aHRtbFBLBQYAAAAABAAEAPkAAAC0AQAAAAA="))
         let book = try DocumentPackage(data).book()
         XCTAssertEqual(book.pages, ["Chapter B", "Chapter A"])
+    }
+
+    func testDelimitedQuotesLineBreakAndLimit() throws {
+        let csv = Data("\u{feff}A,B\r\n\"x,y\",\"line1\n\"\"ok\"\"\"\r\n".utf8)
+        XCTAssertEqual(try Documents.delimited(csv, separator: ","), [["A", "B"], ["x,y", "line1\n\"ok\""]])
+        XCTAssertThrowsError(try Documents.delimited(Data("\"open".utf8), separator: ","))
+        XCTAssertThrowsError(try Documents.delimited(Data(String(repeating: ",", count: 12).utf8), separator: ","))
     }
 
     func testInvalidFileFailsWithoutSaving() async throws {

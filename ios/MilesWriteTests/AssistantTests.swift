@@ -1,8 +1,32 @@
 import XCTest
+import UIKit
 import ZIPFoundation
 @testable import MilesWrite
 
 final class AssistantTests: XCTestCase {
+    @MainActor
+    func testPDFPreviewsLimitPagesAndDoNotIncludeNeighbor() throws {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 160, height: 240))
+        let data = renderer.pdfData { context in
+            for color in [UIColor.blue, .red, .green] {
+                context.beginPage()
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 160, height: 240))
+            }
+        }
+        var block = BoardBlock(kind: .pdf, data: data)
+        block.mode = "double"
+        block.page = 2
+        let pages = try Tutor.previews(block)
+        XCTAssertEqual(pages.count, 2)
+        XCTAssertNotEqual(pages.first, pages.last)
+        for value in pages {
+            let bytes = try XCTUnwrap(Data(base64Encoded: String(value.dropFirst("data:image/jpeg;base64,".count))))
+            let bitmap = try XCTUnwrap(UIImage(data: bytes))
+            XCTAssertLessThan(bitmap.size.width, bitmap.size.height)
+        }
+    }
+
     func testNamingUsesBoardAndSkipsEmptySuggestions() throws {
         let response = #"{"board":"矩形面积","file":"示例","summary":"测试"}"#
         XCTAssertEqual(try Tutor.boardName(Data(response.utf8)), "矩形面积")
@@ -73,6 +97,17 @@ final class AssistantTests: XCTestCase {
         XCTAssertNil(TutorExercise.calculate(3, "/", 0))
         XCTAssertNil(TutorExercise.parse("root = Window(location)"))
         XCTAssertNil(TutorExercise.parse(#"Slider($n, 2, 1, 0, "高度")"#))
+    }
+
+    func testInteractiveChartTableAndChoices() throws {
+        let input = """
+        root = Col([SegmentedControl($style, ["bar","line"]), Chart($style,[{"x":"A","y":3}],"x",["y"]), Table(["A","B"],[[1,"text"],[2,3]])])
+        $style = "line"
+        """
+        let model = try XCTUnwrap(TutorExercise.parse(input))
+        XCTAssertEqual(model.controls.count, 3)
+        XCTAssertEqual(model.initial["$style"], "line")
+        XCTAssertEqual(model.controls.last, .table([["A", "B"], ["1", "text"], ["2", "3"]]))
     }
 
     func testHistoryIsBoundedAndIsolated() throws {

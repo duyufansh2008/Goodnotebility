@@ -54,9 +54,13 @@ enum Documents {
             block.text = value
             block.data = nil
             dimensions = CGSize(width: 500, height: min(800, max(120, 35 * CGFloat(value.count / 23 + 1))))
-        case "xlsx":
+        case "xlsx", "csv", "tsv":
             block.kind = .sheet
-            block.rows = try DocumentPackage(data).sheet()
+            if ext == "xlsx" {
+                block.rows = try DocumentPackage(data).sheet()
+            } else {
+                block.rows = try delimited(data, separator: ext == "csv" ? "," : "\t")
+            }
             dimensions = CGSize(width: max(280, CGFloat(block.rows.map(\.count).max() ?? 1) * 120),
                                 height: max(100, CGFloat(block.rows.count + 1) * 40))
         case "epub":
@@ -101,6 +105,50 @@ enum Documents {
         let scale = min(1, 900 / dimensions.width, 1280 / dimensions.height)
         block.frame.size = CGSize(width: max(1, dimensions.width * scale), height: max(1, dimensions.height * scale))
         return block
+    }
+
+    /// Quoted fields may contain line breaks, doubled quotes or the delimiter itself.
+    static func delimited(_ data: Data, separator: Character) throws -> [[String]] {
+        guard data.count <= 1_200_000, var text = String(data: data, encoding: .utf8), !text.contains("\0") else {
+            throw DocumentError.text
+        }
+        if text.first == "\u{feff}" { text.removeFirst() }
+        var rows = [[String]](), row = [String](), field = ""
+        var quoted = false, ended = false
+        func closeField() throws {
+            guard row.count < 12, field.utf16.count <= 240 else { throw DocumentError.spreadsheet }
+            row.append(field)
+            field = ""
+            ended = false
+        }
+        func closeRow() throws {
+            try closeField()
+            guard rows.count < 60 else { throw DocumentError.spreadsheet }
+            rows.append(row)
+            row = []
+        }
+        for c in text {
+            if quoted {
+                if c == "\"" { quoted = false; ended = true }
+                else { field.append(c) }
+            } else if c == separator {
+                try closeField()
+            } else if c.isNewline {
+                try closeRow()
+            } else if c == "\"" {
+                guard field.isEmpty || ended else { throw DocumentError.invalid }
+                if ended { field.append(c) }
+                quoted = true
+                ended = false
+            } else {
+                guard !ended else { throw DocumentError.invalid }
+                field.append(c)
+            }
+        }
+        guard !quoted else { throw DocumentError.invalid }
+        if !row.isEmpty || !field.isEmpty || ended { try closeRow() }
+        guard let width = rows.map(\.count).max() else { throw DocumentError.invalid }
+        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
     }
 
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {

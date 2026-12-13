@@ -34,6 +34,20 @@
                ReferencedContainer = "container:MilesWrite.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "006F546E19CD725CB35E5277"
+               BuildableName = "MilesWriteUITests.xctest"
+               BlueprintName = "MilesWriteUITests"
+               ReferencedContainer = "container:MilesWrite.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -58,6 +72,16 @@
                BlueprintIdentifier = "AD749641845AD9281327D8F7"
                BuildableName = "MilesWriteTests.xctest"
                BlueprintName = "MilesWriteTests"
+               ReferencedContainer = "container:MilesWrite.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "006F546E19CD725CB35E5277"
+               BuildableName = "MilesWriteUITests.xctest"
+               BlueprintName = "MilesWriteUITests"
                ReferencedContainer = "container:MilesWrite.xcodeproj">
             </BuildableReference>
          </TestableReference>

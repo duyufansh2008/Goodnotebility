@@ -197,6 +197,11 @@ enum Tutor {
     @MainActor
     static func attachment(_ url: URL) async throws -> [String] {
         let item = try await Documents.load(url)
+        return try previews(item)
+    }
+
+    @MainActor
+    static func previews(_ item: BoardBlock) throws -> [String] {
         let count = item.kind == .pdf ? min(2, Documents.pageCount(item)) : 1
         guard count > 0 else { throw TutorError() }
         return try (1...count).map { try preview(item, page: $0) }

@@ -175,8 +175,11 @@ struct AssistantPanel: View {
                 }.disabled(request != nil)
             }
             HStack(alignment: .bottom) {
-                Button { picking = true } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
-                    .accessibilityLabel("选择附件").disabled(request != nil)
+                Menu {
+                    Button("选择附件", systemImage: "folder") { picking = true }
+                    Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
+                } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
+                .accessibilityLabel("选择附件").disabled(request != nil)
                 TextField("询问当前画面", text: $message, axis: .vertical)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
                     .disabled(request != nil).onChange(of: message) { _, value in
@@ -200,6 +203,22 @@ struct AssistantPanel: View {
             }
         }
         .padding([.horizontal, .bottom], 8)
+    }
+
+    private func paste() {
+        let clipboard = UIPasteboard.general
+        do {
+            if let data = clipboard.data(forPasteboardType: UTType.pdf.identifier) {
+                guard data.count <= Documents.maxBytes else { throw DocumentError.large }
+                let item = BoardBlock(kind: .pdf, data: data)
+                pages = try Tutor.previews(item)
+                fileName = String(localized: "粘贴的 PDF")
+            } else if let image = clipboard.image {
+                pages = [try Tutor.image(image)]
+                fileName = String(localized: "粘贴的图片")
+            } else { throw TutorError(String(localized: "剪贴板中没有图片或 PDF。")) }
+            errorText = ""
+        } catch { errorText = error.localizedDescription }
     }
 
     private func attach(_ url: URL) {

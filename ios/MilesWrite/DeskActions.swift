@@ -211,7 +211,7 @@ extension WritingDesk {
             defer { busy = false }
             do {
                 let title = try await Tutor.name(session: account.session,
-                    context: board.blocks.prefix(8).map { $0.title + " " + String($0.text.prefix(100)) }.joined(separator: "\n"),
+                    context: "",
                     snapshot: board.snapshot())
                 guard library.current.id == id else { return }
                 self.title = title
