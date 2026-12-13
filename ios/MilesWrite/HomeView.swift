@@ -27,23 +27,25 @@ extension WritingDesk {
             }
         }
         .interactiveDismissDisabled()
+        .statusBarHidden(true)
     }
 }
 
 private struct HomeBrand: View {
     var personal = false
     var compact = false
+    var wordmarkSize: CGFloat = 18
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8).fill(Color(UIColor(inkHex: "#f6f4ec")))
-                DeskIcon("pencil", size: 18).foregroundStyle(Color(UIColor(inkHex: "#272a25")))
-            }.frame(width: 31, height: 31)
+                DeskIcon("pencil", size: 20).foregroundStyle(Color(UIColor(inkHex: "#272a25")))
+            }.frame(width: personal ? 32 : 30, height: personal ? 32 : 30)
             if personal {
                 Text(verbatim: "Miles Write").font(.system(size: compact ? 18 : 21, weight: .semibold)).tracking(-0.8)
             } else {
-                Text(verbatim: "Miles-write").font(.custom("Georgia-Italic", size: compact ? 18 : 23))
+                Text(verbatim: "Miles-write").font(.custom("Georgia-Italic", size: wordmarkSize)).tracking(1)
             }
         }
         .fixedSize().accessibilityElement(children: .combine)
@@ -68,22 +70,22 @@ private struct PublicHome: View {
             let compact = width <= 790
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HomeBrand(compact: compact)
-                        .frame(height: compact ? 64 : 82)
+                    HomeBrand(compact: compact, wordmarkSize: min(24, max(18, width * 0.02)))
+                        .frame(height: compact ? 65 : 82)
                     if compact {
                         VStack(alignment: .leading, spacing: 24) {
-                            intro(width: width, compact: true)
-                            HomeDemo(copy: copy, compact: true).frame(height: min(536, max(398, frame.size.height * 0.47)))
+                            intro(width: width, height: frame.size.height, compact: true)
+                            HomeDemo(copy: copy, compact: width <= 550).frame(height: min(419, max(316, frame.size.height * 0.47)) + 2)
                         }.padding(.top, 24)
                     } else {
                         let gap = max(28, min(80, width * 0.05))
                         HStack(spacing: gap) {
-                            intro(width: width, compact: false).frame(width: (width - 2 * inset - gap) * 0.39, alignment: .leading)
-                            HomeDemo(copy: copy, compact: false).frame(height: min(558, max(436, frame.size.height * 0.53)))
+                            intro(width: width, height: frame.size.height, compact: false).frame(width: (width - 2 * inset - gap) * 0.39, alignment: .leading)
+                            HomeDemo(copy: copy, compact: false).frame(height: min(510, max(336, frame.size.height * 0.53)) + 2)
                         }.padding(.top, max(28, min(78, frame.size.height * 0.06)))
                     }
-                    details(compact: compact, width: width)
-                        .padding(.top, compact ? 52 : min(110, max(48, frame.size.height * 0.10)))
+                    details(compact: width <= 550, width: width)
+                        .padding(.top, min(110, max(48, frame.size.height * 0.10)))
                 }
                 .frame(width: max(1, width - 2 * inset), alignment: .leading)
                 .padding(.bottom, 56)
@@ -92,35 +94,50 @@ private struct PublicHome: View {
             .background(alignment: .top) {
                 ZStack {
                     night
-                    RadialGradient(colors: [Color(UIColor(inkHex: "#213554")), .clear],
-                                   center: UnitPoint(x: 0.12, y: 0.13), startRadius: 0, endRadius: width * 0.66)
-                    RadialGradient(colors: [Color(UIColor(inkHex: "#385f82")), Color(UIColor(inkHex: "#243e5b")).opacity(0.65), .clear],
-                                   center: UnitPoint(x: 0.73, y: 0.28), startRadius: 0,
-                                   endRadius: max(width * 0.55, frame.size.height * 0.65))
-                        .opacity(entered || reduced ? 1 : 0.3)
-                        .animation(reduced ? nil : .easeOut(duration: 1.9), value: entered)
+                    ZStack {
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#22365a")), .clear],
+                                       center: UnitPoint(x: 0.14, y: 0.09), startRadius: 0, endRadius: width * 0.51)
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#224c77")), .clear],
+                                       center: UnitPoint(x: 0.84, y: 0.36), startRadius: 0, endRadius: width * 0.55)
+                        RadialGradient(colors: [Color(UIColor(inkHex: "#578bac")).opacity(0.50),
+                                               Color(UIColor(inkHex: "#335879")).opacity(0.21), .clear],
+                                       center: UnitPoint(x: 0.69, y: 0.31), startRadius: 0, endRadius: width * 0.61)
+                            .opacity(entered || reduced ? 1 : 0.35)
+                            .offset(x: entered || reduced ? 0 : -width * 0.07)
+                            .animation(reduced ? nil : .timingCurve(0.2, 0.62, 0.2, 1, duration: 2.2), value: entered)
+                    }
+                    .frame(height: min(880, frame.size.height * 1.17))
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }.ignoresSafeArea()
             }
         }
         .foregroundStyle(Color(UIColor(inkHex: "#eaf0fa")))
         .preferredColorScheme(.dark)
+        .ignoresSafeArea(.container, edges: .bottom)
         .onAppear { entered = true }
     }
 
-    private func intro(width: CGFloat, compact: Bool) -> some View {
-        let headline = max(51, min(92, width * 0.061))
+    private func intro(width: CGFloat, height: CGFloat, compact: Bool) -> some View {
+        let headline = compact ? max(54, min(83, width * 0.11)) : max(51, min(92, width * 0.061))
+        let leadSpacing = min(35, max(18, height * 0.038))
         return VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: "Miles-write")
-                .font(.custom("Georgia", size: headline)).tracking(-headline * 0.068)
+                .font(.custom("Georgia", size: headline)).tracking(-headline * 0.007)
                 .foregroundStyle(Color(UIColor(inkHex: "#f9f6f0")))
                 .lineLimit(1).minimumScaleFactor(0.76).accessibilityAddTraits(.isHeader)
+                .offset(y: reduced || entered ? 0 : 14)
+                .animation(reduced ? nil : .timingCurve(0.19, 0.74, 0.25, 1, duration: 0.78), value: entered)
             Text(copy.headline)
                 .font(.custom("Georgia", size: max(23, min(41, width * 0.03)))).tracking(-0.7)
                 .foregroundStyle(mint).padding(.top, 14)
             Text(copy.intro)
-                .font(.system(size: max(16, min(19, width * 0.014)))).lineSpacing(6)
+                .font(.system(size: max(16, min(19, width * 0.014)))).tracking(0.24).lineSpacing(7.4)
                 .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, compact ? 18 : 28)
+                .frame(maxWidth: compact ? 445 : 347, alignment: .leading)
+                .padding(.top, compact ? 14 : leadSpacing)
+                .padding(.bottom, compact ? 18 : leadSpacing)
+                .offset(y: reduced || entered ? 0 : 14)
+                .animation(reduced ? nil : .easeOut(duration: 0.78).delay(0.11), value: entered)
             Text(copy.cta).font(.system(size: 16, weight: .semibold)).padding(.bottom, 10)
             if account.subject.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -157,7 +174,8 @@ private struct PublicHome: View {
 
     private func pill(_ text: String, primary: Bool) -> some View {
         Text(text)
-            .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 24).frame(height: 48)
+            .font(.system(size: 16, weight: .semibold)).tracking(0.2)
+            .padding(.horizontal, 24).frame(minWidth: primary ? 207 : 108, minHeight: 48)
             .foregroundStyle(primary ? Color(UIColor(inkHex: "#142c39")) : .white)
             .background(primary ? mint : Color(UIColor(inkHex: "#243854")), in: Capsule())
     }
@@ -170,71 +188,138 @@ private struct PublicHome: View {
     }
 
     private func details(compact: Bool, width: CGFloat) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 36, alignment: .topLeading), count: compact ? 1 : 3)
-        return VStack(alignment: .leading, spacing: 28) {
-            Rectangle().fill(.white.opacity(0.16)).frame(height: 1)
-            Text(copy.featureTitle).font(.custom("Georgia", size: max(30, min(48, width * 0.04)))).padding(.top, 24)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 28) {
+        let gap = min(36, max(15, width * 0.03))
+        let heading = max(32, min(58, width * 0.04))
+        let pad = min(65, max(30, width * 0.05))
+        let height = compact ? 104 : min(150, max(99, width * 0.13))
+        let columns = Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .topLeading), count: compact ? 1 : 3)
+        return VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
+            Text(copy.featureTitle).font(.custom("Georgia", size: heading)).tracking(-0.04 * heading)
+                .foregroundStyle(Color(UIColor(inkHex: "#f9f6f0")))
+                .padding(.top, pad).padding(.bottom, min(34, max(18, width * 0.03)))
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 25) {
                 ForEach(copy.cards.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 12) {
-                        HomeFigure(index: i)
-                            .frame(maxWidth: .infinity).frame(height: 148)
-                            .background(Color(UIColor(inkHex: "#192a45")), in: RoundedRectangle(cornerRadius: 13))
-                            .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.13)))
-                        Text(copy.cards[i].0).font(.title3.weight(.medium))
-                        Text(copy.cards[i].1).lineSpacing(5).foregroundStyle(muted)
-                    }
+                    HomeFigure(index: i, title: copy.cards[i].0, summary: copy.cards[i].1,
+                               artHeight: height, viewport: width)
                 }
             }
-            Rectangle().fill(.white.opacity(0.16)).frame(height: 1).padding(.vertical, 15)
-            Group {
-                Text(copy.useTitle).font(.title2.weight(.medium))
-                Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted)
-                Text(copy.tutorTitle).font(.title2.weight(.medium))
+            .padding(.bottom, pad)
+            Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
+                Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                Text(copy.tutorTitle).font(.system(size: 18, weight: .semibold))
                 Text(copy.tutorUse).lineSpacing(6).foregroundStyle(muted)
-                policyLinks
-            }.frame(maxWidth: 820, alignment: .leading)
+            }.font(.system(size: 16)).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)
         }
     }
 }
 
 private struct HomeFigure: View {
     let index: Int
+    let title: String
+    let summary: String
+    let artHeight: CGFloat
+    let viewport: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared = false
+
+    private var progress: CGFloat { appeared || reduced ? 1 : 0 }
 
     var body: some View {
-        ZStack {
-            HomeDots(step: 15, color: .white.opacity(0.18))
-            switch index {
-            case 0:
-                SwiftUI.Canvas { context, size in
-                    var p = Path()
-                    p.move(to: CGPoint(x: 0.13 * size.width, y: 0.68 * size.height))
-                    p.addCurve(to: CGPoint(x: 0.88 * size.width, y: 0.27 * size.height),
-                               control1: CGPoint(x: 0.42 * size.width, y: -0.32 * size.height),
-                               control2: CGPoint(x: 0.54 * size.width, y: 1.41 * size.height))
-                    context.stroke(p, with: .color(Color(UIColor(inkHex: "#a7f2d7"))),
-                                   style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                }
-            case 1:
-                ForEach(0..<2, id: \.self) { row in
-                    RoundedRectangle(cornerRadius: 6).fill(.white.opacity(row == 0 ? 0.44 : 0.93))
-                        .frame(width: 128, height: 96).overlay {
-                            if row == 1 {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(0..<5, id: \.self) { i in
-                                        Capsule().fill(i == 2 ? .mint : Color.gray.opacity(0.45))
-                                            .frame(width: i == 4 ? 55 : 88, height: i == 2 ? 7 : 3)
-                                    }
-                                }
-                            }
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                HomeDots(step: 15, color: Color(UIColor(inkHex: "#9eb8d6")).opacity(0.36))
+                GeometryReader { frame in
+                    let w = frame.size.width, h = frame.size.height
+                    ZStack {
+                        switch index {
+                        case 0: strokes.frame(width: w * 0.72, height: h * 0.52)
+                        case 1: paper(width: w * 0.42, height: h * 0.78)
+                        default: answer
                         }
-                        .rotationEffect(.degrees(row == 0 ? 5 : -9))
+                    }.frame(width: w, height: h)
                 }
-            default:
-                Text(verbatim: "y = ax²").font(.custom("Georgia-Italic", size: 42))
-                    .padding(18).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+            }
+            .frame(maxWidth: .infinity).frame(height: artHeight)
+            .background(Color(UIColor(inkHex: "#172843")))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(UIColor(inkHex: "#83aed8")).opacity(0.31)))
+            Text(title).font(.system(size: 18, weight: .semibold)).padding(.top, 17)
+            Text(summary).font(.system(size: 15.2)).lineSpacing(6.5).lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Color(UIColor(inkHex: "#bccae1"))).padding(.top, 6)
+        }
+        .offset(y: (1 - progress) * 14)
+        .animation(reduced ? nil : .timingCurve(0.19, 0.74, 0.25, 1, duration: 0.62).delay(Double(index) * 0.075), value: appeared)
+        .onAppear { appeared = true }
+    }
+
+    private var strokes: some View {
+        SwiftUI.Canvas { context, size in
+            let colors = ["#c0f3ff", "#a7f2d7", "#8bb4f3"]
+            let x: [CGFloat] = [0, 0.16, 0.34]
+            let y: [CGFloat] = [0.04, 0.32, 0.65]
+            let width: [CGFloat] = [0.62, 0.84, 0.74]
+            let weights: [CGFloat] = [1, 5, 3]
+            for i in 0...2 {
+                let rect = CGRect(x: x[i] * size.width, y: y[i] * size.height,
+                                  width: width[i] * size.width, height: size.height * 0.65)
+                let base = Path(ellipseIn: rect)
+                let shade = Color(UIColor(inkHex: colors[i]))
+                context.stroke(base, with: .color(shade.opacity(0.38)), lineWidth: 0.45)
+                var arc = Path()
+                arc.move(to: CGPoint(x: rect.minX, y: rect.midY))
+                arc.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY),
+                             control1: CGPoint(x: rect.minX + 3, y: rect.minY - rect.height * 0.13),
+                             control2: CGPoint(x: rect.maxX - 3, y: rect.minY - rect.height * 0.13))
+                context.stroke(arc, with: .color(shade), lineWidth: weights[i])
             }
         }
+        .mask(alignment: .leading) { Rectangle().scaleEffect(x: progress, anchor: .leading).padding(.trailing, -16).padding(.bottom, -20) }
+        .rotationEffect(.degrees(-9))
+        .animation(reduced ? nil : .easeOut(duration: 0.72).delay(0.16), value: appeared)
+    }
+
+    private func paper(width w: CGFloat, height h: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        return ZStack(alignment: .topLeading) {
+            shape.fill(Color(UIColor(inkHex: "#7293b2"))).offset(x: 13, y: 12)
+            shape.fill(Color(UIColor(inkHex: "#e9f3fd")))
+            ForEach(0..<3, id: \.self) { i in
+                Rectangle().fill(Color(UIColor(inkHex: "#7d9dbb")))
+                    .frame(width: w * (i == 2 ? 0.49 : 0.67), height: 2)
+                    .offset(x: 0.16 * w, y: (0.26 + 0.17 * CGFloat(i)) * h)
+            }
+            Capsule().fill(Color(UIColor(inkHex: "#60d9ba")).opacity(0.45))
+                .frame(width: w * 0.79, height: 12)
+                .scaleEffect(x: progress, anchor: .leading)
+                .rotationEffect(.degrees(-4))
+                .offset(x: 0.12 * w, y: h * 0.36)
+                .animation(reduced ? nil : .easeOut(duration: 0.66).delay(0.32), value: appeared)
+        }.frame(width: w, height: h).rotationEffect(.degrees(-10))
+    }
+
+    private var answer: some View {
+        let mint = Color(UIColor(inkHex: "#a7f2d7"))
+        let size = min(39, max(25, 0.035 * viewport))
+        return Text(verbatim: "y = ax²")
+            .font(.custom("Georgia-Italic", size: size)).tracking(0.8)
+            .padding(.horizontal, 22).frame(height: size + 20)
+            .foregroundStyle(Color(UIColor(inkHex: "#caf5e7")))
+            .background(Color(UIColor(inkHex: "#224259")), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(mint.opacity(0.71)))
+            .overlay(alignment: .bottomLeading) {
+                Path { p in
+                    p.move(to: .zero)
+                    p.addLine(to: CGPoint(x: 15, y: 0))
+                    p.addLine(to: CGPoint(x: 0, y: 8))
+                    p.closeSubpath()
+                }.fill(mint).frame(width: 15, height: 8).offset(x: 26, y: 7)
+            }
+            .offset(y: (1 - progress) * 14)
+            .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.30), value: appeared)
     }
 }
 
@@ -265,22 +350,27 @@ private struct HomeDemo: View {
     @State private var title = ""
     @State private var subtitle = ""
     @State private var editing = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var revealed = false
 
     var body: some View {
-        let dark = Color(UIColor(inkHex: "#10294a"))
+        let dark = Color(UIColor(inkHex: "#263d57"))
+        let shape = RoundedRectangle(cornerRadius: compact ? 21 : 26)
         return ZStack {
             Color(UIColor(inkHex: "#f6f7f9"))
             HomeDots(step: 24, color: Color(UIColor(inkHex: "#c9cdd3")))
-            VStack(alignment: .leading, spacing: 16) {
-                Text(title).font(.system(size: compact ? 22 : 30))
-                    .foregroundStyle(dark)
-                Text(subtitle).font(.system(size: 14))
-                    .foregroundStyle(Color(UIColor(inkHex: "#305888")))
-                Spacer()
-            }
-            .padding(.leading, compact ? 22 : 42).padding(.top, 34).padding(.trailing, 64)
-            .frame(maxWidth: .infinity, alignment: .leading)
             GeometryReader { frame in
+                let narrow = frame.size.width < 460
+                let left: CGFloat = narrow ? 22 : 42
+                let inner = max(110, min(480, frame.size.width - left - 82))
+                Text(title).font(.system(size: narrow ? 22 : 30))
+                    .foregroundStyle(Color(UIColor(inkHex: "#122844")))
+                    .frame(width: inner + 28, alignment: .leading)
+                    .offset(x: left, y: 30)
+                Text(subtitle).font(.system(size: 14))
+                    .foregroundStyle(Color(UIColor(inkHex: "#325473")))
+                    .frame(width: inner + 30, alignment: .leading)
+                    .offset(x: left, y: narrow ? 73 : 88)
                 HomeDemoCanvas(canvas: canvas, index: index, size: frame.size, undo: $undo, redo: $redo)
             }
             if index == 3 {
@@ -293,9 +383,9 @@ private struct HomeDemo: View {
                         if i == 3 { editing = true }
                     } label: {
                         DeskIcon(tools[i], size: 23)
-                            .foregroundStyle(index == i ? Color(UIColor(inkHex: "#164b8a")) : dark)
+                            .foregroundStyle(index == i ? Color(UIColor(inkHex: "#174e9b")) : dark)
                             .frame(width: 48, height: 48)
-                            .background(index == i ? Color(UIColor(inkHex: "#cbdff1")).opacity(0.75) : .clear, in: Circle())
+                            .background { if index == i { Lens() } }
                             .contentShape(Circle())
                     }.accessibilityLabel(names[i]).accessibilityAddTraits(index == i ? .isSelected : [])
                 }
@@ -315,9 +405,32 @@ private struct HomeDemo: View {
         }
         .buttonStyle(.plain)
         .environment(\.colorScheme, .light)
-        .clipShape(RoundedRectangle(cornerRadius: compact ? 22 : 28))
-        .shadow(color: .black.opacity(0.16), radius: 32, y: 16)
-        .onAppear { title = copy.paperTitle; subtitle = copy.paperNote }
+        .overlay {
+            if !reduced {
+                GeometryReader { frame in
+                    let width = frame.size.width * 1.32
+                    let paper = Color(UIColor(inkHex: "#f6f7f9"))
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Color(UIColor(inkHex: "#a8e6e8")), location: 0.16),
+                        .init(color: paper, location: 0.36), .init(color: paper, location: 1)
+                    ], startPoint: UnitPoint(x: 0, y: 0.38), endPoint: UnitPoint(x: 1, y: 0.62))
+                    .frame(width: width)
+                    .offset(x: width * (revealed ? 1.04 : -0.18))
+                    .animation(.timingCurve(0.24, 0.62, 0.27, 1, duration: 1.06).delay(0.14), value: revealed)
+                }.allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(UIColor(inkHex: "#91bece")).opacity(0.44)).allowsHitTesting(false))
+        .shadow(color: Color(UIColor(inkHex: "#040b1f")).opacity(0.44), radius: 32, y: 24)
+        .onAppear {
+            if !revealed {
+                title = copy.paperTitle
+                subtitle = copy.paperNote
+                revealed = true
+            }
+        }
         .alert("编辑文字", isPresented: $editing) {
             TextField("标题", text: $title)
             TextField("说明", text: $subtitle)
@@ -377,35 +490,46 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     }
 
     private static func seed(_ size: CGSize) -> PKDrawing {
-        let pad: CGFloat = size.width < 450 ? 22 : 42
-        let width = max(142, size.width - pad - (size.width < 450 ? 82 : 88))
-        let top: CGFloat = size.height < 390 ? 130 : 158
-        let h = max(70, size.height - top - 78)
+        // Same design coordinates as homeSample in src/home.ts. Keep the
+        // example as editable ink, including the arrow and the highlighter.
+        let left: CGFloat = size.width < 460 ? 22 : 42
+        let inner = max(110, min(480, size.width - left - 82))
+        let top = min(154, size.height * 0.36)
+        let bottom = max(top + 50, size.height - 78)
+        func plot(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: left + inner * x, y: top + (bottom - top) * y)
+        }
+        func segment(_ a: CGPoint, _ b: CGPoint, steps: Int) -> [CGPoint] {
+            (0...steps).map { i in
+                let t = CGFloat(i) / CGFloat(steps)
+                return CGPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y))
+            }
+        }
         var strokes = [PKStroke]()
         func draw(_ points: [CGPoint], _ width: CGFloat, _ hex: String, marker: Bool = false) {
             let ink = PKInk(marker ? .marker : .pen, color: UIColor(inkHex: hex))
             let controls = points.enumerated().map { index, point in
-                PKStrokePoint(location: CGPoint(x: pad + point.x, y: top + point.y),
-                              timeOffset: Double(index) / 120, size: CGSize(width: width, height: width),
-                              opacity: marker ? 0.65 : 1, force: 0.7, azimuth: 0, altitude: .pi / 2)
+                PKStrokePoint(location: point, timeOffset: Double(index) / 120,
+                              size: CGSize(width: width, height: width),
+                              opacity: marker ? 0.9 : 1, force: 0.55, azimuth: 0, altitude: .pi / 2)
             }
             strokes.append(PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date())))
         }
-        draw([.zero, CGPoint(x: 0, y: h)], 2.2, "#9dadbf")
-        draw([CGPoint(x: 0, y: h), CGPoint(x: width, y: h)], 2.2, "#9dadbf")
-        draw([CGPoint(x: width * 0.48, y: h * 0.36), CGPoint(x: width * 0.84, y: h * 0.20)], 21, "#75dfbd", marker: true)
+        // Densify straight lines so PencilKit does not render just the two
+        // tapered ends. The marker has a different nib size from a web pen.
+        let axes = segment(plot(0, 0.02), plot(0, 1), steps: 64) + segment(plot(0, 1), plot(1, 1), steps: 64)
+        draw(axes, 2, "#9aaab9")
+        draw(segment(plot(0.47, 0.38), plot(0.86, 0.21), steps: 35), 26, "#70dfb8", marker: true)
         var curve: [CGPoint] = []
-        for i in 0...96 {
-            let t = CGFloat(i) / 96
-            let y = 0.48 + 0.42 * cos(t * .pi) - 0.11 * cos(t * .pi * 3.6)
-            curve.append(CGPoint(x: width * (0.044 + t * 0.912), y: h * y))
+        for i in 0...84 {
+            let t = CGFloat(i) / 84
+            let wave = sin(t * 2.6 * .pi) * sin(t * .pi)
+            curve.append(plot(0.045 + 0.91 * t, 0.80 - 0.68 * t + 0.23 * wave))
         }
-        draw(curve, 6, "#1853b8")
-        let end = CGPoint(x: width * 0.79, y: h * 0.39)
-        draw([CGPoint(x: end.x, y: h * 0.70), end], 3.8, "#215da8")
-        for k: CGFloat in [-1, 1] {
-            draw([CGPoint(x: end.x + k * width * 0.05, y: h * 0.50), end], 3.8, "#215da8")
-        }
+        draw(curve, 5, "#1855b4")
+        let tip = plot(0.79, 0.40)
+        draw(segment(plot(0.74, 0.51), tip, steps: 16) + segment(tip, plot(0.84, 0.51), steps: 16), 3, "#225b9d")
+        draw(segment(tip, plot(0.79, 0.71), steps: 24), 3, "#225b9d")
         return PKDrawing(strokes: strokes)
     }
 }

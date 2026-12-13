@@ -53,7 +53,7 @@ extension WritingDesk {
                         closePopups()
                         if saveCurrent() { showLibrary = true }
                     } label: {
-                        DeskIcon("home", size: 20).frame(width: 44, height: 44).deskMaterial()
+                        DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
                     boardPicker(width: min(147, max(118, size.width * 0.18)))
                 }
@@ -152,11 +152,11 @@ extension WritingDesk {
 
     private var history: some View {
         HStack(spacing: 0) {
-            Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44) }
+            Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(!board.canUndo).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
-            Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44) }
+            Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(!board.canRedo).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
-        }.padding(2).deskMaterial()
+        }.padding(2).contentShape(Capsule()).deskMaterial()
     }
 
     @ViewBuilder private var contextualBar: some View {

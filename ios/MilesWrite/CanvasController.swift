@@ -61,6 +61,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
+    private var firstDirty: ContinuousClock.Instant?
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .utility)
     private var revision = 0
     private var previous = Instrument.eraser
@@ -549,8 +550,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if status == .saved { status = .pending }
         revision &+= 1
         pendingSave?.cancel()
+        let now = ContinuousClock.now
+        let started = firstDirty ?? now
+        firstDirty = started
+        let deadline = min(now + .milliseconds(450), started + .seconds(2))
         pendingSave = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            self?.firstDirty = nil
             self?.writeSnapshot()
         }
     }
@@ -574,6 +580,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready, status != .saved else { return }
         pendingSave?.cancel()
         pendingSave = nil
+        firstDirty = nil
         revision &+= 1
         let snapshot = scene
         do { try writes.sync { try store.save(snapshot) }; status = .saved }

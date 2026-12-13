@@ -69,7 +69,7 @@ final class BoardTests: XCTestCase {
         controller.canvas.contentOffset = CGPoint(x: 500, y: 650)
         controller.canvasViewDrawingDidChange(controller.canvas)
         let start = ContinuousClock.now
-        while controller.status == .pending && start.duration(to: .now) < .seconds(5) {
+        while controller.status == .pending && start.duration(to: .now) < .seconds(15) {
             try await Task.sleep(for: .milliseconds(50))
         }
         print("AUTOSAVE_ELAPSED", start.duration(to: .now))

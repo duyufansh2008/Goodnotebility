@@ -13,6 +13,7 @@ struct BrushPalette: View {
 }
 
 struct InkPalette: View {
+    @State private var chooseColor = false
     @Binding var settings: ToolSettings
     @Binding var finger: Bool
     let tool: Instrument
@@ -78,8 +79,17 @@ struct InkPalette: View {
                                     .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                             }.accessibilityLabel(Text(LocalizedStringKey(["黑", "蓝", "红", "绿", "黄", "紫"][i])))
                         }
-                        ColorPicker("自选颜色", selection: Binding(get: { Color(UIColor(inkHex: ink.wrappedValue)) },
-                            set: { ink.wrappedValue = UIColor($0).inkHex }), supportsOpacity: false).labelsHidden()
+                        Button { chooseColor = true } label: {
+                            DeskIcon("palette", size: 20).frame(width: 42, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("自选颜色")
+                        .popover(isPresented: $chooseColor) {
+                            ColorPicker("自选颜色", selection: Binding(get: { Color(UIColor(inkHex: ink.wrappedValue)) },
+                                set: { ink.wrappedValue = UIColor($0).inkHex }), supportsOpacity: false)
+                                .padding(18).frame(width: 212)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                        .onChange(of: chooseColor) { _, open in if !open { dismiss() } }
                     }
                 }
                 if tool == .pen {
@@ -98,7 +108,7 @@ struct InkPalette: View {
                     Toggle("整笔擦除", isOn: $settings.byStroke).font(.caption).frame(height: 44)
                         .onChange(of: settings.byStroke) { _, _ in dismiss() }
                 }
-            }.padding(10).frame(width: width).deskGlass(radius: 24)
+            }.padding(.horizontal, 10).padding(.vertical, 7).frame(width: width).deskGlass(radius: 24)
         }.accessibilityElement(children: .contain).accessibilityIdentifier("brush-palette")
     }
 }
