@@ -38,7 +38,10 @@ struct NotabilityButton: View {
                 }
             }
         }
-        .onChange(of: account.generation) { _, _ in browsing = false; status = "" }
+        .onChange(of: account.generation) { _, generation in
+            // The consent flow can refresh this same account's session.
+            if drive?.generation != generation { browsing = false; status = "" }
+        }
         if !status.isEmpty { Text(status).font(.footnote) }
     }
 

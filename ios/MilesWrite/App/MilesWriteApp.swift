@@ -220,6 +220,7 @@ struct WritingDesk: View {
             if showing { board.voice.leave() }
             else { board.voice.recover() }
         }
+        .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
         .onDisappear { board.voice.leave() }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }

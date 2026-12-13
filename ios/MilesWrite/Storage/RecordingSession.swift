@@ -43,6 +43,13 @@ final class RecordingSession: ObservableObject {
     private var lastInk: String?
     private var timeline: [(key: String, value: Double)] = []
     private var anchor: URL?
+    private var transcriptionURL: URL?
+    private struct PendingTranscription: Codable {
+        let id: String
+        let take: String
+        let firstClip: Int
+        let previousPartial: Bool
+    }
     private var interruption: NSObjectProtocol?
     var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
     var note: Recording? { item?.recording }
@@ -67,6 +74,7 @@ final class RecordingSession: ObservableObject {
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
         anchor = store.url.appendingPathExtension("voice")
+        transcriptionURL = store.url.appendingPathExtension("audio").appending(path: "transcription.plist")
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
             object: nil, queue: .main) { [weak self] event in
                 guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -118,8 +126,28 @@ final class RecordingSession: ObservableObject {
         try bytes.write(to: anchor.appending(path: "draft.plist"), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
+    // Keep only a local pointer alongside the audio. Do not copy unfinished
+    // tasks into portable board files or register them in the undo history.
+    private func resumeTranscription() {
+        guard !locked, let board, let url = transcriptionURL,
+              let bytes = try? Data(contentsOf: url),
+              let job = try? PropertyListDecoder().decode(PendingTranscription.self, from: bytes) else { return }
+        guard let block = board.blocks.first(where: { $0.id == job.id }),
+              let recording = block.recording, recording.take == job.take,
+              recording.clips.indices.contains(job.firstClip) else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        let offset = recording.clips.prefix(job.firstClip).reduce(0.0) { $0 + $1.duration }
+        open(block, at: offset)
+        previousPartial = job.previousPartial
+        recognize(.files(Array(recording.clips.dropFirst(job.firstClip))), appendOffset: offset)
+    }
+
     func recover() {
-        guard let board, board.ready, let anchor, !capturing, FileManager.default.fileExists(atPath: anchor.path) else { return }
+        guard let board, board.ready, let anchor, !locked else { return }
+        defer { resumeTranscription() }
+        guard FileManager.default.fileExists(atPath: anchor.path) else { return }
         do {
             let data = try Data(contentsOf: anchor.appending(path: "draft.plist"))
             let draft = try PropertyListDecoder().decode(Draft.self, from: data)
@@ -269,6 +297,9 @@ final class RecordingSession: ObservableObject {
         }
         var recording = item.recording ?? Recording()
         let offset = recording.duration
+        previousPartial = recording.partial
+        let pending = PendingTranscription(id: item.id, take: targetID, firstClip: recording.clips.count,
+                                           previousPartial: previousPartial)
         recording.take = targetID
         recording.clips += clips
         recording.peaks += peaks
@@ -287,9 +318,10 @@ final class RecordingSession: ObservableObject {
         itemID = item.id; elapsed = offset
         timeline = recording.ink.sorted { $0.value < $1.value }
         if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
-        if !recovery && speech == nil {
-            recognize(.files(clips), appendOffset: offset)
+        if let url = transcriptionURL, let bytes = try? PropertyListEncoder().encode(pending) {
+            try? bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }
+        if speech == nil { recognize(.files(clips), appendOffset: offset) }
     }
 
     func update(_ edit: (inout Recording) -> Void) {
@@ -319,6 +351,7 @@ final class RecordingSession: ObservableObject {
     private func recognize(_ input: SpeechSamples, liveID: String? = nil, appendOffset: Double? = nil) {
         let engine = VoiceEngine.current, locale = language
         let id = itemID
+        let take = liveID ?? note?.take
         if liveID == nil { busy = String(localized: "正在本机转写…"); tab = 0 }
         speech = Task { [weak self] in
             do {
@@ -327,12 +360,13 @@ final class RecordingSession: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard let self else { return }
-                guard let current = self.note, (liveID == nil ? self.itemID == id : current.take == liveID) else {
+                guard let current = self.note, current.take == take, liveID != nil || self.itemID == id else {
                     self.cancelTask()
                     return
                 }
                 guard !rows.isEmpty else { throw RecordingError("未识别到语音，原录音已保留。") }
                 self.busy = ""; self.speech = nil; self.caption = ""
+                self.clearTranscription()
                 let offset = liveID != nil ? self.durationBefore : appendOffset ?? 0
                 self.update { data in
                     if offset == 0 { data.transcript = []; data.partial = false }
@@ -344,6 +378,7 @@ final class RecordingSession: ObservableObject {
             } catch {
                 if !Task.isCancelled {
                     self?.busy = ""; self?.speech = nil; self?.caption = ""
+                    self?.clearTranscription()
                     self?.error = error.localizedDescription
                 }
             }
@@ -367,7 +402,14 @@ final class RecordingSession: ObservableObject {
             if !Task.isCancelled { self?.busy = ""; self?.speech = nil }
         }
     }
-    func cancelTask() { speech?.cancel(); speech = nil; busy = ""; caption = "" }
+    private func clearTranscription() {
+        if let url = transcriptionURL { try? FileManager.default.removeItem(at: url) }
+    }
+    func cancelTask() {
+        clearTranscription()
+        stopTask()
+    }
+    private func stopTask() { speech?.cancel(); speech = nil; busy = ""; caption = "" }
 
     func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
         guard !locked, let note = item.recording else { return }
@@ -378,7 +420,7 @@ final class RecordingSession: ObservableObject {
 
     func close() {
         guard !capturing else { return }
-        cancelTask(); pause(); player = nil; itemID = nil; elapsed = 0; lastInk = nil
+        stopTask(); pause(); player = nil; itemID = nil; elapsed = 0; lastInk = nil
         expanded = false; tab = 0
     }
     func leave() {
