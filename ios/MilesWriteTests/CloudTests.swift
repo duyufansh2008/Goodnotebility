@@ -141,3 +141,36 @@ extension CloudTests {
         XCTAssertNoThrow(try checkpoint.checkChanges(independent[0]))
     }
 }
+
+extension CloudTests {
+    private func chunked(_ chunks: [Data]) throws -> Data {
+        let header = try JSONSerialization.data(withJSONObject: ["sizes": chunks.map(\.count)])
+        var data = Data(("MilesWrite/5\n" + String(format: "%08d", header.count)).utf8)
+        data.append(header)
+        for part in chunks { data.append(part) }
+        return data
+    }
+
+    func testV5DriveExportLinkAndRejectedPartialBatch() throws {
+        let first = Data(#"[{"id":"a","tool":"text"}]"#.utf8)
+        let second = Data(#"[{"id":"b","tool":"text"}]"#.utf8)
+        let input = try chunked([first, second])
+        let packets = try CloudArchive.packs(title: "批注", board: input)
+        var archive = CloudArchive()
+        for packet in packets { try archive.apply(packet) }
+        let copy = try XCTUnwrap(archive.copies().first)
+        var checkpoint = try CloudCheckpoint.linked(copy, native: input, cursor: "before")
+        XCTAssertTrue(try CloudArchive.delta(title: copy.title, board: input, checkpoint: &checkpoint).isEmpty)
+        XCTAssertEqual(checkpoint.hashes.count, 3)
+        let expected = checkpoint.hashes
+        for bad in [try chunked([first, first]), Data(input.dropLast()), input + Data([0])] {
+            XCTAssertThrowsError(try CloudArchive.delta(title: "new", board: bad, checkpoint: &checkpoint))
+            XCTAssertEqual(checkpoint.hashes, expected)
+            XCTAssertEqual(checkpoint.clock, copy.revision)
+            XCTAssertTrue(checkpoint.pending.isEmpty)
+        }
+        let oneItem = try chunked([first])
+        XCTAssertEqual(try CloudArchive.delta(title: copy.title, board: oneItem, checkpoint: &checkpoint).count, 1)
+        XCTAssertEqual(checkpoint.pending, ["b"])
+    }
+}

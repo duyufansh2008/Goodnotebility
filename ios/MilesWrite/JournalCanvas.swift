@@ -32,6 +32,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     private var labels = [String: UILabel]()
     private var scales = [String: CGFloat]()
     private var rendered = -1
+    private var displayedEdition = ""
     private var reset = 0
     private var ready = false
     private var drawingTool = JournalTool.move
@@ -66,14 +67,17 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         }
         trace.onEnd = { [weak self] stroke, _ in
             guard let self else { return }
-            self.model.marking = false
             let points = stroke.samples.map { sample in
                 let pos = CGPoint(x: sample.point.x - self.margin, y: sample.point.y - self.margin)
                 return InkSample(point: pos, time: sample.time, force: sample.force,
                                  altitude: sample.altitude, azimuth: sample.azimuth, roll: sample.roll)
             }
             let tool = self.drawingTool
-            DispatchQueue.main.async { [weak self] in self?.model.add(points, tool: tool) }
+            // Keep the journal locked against a refresh until the edit has landed.
+            DispatchQueue.main.async { [weak self] in
+                self?.model.add(points, tool: tool)
+                self?.model.marking = false
+            }
         }
         canvas.addGestureRecognizer(trace)
     }
@@ -129,6 +133,16 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         }
         guard rendered != model.generation else { return }
         rendered = model.generation
+        let editionChanged = !displayedEdition.isEmpty && model.edition != displayedEdition
+        displayedEdition = model.edition
+        let bottom = model.board.blocks.last?.frame.maxY ?? 0
+        let height = max(24576, min(260000, bottom + 2 * margin))
+        if canvas.contentSize.height < height * canvas.zoomScale {
+            canvas.contentSize.height = height * canvas.zoomScale
+        }
+        if ready && editionChanged && !canvas.isDragging && !canvas.isZooming && !canvas.isDecelerating {
+            home()
+        }
         canvas.drawing = model.board.drawing.transformed(using: CGAffineTransform(translationX: margin, y: margin))
         labels.values.forEach { $0.removeFromSuperview() }
         labels.removeAll()

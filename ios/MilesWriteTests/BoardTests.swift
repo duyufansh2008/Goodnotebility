@@ -133,3 +133,61 @@ final class BoardTests: XCTestCase {
         controller.save()
     }
 }
+
+extension BoardTests {
+    func testOptionalInkGroupTable() throws {
+        var board = Board(drawing: sample())
+        let old = try BoardStore.encode(board)
+        XCTAssertTrue(try BoardStore.decode(old).inkGroups.isEmpty)
+        board.inkGroups = ["1000.005": UUID().uuidString]
+        XCTAssertEqual(try BoardStore.decode(BoardStore.encode(board)).inkGroups, board.inkGroups)
+    }
+
+    @MainActor
+    func testAccountWorkspacesKeepGuestAndRemoteCopiesSeparate() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let guest = library.current
+        XCTAssertEqual(guest.store.url, root.appending(path: "Notebook.mwpk"))
+        try guest.store.save(Board(zoom: 2))
+        let original = try Data(contentsOf: guest.store.url)
+        try library.activate(subject: "account-a")
+        XCTAssertNotEqual(library.current.store.url, guest.store.url)
+        XCTAssertTrue(try library.current.store.load().drawing.strokes.isEmpty)
+        try library.create(Board(zoom: 3), title: "private")
+        let privateBoard = library.current
+        let copy = try library.appendRemote(Board(zoom: 1.5), title: "remote")
+        XCTAssertEqual(library.current, privateBoard)
+        XCTAssertThrowsError(try library.open(guest))
+        try library.activate(subject: "account-b")
+        XCTAssertFalse(library.books.contains(copy))
+        XCTAssertThrowsError(try library.open(privateBoard))
+        XCTAssertThrowsError(try library.archive(privateBoard))
+        XCTAssertEqual(library.books.count, 1)
+        try library.activate(subject: "")
+        XCTAssertEqual(guest, library.current)
+        XCTAssertEqual(try Data(contentsOf: guest.store.url), original)
+        let reopened = Library(root: root)
+        try reopened.activate(subject: "account-a")
+        XCTAssertEqual(reopened.current, privateBoard)
+        XCTAssertEqual(try reopened.current.store.load().zoom, 3)
+        XCTAssertEqual(reopened.books.last, copy)
+        XCTAssertEqual(try copy.store.load().zoom, 1.5)
+    }
+
+    @MainActor
+    func testCorruptWorkspaceDoesNotReplaceActiveLibrary() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let guest = library.current
+        try library.activate(subject: "account")
+        let index = library.current.directory.appending(path: "Library.json")
+        try library.activate(subject: "")
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to: index)
+        XCTAssertThrowsError(try library.activate(subject: "account"))
+        XCTAssertEqual(library.workspace, "")
+        XCTAssertEqual(library.current, guest)
+        XCTAssertEqual(try Data(contentsOf: index), invalid)
+    }
+}

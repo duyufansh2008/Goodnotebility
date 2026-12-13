@@ -22,6 +22,7 @@ struct HomeCopy {
     let blank: String
     let local: String
     let cloud: String
+    let guest: String
     let introMenu: String
 
     static let simplified = HomeCopy(
@@ -49,7 +50,7 @@ struct HomeCopy {
         boards: "我的画板",
         create: "新建画板",
         blank: "空白画板",
-        local: "本机画板 · 可选登录", cloud: "账号与云端", introMenu: "产品介绍与试写"
+        local: "本机画板 · 可选登录", cloud: "账号画板 · 云端设置", guest: "游客画板 · 返回账号", introMenu: "产品介绍与试写"
     )
 
     static let traditional = HomeCopy(
@@ -77,7 +78,7 @@ struct HomeCopy {
         boards: "我的畫板",
         create: "新增畫板",
         blank: "空白畫板",
-        local: "本機畫板 · 可選登入", cloud: "帳號與雲端", introMenu: "產品介紹與試寫"
+        local: "本機畫板 · 可選登入", cloud: "帳號畫板 · 雲端設定", guest: "訪客畫板 · 返回帳號", introMenu: "產品介紹與試寫"
     )
 
     static let english = HomeCopy(
@@ -105,7 +106,7 @@ struct HomeCopy {
         boards: "My boards",
         create: "New board",
         blank: "Blank board",
-        local: "On this device · Sign in", cloud: "Account and Drive", introMenu: "Introduction and practice"
+        local: "On this device · Sign in", cloud: "Account boards · Drive", guest: "Guest boards · Return to account", introMenu: "Introduction and practice"
     )
 
     static var active: HomeCopy {

@@ -73,6 +73,10 @@ extension WritingDesk {
                     webFiles.frame(maxHeight: size.height - 60)
                         .position(x: size.width - edge - 64 - 128, y: size.height / 2)
                 }
+                if let staged { placement(staged, size: size) }
+                if board.instrument == .lasso, let ink = board.inkSelection {
+                    LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
+                }
                 contextualBar.frame(width: size.width).position(x: size.width / 2, y: size.height - 92 - geo.safeAreaInsets.bottom)
                 if meter {
                     Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
@@ -81,6 +85,12 @@ extension WritingDesk {
                         .allowsHitTesting(false)
                 }
                 if tutorVisible { tutor(in: size) }
+                if let block = sheetInPlace {
+                    InlineSheet(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
+                        if let result { board.apply(result, centerNew: false) }
+                        sheetInPlace = nil
+                    }.id(block.id)
+                }
                 if let block = editingInPlace {
                     InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
                         if let result { board.apply(result, centerNew: false) }
@@ -100,14 +110,15 @@ extension WritingDesk {
         tutorAuto = auto
         tutorOffset = .zero
         if auto, let point = board.summonCenter {
-            tutorOrigin = CGPoint(x: (point.x-board.visible.minX)*board.canvas.zoomScale,
-                                  y: (point.y-board.visible.minY)*board.canvas.zoomScale)
-        } else { tutorOrigin = nil }
+            tutorAnchor = point
+        } else { tutorAnchor = nil }
         tutorVisible = true
     }
 
     private func tutor(in size: CGSize) -> some View {
-        let origin = tutorOrigin ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        let origin = tutorAnchor.map { CGPoint(x: ($0.x - board.visible.minX) * board.canvas.zoomScale,
+                                                y: ($0.y - board.visible.minY) * board.canvas.zoomScale) }
+            ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
         let w = min(448, max(1, size.width - 28)), h = min(500, max(1, size.height - 78))
         let left = origin.x + w + 30 <= size.width ? origin.x + 18 : origin.x - w - 18
         let x = max(12, min(size.width-w-12, left + tutorOffset.width))
@@ -214,12 +225,27 @@ extension WritingDesk {
             HStack {
                 Button("取消", role: .cancel) { self.staged = nil }
                 Text(verbatim: staged.title).lineLimit(1).font(.footnote)
-                Button("放在当前视野") { board.apply(staged); self.staged = nil }
+                Button("放在这里") {
+                    var copy = staged
+                    if let p = placementPoint {
+                        copy.center(at: CGPoint(x: board.visible.minX + p.x / board.canvas.zoomScale,
+                                                y: board.visible.minY + p.y / board.canvas.zoomScale))
+                    }
+                    board.apply(copy, centerNew: placementPoint == nil)
+                    self.staged = nil
+                }
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
         } else if board.instrument == .lasso, board.inkSelection != nil {
-            Button { panel = .recognition } label: {
-                Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 18).frame(height: 44)
-            }.deskMaterial().accessibilityIdentifier("ink-recognize")
+            HStack(spacing: 0) {
+                Button { panel = .recognition } label: {
+                    Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
+                }.accessibilityIdentifier("ink-recognize")
+                Button { board.groupInk(true) } label: { icon("square.stack.3d.up") }.accessibilityLabel("组合笔迹")
+                if board.groupedSelection {
+                    Button { board.groupInk(false) } label: { icon("rectangle.on.rectangle.slash") }.accessibilityLabel("取消组合")
+                }
+                Button { board.transformSelection(by: nil) } label: { icon("trash") }.accessibilityLabel("移除笔迹")
+            }.padding(3).deskMaterial()
         } else if let item = board.activeBlock { selection(item) }
     }
 
@@ -318,5 +344,130 @@ private struct InlineEditor: View {
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: block.size)], context: nil)
         block.frame.size.height = max(32, min(100000, ceil(bounds.height) + 12))
         commit(block)
+    }
+}
+
+extension WritingDesk {
+    private func placement(_ item: BoardBlock, size: CGSize) -> some View {
+        let zoom = board.canvas.zoomScale
+        let center = placementPoint ?? CGPoint(x: size.width / 2, y: size.height / 2)
+        return ZStack {
+            Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged {
+                placementPoint = CGPoint(x: max(0, min(size.width, $0.location.x)), y: max(0, min(size.height, $0.location.y)))
+            })
+            BlockLayer(item: item, selected: true)
+                .scaleEffect(zoom).opacity(0.68).position(center).allowsHitTesting(false)
+        }.clipped().frame(width: size.width, height: size.height)
+    }
+
+    var deskShortcuts: some View {
+        Group {
+            ForEach(Instrument.allCases, id: \.self) { tool in
+                Button(LocalizedStringKey(tool.rawValue)) { closePopups(); board.instrument = tool }
+                    .keyboardShortcut(key(tool), modifiers: [])
+            }
+            Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            Button("取消选择") {
+                if staged != nil { staged = nil }
+                else if filesOpen || board.palette { closePopups() }
+                else { board.selected = nil; board.instrument = .pen }
+            }.keyboardShortcut(.escape, modifiers: [])
+            if board.instrument == .move {
+                Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                if let item = board.activeBlock {
+                    Button("打开或编辑") { openBlock() }.keyboardShortcut(.return, modifiers: [])
+                    Button("移除") { board.change(item.id, to: nil) }.keyboardShortcut(.delete, modifiers: [])
+                }
+            }
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func key(_ tool: Instrument) -> KeyEquivalent {
+        switch tool {
+        case .pen: "p"
+        case .eraser: "e"
+        case .marker: "h"
+        case .text: "t"
+        case .lasso: "l"
+        case .move: "v"
+        }
+    }
+
+    private func selectNeighbor(_ offset: Int) {
+        let items = board.blocks
+        guard !items.isEmpty else { return }
+        let index = items.firstIndex(where: { $0.id == board.selected }) ?? (offset > 0 ? -1 : 0)
+        let item = items[(index + offset + items.count) % items.count]
+        board.selected = item.id
+        if !board.visible.intersects(item.frame) {
+            board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY))
+        }
+    }
+}
+
+private struct InlineSheet: View {
+    @State var block: BoardBlock
+    let viewport: CGRect
+    let zoom: CGFloat
+    let commit: (BoardBlock?) -> Void
+    var body: some View {
+        GeometryReader { area in
+            let w = min(area.size.width - 24, max(320, block.frame.width * zoom))
+            let h = min(area.size.height - 40, max(240, block.frame.height * zoom))
+            VStack(spacing: 0) {
+                HStack {
+                    Button("取消") { commit(nil) }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Text(verbatim: block.title).font(.headline).lineLimit(1)
+                    Spacer()
+                    Button("完成") { commit(block) }.disabled(!block.valid).keyboardShortcut(.defaultAction)
+                }.padding()
+                BlockEditor(block: $block)
+            }.frame(width: w, height: h)
+                .background(.background, in: RoundedRectangle(cornerRadius: 16))
+                .shadow(color: .black.opacity(0.13), radius: 12)
+                .position(x: max(w/2, min(area.size.width - w/2, (block.frame.midX - viewport.minX) * zoom)),
+                          y: max(h/2, min(area.size.height - h/2, (block.frame.midY - viewport.minY) * zoom)))
+        }
+    }
+}
+
+private struct LassoHandle: View {
+    @ObservedObject var board: CanvasController
+    let box: CGRect
+    let viewport: CGRect
+    let zoom: CGFloat
+    @GestureState private var ratio: CGFloat = 1
+
+    var body: some View {
+        let x = (box.minX - viewport.minX) * zoom
+        let y = (box.minY - viewport.minY) * zoom
+        let width = box.width * zoom
+        let height = box.height * zoom
+        ZStack(alignment: .topLeading) {
+            Rectangle().stroke(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                .frame(width: width * ratio, height: height * ratio)
+                .offset(x: x, y: y).allowsHitTesting(false)
+            Image(systemName: "arrow.up.left.and.arrow.down.right.circle.fill")
+                .font(.title2).foregroundStyle(.white, Color.accentColor).frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(coordinateSpace: .global)
+                    .updating($ratio) { value, current, _ in current = scale(value.translation) }
+                    .onEnded { apply(scale($0.translation)) })
+                .accessibilityLabel("缩放选中笔迹")
+                .accessibilityAdjustableAction { apply($0 == .increment ? 1.1 : 1 / 1.1) }
+                .offset(x: x + width * ratio - 22, y: y + height * ratio - 22)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    private func scale(_ delta: CGSize) -> CGFloat {
+        let projection = (delta.width * box.width + delta.height * box.height) / max(0.01, zoom * (box.width * box.width + box.height * box.height))
+        return min(8, max(0.125, 1 + projection))
+    }
+    private func apply(_ scale: CGFloat) {
+        guard max(box.width, box.height) * scale <= 32768 else { return }
+        board.transformSelection(by: CGAffineTransform(translationX: box.minX, y: box.minY)
+            .scaledBy(x: scale, y: scale).translatedBy(x: -box.minX, y: -box.minY))
     }
 }

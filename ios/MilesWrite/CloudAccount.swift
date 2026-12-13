@@ -82,13 +82,23 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         var expires: Int64?
     }
     @Published private(set) var subject = ""
+    @Published private(set) var workspaceLocked = false
+    @Published private(set) var visitingGuest = false
+    private var pendingGuest = false
+    var inAccountWorkspace: Bool {
+        !workspaceLocked && !visitingGuest && !subject.isEmpty && library?.workspace == Library.key(subject)
+    }
     @Published private(set) var drive = false
     @Published private(set) var isAdmin = false
     @Published private(set) var working = false
     @Published var message = ""
     private var browser: ASWebAuthenticationSession?
     private var sessionExpiry: Int64 = 0
-    private var generation: UInt64 = 0
+    private(set) var generation: UInt64 = 0
+
+    func acceptsDrive(subject owner: String, generation requestGeneration: UInt64) -> Bool {
+        drive && inAccountWorkspace && subject == owner && generation == requestGeneration
+    }
     let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.urlCache = nil
@@ -134,6 +144,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         subject = ""
         drive = false
         isAdmin = false
+        try? changeWorkspace(guest: false)
     }
 
     private func accept(_ data: Data) throws {
@@ -142,7 +153,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard next.isEmpty || next.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
             throw CloudFailure.invalid
         }
-        let switched = next != subject || (identity.drive ?? false) != drive || (identity.expires ?? 0) != sessionExpiry
+        let changedUser = next != subject
+        let switched = changedUser || (identity.drive ?? false) != drive || (identity.expires ?? 0) != sessionExpiry
         if switched {
             generation &+= 1
             stopBackup()
@@ -151,7 +163,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         sessionExpiry = identity.expires ?? 0
         drive = !next.isEmpty && next != "admin" && identity.drive == true
         isAdmin = identity.role == "admin"
-        if switched { restoreBackup() }
+        if changedUser {
+            try changeWorkspace(guest: false)
+        } else if switched { restoreBackup() }
     }
 
     func perform(_ action: () async throws -> Void) async {
@@ -219,6 +233,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private struct Source {
         let id: UUID
         let title: String
+        let save: () -> Bool
         let export: () throws -> Data
     }
     private var source: Source?
@@ -229,7 +244,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var dirty = false
     @Published private(set) var backupEnabled = false
     @Published private(set) var backupMessage = ""
-    var hasSource: Bool { source != nil }
+    var hasSource: Bool { inAccountWorkspace && source != nil && source?.id == library?.current.id }
     var sourceTitle: String { source?.title ?? "" }
 
     // A consent only belongs to this Google login and notebook. Signing in
@@ -247,15 +262,48 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private var checkpointURL: URL? {
-        guard let source, !subject.isEmpty, drive, sessionExpiry > 0 else { return nil }
+        guard hasSource, let source, drive, sessionExpiry > 0 else { return nil }
         return checkpointURL(for: source.id)
     }
 
-    func configureSync(id: UUID, title: String, library: Library, export: @escaping () throws -> Data) {
+    func configureSync(id: UUID, title: String, library: Library, save: @escaping () -> Bool,
+                       export: @escaping () throws -> Data) {
+        guard library.current.id == id else { return }
         stopBackup()
         self.library = library
-        source = Source(id: id, title: title, export: export)
-        restoreBackup()
+        source = Source(id: id, title: title, save: save, export: export)
+        do { try changeWorkspace(guest: visitingGuest) }
+        catch { message = error.localizedDescription }
+    }
+
+    func retryWorkspace() {
+        do { try changeWorkspace(guest: pendingGuest) }
+        catch { message = error.localizedDescription }
+    }
+
+    func changeWorkspace(guest: Bool) throws {
+        guard let library else { return }
+        let owner = guest ? "" : subject
+        pendingGuest = guest
+        if library.workspace != Library.key(owner) {
+            // Cancel uploads before saving, even when the target cannot open.
+            // A failed switch holds the old controller behind the lock screen.
+            generation &+= 1
+            stopBackup()
+            do {
+                guard let old = source, old.id == library.current.id, old.save() else {
+                    throw CloudFailure.service("请先保存当前画板，然后重试切换。")
+                }
+                try library.activate(subject: owner)
+                source = nil
+            } catch {
+                workspaceLocked = true
+                throw error
+            }
+        }
+        visitingGuest = guest && !subject.isEmpty
+        workspaceLocked = false
+        if !backupEnabled { restoreBackup() }
     }
 
     private func stopBackup() {

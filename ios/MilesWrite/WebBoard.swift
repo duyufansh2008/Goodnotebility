@@ -333,6 +333,10 @@ enum WebBoard {
                                         "angle": 0, "size": width, "color": stroke.ink.color.inkHex]
                     if marker { item["angle"] = first.azimuth }
                     else if stroke.ink.color.inkHex.lowercased() == "#282828" { item["customGray"] = true }
+                    if let group = scene.inkGroups[stroke.groupKey] {
+                        guard group.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil else { throw WebBoardError.invalid }
+                        item["group"] = group
+                    }
                     if let book { item["book"] = book }
                     try writer.append(item, weight: points.count)
                 }

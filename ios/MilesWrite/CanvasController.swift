@@ -21,7 +21,7 @@ enum Instrument: String, CaseIterable {
     }
 }
 
-private struct BlockLayer: View {
+struct BlockLayer: View {
     let item: BoardBlock
     let selected: Bool
     var body: some View {
@@ -57,6 +57,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     private let background = PaperView()
     private let objects = UIView()
+    private var playingVideo: (id: String, host: UIHostingController<BoardVideoPlayer>)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let store: BoardStore
     private(set) var ready = false
@@ -83,7 +84,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var blocks = [BoardBlock]()
-    @Published var selected: String? { didSet { refresh(oldValue); refresh(selected) } }
+    @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published var palette = false
     @Published var openSelected = false
     var summonCenter: CGPoint?
@@ -109,13 +110,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             configureTool()
         }
     }
+    private var inkGroups = [String: String]()
     var shapeAssist = true
     var lowPower = false
     var askGesture = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
     var scene: Board {
         Board(drawing: canvas.drawing, zoom: canvas.zoomScale, center: boardCenter,
-              blocks: blocks, paper: paper, tools: tools)
+              blocks: blocks, paper: paper, tools: tools, inkGroups: inkGroups)
     }
 
     init(store: BoardStore) {
@@ -220,6 +222,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             paper = board.paper
             tools = board.tools
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
+            inkGroups = board.inkGroups
             blocks = board.blocks
             install(board.drawing)
             canvas.accessibilityValue = String(board.drawing.strokes.count)
@@ -398,7 +401,45 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard bounds.intersects(stroke.renderBounds) else { return false }
             return stroke.path.contains { path.contains($0.location.applying(stroke.transform), using: .evenOdd) }
         }
-        inkSelection = selected.isEmpty ? nil : PKDrawing(strokes: selected)
+        let groups = Set(selected.compactMap { inkGroups[$0.groupKey] })
+        let members = Set(selected.map(\.groupKey))
+        let all = canvas.drawing.strokes.filter { stroke in
+            members.contains(stroke.groupKey) || (inkGroups[stroke.groupKey].map(groups.contains) ?? false)
+        }
+        inkSelection = all.isEmpty ? nil : PKDrawing(strokes: all)
+    }
+
+    var groupedSelection: Bool {
+        inkSelection?.strokes.contains { inkGroups[$0.groupKey] != nil } == true
+    }
+    func groupInk(_ join: Bool) {
+        guard let inkSelection else { return }
+        let group = join ? UUID().uuidString : nil
+        var next = inkGroups
+        for stroke in inkSelection.strokes { next[stroke.groupKey] = group }
+        setGroups(next)
+    }
+    private func setGroups(_ next: [String: String]) {
+        let previous = inkGroups
+        history.registerUndo(withTarget: self) { $0.setGroups(previous) }
+        inkGroups = next
+        objectWillChange.send()
+        changed()
+        updateHistory()
+    }
+
+    func transformSelection(by transform: CGAffineTransform?) {
+        guard let selected = inkSelection else { return }
+        let keys = Set(selected.strokes.map(\.groupKey))
+        let strokes = canvas.drawing.strokes.compactMap { stroke -> PKStroke? in
+            guard keys.contains(stroke.groupKey) else { return stroke }
+            guard let transform else { return nil }
+            var copy = stroke
+            copy.transform = stroke.transform.concatenating(transform)
+            return copy
+        }
+        inkSelection = nil
+        replaceInk(PKDrawing(strokes: strokes))
     }
 
     private func install(_ drawing: PKDrawing) {
@@ -457,7 +498,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateMargins()
     }
 
+    private func stopVideo() {
+        guard let video = playingVideo else { return }
+        video.host.willMove(toParent: nil)
+        video.host.view.removeFromSuperview()
+        video.host.removeFromParent()
+        playingVideo = nil
+    }
+
     private func positionObjects() {
+        if playingVideo != nil && (playingVideo?.id != selected || instrument != .move) { stopVideo() }
         background.position(canvas)
         guard !blocks.isEmpty else { return }
         let z = canvas.zoomScale
@@ -475,10 +525,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
             let angle = item.id == moving?.id ? moving!.rotation : item.rotation
             layer.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: z, y: z)
+            if item.kind == .video && item.id == selected && instrument == .move {
+                if playingVideo == nil {
+                    let host = UIHostingController(rootView: BoardVideoPlayer(block: item))
+                    host.view.backgroundColor = .clear
+                    addChild(host)
+                    view.addSubview(host.view)
+                    host.didMove(toParent: self)
+                    playingVideo = (item.id, host)
+                }
+                if let surface = playingVideo?.host.view {
+                    surface.bounds = CGRect(origin: .zero, size: CGSize(width: max(1, rect.width - 24), height: max(1, rect.height - 24)))
+                    surface.center = layer.center
+                    surface.transform = layer.transform
+                }
+            }
         }
     }
 
     private func unload(_ id: String) {
+        if playingVideo?.id == id { stopVideo() }
         if let host = hosts.removeValue(forKey: id) {
             host.willMove(toParent: nil)
             host.view.removeFromSuperview()
@@ -555,14 +621,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         var block = incoming
         if centerNew && !blocks.contains(where: { $0.id == block.id }) { block.center(at: boardCenter) }
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
-        if block.kind == .pdf, let current = blocks.first(where: { $0.id == block.id }) {
+        if block.supportsMarkup, let current = blocks.first(where: { $0.id == block.id }) {
             var old = current
             var drawing = canvas.drawing
             do {
                 if block.frame != current.frame || block.rotation != current.rotation ||
                     block.page != current.page || block.mode != current.mode {
                     try Documents.collectPageInk(&old, drawing: &drawing)
-                    block.pageInk = old.pageInk
+                    block.markupInk = old.markupInk
                     try Documents.restorePageInk(&block, drawing: &drawing)
                     change(block.id, to: block, drawing: drawing)
                 } else {
@@ -586,7 +652,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func endReading(_ input: BoardBlock) {
-        guard input.kind == .pdf else { apply(input, centerNew: false); return }
+        guard input.supportsMarkup else { apply(input, centerNew: false); return }
         var current = input
         var drawing = canvas.drawing
         do {
@@ -665,4 +731,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         do { try writes.sync { try store.save(snapshot) }; status = .saved }
         catch { status = .failed }
     }
+}
+
+extension PKStroke {
+    // PencilKit preserves the creation date when a stroke is moved or archived.
+    var groupKey: String { String(path.creationDate.timeIntervalSinceReferenceDate.bitPattern, radix: 16) }
 }

@@ -20,6 +20,7 @@ extension WebBoard {
             let masks: [CGPath]
         }
         private var layers: [Layer: [Mark]] = [:]
+        private var groups = [String: String]()
         private var samples = 0
         private var budget = 6_000_000
 
@@ -89,6 +90,12 @@ extension WebBoard {
                                          force: point.force, azimuth: point.azimuth, altitude: point.altitude)
                 }
                 stroke = PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+            }
+            if let stroke, item["group"] != nil {
+                guard let group = item["group"] as? String,
+                      group.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil
+                else { throw WebBoardError.invalid }
+                groups[stroke.groupKey] = group
             }
             let mark = Mark(id: id, order: lifted ?? id, lifted: lifted != nil, stroke: stroke, masks: masks)
             layers[layer, default: []].append(mark)
@@ -176,6 +183,7 @@ extension WebBoard {
         }
 
         mutating func finish(_ scene: inout Board) throws {
+            scene.inkGroups = groups
             let positions = Dictionary(uniqueKeysWithValues: scene.blocks.enumerated().map { ($0.element.id, $0.offset) })
             var pdfs = [String: PDFDocument]()
             for (layer, marks) in layers {

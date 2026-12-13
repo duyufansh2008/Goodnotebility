@@ -9,19 +9,38 @@ extension Documents {
         return CGSize(width: source.width * scale, height: source.height * scale)
     }
 
-    // Use the same spread geometry for thumbnails and world-to-page ink export.
-    private static func spread(_ block: BoardBlock, pdf: PDFDocument) -> [(Int, CGRect)] {
-        let current = min(max(0, block.page), pdf.pageCount - 1)
-        let paired = block.mode == "double"
-        let first = paired ? current - current % 2 : current
+    static func paired(_ mode: String) -> Bool { mode == "double" || mode == "flip" }
+
+    static func spreadRange(_ page: Int, count: Int, mode: String) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let current = min(max(0, page), count - 1)
+        let first = paired(mode) ? current - current % 2 : current
+        return first..<min(count, first + (paired(mode) ? 2 : 1))
+    }
+
+    static func markupSize(_ block: BoardBlock, index: Int, pdf: PDFDocument? = nil) throws -> CGSize {
+        if block.kind == .pdf {
+            guard let page = pdf?.page(at: index) else { throw DocumentError.pdf }
+            return pageSize(page)
+        }
+        if let previews = block.webPages, previews.indices.contains(index) {
+            let page = previews[index]
+            return fit(CGSize(width: page.width, height: page.height), in: CGSize(width: 960, height: 960))
+        }
+        if block.kind == .presentation { return CGSize(width: 960, height: 540) }
+        return CGSize(width: 560, height: 780)
+    }
+
+    // One coordinate system for drawing, selecting, reading and PDF export.
+    private static func spread(_ block: BoardBlock, pdf: PDFDocument?) -> [(Int, CGRect)] {
+        let count = pdf?.pageCount ?? pageCount(block)
         var positions: [(Int, CGRect)] = []
         var x: CGFloat = 0
-        for index in first..<min(pdf.pageCount, first + (paired ? 2 : 1)) {
-            guard let page = pdf.page(at: index) else { return [] }
-            let size = pageSize(page)
-            guard size.width >= 0.01, size.height >= 0.01, max(size.width, size.height) <= 32768 else { return [] }
+        for index in spreadRange(block.page, count: count, mode: block.mode) {
+            guard let size = try? markupSize(block, index: index, pdf: pdf),
+                  min(size.width, size.height) >= 0.01, max(size.width, size.height) <= 32768 else { return [] }
             positions.append((index, CGRect(origin: CGPoint(x: x, y: 0), size: size)))
-            x += size.width + 8
+            x += size.width + (block.mode == "flip" ? 2 : 8)
         }
         return positions
     }
@@ -44,6 +63,78 @@ extension Documents {
     static func preview(_ block: BoardBlock, maxSize: CGSize) -> UIImage? {
         guard maxSize.width.isFinite, maxSize.height.isFinite, min(maxSize.width, maxSize.height) >= 1 else { return nil }
         let limit = CGSize(width: min(maxSize.width, 4096), height: min(maxSize.height, 4096))
+        guard block.supportsMarkup else { return plainPreview(block, limit: limit) }
+        let pdf = block.kind == .pdf ? try? document(block.data) : nil
+        if block.kind == .pdf && pdf == nil { return nil }
+        let frames = spread(block, pdf: pdf)
+        guard !frames.isEmpty else { return nil }
+        let size = frames.reduce(CGRect.null) { $0.union($1.1) }.size
+        let result = fit(size, in: limit)
+        guard result.width >= 1, result.height >= 1 else { return nil }
+        let scale = result.width / size.width
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: result, format: format).image { context in
+            context.cgContext.scaleBy(x: scale, y: scale)
+            for (index, rect) in frames {
+                if let page = pdf?.page(at: index) {
+                    render(page, rect: rect, ink: block.pageInk?[index], scale: scale)
+                } else {
+                    renderDocumentPage(block, index: index, rect: rect, scale: scale)
+                }
+            }
+        }
+    }
+
+    private static func renderDocumentPage(_ block: BoardBlock, index: Int, rect: CGRect, scale: CGFloat) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: rect)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(rect)
+        var single = block
+        single.page = index
+        single.mode = "single"
+        let limit = CGSize(width: max(1, rect.width * scale), height: max(1, rect.height * scale))
+        if let body = pageBody(single) {
+            drawPageText(body, in: rect.insetBy(dx: 28, dy: 28))
+        } else if let picture = plainPreview(single, limit: limit) {
+            let size = fit(picture.size, in: rect.size)
+            picture.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                                    width: size.width, height: size.height))
+        }
+        if let data = block.documentInk?[index], let drawing = try? PKDrawing(data: data) {
+            drawing.image(from: CGRect(origin: .zero, size: rect.size), scale: scale).draw(in: rect)
+        }
+    }
+
+    private static func pageBody(_ block: BoardBlock) -> String? {
+        guard block.webPages == nil, !(block.kind != .epub && block.page == 0 && block.thumbnail != nil),
+              !block.text.isEmpty else { return nil }
+        let pages = block.text.components(separatedBy: "\u{c}")
+        guard pages.indices.contains(block.page) else { return nil }
+        let body = pages[block.page]
+        if block.kind == .epub { return body.hasPrefix("\u{2}") ? nil : body }
+        return block.title + "\n\n" + body
+    }
+
+    // Render extracted text directly in page units, including in PDF contexts.
+    // Shrink within the fixed annotation surface before resorting to a preview.
+    private static func drawPageText(_ body: String, in rect: CGRect) {
+        let text = String(body.prefix(16_000)) as NSString
+        var fontSize: CGFloat = 20
+        let layout = CGSize(width: rect.width, height: .greatestFiniteMagnitude)
+        while fontSize > 6 {
+            let bounds = text.boundingRect(with: layout, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: UIFont.systemFont(ofSize: fontSize)], context: nil)
+            if bounds.height <= rect.height { break }
+            fontSize -= 2
+        }
+        text.draw(in: rect, withAttributes: [.font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: UIColor.black])
+    }
+
+    private static func plainPreview(_ block: BoardBlock, limit: CGSize) -> UIImage? {
         let dimension = Int(max(limit.width, limit.height))
         switch block.kind {
         case .image:
@@ -69,24 +160,7 @@ extension Documents {
                 content += "\n\n" + String(first.prefix(3000))
             }
             return preview(BoardBlock(kind: .text, text: content), maxSize: limit)
-        case .pdf:
-            guard let pdf = try? document(block.data) else { return nil }
-            let frames = spread(block, pdf: pdf)
-            guard !frames.isEmpty else { return nil }
-            let size = frames.reduce(CGRect.null) { $0.union($1.1) }.size
-            let result = fit(size, in: limit)
-            guard result.width >= 1, result.height >= 1 else { return nil }
-            let scale = result.width / size.width
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            return UIGraphicsImageRenderer(size: result, format: format).image { context in
-                context.cgContext.scaleBy(x: scale, y: scale)
-                for (index, rect) in frames {
-                    if let page = pdf.page(at: index) {
-                        render(page, rect: rect, ink: block.pageInk?[index], scale: scale)
-                    }
-                }
-            }
+        case .pdf: return nil
         case .epub, .text, .sheet:
             let text: String
             if block.kind == .epub {
@@ -115,18 +189,19 @@ extension Documents {
         }
     }
 
-    private struct PDFLayout {
-        let pdf: PDFDocument
+    private struct PageLayout {
+        let pdf: PDFDocument?
         let frames: [(Int, CGRect)]
         let spreadSize: CGSize
         let worldToSpread: CGAffineTransform
 
         init(_ block: BoardBlock) throws {
-            guard block.kind == .pdf, block.frame.width > 0, block.frame.height > 0,
+            guard block.supportsMarkup, block.frame.width > 0, block.frame.height > 0,
                   block.frame.midX.isFinite, block.frame.midY.isFinite,
                   block.rotation.isFinite else { throw DocumentError.pdf }
-            pdf = try Documents.document(block.data)
-            guard (0..<pdf.pageCount).contains(block.page) else { throw DocumentError.pdf }
+            pdf = block.kind == .pdf ? try Documents.document(block.data) : nil
+            let count = pdf?.pageCount ?? Documents.pageCount(block)
+            guard (0..<count).contains(block.page) else { throw DocumentError.pdf }
             frames = Documents.spread(block, pdf: pdf)
             guard !frames.isEmpty else { throw DocumentError.pdf }
             spreadSize = frames.reduce(CGRect.null) { $0.union($1.1) }.size
@@ -148,8 +223,8 @@ extension Documents {
     /// as one stroke. Never duplicate it across the two pages or claim ink in the centre gutter.
     @discardableResult
     static func collectPageInk(_ block: inout BoardBlock, drawing: inout PKDrawing) throws -> Bool {
-        guard block.kind == .pdf, !drawing.strokes.isEmpty else { return false }
-        let layout = try PDFLayout(block)
+        guard block.supportsMarkup, !drawing.strokes.isEmpty else { return false }
+        let layout = try PageLayout(block)
         var retained = [PKStroke](), moved = [Int: [PKStroke]]()
         for stroke in drawing.strokes {
             let bounds = stroke.renderBounds
@@ -161,7 +236,7 @@ extension Documents {
         guard !moved.isEmpty else { return false }
 
         // Stage all changes before committing. A damaged second page must not consume the first.
-        var pageInk = block.pageInk ?? [:]
+        var pageInk = block.markupInk ?? [:]
         for (index, frame) in layout.frames {
             guard let strokes = moved[index] else { continue }
             var page = try pageInk[index].map { try PKDrawing(data: $0) } ?? PKDrawing()
@@ -169,7 +244,7 @@ extension Documents {
             page.append(addition)
             pageInk[index] = page.dataRepresentation()
         }
-        block.pageInk = pageInk
+        block.markupInk = pageInk
         drawing = PKDrawing(strokes: retained)
         return true
     }
@@ -177,8 +252,8 @@ extension Documents {
     /// Move only the currently visible annotations back to the editable board layer.
     @discardableResult
     static func restorePageInk(_ block: inout BoardBlock, drawing: inout PKDrawing) throws -> Bool {
-        guard block.kind == .pdf, var pageInk = block.pageInk, !pageInk.isEmpty else { return false }
-        let layout = try PDFLayout(block)
+        guard block.supportsMarkup, var pageInk = block.markupInk, !pageInk.isEmpty else { return false }
+        let layout = try PageLayout(block)
         var updated = drawing
         var changed = false
         for (index, frame) in layout.frames {
@@ -188,15 +263,40 @@ extension Documents {
             changed = true
         }
         guard changed else { return false }
-        block.pageInk = pageInk.isEmpty ? nil : pageInk
+        block.markupInk = pageInk.isEmpty ? nil : pageInk
         drawing = updated
         return true
     }
 
+    private static func annotatedPages(_ source: BoardBlock, drawing: PKDrawing) throws -> Data {
+        guard source.supportsMarkup else { throw DocumentError.unsupported }
+        var block = source
+        var remaining = drawing
+        try collectPageInk(&block, drawing: &remaining)
+        let count = pageCount(block)
+        guard (1...1000).contains(count) else { throw DocumentError.large }
+        let sizes = try (0..<count).map { index -> CGSize in
+            if let data = block.markupInk?[index] { _ = try PKDrawing(data: data) }
+            let size = try markupSize(block, index: index)
+            guard min(size.width, size.height) >= 1 else { throw DocumentError.invalid }
+            return size
+        }
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: sizes[0]))
+        return renderer.pdfData { context in
+            for (index, size) in sizes.enumerated() {
+                autoreleasepool {
+                    let rect = CGRect(origin: .zero, size: size)
+                    context.beginPage(withBounds: rect, pageInfo: [:])
+                    renderDocumentPage(block, index: index, rect: rect, scale: 2)
+                }
+            }
+        }
+    }
+
     static func annotatedPDF(_ block: BoardBlock, drawing: PKDrawing) throws -> Data {
-        guard let original = block.data else { throw DocumentError.pdf }
-        let layout = try PDFLayout(block)
-        let pdf = layout.pdf
+        if block.kind != .pdf { return try annotatedPages(block, drawing: drawing) }
+        let layout = try PageLayout(block)
+        guard let original = block.data, let pdf = layout.pdf else { throw DocumentError.pdf }
         let frames = layout.frames
         let spreadSize = layout.spreadSize
         let worldToPage = layout.worldToSpread
@@ -230,12 +330,12 @@ extension Documents {
 
 /// Avoid keeping a detached rasterization task alive for every off-screen file on a fast pan.
 /// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
-private actor DocumentRasterizer {
+actor DocumentRasterizer {
     static let shared = DocumentRasterizer()
 
-    func image(_ block: BoardBlock) -> UIImage? {
+    func image(_ block: BoardBlock, preferredEdge: CGFloat? = nil) -> UIImage? {
         guard !Task.isCancelled else { return nil }
-        let edge = min(2048, max(512, max(block.frame.width, block.frame.height) * 2.5))
+        let edge = preferredEdge ?? min(2048, max(512, max(block.frame.width, block.frame.height) * 2.5))
         return autoreleasepool { Documents.preview(block, maxSize: CGSize(width: edge, height: edge)) }
     }
 }
@@ -280,7 +380,7 @@ struct DocumentView: View {
             id = block.id
             page = block.page
             mode = block.mode
-            pageInk = block.pageInk
+            pageInk = block.markupInk
             original = block.data
         }
     }

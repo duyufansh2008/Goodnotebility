@@ -27,13 +27,53 @@ struct CloudArchive {
         return try delta(title: title, board: board, checkpoint: &checkpoint)
     }
 
-    static func delta(title: String, board: Data, checkpoint: inout CloudCheckpoint) throws -> [Data] {
-        guard board.count <= limit else { throw CloudFailure.exceeded }
-        guard let file = try JSONSerialization.jsonObject(with: board) as? Object,
-              file["format"] as? String == "miles-write", (1...4).contains(file["version"] as? Int ?? 0),
-              let items = file["strokes"] as? [Object], items.count <= 100_000 else {
-            throw CloudFailure.invalid
+    // The portable v5 envelope contains length-delimited arrays (including
+    // single-document arrays). Stream these into Drive's independent batches.
+    static func enumerate(_ data: Data, consume: ([Object]) throws -> Void) throws {
+        let signature = Data("MilesWrite/5\n".utf8)
+        guard data.count <= 2_147_483_648 else { throw CloudFailure.exceeded }
+        if !data.starts(with: signature) {
+            guard data.count <= limit else { throw CloudFailure.exceeded }
+            guard let file = try JSONSerialization.jsonObject(with: data) as? Object,
+                  file["format"] as? String == "miles-write",
+                  (1...4).contains(file["version"] as? Int ?? 0),
+                  let records = file["strokes"] as? [Object], records.count <= 100_000 else {
+                throw CloudFailure.invalid
+            }
+            try consume(records)
+            return
         }
+        let start = signature.count + 8
+        guard data.count >= start, data[signature.count..<start].allSatisfy({ (48...57).contains($0) }),
+              let length = Int(String(decoding: data[signature.count..<start], as: UTF8.self)),
+              (1...1_048_576).contains(length), start + length <= data.count,
+              let header = try JSONSerialization.jsonObject(with: data[start..<(start + length)]) as? Object,
+              let sizes = header["sizes"] as? [NSNumber], sizes.count <= 100_000 else { throw CloudFailure.invalid }
+        var offset = start + length, count = 0
+        for number in sizes {
+            let size = number.intValue
+            guard CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(size),
+                  (3...limit).contains(size), size <= data.count - offset else { throw CloudFailure.invalid }
+            try autoreleasepool {
+                guard let records = try JSONSerialization.jsonObject(with: data[offset..<(offset + size)]) as? [Object],
+                      !records.isEmpty, records.count <= 100_000 else { throw CloudFailure.invalid }
+                count += records.count
+                guard count <= 500_000 else { throw CloudFailure.exceeded }
+                try consume(records)
+            }
+            offset += size
+        }
+        guard offset == data.count else { throw CloudFailure.invalid }
+    }
+
+    static func delta(title: String, board: Data, checkpoint: inout CloudCheckpoint) throws -> [Data] {
+        var next = checkpoint
+        let packs = try stage(title: title, board: board, checkpoint: &next)
+        checkpoint = next
+        return packs
+    }
+
+    private static func stage(title: String, board: Data, checkpoint: inout CloudCheckpoint) throws -> [Data] {
         guard (0..<9_007_199_254_740_990).contains(checkpoint.clock) else { throw CloudFailure.invalid }
         let id = checkpoint.board
         var clipped = String(title.prefix(100))
@@ -62,12 +102,14 @@ struct CloudArchive {
             if isDocument { try flush() }
         }
         try add("", header)
-        for var item in items {
-            guard let local = item["id"] as? String, validKey(local) else { throw CloudFailure.invalid }
-            let key = checkpoint.aliases?[local] ?? local
-            guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
-            item["id"] = key
-            try add(key, item)
+        try enumerate(board) { items in
+            for var item in items {
+                guard let local = item["id"] as? String, validKey(local) else { throw CloudFailure.invalid }
+                let key = checkpoint.aliases?[local] ?? local
+                guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
+                item["id"] = key
+                try add(key, item)
+            }
         }
         // Replay deletions too, including an interrupted insert removed locally since.
         for key in Set(checkpoint.hashes.keys).union(checkpoint.pending).subtracting(hashes.keys).sorted() {
@@ -123,12 +165,49 @@ struct CloudArchive {
         }
     }
 
+    private static func portable(_ records: [Object]) throws -> Data {
+        guard records.count <= 500_000 else { throw CloudFailure.exceeded }
+        func cost(_ item: Object) -> Int {
+            let text = (item["text"] as? String)?.utf16.count ?? 0
+            let points = (item["points"] as? [Any])?.count ?? 0
+            return text + points + (item["shape"] == nil ? 0 : 1024)
+        }
+        if records.count <= 100_000, records.reduce(0, { $0 + cost($1) }) <= 1_500_000 {
+            let file: Object = ["format": "miles-write", "version": 4, "strokes": records]
+            return try JSONSerialization.data(withJSONObject: file, options: .withoutEscapingSlashes)
+        }
+        var chunks: [Data] = []
+        var pending: [Object] = []
+        var weight = 0
+        func flush() throws {
+            if pending.isEmpty { return }
+            guard chunks.count < 100_000 else { throw CloudFailure.exceeded }
+            chunks.append(try JSONSerialization.data(withJSONObject: pending, options: .withoutEscapingSlashes))
+            weight = 0
+            pending.removeAll(keepingCapacity: true)
+        }
+        for item in records {
+            let amount = cost(item)
+            let document = item["tool"] as? String == "document"
+            if document || pending.count == 1024 || amount + weight > 32_000 { try flush() }
+            pending.append(item)
+            weight += amount
+            if document { try flush() }
+        }
+        try flush()
+        let header = try JSONSerialization.data(withJSONObject: ["sizes": chunks.map(\.count)])
+        guard header.count <= 1_048_576 else { throw CloudFailure.exceeded }
+        var result = Data(("MilesWrite/5\n" + String(format: "%08d", header.count)).utf8)
+        result.append(header)
+        for chunk in chunks { result.append(chunk) }
+        return result
+    }
+
     func copies() throws -> [CloudCopy] {
         try values.keys.sorted().map { id in
             let entries = values[id] ?? [:]
             let strokes = entries.keys.filter { !$0.isEmpty }.sorted().compactMap { entries[$0]?.value }
-            let file: Object = ["format": "miles-write", "version": 4, "strokes": strokes]
-            let data = try JSONSerialization.data(withJSONObject: file, options: .withoutEscapingSlashes)
+            let data = try Self.portable(strokes)
             guard data.count <= Self.limit else { throw CloudFailure.exceeded }
             let fallback = id == "home" ? "主页" : "云端画板"
             let title = entries[""]?.value?["title"] as? String ?? ""
@@ -146,13 +225,15 @@ struct CloudDrive {
     }
     let account: CloudAccount
     let grant: Grant
+    let generation: UInt64
     private let root = URL(string: "https://www.googleapis.com/drive/v3/files")!
 
     private func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
                           contentSize: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         guard url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
-              grant.expires > Date().timeIntervalSince1970 * 1000, await account.subject == grant.subject, await account.drive else {
+              grant.expires > Date().timeIntervalSince1970 * 1000,
+              await account.acceptsDrive(subject: grant.subject, generation: generation) else {
             throw CloudFailure.identity
         }
         try Task.checkCancellation()
@@ -168,7 +249,7 @@ struct CloudDrive {
         }
         let (body, response) = try await account.session.data(for: request)
         try Task.checkCancellation()
-        guard await account.subject == grant.subject, await account.drive else { throw CloudFailure.identity }
+        guard await account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         switch http.statusCode {
         case 200..<300: break
@@ -259,10 +340,11 @@ struct CloudDrive {
 
 extension CloudAccount {
     func driveClient() async throws -> CloudDrive {
+        guard inAccountWorkspace, drive else { throw CloudFailure.identity }
         let data = try await request("drive-token", method: "POST")
         let grant = try JSONDecoder().decode(CloudDrive.Grant.self, from: data)
         guard !subject.isEmpty, grant.subject == subject else { throw CloudFailure.identity }
-        return CloudDrive(account: self, grant: grant)
+        return CloudDrive(account: self, grant: grant, generation: generation)
     }
 }
 
@@ -284,12 +366,13 @@ struct CloudCheckpoint: Codable {
               remote.id == "home" || UUID(uuidString: remote.id) != nil else { throw CloudFailure.invalid }
         typealias Object = CloudArchive.Object
         func records(_ data: Data) throws -> [Object] {
-            guard data.count <= CloudArchive.limit,
-                  let file = try JSONSerialization.jsonObject(with: data) as? Object,
-                  let items = file["strokes"] as? [Object], items.count <= 100_000 else {
-                throw CloudFailure.exceeded
+            var result = [Object]()
+            try CloudArchive.enumerate(data) { chunk in
+                for item in chunk {
+                    result.append(item.filter { ["id", "tool", "book", "afterEraser"].contains($0.key) })
+                }
             }
-            return items
+            return result
         }
         func layer(_ item: Object) -> String {
             guard let book = item["book"] as? Object, let id = book["id"] as? String,

@@ -14,6 +14,10 @@ struct MilesWriteApp: App {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.current.id)
+                .onChange(of: library.workspace) { _, _ in
+                    target = nil
+                    showLibrary = true
+                }
                 .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                     Button("知道了") {}
                 } message: { Text(library.problem ?? "") }
@@ -56,7 +60,6 @@ struct WritingDesk: View {
     @Binding var showLibrary: Bool
     @State var tutorVisible = false
     @State var tutorAuto = false
-    @State var tutorOrigin: CGPoint?
     @State var tutorOffset = CGSize.zero
     @State var showSettings = false
     @State var filesOpen = false
@@ -85,6 +88,9 @@ struct WritingDesk: View {
     @State var title = ""
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
+    @State var placementPoint: CGPoint?
+    @State var tutorAnchor: CGPoint?
+    @State var sheetInPlace: BoardBlock?
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
@@ -100,9 +106,13 @@ struct WritingDesk: View {
     var body: some View {
         desk
             .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
-            .accessibilityHidden(showLibrary)
+            .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)
             .overlay { if showLibrary { webHome } }
+            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+            .onChange(of: account.workspaceLocked) { _, locked in
+                if locked { panel = nil; reading = false; showSettings = false; sharing = nil; importing = false }
+            }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: { board.endReading(pending) }) {
@@ -127,6 +137,7 @@ struct WritingDesk: View {
                 if next == .saved { account.didSave() }
             }
             .onChange(of: book.name) { _, _ in bindSync() }
+            .onChange(of: staged?.id) { _, _ in placementPoint = nil }
             .onChange(of: board.openSelected) { _, open in
                 if open { board.openSelected = false; openBlock() }
             }
@@ -151,6 +162,10 @@ struct WritingDesk: View {
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture)
         .ignoresSafeArea()
         .overlay { deskControls }
+        .background { if !showLibrary && panel == nil && !reading && !showSettings &&
+            editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
+            deskShortcuts
+        } }
         .statusBarHidden(true)
         .overlay {
             if busy { ProgressView("正在处理…").padding(20).deskMaterial() }

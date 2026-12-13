@@ -5,6 +5,7 @@ struct WebJournal: View {
     var notebooks: [Notebook] = []
     @StateObject private var model = JournalModel()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @AppStorage("fingerDrawing") private var fingerDrawing = false
     @AppStorage("journal-language") private var preferred = JournalLanguage.system.rawValue
     @State private var reset = 0
@@ -51,6 +52,13 @@ struct WebJournal: View {
                 }
                 await model.activate(account)
             }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    await model.updateSnapshot()
+                    do { try await Task.sleep(for: .seconds(900)) } catch { return }
+                }
+            }
             .onChange(of: preferred) { _, name in model.language = JournalLanguage(rawValue: name) ?? .system }
             .sheet(isPresented: $settings) { preferences }
             .sheet(isPresented: $history) { JournalHistory(subject: account.subject, notebooks: notebooks) }
@@ -79,10 +87,8 @@ struct WebJournal: View {
                 Menu {
                     Button("返回最新条目", systemImage: "arrow.up.to.line") { reset += 1 }
                     Button("显示设置", systemImage: "gearshape") { settings = true }
-                    if !account.subject.isEmpty {
-                        Button("重新同步", systemImage: "arrow.clockwise") { Task { await model.refresh(account) } }
-                            .disabled(model.saving || model.canUndo)
-                    }
+                    Button("重新同步", systemImage: "arrow.clockwise") { sync() }
+                        .disabled(model.saving || model.canUndo || model.canRedo || model.updatingSnapshot)
                 } label: {
                     HStack {
                         Text("设置").lineLimit(1)
@@ -108,6 +114,11 @@ struct WebJournal: View {
             }
         }
         .padding(14)
+    }
+
+    private func sync() {
+        Task { await model.refresh(account) }
+        Task { await model.updateSnapshot() }
     }
 
     private var tools: some View {
@@ -165,12 +176,10 @@ struct WebJournal: View {
                         reset += 1
                         settings = false
                     }
-                    if !account.subject.isEmpty {
-                        Button("重新同步", systemImage: "arrow.clockwise") {
-                            settings = false
-                            Task { await model.refresh(account) }
-                        }.disabled(model.saving || model.canUndo)
-                    }
+                    Button("重新同步", systemImage: "arrow.clockwise") {
+                        settings = false
+                        sync()
+                    }.disabled(model.saving || model.canUndo || model.canRedo || model.updatingSnapshot)
                 }
                 if writable {
                     Section {

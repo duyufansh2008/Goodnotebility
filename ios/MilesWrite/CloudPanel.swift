@@ -31,7 +31,7 @@ struct AccountPanel: View {
                     signedIn
                 }
                 Section("数据说明") {
-                    Text("本机画板保存在这台设备上，退出账号不会清除或隐藏本机资料。使用共享设备时请自行移除私人画板。")
+                    Text("各登录账号的画板分开保存在这台设备上。退出登录后仅展示游客空间，再次登录可打开该账号的画板。游客空间及旧版本地画板对这台设备的使用者可见。切换空间不会迁移或上传画板。")
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                 }
                 .font(.footnote)
@@ -49,6 +49,8 @@ struct AccountPanel: View {
             .task { await account.perform { try await account.refresh() } }
             .onChange(of: account.subject) { _, _ in resetList() }
             .onChange(of: account.drive) { _, _ in resetList() }
+            .onChange(of: account.visitingGuest) { _, _ in resetList() }
+            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
         }
     }
 
@@ -83,8 +85,12 @@ struct AccountPanel: View {
         Section {
             Label(account.isAdmin ? "管理员已登录" : "已登录", systemImage: "person.crop.circle.badge.checkmark")
             Button("共享更新日志") { showingJournal = true }
+            Button(account.visitingGuest ? "返回账号画板" : "切换到游客画板") {
+                do { try account.changeWorkspace(guest: !account.visitingGuest) }
+                catch { account.message = error.localizedDescription }
+            }.accessibilityIdentifier("workspace-switch")
         }
-        if account.subject != "admin" {
+        if account.subject != "admin", account.inAccountWorkspace {
             Section {
                 if account.drive {
                     if account.hasSource {
@@ -139,7 +145,7 @@ struct AccountPanel: View {
                     ForEach(copies) { copy in
                         Menu {
                             Button("仅另存本机副本", systemImage: "arrow.down.doc") {
-                                guard owner == account.subject, account.drive, let importBoard else { return }
+                                guard owner == account.subject, account.drive, account.hasSource, let importBoard else { return }
                                 do {
                                     try importBoard(copy.title, copy.data)
                                     dismiss()
@@ -210,7 +216,7 @@ struct AccountPanel: View {
     }
 
     private func upload() {
-        guard let exportBoard else { return }
+        guard let exportBoard, account.hasSource else { return }
         Task {
             await account.perform {
                 let (title, data) = try exportBoard()
@@ -220,5 +226,24 @@ struct AccountPanel: View {
                 copies = []
             }
         }
+    }
+}
+
+
+struct WorkspaceRecovery: View {
+    @ObservedObject var account: CloudAccount
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "lock.shield").font(.largeTitle)
+                Text("画板空间切换暂停").font(.headline)
+                Text("未能保存原画板或读取目标目录。原有数据已保留，请检查设备空间和文件权限后重试。")
+                    .multilineTextAlignment(.center)
+                Button("重试切换") { account.retryWorkspace() }.buttonStyle(.borderedProminent)
+            }.padding(30).frame(maxWidth: 450)
+        }
+        .interactiveDismissDisabled()
+        .privacySensitive()
     }
 }

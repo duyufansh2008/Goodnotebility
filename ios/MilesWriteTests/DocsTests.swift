@@ -128,3 +128,68 @@ extension DocsTests {
         XCTAssertEqual(try package.officeText(slides: false), ["A", "B\n"])
     }
 }
+
+extension DocsTests {
+    func testSpreadBoundariesAndLastOddPage() {
+        XCTAssertEqual(Documents.spreadRange(1, count: 5, mode: "double"), 0..<2)
+        XCTAssertEqual(Documents.spreadRange(3, count: 5, mode: "flip"), 2..<4)
+        XCTAssertEqual(Documents.spreadRange(4, count: 5, mode: "double"), 4..<5)
+        XCTAssertEqual(Documents.spreadRange(1, count: 5, mode: "single"), 1..<2)
+        XCTAssertTrue(Documents.spreadRange(1, count: 0, mode: "double").isEmpty)
+    }
+
+    @MainActor
+    func testOfficeAndBookMarkupRemainsEditableAfterSavingAndTurning() throws {
+        for kind in [BlockKind.epub, .word, .presentation] {
+            var block = BoardBlock(kind: kind, title: "阅读", text: "第一页\u{c}第二页\u{c}第三页", mode: "double")
+            let size = try Documents.markupSize(block, index: 1)
+            block.frame = CGRect(x: 0, y: 0, width: 2 * size.width + 8, height: size.height)
+            let points = (0..<8).map { i in
+                PKStrokePoint(location: CGPoint(x: size.width + 120 + CGFloat(i), y: 80),
+                              timeOffset: Double(i) / 60, size: CGSize(width: 5, height: 5),
+                              opacity: 1, force: 0.8, azimuth: 0, altitude: 1)
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date())
+            var drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue), path: path)])
+            let before = drawing.bounds
+            let clean = try XCTUnwrap(Documents.preview(block, maxSize: block.frame.size)?.pngData())
+            XCTAssertTrue(try Documents.collectPageInk(&block, drawing: &drawing))
+            XCTAssertTrue(drawing.strokes.isEmpty)
+            XCTAssertNil(block.pageInk)
+            XCTAssertNotNil(block.documentInk?[1])
+            XCTAssertNil(block.documentInk?[0])
+            let marked = try XCTUnwrap(Documents.preview(block, maxSize: block.frame.size)?.pngData())
+            XCTAssertNotEqual(clean, marked)
+            block.page = 2
+            let restored = try BoardStore.decode(BoardStore.encode(Board(blocks: [block])))
+            block = try XCTUnwrap(restored.blocks.first)
+            XCTAssertFalse(try Documents.restorePageInk(&block, drawing: &drawing))
+            let annotated = try Documents.document(Documents.annotatedPDF(block, drawing: drawing))
+            XCTAssertEqual(annotated.pageCount, 3)
+            block.page = 0
+            XCTAssertTrue(try Documents.restorePageInk(&block, drawing: &drawing))
+            XCTAssertNil(block.documentInk)
+            XCTAssertEqual(drawing.strokes.count, 1)
+            XCTAssertEqual(drawing.bounds.midX, before.midX, accuracy: 1)
+            XCTAssertEqual(drawing.bounds.midY, before.midY, accuracy: 1)
+            block.documentInk = [2: Data([1, 2])]
+            XCTAssertThrowsError(try Documents.annotatedPDF(block, drawing: drawing))
+        }
+    }
+
+    func testBoardVideoUsesProtectedLocalMovieAndRejectsPlaylists() async throws {
+        let bytes = Data([0,0,0,24]) + Data("ftypisom".utf8)
+        let block = BoardBlock(kind: .video, title: "../external/movie", data: bytes, videoType: "video/quicktime")
+        let file = try await Documents.videoFile(block)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(file.pathExtension, "mov")
+        XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL.path, URL.temporaryDirectory.standardizedFileURL.path)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        var playlist = block
+        playlist.data = Data("#EXTM3U\nhttps://invalid.test/movie".utf8)
+        do {
+            _ = try await Documents.videoFile(playlist)
+            XCTFail("playlist accepted")
+        } catch { XCTAssertTrue(error is DocumentError) }
+    }
+}

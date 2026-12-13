@@ -2,6 +2,7 @@ import PencilKit
 import SwiftUI
 import PDFKit
 import VisionKit
+import UniformTypeIdentifiers
 
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
@@ -22,14 +23,18 @@ extension WritingDesk {
 
     func bindSync() {
         let id = book.id
-        account.configureSync(id: id, title: book.name, library: library) { [weak board, weak library] in
+        account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
+            guard let board else { return false }
+            board.save()
+            return board.status == .saved || board.status == .unreadable
+        }) { [weak board, weak library] in
             guard let board, board.ready, library?.current.id == id else { throw WebBoardError.invalid }
             return try WebBoard.export(board.scene, visible: board.visible)
         }
     }
 
     func create(_ scene: Board, _ name: String = "") throws {
-        guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
+        guard library.current.id == book.id, !account.workspaceLocked, saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
         try library.create(scene, title: name)
     }
 
@@ -56,7 +61,8 @@ extension WritingDesk {
     func openBlock() {
         guard let item = board.activeBlock else { return }
         pending = item
-        if item.kind == .text || item.kind == .sheet { panel = .editor }
+        if item.kind == .sheet { sheetInPlace = item }
+        else if item.kind == .text { editingInPlace = item }
         else { perform { pending = try board.beginReading(item); reading = true } }
     }
 
@@ -82,7 +88,12 @@ extension WritingDesk {
                     copy.frame = copy.frame.offsetBy(dx: 32, dy: 32)
                     board.apply(copy, centerNew: false)
                 }
-                if item.kind == .pdf {
+                if item.supportsMarkup {
+                    Button(item.mode == "double" ? "单页" : "双页") {
+                        var copy = item
+                        copy.mode = item.mode == "double" ? "single" : "double"
+                        board.apply(copy, centerNew: false)
+                    }
                     Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.canvas.drawing) } }
                 }
                 Button("移除", role: .destructive) { board.change(item.id, to: nil) }
@@ -117,7 +128,38 @@ extension WritingDesk {
 
     func paste() {
         let clipboard = UIPasteboard.general
-        if let data = clipboard.data(forPasteboardType: "com.adobe.pdf") {
+        if let provider = clipboard.itemProviders.first,
+           let type = provider.registeredContentTypes.first(where: { type in
+               guard let ext = type.preferredFilenameExtension else { return false }
+               return ["pdf", "xlsx", "pptx", "docx", "epub", "mov", "mp4", "csv", "png", "jpeg", "jpg", "heic"].contains(ext)
+           }), let ext = type.preferredFilenameExtension {
+            let name = provider.suggestedName ?? "文档"
+            busy = true
+            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                let base = (name as NSString).lastPathComponent as NSString
+                let component = String(base.deletingPathExtension.prefix(90)) + "." + ext
+                let local = root.appending(path: component)
+                do {
+                    guard let url, url.isFileURL else { throw DocumentError.invalid }
+                    let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                    guard info.isRegularFile == true, info.isSymbolicLink != true,
+                          let bytes = info.fileSize, bytes <= Documents.maxBytes else { throw DocumentError.large }
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: local)
+                    Task { @MainActor in
+                        defer { busy = false; try? FileManager.default.removeItem(at: root) }
+                        do {
+                            let item = try await Documents.load(local)
+                            if library.current.id == book.id { staged = item }
+                        } catch { board.issue = error.localizedDescription }
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at: root)
+                    Task { @MainActor in busy = false; board.issue = error.localizedDescription }
+                }
+            }
+        } else if let data = clipboard.data(forPasteboardType: "com.adobe.pdf") {
             placePDF(data)
         } else if let image = clipboard.image, let data = image.pngData(), data.count <= Documents.maxBytes {
             let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
@@ -171,7 +213,7 @@ extension WritingDesk {
 
     func exportPDF() throws -> Data {
         let files = board.blocks.filter { $0.kind == .pdf }
-        if let item = board.activeBlock, item.kind == .pdf {
+        if let item = board.activeBlock, item.supportsMarkup {
             return try Documents.annotatedPDF(item, drawing: board.canvas.drawing)
         }
         if files.count == 1, let item = files.first {

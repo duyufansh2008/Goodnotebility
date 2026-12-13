@@ -19,9 +19,15 @@ struct DocumentReader: View {
     @State private var directory = PreviewFolder()
     @State private var revision = UUID()
     @State private var exporting = false
+    @State private var confirmPreviewExport = false
 
     @State private var showOriginal = false
     private var count: Int { pdf?.pageCount ?? block.webPages?.count ?? chapters.count }
+    private var paired: Bool { Documents.paired(block.mode) }
+    private var visiblePages: Range<Int> { Documents.spreadRange(block.page, count: count, mode: block.mode) }
+    private var fixedPage: Bool {
+        paired || block.webPages != nil || block.markupInk?[block.page] != nil || block.text.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -31,8 +37,8 @@ struct DocumentReader: View {
                         .id(block.mode + revision.uuidString)
                 } else if let player {
                     VideoPlayer(player: player)
-                } else if !showOriginal && block.webPages != nil {
-                    DocumentView(block: block)
+                } else if !showOriginal && block.supportsMarkup && fixedPage && count > 0 {
+                    DocumentView(block: block).padding(.horizontal, 12)
                 } else if !showOriginal && chapters.indices.contains(block.page) {
                     let content = chapters[block.page]
                     if content.hasPrefix("\u{2}") {
@@ -66,13 +72,18 @@ struct DocumentReader: View {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if pdf != nil {
-                        Button { annotating = true } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
+                    if block.supportsMarkup && count > 0 && !showOriginal {
+                        Button { beginMarkup(at: block.page) } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
                         Menu {
                             Picker("阅读方式", selection: $block.mode) {
                                 Text("单页").tag("single")
                                 Text("双页").tag("double")
                                 Text("翻页").tag("flip")
+                            }
+                            if paired {
+                                ForEach(Array(visiblePages), id: \.self) { index in
+                                    Button("批注第 \(index + 1) 页") { beginMarkup(at: index) }
+                                }
                             }
                         } label: { Label("阅读方式", systemImage: "book") }
                     }
@@ -87,11 +98,14 @@ struct DocumentReader: View {
                             Label(showOriginal ? "分页阅读" : "原文件", systemImage: showOriginal ? "book.pages" : "doc.richtext")
                         }
                     }
-                    if let source {
+                    if source != nil || (block.supportsMarkup && count > 0) {
                         Menu {
-                            ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") }
-                            if pdf != nil {
-                                Button { exportPDF() } label: { Label("导出批注 PDF", systemImage: "doc.richtext") }.disabled(exporting)
+                            if let source { ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") } }
+                            if block.supportsMarkup && count > 0 {
+                                Button {
+                                    if block.kind == .pdf { exportPDF() }
+                                    else { confirmPreviewExport = true }
+                                } label: { Label("导出批注 PDF", systemImage: "doc.richtext") }.disabled(exporting)
                             }
                         } label: { Label("分享", systemImage: "square.and.arrow.up") }
                     }
@@ -111,13 +125,11 @@ struct DocumentReader: View {
                 }.presentationDetents([.medium, .large])
             }
             .fullScreenCover(isPresented: $annotating) {
-                if let page = pdf?.page(at: block.page) {
-                    PageMarkup(page: page, ink: block.pageInk?[block.page]) { bytes in
-                        var map = block.pageInk ?? [:]
-                        map[block.page] = bytes
-                        block.pageInk = map
-                        revision = UUID()
-                    }
+                PageMarkup(block: block, pdf: pdf) { bytes in
+                    var map = block.markupInk ?? [:]
+                    map[block.page] = bytes
+                    block.markupInk = map.isEmpty ? nil : map
+                    revision = UUID()
                 }
             }
             .sheet(isPresented: Binding(get: { annotated != nil }, set: { if !$0 { annotated = nil } })) {
@@ -126,21 +138,40 @@ struct DocumentReader: View {
             .alert("无法处理文件", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") { if source == nil { dismiss() } }
             } message: { Text(error ?? "") }
+            .alert("导出分页预览和手写批注？", isPresented: $confirmPreviewExport) {
+                Button("取消", role: .cancel) {}
+                Button("导出") { exportPDF() }
+            } message: {
+                Text("PDF 使用当前分页预览，排版和内容可能与原件不同。原文件和可编辑笔迹保留在画板中。")
+            }
             .task { await open() }
         }
         .onDisappear { player?.pause() }
     }
 
+    private func beginMarkup(at index: Int) {
+        guard (0..<count).contains(index) else { return }
+        if let data = block.markupInk?[index], (try? PKDrawing(data: data)) == nil {
+            error = DocumentError.invalid.localizedDescription
+            return
+        }
+        block.page = index
+        annotating = true
+    }
+
     private var rail: some View {
         HStack(spacing: 16) {
-            Button { block.page -= 1 } label: { Label("上一页", systemImage: "chevron.left") }
-                .disabled(block.page <= 0)
+            Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
+                .disabled(visiblePages.lowerBound == 0)
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
                 .accessibilityLabel("页码")
-            Text("\(block.page + 1) / \(count)").monospacedDigit().font(.footnote)
-            Button { block.page += 1 } label: { Label("下一页", systemImage: "chevron.right") }
-                .disabled(block.page >= count - 1)
+            Group {
+                if visiblePages.count == 2 { Text("\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)") }
+                else { Text("\(block.page + 1) / \(count)") }
+            }.monospacedDigit().font(.footnote)
+            Button { block.page = min(count - 1, visiblePages.upperBound) } label: { Label("下一页", systemImage: "chevron.right") }
+                .disabled(visiblePages.upperBound >= count)
         }
         .labelStyle(.iconOnly).padding(.horizontal, 20).frame(height: 54)
         .frame(maxWidth: 640)
@@ -178,12 +209,12 @@ struct DocumentReader: View {
                 }
                 chapters = block.text.components(separatedBy: "\u{c}")
             case .word, .presentation:
-                if block.webPages == nil && !block.text.isEmpty {
+                if block.webPages == nil {
                     chapters = block.text.components(separatedBy: "\u{c}")
-                    showOriginal = QLPreviewController.canPreview(file as NSURL)
+                    showOriginal = !paired && block.markupInk == nil && QLPreviewController.canPreview(file as NSURL)
                 }
             case .video:
-                let asset = AVURLAsset(url: file)
+                let asset = AVURLAsset(url: file, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
                 if try await asset.load(.isPlayable) { player = AVPlayer(playerItem: AVPlayerItem(asset: asset)) }
             default: break
             }
@@ -289,11 +320,10 @@ private struct PDFReader: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator($page, ink) }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
-        view.displayMode = mode == "double" ? .twoUpContinuous : mode == "flip" ? .singlePage : .singlePageContinuous
+        view.displayMode = mode == "double" ? .twoUpContinuous : mode == "flip" ? .twoUp : .singlePageContinuous
         view.displaysAsBook = false
         view.pageOverlayViewProvider = context.coordinator
         view.displayDirection = mode == "flip" ? .horizontal : .vertical
-        if mode == "flip" { view.usePageViewController(true) }
         view.autoScales = true
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed(_:)),
                                                name: .PDFViewPageChanged, object: view)
@@ -311,69 +341,178 @@ private struct PDFReader: UIViewRepresentable {
 }
 
 private struct PageMarkup: View {
-    let page: PDFPage
-    let ink: Data?
-    let save: (Data?) -> Void
+    let block: BoardBlock
+    let pdf: PDFDocument?
+    let finish: (Data?) -> Void
     @State private var canvas = PKCanvasView()
-    @State private var erasing = false
+    @State private var tool = 0
+    @State private var color: Color = .red
+    @State private var preview: UIImage?
+    @State private var size = CGSize.zero
+    @State private var failed = false
     @Environment(\.dismiss) private var dismiss
-    private var size: CGSize { Documents.pageSize(page) }
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                let fitted = Documents.fit(size, in: proxy.size)
-                ZStack {
-                    Image(uiImage: page.thumbnail(of: CGSize(width: 2048, height: 2048), for: .cropBox))
-                        .resizable().scaledToFit()
-                    MarkupCanvas(canvas: canvas, ink: ink, scale: fitted.width / size.width, erasing: erasing)
-                }
-                .frame(width: fitted.width, height: fitted.height)
-                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                if let preview {
+                    let rect = Documents.fit(size, in: proxy.size)
+                    ZStack {
+                        Image(uiImage: preview).resizable()
+                        MarkupCanvas(view: canvas, tool: tool, color: UIColor(color),
+                                     existing: block.markupInk?[block.page], scale: rect.width / size.width)
+                    }
+                    .frame(width: rect.width, height: rect.height)
+                    .clipped()
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    .clipped()
+                } else if failed {
+                    ContentUnavailableView("无法预览此页", systemImage: "exclamationmark.triangle")
+                } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
-            .navigationTitle("本页批注")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("批注第 \(block.page + 1) 页").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { canvas.undoManager?.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
-                    Button { erasing.toggle() } label: {
-                        Label(erasing ? "钢笔" : "橡皮擦", systemImage: erasing ? "pencil.tip" : "eraser")
-                    }
+                ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        let factor = size.width / max(1, canvas.bounds.width)
-                        let ink = canvas.drawing.transformed(using: CGAffineTransform(scaleX: factor, y: factor))
-                        save(ink.strokes.isEmpty ? nil : ink.dataRepresentation())
+                        guard canvas.tag > 0, canvas.bounds.width > 0 else { return }
+                        let scale = size.width / canvas.bounds.width
+                        let drawing = canvas.drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
+                        finish(drawing.strokes.isEmpty ? nil : drawing.dataRepresentation())
                         dismiss()
-                    }
+                    }.disabled(preview == nil)
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("撤销", systemImage: "arrow.uturn.backward") { canvas.undoManager?.undo() }
+                    Button("重做", systemImage: "arrow.uturn.forward") { canvas.undoManager?.redo() }
+                    Spacer()
+                    ColorPicker("颜色", selection: $color, supportsOpacity: false).labelsHidden()
+                    Picker("工具", selection: $tool) {
+                        Image(systemName: "pencil").tag(0)
+                        Image(systemName: "highlighter").tag(1)
+                        Image(systemName: "eraser").tag(2)
+                    }.pickerStyle(.segmented).frame(maxWidth: 190)
                 }
             }
+        }
+        .interactiveDismissDisabled()
+        .task {
+            var clean = block
+            clean.mode = "single"
+            clean.markupInk = nil
+            guard let dimensions = try? Documents.markupSize(block, index: block.page, pdf: pdf),
+                  let page = await DocumentRasterizer.shared.image(clean, preferredEdge: 2048) else { failed = true; return }
+            size = dimensions
+            preview = page
         }
     }
 }
 
 private struct MarkupCanvas: UIViewRepresentable {
-    let canvas: PKCanvasView
-    let ink: Data?
+    let view: PKCanvasView
+    let tool: Int
+    let color: UIColor
+    let existing: Data?
     let scale: CGFloat
-    let erasing: Bool
-    final class Coordinator { var previous: CGFloat = 1 }
-    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PKCanvasView {
-        canvas.isOpaque = false
-        canvas.backgroundColor = .clear
-        canvas.drawingPolicy = .anyInput
-        canvas.isScrollEnabled = false
-        if let ink, let drawing = try? PKDrawing(data: ink) { canvas.drawing = drawing }
-        return canvas
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.drawingPolicy = .anyInput
+        view.isScrollEnabled = false
+        return view
     }
     func updateUIView(_ view: PKCanvasView, context: Context) {
-        if scale > 0, context.coordinator.previous != scale {
-            let ratio = scale / context.coordinator.previous
+        guard scale.isFinite, scale > 0 else { return }
+        if tool == 2 { view.tool = PKEraserTool(.vector) }
+        else { view.tool = PKInkingTool(tool == 1 ? .marker : .pen, color: color, width: tool == 1 ? 15 : 2.8) }
+        if context.coordinator.scale == 0 {
+            if let existing, let drawing = try? PKDrawing(data: existing) {
+                view.drawing = drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
+            }
+            view.tag = 1
+        } else if scale != context.coordinator.scale {
+            let ratio = scale / context.coordinator.scale
             view.drawing = view.drawing.transformed(using: CGAffineTransform(scaleX: ratio, y: ratio))
-            context.coordinator.previous = scale
         }
-        if erasing { view.tool = PKEraserTool(.bitmap) }
-        else { view.tool = PKInkingTool(.pen, color: .systemRed, width: 2.4) }
+        context.coordinator.scale = scale
+    }
+    final class Coordinator { var scale: CGFloat = 0 }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+}
+
+/// Mounted for the selected video only. Navigation and drawing stay with the
+/// canvas until the user explicitly starts playback over the poster.
+struct BoardVideoPlayer: View {
+    let block: BoardBlock
+    @State private var player: AVPlayer?
+    @State private var file: URL?
+    @State private var loading = false
+    @State private var failed = false
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else if loading {
+                ProgressView().controlSize(.large)
+            } else {
+                Button { failed = false; loading = true } label: {
+                    Image(systemName: failed ? "arrow.clockwise.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 46)).symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(failed ? Text("重试") : Text("播放视频"))
+            }
+        }
+        .task(id: loading) {
+            guard loading else { return }
+            do {
+                let url = try await Documents.videoFile(block)
+                defer { if file != url { try? FileManager.default.removeItem(at: url) } }
+                try Task.checkCancellation()
+                let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+                guard try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
+                try Task.checkCancellation()
+                let video = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                file = url
+                player = video
+                if phase == .active { video.play() }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+            loading = false
+        }
+        .onChange(of: phase) { _, phase in if phase != .active { player?.pause() } }
+        .onDisappear {
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            player = nil
+            if let file { try? FileManager.default.removeItem(at: file) }
+            file = nil
+            loading = false
+        }
+    }
+}
+
+extension Documents {
+    static func videoFile(_ block: BoardBlock) async throws -> URL {
+        guard block.kind == .video, let data = block.data, data.count >= 12,
+              data.count <= maxBytes else { throw DocumentError.invalid }
+        let atom = String(decoding: data.dropFirst(4).prefix(4), as: UTF8.self)
+        let ext: String
+        if data.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) { ext = "webm" }
+        else if data.starts(with: Data("OggS".utf8)) { ext = "ogv" }
+        else if ["ftyp", "moov", "mdat", "wide", "free"].contains(atom) {
+            ext = block.videoType == "video/quicktime" ? "mov" : "mp4"
+        } else { throw DocumentError.unsupported }
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "." + ext)
+        try Task.checkCancellation()
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        return file
     }
 }

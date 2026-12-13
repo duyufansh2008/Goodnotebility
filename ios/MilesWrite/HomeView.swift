@@ -588,7 +588,7 @@ private struct PersonalShelf<Content: View>: View {
                             Button { modal = .account } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
-                                    Text(account.backupMessage.isEmpty ? (account.subject.isEmpty ? copy.local : copy.cloud) : account.backupMessage)
+                                    Text(account.backupMessage.isEmpty ? workspaceLabel : account.backupMessage)
                                     Image(systemName: "chevron.right").font(.caption2)
                                 }.font(.system(size: 14)).foregroundStyle(muted).lineLimit(2)
                             }.accessibilityIdentifier("library-account")
@@ -631,6 +631,11 @@ private struct PersonalShelf<Content: View>: View {
         do { try create() } catch { failure = error.localizedDescription }
     }
 
+    private var workspaceLabel: String {
+        if account.subject.isEmpty { return copy.local }
+        return account.visitingGuest ? copy.guest : copy.cloud
+    }
+
     private func navigate(_ target: DeskPanel) {
         pending = target
         leave()
@@ -647,6 +652,12 @@ private struct PersonalShelf<Content: View>: View {
                 Button("更多画板选项", systemImage: "books.vertical") { navigate(.library) }
                 Button("更新日志", systemImage: "clock") { modal = .journal }
                 Button("账号与云端", systemImage: "person.crop.circle") { modal = .account }
+                if !account.subject.isEmpty {
+                    Button(account.visitingGuest ? "返回账号画板" : "切换到游客画板", systemImage: "person.2") {
+                        do { try account.changeWorkspace(guest: !account.visitingGuest) }
+                        catch { failure = error.localizedDescription }
+                    }.disabled(account.working)
+                }
                 Button("文件", systemImage: "folder") { navigate(.assets) }
                 Button("画布助教", systemImage: "bubble.left") { navigate(.assistant) }
             } label: {

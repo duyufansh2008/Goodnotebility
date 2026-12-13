@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import PencilKit
 
 struct Board {
@@ -12,6 +13,7 @@ struct Board {
     var blocks: [BoardBlock] = []
     var paper = Paper.dots
     var tools: ToolSettings = ToolSettings()
+    var inkGroups: [String: String] = [:]
 
     func offset(in viewport: CGSize) -> CGPoint {
         func axis(_ point: CGFloat, _ available: CGFloat, _ extent: CGFloat) -> CGFloat {
@@ -33,6 +35,7 @@ struct BoardStore {
         var blocks: [BoardBlock]?
         var paper: Paper?
         var tools: ToolSettings?
+        var inkGroups: [String: String]?
     }
 
     func load() throws -> Board {
@@ -48,15 +51,17 @@ struct BoardStore {
               file.center.x.isFinite, file.center.y.isFinite,
               abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
         let blocks = file.blocks ?? []
-        guard Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
+        let groups = file.inkGroups ?? [:]
+        guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
+              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
               blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
         return Board(drawing: try PKDrawing(data: file.strokes), zoom: file.zoom, center: file.center,
-                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings())
+                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups)
     }
 
     static func encode(_ board: Board) throws -> Data {
         let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
-                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools)
+                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(file)
@@ -75,9 +80,10 @@ struct Notebook: Identifiable, Codable, Hashable {
     var name: String
     var filename: String
     var archived = false
-    var store: BoardStore {
-        BoardStore(url: URL.applicationSupportDirectory.appending(path: filename))
-    }
+    // Never honor a path supplied by the decoded index.
+    var directory: URL = .applicationSupportDirectory
+    private enum CodingKeys: String, CodingKey { case id, name, filename, archived }
+    var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
 }
 
 @MainActor
@@ -85,35 +91,75 @@ final class Library: ObservableObject {
     @Published private(set) var books: [Notebook]
     @Published private(set) var current: Notebook
     @Published var problem: String?
-    private static let index = URL.applicationSupportDirectory.appending(path: "Library.json")
+    @Published private(set) var workspace = ""
+    private let root: URL
+    private var directory: URL
     private var locked = false
 
-    init() {
-        let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1", filename: "Notebook.mwpk")
+    static func key(_ subject: String) -> String {
+        guard !subject.isEmpty else { return "" }
+        return SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(root: URL = .applicationSupportDirectory) {
+        self.root = root
+        directory = root
+        let id = UUID()
+        // This placeholder never points at a real notebook. A corrupt index
+        // must not allow the hidden canvas to save over Notebook.mwpk.
+        let first = Notebook(id: id, name: "", filename: id.uuidString + ".mwpk", directory: root)
         current = first
-        books = [first]
-        do {
-            let data = try Data(contentsOf: Self.index)
-            let saved = try JSONDecoder().decode([Notebook].self, from: data)
-            guard let active = saved.first(where: { !$0.archived }),
-                  Set(saved.map(\.id)).count == saved.count,
-                  saved.allSatisfy({ $0.filename == "Notebook.mwpk" || $0.filename == $0.id.uuidString + ".mwpk" })
-            else { throw CocoaError(.fileReadCorruptFile) }
-            books = saved
-            current = active
-        } catch CocoaError.fileReadNoSuchFile {
-            do { try persist(books) } catch { problem = error.localizedDescription }
-        } catch {
-            problem = "无法读取画板目录，已保留文件。请检查可用空间和文件权限。"
+        books = []
+        do { try activate(subject: "") }
+        catch {
             locked = true
+            problem = "无法读取画板目录，已保留文件。请检查可用空间和文件权限。"
         }
     }
 
+    func activate(subject: String) throws {
+        let key = Self.key(subject)
+        if key == workspace, !locked, !books.isEmpty { return }
+        let destination = key.isEmpty ? root :
+            root.appending(path: "Workspaces", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
+        let index = destination.appending(path: "Library.json")
+        var next: [Notebook]
+        do {
+            let data = try Data(contentsOf: index)
+            next = try JSONDecoder().decode([Notebook].self, from: data)
+            guard Set(next.map(\.id)).count == next.count,
+                  Set(next.map(\.filename)).count == next.count,
+                  next.allSatisfy({ $0.filename == "Notebook.mwpk" || $0.filename == $0.id.uuidString + ".mwpk" })
+            else { throw CocoaError(.fileReadCorruptFile) }
+            for i in next.indices { next[i].directory = destination }
+        } catch CocoaError.fileReadNoSuchFile {
+            let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1",
+                                 filename: "Notebook.mwpk", directory: destination)
+            next = [first]
+            try Self.write(next, to: destination)
+        }
+        guard let active = next.first(where: { !$0.archived }) else { throw CocoaError(.fileReadCorruptFile) }
+        // Commit only after successful validation. All paths on pre-existing
+        // controllers remain bound to the previous account's own directory.
+        locked = false
+        problem = nil
+        directory = destination
+        books = next
+        current = active
+        workspace = key
+        Task { await BoardSearchIndex.shared.clear() }
+    }
+
+    private static func write(_ next: [Notebook], to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let index = directory.appending(path: "Library.json")
+        try JSONEncoder().encode(next).write(to: index, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
     private func persist(_ next: [Notebook]) throws {
-        guard !locked, let active = next.first(where: { !$0.archived }) else { throw CocoaError(.fileWriteUnknown) }
-        try FileManager.default.createDirectory(at: Self.index.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: Self.index, options: [.atomic, .completeFileProtectionUnlessOpen])
+        guard !locked, let active = next.first(where: { !$0.archived }),
+              next.allSatisfy({ $0.directory == directory }) else { throw CocoaError(.fileWriteUnknown) }
+        try Self.write(next, to: directory)
         books = next
         current = active
     }
@@ -130,7 +176,7 @@ final class Library: ObservableObject {
     private func add(_ board: Board, title: String, activate: Bool) throws -> Notebook {
         let id = UUID()
         let book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
-                            filename: id.uuidString + ".mwpk")
+                            filename: id.uuidString + ".mwpk", directory: directory)
         try book.store.save(board)
         do { try persist(activate ? [book] + books : books + [book]) }
         catch {
@@ -141,12 +187,14 @@ final class Library: ObservableObject {
     }
 
     func open(_ item: Notebook) throws {
-        var book = item
+        guard item.directory == directory,
+              var book = books.first(where: { $0.id == item.id }) else { throw CocoaError(.fileReadNoSuchFile) }
         book.archived = false
         try persist([book] + books.filter { $0.id != item.id })
     }
 
     func archive(_ item: Notebook) throws {
+        guard item.directory == directory, books.contains(item) else { throw CocoaError(.fileReadNoSuchFile) }
         if books.filter({ !$0.archived }).count == 1 && !item.archived { try create(Board(), title: "") }
         var next = books
         if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }

@@ -2,8 +2,9 @@ import Foundation
 import PencilKit
 import SwiftUI
 
-struct JournalReleases: Decodable {
-    struct Entry: Decodable {
+struct JournalReleases: Decodable, Sendable {
+    struct Entry: Decodable, Equatable, Sendable {
+        let tool: String
         let id: String
         let text: String
         let traditional: String
@@ -13,12 +14,78 @@ struct JournalReleases: Decodable {
     }
     let newestRelease: String
     let items: [Entry]
+    let format: String?
+    let version: Int?
+    let publishedAt: Int64?
+    static let byteLimit = 2 * 1024 * 1024
+    static let cache = URL.applicationSupportDirectory.appending(path: "journal-v1.json")
 
     static func read() throws -> JournalReleases {
         guard let url = Bundle.main.url(forResource: "JournalReleases", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
-        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        return try validated(Data(contentsOf: url), remote: false)
+    }
+
+    // Mirror the public text-only schema and coordinate calculations from src/releases.ts.
+    static func validated(_ data: Data, remote: Bool = true) throws -> Self {
+        let fields: Set<String> = ["tool", "id", "x", "y", "width", "text", "size", "color", "traditional", "english"]
+        let keys: Set<String> = remote ? ["format", "version", "publishedAt", "newestRelease", "items"] : ["newestRelease", "items"]
+        guard data.count <= byteLimit,
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], Set(root.keys) == keys,
+              let rows = root["items"] as? [[String: Any]], (4...2048).contains(rows.count),
+              rows.count.isMultiple(of: 2), rows.allSatisfy({ Set($0.keys) == fields }) else { throw CloudFailure.invalid }
+        let catalog = try JSONDecoder().decode(Self.self, from: data)
+        if remote {
+            guard catalog.format == "miles-write-journal", catalog.version == 1,
+                  let stamp = catalog.publishedAt, stamp > 0,
+                  stamp <= Int64((Date().timeIntervalSince1970 + 86400) * 1000) else { throw CloudFailure.invalid }
+        }
+        let prefix = "000000000000000-release-"
+        let items = catalog.items
+        guard items.count == rows.count, items[0].id == prefix + "title", items[1].id == prefix + "date",
+              items[2].id == catalog.newestRelease else { throw CloudFailure.invalid }
+        var ids = Set<String>()
+        var y: CGFloat = 40
+        for (i, item) in items.enumerated() {
+            let title = i.isMultiple(of: 2)
+            if i >= 2 && title {
+                guard item.id.hasPrefix(prefix), item.id.hasSuffix("-title"), item.id.count <= 96,
+                      item.id.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil,
+                      items[i+1].id == String(item.id.dropLast(5)) + "body" else { throw CloudFailure.invalid }
+                y += 16
+            }
+            let size: CGFloat = i == 0 ? 32 : i == 1 ? 15 : title ? 23 : 17
+            guard ids.insert(item.id).inserted, item.tool == "text",
+                  item.color == (i == 1 ? "#506580" : "#252831"), item.size == size,
+                  item.x == 40, item.width == 544, item.y == y, y < 250_000 else { throw CloudFailure.invalid }
+            for value in [item.text, item.traditional, item.english] {
+                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value.utf16.count <= 4096,
+                      !value.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 10 }) else { throw CloudFailure.invalid }
+            }
+            let lines = item.text.components(separatedBy: "\n").reduce(0) {
+                $0 + max(1, Int(ceil(CGFloat($1.unicodeScalars.count) * size / 544)))
+            }
+            y += CGFloat(lines) * size * 1.5 + 10
+        }
+        return catalog
+    }
+
+    func succeeds(_ previous: Self) -> Bool {
+        guard (publishedAt ?? 0) > (previous.publishedAt ?? 0), items.count >= previous.items.count else { return false }
+        return items.suffix(previous.items.count - 2).map(\.id) == previous.items.dropFirst(2).map(\.id)
+    }
+
+    static func best(at file: URL = JournalReleases.cache) throws -> Self {
+        let bundle = try read()
+        guard let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= byteLimit,
+              let data = try? Data(contentsOf: file), let disk = try? validated(data), disk.succeeds(bundle) else { return bundle }
+        return disk
+    }
+
+    func replacingLocal(_ content: JournalContent, shared: Bool) -> JournalContent {
+        shared || content.revision != 0 ? content : local
     }
 
     var translations: [String: Entry] {
@@ -34,6 +101,37 @@ struct JournalReleases: Decodable {
             ]
         }
         return content
+    }
+}
+
+private final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable {
+    private static let endpoint = URL(string: "https://miles.bar/write/journal-v1.json")!
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func fetch() async throws -> (JournalReleases, Data) {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 18
+        let session = URLSession(configuration: config, delegate: JournalDownload(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (stream, response) = try await session.bytes(from: endpoint)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == endpoint,
+              http.mimeType?.lowercased() == "application/json",
+              http.expectedContentLength <= Int64(JournalReleases.byteLimit) else { throw CloudFailure.invalid }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < JournalReleases.byteLimit else { throw CloudFailure.invalid }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        return (try JournalReleases.validated(data), data)
     }
 }
 
@@ -154,6 +252,8 @@ final class JournalModel: ObservableObject {
     private var owner = ""
     private var online = false
     private var fetching = false
+    private var catalog: JournalReleases?
+    @Published private(set) var updatingSnapshot = false
     private var lastKey: Int64 = 0
     @Published private(set) var edition = ""
     @Published private(set) var generation = 0
@@ -177,7 +277,8 @@ final class JournalModel: ObservableObject {
 
     init() {
         do {
-            let catalog = try JournalReleases.read()
+            let catalog = try JournalReleases.best()
+            self.catalog = catalog
             edition = catalog.newestRelease
             translations = catalog.translations
             try present(catalog.local)
@@ -201,6 +302,43 @@ final class JournalModel: ObservableObject {
         reading = nil
     }
 
+    private var canReplaceSnapshot: Bool {
+        !saving && past.isEmpty && future.isEmpty && editing == nil && reading == nil && !marking
+    }
+
+    func updateSnapshot() async {
+        guard canReplaceSnapshot, !updatingSnapshot else { return }
+        updatingSnapshot = true
+        defer { updatingSnapshot = false }
+        do {
+            let (next, data) = try await JournalDownload.fetch()
+            try Task.checkCancellation()
+            guard canReplaceSnapshot, let catalog, next.succeeds(catalog) else { return }
+            // Other windows may have installed a more recent edition during the request.
+            let file = JournalReleases.cache
+            let disk = try JournalReleases.best(at: file)
+            guard next.succeeds(disk) || next.publishedAt == disk.publishedAt && next.items == disk.items else { return }
+            let updated = next.items != catalog.items
+            let translations = next.translations
+            // Shared rows, revision numbers and tombstones always remain authoritative.
+            let replacement = next.replacingLocal(content, shared: online)
+            let rendered = updated ? try replacement.board(translations: translations, language: language) : nil
+            if next.succeeds(disk) {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            }
+            self.catalog = next
+            guard let rendered else { return }
+            self.translations = translations
+            if !online { edition = next.newestRelease }
+            content = replacement
+            board = rendered
+            generation += 1
+        } catch {
+            // A malformed or unavailable feed leaves the last validated snapshot intact.
+        }
+    }
+
     func activate(_ account: CloudAccount) async {
         if owner != account.subject {
             owner = account.subject
@@ -208,7 +346,11 @@ final class JournalModel: ObservableObject {
             writable = false
             tool = .move
             resetEdits()
-            do { try present(JournalReleases.read().local) }
+            do {
+                let local = try catalog ?? JournalReleases.best()
+                edition = local.newestRelease
+                try present(local.local)
+            }
             catch { failure = error.localizedDescription }
             status = "本机更新日志 · 只读"
         }
@@ -221,15 +363,14 @@ final class JournalModel: ObservableObject {
 
     func refresh(_ account: CloudAccount) async {
         let subject = account.subject
-        guard !subject.isEmpty, owner == subject, !fetching, !saving,
-              past.isEmpty, editing == nil, reading == nil, !marking else { return }
+        guard !subject.isEmpty, owner == subject, !fetching, canReplaceSnapshot else { return }
         fetching = true
         defer { fetching = false }
         do {
             let base = online ? content : JournalContent()
             let data = try await account.request("journal?since=\(base.revision)")
             guard !Task.isCancelled, owner == subject, account.subject == subject,
-                  past.isEmpty, !saving, editing == nil, reading == nil, !marking else { return }
+                  canReplaceSnapshot else { return }
             let next = try base.applying(data)
             if !online || next.revision != base.revision {
                 try present(next)

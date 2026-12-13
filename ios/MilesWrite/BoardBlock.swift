@@ -27,6 +27,9 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var mode: String = "single"
     var notes: [Int: String] = [:]
     var pageInk: [Int: Data]?
+    // Only PDF has a web book anchor. Keep native document markup separate
+    // so older PDF import/export code never mistakes office pages for PDFs.
+    var documentInk: [Int: Data]?
     var webPages: [DocumentPreviewPage]?
     var webTextDocument: Bool?
     var videoType: String?
@@ -35,6 +38,21 @@ struct BoardBlock: Identifiable, Codable, Equatable {
 }
 
 extension BoardBlock {
+    var supportsMarkup: Bool {
+        switch kind {
+        case .pdf, .word, .presentation, .epub: return true
+        default: return false
+        }
+    }
+
+    var markupInk: [Int: Data]? {
+        get { kind == .pdf ? pageInk : documentInk }
+        set {
+            if kind == .pdf { pageInk = newValue }
+            else if supportsMarkup { documentInk = newValue }
+        }
+    }
+
     var valid: Bool {
         id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
         abs(frame.midX) <= 1e8 && abs(frame.midY) <= 1e8 &&
