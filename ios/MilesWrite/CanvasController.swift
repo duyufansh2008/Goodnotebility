@@ -77,7 +77,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let drag = UIPanGestureRecognizer()
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
-    private let liveInk = LiveInk()
+    let liveInk = LiveInk()
     @Published private(set) var status = Status.saved
     @Published private(set) var zoomPercent = 100
     @Published private(set) var canUndo = false

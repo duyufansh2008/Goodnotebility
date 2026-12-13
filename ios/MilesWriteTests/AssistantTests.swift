@@ -124,3 +124,77 @@ final class AssistantTests: XCTestCase {
         XCTAssertTrue(try TutorThread.load(boardID + "other").isEmpty)
     }
 }
+
+extension AssistantTests {
+    func testHistorySearchExportAndLocalReferences() throws {
+        let source = TutorReference(blockID: "private-local-identifier", page: 1, label: "课件 · 2")
+        let sheet = BoardBlock(kind: .sheet, rows: [["面积", "9"]])
+        let turn = TutorTurn(question: "如何计算？", answer: "边长的平方", sources: [source.label],
+                             output: sheet, references: [source])
+        var thread = TutorThread(turns: [turn])
+        thread.customTitle = "../几何"
+        XCTAssertTrue(thread.matches("几何"))
+        XCTAssertTrue(thread.matches("平方"))
+        XCTAssertTrue(thread.matches("课件"))
+        XCTAssertFalse(thread.matches("private-local-identifier"))
+        let url = try thread.export()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        XCTAssertEqual(url.pathExtension, "txt")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(text.contains("面积\t9"))
+        XCTAssertFalse(text.contains(source.blockID))
+        XCTAssertFalse(thread.history.description.contains(source.blockID))
+        let encoded = try PropertyListEncoder().encode(thread)
+        let copy = try PropertyListDecoder().decode(TutorThread.self, from: encoded)
+        XCTAssertEqual(copy.turns.first?.references, [source])
+    }
+
+    @MainActor
+    func testLargeCatalogFindsNamedDocumentAndGuardsReadSet() throws {
+        let target = BoardBlock(id: "private-123", kind: .presentation, title: "几何.pptx", text: "第一章\u{c}第二章")
+        let pick = BoardBlock(kind: .text, title: "选中", text: "已选中")
+        let others = (0..<120).map { BoardBlock(kind: .image, title: "图片\($0)") }
+        let blocks = [target, pick] + others
+        var catalog = TutorCatalog(blocks, question: "打开几何", visible: pick.frame, selectedID: pick.id)
+        XCTAssertEqual(catalog.items.count, 100)
+        XCTAssertEqual(catalog.items.first, pick)
+        XCTAssertEqual(catalog.items[1], target)
+        try catalog.inspect(["ref": 2, "page": 2], current: blocks)
+        XCTAssertEqual(catalog.reads.first?["text"] as? String, "第二章")
+        XCTAssertEqual(catalog.references.first?.page, 1)
+        XCTAssertFalse(catalog.json.description.contains(target.id))
+        XCTAssertThrowsError(try catalog.inspect(["ref": 1, "page": 1], current: [pick] + others))
+        XCTAssertThrowsError(try catalog.check(current: [pick]))
+    }
+
+    func testPreviousProposalCannotDuplicateEditAndTypedCellsKeepStrings() throws {
+        let edit = TutorTurn(question: "请修改", answer: "修改预览", sources: [], output: nil, isEdit: true)
+        XCTAssertThrowsError(try Tutor.output(["kind": "previous", "place": true], previous: edit))
+        let proposal: TutorJSON = ["kind": "sheet", "title": "数据", "rows": [[45, "45"] as [Any]], "place": false]
+        let output = try Tutor.output(proposal, previous: nil)
+        XCTAssertEqual(output.numberCells, [0: 45])
+        let change: TutorJSON = ["action": "cells", "cells": [["row": 1, "column": 1, "value": "45"] as TutorJSON]]
+        let modified = try Tutor.edit(output, change: change)
+        XCTAssertEqual(modified.result.numberCells, [:])
+    }
+}
+
+extension AssistantTests {
+    @MainActor
+    func testVideoFrameRequiresExplicitOneShotPermissionAndLocalMovie() async throws {
+        let item = BoardBlock(kind: .video, title: "clip.mov", data: Data("#EXTM3U\nhttps://invalid.test/media".utf8))
+        var catalog = TutorCatalog([item])
+        let proposal: TutorJSON = ["ref": 1, "page": 7]
+        XCTAssertThrowsError(try catalog.inspect(["ref": 1, "page": 1], current: [item]))
+        do {
+            try await catalog.inspectRequested(proposal, current: [item], allowedVideo: nil)
+            XCTFail("Unapproved video")
+        } catch { XCTAssertTrue(error is TutorError) }
+        do {
+            try await catalog.inspectRequested(proposal, current: [item], allowedVideo: item)
+            XCTFail("Playlist must be rejected before opening an asset")
+        } catch { XCTAssertTrue(error is DocumentError) }
+        XCTAssertTrue(catalog.reads.isEmpty)
+        XCTAssertTrue(catalog.references.isEmpty)
+    }
+}

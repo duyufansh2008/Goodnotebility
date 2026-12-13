@@ -31,7 +31,7 @@ struct AccountPanel: View {
                     signedIn
                 }
                 Section("数据说明") {
-                    Text("本机试写画板由这台设备保留，退出账号不会清除或隐藏本机资料。使用共享设备时请自行移除私人画板。")
+                    Text("本机画板保存在这台设备上，退出账号不会清除或隐藏本机资料。使用共享设备时请自行移除私人画板。")
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                 }
                 .font(.footnote)
@@ -88,6 +88,7 @@ struct AccountPanel: View {
             Section {
                 if account.drive {
                     if account.hasSource {
+                        LabeledContent("当前画板", value: account.sourceTitle)
                         Toggle("同步这块画板", isOn: Binding(
                             get: { account.backupEnabled },
                             set: { on in
@@ -95,7 +96,7 @@ struct AccountPanel: View {
                                 else { account.enableBackup(false) }
                             }
                         ))
-                        .confirmationDialog("将这块画板的笔迹、文字和附件持续同步到当前 Google Drive 的新画板？", isPresented: $confirmBackup, titleVisibility: .visible) {
+                        .confirmationDialog("将“\(account.sourceTitle)”的笔迹、文字和附件持续同步到当前 Google Drive 的新画板？", isPresented: $confirmBackup, titleVisibility: .visible) {
                             Button("开启同步") { account.enableBackup(true) }
                         }
                         if !account.backupMessage.isEmpty {
@@ -131,7 +132,7 @@ struct AccountPanel: View {
             } header: {
                 Text("Google Drive")
             } footer: {
-                Text("手动上传会新建副本。开启同步后，打开画板时会检查 Drive 并上传本机更改。远端有更新时暂停上传，待你选择是否另存。关闭同步、退出或更换账号不会删除任何画板。")
+                Text("手动上传会新建副本。开启同步后，打开画板时会检查 Drive 并上传本机更改。远端有更新时暂停上传，待你选择是否另存。关闭同步、退出或更换账号不会删除任何画板。重新登录后需要再次确认同步。")
             }
             if account.drive, !copies.isEmpty, owner == account.subject {
                 Section("云端画板") {

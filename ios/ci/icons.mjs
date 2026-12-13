@@ -3,6 +3,9 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 const src = readFileSync(new URL('../../src/Icon.svelte', import.meta.url), 'utf8');
 const paths = [...src.matchAll(/(\w+):'([mM][^']+)'/g)];
 if (paths.length < 20) throw Error('Check Icon.svelte format');
+const mark = readFileSync(new URL('../../src/AssistantMark.svelte', import.meta.url), 'utf8').match(/<path id=\{id\+'-mark'\} d="([^"]+)"/);
+if (!mark) throw Error('Check AssistantMark.svelte format');
+paths.push(['', 'assistant-mark', mark[1]]);
 for (const [, key, path] of paths) {
   const out = new URL(`../MilesWrite/Assets.xcassets/desk-${key}.imageset/`, import.meta.url);
   const save = (name, value) => {
@@ -11,7 +14,9 @@ for (const [, key, path] of paths) {
     else if (readFileSync(url, 'utf8') !== value) throw Error('Update ' + name);
   };
   if (!process.argv.includes('--check')) mkdirSync(out, { recursive: true });
-  save(key+'.svg', `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="${key==='more'?3.2:1.7}" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>\n`);
+  save(key+'.svg', key === 'assistant-mark'
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#000000" d="${path}"/></svg>\n`
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="${key==='more'?3.2:1.7}" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>\n`);
   save('Contents.json', JSON.stringify({
     images: [{ filename:key+'.svg', idiom:'universal' }],
     info: { author:'xcode', version:1 },

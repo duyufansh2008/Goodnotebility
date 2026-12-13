@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import PhotosUI
 import UniformTypeIdentifiers
 
 struct AssistantPanel: View {
@@ -10,7 +12,15 @@ struct AssistantPanel: View {
     var summoned = false
     var close: (() -> Void)?
     var search: (() -> Void)?
+    var locate: ((String, Int) -> Void)?
+    var visible: CGRect?
+    var selectedID: String?
     @State private var preview: UIImage?
+    @State private var photo: PhotosPickerItem?
+    @State private var showHistory = false
+    @State private var showingPages = false
+    @State private var source: BoardBlock?
+    @StateObject private var speech = TutorSpeech()
     @State private var didSummon = false
 
     @Environment(\.dismiss) private var dismiss
@@ -29,6 +39,7 @@ struct AssistantPanel: View {
     @State private var pages: [String] = []
     @State private var share: TutorShare?
     @State private var inspect = false
+    @State private var allowedVideo: BoardBlock?
     @State private var added = Set<UUID>()
 
     var body: some View {
@@ -66,6 +77,18 @@ struct AssistantPanel: View {
                     }
                 }
                 .sheet(item: $share) { item in TutorShareSheet(url: item.url) }
+                .sheet(item: $source) { block in
+                    DocumentView(block: block).padding().presentationDragIndicator(.visible)
+                }
+                .sheet(isPresented: $showHistory) {
+                    TutorHistory(threads: $history, selected: thread.id, boardID: boardID, choose: select)
+                }
+                .sheet(isPresented: $showingPages) {
+                    TutorAttachmentReview(name: fileName, pages: $pages)
+                }
+                .onChange(of: photo) { _, item in
+                    if let item { attachPhoto(item) }
+                }
         }
         .deskGlass(radius: 26)
         .task(id: boardID) {
@@ -82,26 +105,25 @@ struct AssistantPanel: View {
                 }
             } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
         }
-        .onDisappear { cancel() }
+        .onDisappear { cancel(); speech.stop() }
     }
 
     private var historyMenu: some View {
         Menu {
             Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
-            if !history.isEmpty {
-                Section("本机历史") {
-                    ForEach(history) { item in Button(item.title) { select(item) } }
-                }
-                Button("删除这段对话", systemImage: "trash", role: .destructive) {
-                    history.removeAll { $0.id == thread.id }
-                    select(history.first ?? TutorThread())
-                    save()
+            Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
+            if !thread.turns.isEmpty {
+                Button("导出对话", systemImage: "square.and.arrow.up") {
+                    do { share = TutorShare(url: try thread.export()) }
+                    catch { errorText = error.localizedDescription }
                 }
             }
         } label: { Text("历史对话").lineLimit(1).font(.subheadline).frame(minHeight: 44) }
     }
 
     private func select(_ item: TutorThread) {
+        speech.stop()
+        allowedVideo = nil
         thread = item
         message = ""
         partial = ""
@@ -134,10 +156,10 @@ struct AssistantPanel: View {
                     ForEach(thread.turns) { turn in
                         Text(turn.question).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                        if !turn.sources.isEmpty {
-                            Label(turn.sources.joined(separator: "、"), systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
-                        }
-                        TutorAnswer(text: turn.answer)
+                        citations(turn)
+                        if turn.isEdit == true {
+                            GroupBox("预览修改") { Text(turn.answer).textSelection(.enabled) }
+                        } else { TutorAnswer(text: turn.answer) }
                         if let block = turn.output {
                             if block.kind == .sheet {
                                 BlockContent(block: block).frame(height: CGFloat(min(280, block.rows.count * 32)))
@@ -170,45 +192,110 @@ struct AssistantPanel: View {
         }
     }
 
-    private func actions(_ turn: TutorTurn) -> some View {
-        HStack {
-            Button(LocalizedStringKey(added.contains(turn.id) ? "已加入" : "加入画板"), systemImage: "plus.square.on.square") {
-                do {
-                    var item = try turn.output ?? Tutor.textBlock(TutorAnswer.split(turn.answer).body)
-                    item.id = UUID().uuidString
-                    apply(item)
-                    added.insert(turn.id)
-                } catch { errorText = error.localizedDescription }
-            }.disabled(added.contains(turn.id))
-            if let block = turn.output, block.kind == .sheet {
-                Button("Excel", systemImage: "square.and.arrow.up") {
-                    do { share = TutorShare(url: try TutorWorkbook.write(block, excel: true)) }
-                    catch { errorText = error.localizedDescription }
+    @ViewBuilder
+    private func citations(_ turn: TutorTurn) -> some View {
+        let refs = turn.references ?? []
+        let files = turn.sources.filter { label in !refs.contains { $0.label == label } }
+        if !files.isEmpty {
+            Label(files.joined(separator: "、"), systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(refs) { ref in
+            Button {
+                guard var item = blocks().first(where: { $0.id == ref.blockID }),
+                      ref.page >= 0, ref.page < Documents.pageCount(item) else {
+                    errorText = String(localized: "资料已改变，请重新提问")
+                    return
                 }
+                if let locate { locate(ref.blockID, ref.page) }
+                else { item.page = ref.page; item.mode = "single"; source = item }
+            } label: { Label(ref.label, systemImage: "arrow.up.right.square").lineLimit(1) }
+            .font(.caption).disabled(request != nil)
+        }
+    }
+
+    private func actions(_ turn: TutorTurn) -> some View {
+        let body = TutorAnswer.split(turn.answer).body
+        let speaking = speech.current == turn.id
+        return HStack(spacing: 8) {
+            if turn.isEdit != true {
+                Button(LocalizedStringKey(added.contains(turn.id) ? "已加入" : "加入画板"), systemImage: "plus.square.on.square") {
+                    do {
+                        var item = try turn.output ?? Tutor.textBlock(body)
+                        item.id = UUID().uuidString
+                        apply(item)
+                        added.insert(turn.id)
+                    } catch { errorText = error.localizedDescription }
+                }.disabled(added.contains(turn.id) || request != nil)
             }
-            Spacer()
-            Button { UIPasteboard.general.string = turn.answer } label: { Label("复制", systemImage: "doc.on.doc").labelStyle(.iconOnly) }
-            Button { message = turn.question } label: { Label("再次提问", systemImage: "arrow.uturn.backward").labelStyle(.iconOnly) }
+            Spacer(minLength: 0)
+            Button {
+                if speaking { speech.stop() }
+                else { speech.read(body, id: turn.id) }
+            } label: {
+                Label(speaking ? String(localized: "停止朗读") : String(localized: "朗读回答"),
+                      systemImage: speaking ? "stop.fill" : "speaker.wave.2").labelStyle(.iconOnly)
+            }.disabled(body.isEmpty)
+            Menu {
+                if let block = turn.output, block.kind == .sheet {
+                    Button("Excel", systemImage: "tablecells") { shareWorkbook(block, excel: true) }
+                    Button("CSV", systemImage: "doc.plaintext") { shareWorkbook(block, excel: false) }
+                }
+                if let data = turn.output?.data, turn.output?.kind == .image {
+                    Button("导出图片", systemImage: "photo") {
+                        do {
+                            let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+                            try data.write(to: file, options: [.atomic, .completeFileProtection])
+                            share = TutorShare(url: file)
+                        } catch { errorText = error.localizedDescription }
+                    }
+                }
+                Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
+                Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request != nil)
+                ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
+            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 24, minHeight: 20) }
         }.font(.subheadline).buttonStyle(.bordered)
+    }
+
+    private func shareWorkbook(_ block: BoardBlock, excel: Bool) {
+        do { share = TutorShare(url: try TutorWorkbook.write(block, excel: excel)) }
+        catch { errorText = error.localizedDescription }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("允许助教检索此画板中的资料", isOn: $inspect)
                 .font(.footnote).disabled(request != nil)
+                .onChange(of: inspect) { _, enabled in if !enabled { allowedVideo = nil } }
             if inspect {
+                let videos = blocks().filter { $0.kind == .video }
+                if !videos.isEmpty {
+                    Menu {
+                        Button("不发送视频帧") { allowedVideo = nil }
+                        ForEach(videos) { video in
+                            Button(video.title) { allowedVideo = video }
+                        }
+                    } label: {
+                        Label(allowedVideo?.title ?? String(localized: "仅本次允许截取视频画面（最多两帧）"), systemImage: "film")
+                            .font(.caption).lineLimit(1)
+                    }.disabled(request != nil)
+                }
                 Text("会发送资料目录，按需读取最多两处内容。修改现有资料前会请你确认。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !pages.isEmpty {
-                Button { pages = []; fileName = "" } label: {
-                    Label("\(fileName) · \(pages.count) 页", systemImage: "xmark.circle.fill")
-                        .font(.caption).lineLimit(1)
+                HStack {
+                    Button { showingPages = true } label: {
+                        Label("\(fileName) · \(pages.count) 页", systemImage: "eye")
+                            .font(.caption).lineLimit(1)
+                    }
+                    Button { pages = []; fileName = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
             HStack(alignment: .bottom) {
                 Menu {
                     Button("选择附件", systemImage: "folder") { picking = true }
+                    PhotosPicker(selection: $photo, matching: .images) { Label("从照片选择", systemImage: "photo") }
                     Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
                 } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
                 .accessibilityLabel("选择附件").disabled(request != nil)
@@ -253,6 +340,17 @@ struct AssistantPanel: View {
         } catch { errorText = error.localizedDescription }
     }
 
+    private func attachPhoto(_ item: PhotosPickerItem) {
+        start("准备附件") {
+            defer { photo = nil }
+            guard let data = try await item.loadTransferable(type: Data.self), data.count <= Documents.maxBytes,
+                  let image = Documents.thumbnail(data, maxPixel: 1200) else { throw DocumentError.invalid }
+            try Task.checkCancellation()
+            pages = [try Tutor.image(image)]
+            fileName = String(localized: "照片")
+        }
+    }
+
     private func attach(_ url: URL) {
         start("准备附件") {
             let screens = try await Tutor.attachment(url)
@@ -295,11 +393,14 @@ struct AssistantPanel: View {
         let question = message.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : message.tutorTrim
         partial = ""
         edit = nil
+        let video = inspect ? allowedVideo : nil
+        allowedVideo = nil
         start("正在读取当前画面") {
             let capture = snapshot()
             preview = capture
             let picture = try Tutor.image(capture)
-            var catalog = TutorCatalog(inspect ? blocks() : [])
+            let eligible = inspect ? blocks().filter { $0.kind != .video || $0 == video } : []
+            var catalog = TutorCatalog(eligible, question: question, visible: visible, selectedID: selectedID)
             while true {
                 try Task.checkCancellation()
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
@@ -311,29 +412,37 @@ struct AssistantPanel: View {
                     if !Task.isCancelled { partial = progress; status = "回答中" }
                 }
                 try Task.checkCancellation()
+                if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
                 var answer = reply.answer
                 var output: BoardBlock?
                 if let value = reply.proposal {
                     switch value["kind"] as? String {
                     case "inspect":
-                        try catalog.inspect(value, current: blocks())
+                        try await catalog.inspectRequested(value, current: blocks(), allowedVideo: video)
+                        try catalog.check(current: blocks())
                         continue
                     case "edit":
                         edit = try catalog.edit(value, current: blocks())
-                        if answer.isEmpty { answer = "请预览下方修改。" }
+                        answer = edit?.summary ?? answer
                     default:
                         output = try Tutor.output(value, previous: thread.turns.last)
-                        if answer.isEmpty { answer = output?.kind == .text ? (output?.text ?? "") : (output?.title ?? "") }
+                        if reply.proposal?["kind"] as? String == "text" || answer.isEmpty {
+                            answer = output?.kind == .text ? (output?.text ?? "") : (output?.title ?? "")
+                        }
                     }
                 }
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
                 let turn = TutorTurn(question: question, answer: answer,
-                                     sources: (pages.isEmpty ? [] : [fileName]) + catalog.sources, output: output)
-                if let output, reply.proposal?["place"] as? Bool == true {
-                    apply(output)
+                                     sources: (pages.isEmpty ? [] : [fileName]) + catalog.sources, output: output,
+                                     references: catalog.references, isEdit: edit != nil)
+                if let output, reply.proposal?["place"] as? Bool == true, !message.tutorTrim.isEmpty {
+                    if reply.proposal?["kind"] as? String == "previous", let prior = thread.turns.last {
+                        if !added.contains(prior.id) { apply(output); added.insert(prior.id) }
+                    } else { apply(output) }
                     added.insert(turn.id)
                 }
                 thread.turns.append(turn)
+                thread.updated = Date()
                 history.removeAll { $0.id == thread.id }
                 history.insert(thread, at: 0)
                 save()
@@ -343,6 +452,177 @@ struct AssistantPanel: View {
                 fileName = ""
                 break
             }
+        }
+    }
+}
+
+/// Speech is local and opt-in. A completed utterance can arrive after the
+/// user has already tapped another answer, so compare the original instance.
+private final class TutorSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published private(set) var current: UUID?
+    private let synthesizer = AVSpeechSynthesizer()
+    private var active: AVSpeechUtterance?
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func read(_ text: String, id: UUID) {
+        stop()
+        let utterance = AVSpeechUtterance(string: text)
+        let language = Tutor.language == "en" ? "en-US" : (Tutor.language == "zh-Hant" ? "zh-TW" : "zh-CN")
+        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        active = utterance
+        current = id
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        active = nil
+        current = nil
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        completed(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        completed(utterance)
+    }
+
+    private func completed(_ utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            if self?.active === utterance {
+                self?.active = nil
+                self?.current = nil
+            }
+        }
+    }
+}
+
+private struct TutorAttachmentReview: View {
+    let name: String
+    @Binding var pages: [String]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
+                        if let separator = page.firstIndex(of: ","),
+                           let data = Data(base64Encoded: String(page[page.index(after: separator)...])),
+                           let image = UIImage(data: data) {
+                            VStack {
+                                Image(uiImage: image).resizable().scaledToFit()
+                                Button(role: .destructive) {
+                                    guard pages.indices.contains(index) else { return }
+                                    pages.remove(at: index)
+                                    if pages.isEmpty { dismiss() }
+                                } label: { Label("移除此页", systemImage: "minus.circle") }
+                            }
+                        }
+                    }
+                }.padding()
+            }
+            .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
+private struct TutorHistory: View {
+    @Binding var threads: [TutorThread]
+    let selected: UUID
+    let boardID: String
+    let choose: (TutorThread) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var renaming: TutorThread?
+    @State private var deleting: TutorThread?
+    @State private var title = ""
+    @State private var error = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                ForEach(threads.filter { $0.matches(search) }) { item in
+                    HStack {
+                        Button {
+                            choose(item)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    if selected == item.id {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                                    }
+                                    Text(item.title).font(.headline).lineLimit(2)
+                                }
+                                Text(item.turns.last?.answer ?? "").lineLimit(2)
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                if let date = item.updated {
+                                    Text(date, format: .dateTime.year().month().day().hour().minute())
+                                        .font(.caption).foregroundStyle(.tertiary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Menu {
+                            Button("重命名", systemImage: "pencil") {
+                                title = item.title
+                                renaming = item
+                            }
+                            Button("删除对话", systemImage: "trash", role: .destructive) { deleting = item }
+                        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+                        .accessibilityLabel("更多")
+                    }
+                    .swipeActions {
+                        Button("删除对话", role: .destructive) { deleting = item }
+                    }
+                }
+            }
+            .overlay {
+                if threads.isEmpty && error.isEmpty {
+                    ContentUnavailableView("暂无对话", systemImage: "bubble.left.and.bubble.right")
+                } else if !threads.contains(where: { $0.matches(search) }) && error.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+            .searchable(text: $search, prompt: "搜索提问、回答或资料")
+            .navigationTitle("历史对话").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("对话名称", text: $title)
+                Button("取消", role: .cancel) {}
+                Button("保存") {
+                    guard let item = renaming, let index = threads.firstIndex(where: { $0.id == item.id }) else { return }
+                    var next = threads
+                    next[index].customTitle = title.tutorTrim.tutorLimit(80)
+                    if persist(next), selected == item.id { choose(next[index]) }
+                }.disabled(title.tutorTrim.isEmpty)
+            }
+            .confirmationDialog("删除这段对话？", isPresented: Binding(get: { deleting != nil },
+                set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
+                Button("删除对话", role: .destructive) {
+                    if persist(threads.filter { $0.id != item.id }), selected == item.id { choose(TutorThread()) }
+                }
+                Button("取消", role: .cancel) {}
+            }
+        }
+    }
+
+    private func persist(_ next: [TutorThread]) -> Bool {
+        do {
+            try TutorThread.persist(next, boardID: boardID)
+            threads = next
+            error = ""
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
         }
     }
 }

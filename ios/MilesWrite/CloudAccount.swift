@@ -165,6 +165,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func refresh() async throws {
+        // First launch and offline use need no network round trip for sign-in.
+        if subject.isEmpty {
+            let cookies = session.configuration.httpCookieStorage?.cookies(for: CloudLogin.endpoint) ?? []
+            guard cookies.contains(where: { $0.name == "write_session" }) else { return }
+        }
         let data = try await request("session")
         try accept(data)
     }
@@ -225,6 +230,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var backupEnabled = false
     @Published private(set) var backupMessage = ""
     var hasSource: Bool { source != nil }
+    var sourceTitle: String { source?.title ?? "" }
 
     // A consent only belongs to this Google login and notebook. Signing in
     // again cannot resume upload of edits made under another user's session.
@@ -332,7 +338,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private nonisolated static func decode(_ data: Data) async throws -> Board {
-        try WebBoard.read(data, viewport: .zero)
+        // PencilKit quantizes serialized points. Hash the same values that
+        // the reopened notebook will produce, not the pre-save doubles.
+        let scene = try WebBoard.read(data, viewport: .zero)
+        return try BoardStore.decode(BoardStore.encode(scene))
     }
 
     private nonisolated static func makeLink(_ copy: CloudCopy, native: Data, cursor: String) async throws -> CloudCheckpoint {
@@ -364,7 +373,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     let snapshot = export ? try source.export() : nil
                     let stored = try Data(contentsOf: url)
-                    var (checkpoint, packs) = try await Self.prepare(stored, source.title, snapshot)
+                    let prepared = try await Self.prepare(stored, source.title, snapshot)
+                    var checkpoint = prepared.0
+                    let packs = prepared.1
                     try Task.checkCancellation()
                     checking = checkpoint.board
                     let client = try await self.driveClient()
@@ -378,7 +389,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         try self.persist(checkpoint, url: url)
                     }
                     delay = 2
-                    self.backupMessage = "已同步到 Drive"
+                    if !checkpoint.pending.isEmpty {
+                        self.dirty = true
+                        self.backupMessage = "上次同步未完成，正在重试"
+                    } else {
+                        self.backupMessage = "已同步到 Drive"
+                    }
                 } catch {
                     if Task.isCancelled { return }
                     self.backupMessage = error.localizedDescription

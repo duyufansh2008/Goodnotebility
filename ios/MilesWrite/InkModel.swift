@@ -57,7 +57,7 @@ struct InkModel {
     /// when joining segments). Only the pen's newest real sample depends on the next callback.
     @discardableResult
     mutating func update(_ samples: [InkSample], predictions: [InkSample] = [], now: TimeInterval? = nil,
-                         ending: Bool = false, changedFrom: Int? = nil) -> Int {
+                         ending: Bool = false, changedFrom: Int? = nil, trackMotion: Bool = false) -> Int {
         let first = max(0, min(consumed, samples.count, changedFrom ?? consumed))
         if first < consumed {
             while let last = sourceIndexes.last, last >= first {
@@ -76,16 +76,14 @@ struct InkModel {
         for index in first..<samples.count {
             let sample = samples[index]
             guard sample.point.x.isFinite, sample.point.y.isFinite, sample.time.isFinite else { continue }
-            let force: CGFloat
-            if ending && sample.force == 0, let previous = raw.last {
-                force = previous.force
-            } else {
-                force = sample.force.isFinite ? min(1, max(0, sample.force)) : 0.5
-            }
+            // UIKit can reset the entire Pencil pose on lift. A final position is
+            // still valuable, but a phony horizontal nib there makes a large blob.
+            let contact = ending && sample.force == 0 ? (raw.last ?? sample) : sample
+            let force = contact.force.isFinite ? min(1, max(0, contact.force)) : 0.5
             let current = InkSample(point: sample.point, time: sample.time, force: force,
-                                    altitude: sample.altitude.isFinite ? min(.pi / 2, max(0, sample.altitude)) : .pi / 2,
-                                    azimuth: sample.azimuth.isFinite ? sample.azimuth : 0,
-                                    roll: sample.roll.isFinite ? sample.roll : 0)
+                                    altitude: contact.altitude.isFinite ? min(.pi / 2, max(0, contact.altitude)) : .pi / 2,
+                                    azimuth: contact.azimuth.isFinite ? contact.azimuth : 0,
+                                    roll: contact.roll.isFinite ? contact.roll : 0)
             if let previous = raw.last {
                 if previous.time > current.time { continue }
                 if previous.point == current.point && previous.force == current.force &&
@@ -106,10 +104,26 @@ struct InkModel {
         stableCount = ending || instrument != .pen || raw.isEmpty ? raw.count : max(1, raw.count - 1)
         let timestamp = samples.last?.time ?? 0
         predictionExpiry = timestamp + 2 * frameDuration
-        if ending || predictions.isEmpty || (now ?? timestamp) >= predictionExpiry {
-            predicted.removeAll(keepingCapacity: true)
-        } else {
-            predicted = forecast(predictions)
+        predicted.removeAll(keepingCapacity: true)
+        if !ending && (now ?? timestamp) < predictionExpiry {
+            if !predictions.isEmpty { predicted = forecast(predictions) }
+            // Do not add the network's lead on top of a system prediction.
+            // Both pass through the same speed, heading and time limits.
+            if trackMotion, let proposal = TrajectoryModel.predict(raw, zoom: zoom, frameDuration: frameDuration),
+               let learned = forecast([proposal]).first, let tip = raw.last {
+                if let system = predicted.last {
+                    let duration = system.time - tip.time
+                    let blend = CGFloat(duration / (learned.time - tip.time))
+                    if blend >= 0.5 && blend <= 1 {
+                        let x = tip.point.x + (learned.point.x - tip.point.x) * blend
+                        let y = tip.point.y + (learned.point.y - tip.point.y) * blend
+                        let p = CGPoint(x: (x + system.point.x) * 0.5, y: (y + system.point.y) * 0.5)
+                        predicted = [tip.moved(to: p, time: system.time)]
+                    }
+                } else if predictions.isEmpty {
+                    predicted = [learned]
+                }
+            }
         }
         return dirty
     }

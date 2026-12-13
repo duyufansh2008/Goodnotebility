@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct TutorEdit {
     let original: BoardBlock
@@ -42,6 +43,11 @@ extension Tutor {
                 let text = try cell(value["value"])
                 summary += "\(UnicodeScalar(64 + c)!)\(r)  \(result.rows[r-1][c-1]) → \(text)\n"
                 result.rows[r-1][c-1] = text
+                let index = (r - 1) * 12 + c - 1
+                if let number = value["value"] as? NSNumber {
+                    if result.numberCells == nil { result.numberCells = [:] }
+                    result.numberCells?[index] = number.doubleValue
+                } else { result.numberCells?[index] = nil }
             }
         case "transform":
             guard let scale = change["scale"] as? Double, (0.1...10).contains(scale),
@@ -71,7 +77,7 @@ extension Tutor {
     static func output(_ value: TutorJSON, previous: TutorTurn?) throws -> BoardBlock {
         guard let kind = value["kind"] as? String, value["place"] is Bool else { throw TutorError() }
         if kind == "previous" {
-            guard let turn = previous else { throw TutorError("还没有上一条回答") }
+            guard let turn = previous, turn.isEdit != true else { throw TutorError("还没有上一条回答") }
             if var previous = turn.output { previous.id = UUID().uuidString; return previous }
             return try textBlock(turn.answer)
         }
@@ -82,7 +88,15 @@ extension Tutor {
             guard let rows = value["rows"] as? [[Any]], (1...60).contains(rows.count),
                   rows.allSatisfy({ (1...12).contains($0.count) }) else { throw TutorError() }
             var block = BoardBlock(kind: .sheet, title: title + ".xlsx")
-            block.rows = try rows.map { try $0.map { try cell($0) } }
+            var numbers = [Int: Double]()
+            block.rows = try rows.enumerated().map { r, row in
+                try row.enumerated().map { c, entry in
+                    let text = try cell(entry)
+                    if let value = entry as? NSNumber { numbers[r * 12 + c] = value.doubleValue }
+                    return text
+                }
+            }
+            block.numberCells = numbers
             block.frame.size = CGSize(width: max(280, (rows.map(\.count).max() ?? 1) * 144), height: rows.count * 42 + 12)
             return block
         }
@@ -130,26 +144,73 @@ struct TutorCatalog {
     private(set) var reads: [TutorJSON] = []
     private(set) var sources: [String] = []
 
-    init(_ values: [BoardBlock]) {
-        items = Array(values.suffix(100).reversed())
+    private(set) var references: [TutorReference] = []
+    private let visible: CGRect?
+    private let selectedID: String?
+
+    init(_ values: [BoardBlock], question: String = "", visible: CGRect? = nil, selectedID: String? = nil) {
+        self.visible = visible
+        self.selectedID = selectedID
         total = values.count
+        if total > 100 {
+            let ranked = values.reversed().map { item -> (BoardBlock, Int) in
+                let name = item.title.isEmpty ? item.text.tutorLimit(42) : (item.title as NSString).deletingPathExtension
+                var rank = selectedID == item.id ? 8 : 0
+                if !name.isEmpty && question.localizedStandardContains(name) { rank += 4 }
+                if item.kind != .text { rank += 2 }
+                if visible?.intersects(item.frame) == true { rank += 1 }
+                return (item, rank)
+            }
+            items = ranked.sorted { $0.1 > $1.1 }.prefix(100).map { $0.0 }
+        } else { items = Array(values.reversed()) }
+    }
+
+    func check(current: [BoardBlock]) throws {
+        for ref in references {
+            guard let original = items.first(where: { $0.id == ref.blockID }), current.contains(original)
+            else { throw TutorError("资料已改变，请重新提问") }
+        }
     }
 
     @MainActor
     var json: TutorJSON {
         let entries = items.enumerated().map { offset, item -> TutorJSON in
             let name = item.title.isEmpty ? String(item.text.prefix(48)) : item.title
-            return ["ref": offset + 1, "name": name.tutorLimit(255), "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
-                    "page": max(1, min(99_999, item.page) + 1), "pages": max(1, min(100_000, Documents.pageCount(item)))]
+            var result: TutorJSON = ["ref": offset + 1, "name": name.tutorLimit(255),
+                "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
+                "visible": visible?.intersects(item.frame) ?? false, "selected": selectedID == item.id]
+            if item.kind != .video {
+                result["page"] = max(1, min(99_999, item.page) + 1)
+                result["pages"] = max(1, min(100_000, Documents.pageCount(item)))
+            }
+            return result
         }
         return ["items": entries, "total": total, "reads": reads]
     }
 
     func target(_ value: TutorJSON, current: [BoardBlock]) throws -> (Int, BoardBlock) {
+        try check(current: current)
         guard let ref = value["ref"] as? Int, ref > 0, ref <= items.count else { throw TutorError() }
         let item = items[ref-1]
         guard current.contains(item) else { throw TutorError("资料已改变，请重新提问") }
         return (ref, item)
+    }
+
+    @MainActor
+    mutating func inspectRequested(_ value: TutorJSON, current: [BoardBlock], allowedVideo: BoardBlock?) async throws {
+        let (ref, item) = try target(value, current: current)
+        guard item.kind == .video else { try inspect(value, current: current); return }
+        guard item == allowedVideo, reads.count < 2, let page = value["page"] as? Int,
+              (1...100_000).contains(page), !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page })
+        else { throw TutorError("请先指定允许截取画面的视频。") }
+        let second = page - 1
+        let frame = try await Tutor.videoFrame(item, second: second)
+        try Task.checkCancellation()
+        let image = try Tutor.image(UIImage(cgImage: frame))
+        reads.append(["ref": ref, "page": page, "text": "{\"seconds\":\(second)}", "image": image])
+        let label = item.title + " · \(second)s"
+        sources.append(label)
+        references.append(TutorReference(blockID: item.id, page: 0, label: label))
     }
 
     @MainActor
@@ -159,6 +220,7 @@ struct TutorCatalog {
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
+        case .video: throw TutorError("请先指定允许截取画面的视频。")
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
             let content = item.text.components(separatedBy: "\u{c}")[page - 1]
@@ -170,11 +232,22 @@ struct TutorCatalog {
             if let note = item.notes[page - 1], !note.isEmpty {
                 read["text"] = (read["text"] as? String ?? "") + "\n" + note.tutorLimit(4000)
             }
-        case .sheet: read["text"] = String(decoding: try JSONEncoder().encode(item.rows), as: UTF8.self).tutorLimit(32_000)
+        case .sheet:
+            let text = String(decoding: try JSONEncoder().encode(item.rows), as: UTF8.self)
+            if text.utf16.count <= 32_000 { read["text"] = text }
+            else { read["image"] = try Tutor.preview(item, page: page) }
+        case .word, .presentation:
+            let pages = item.text.components(separatedBy: "\u{c}")
+            if pages.indices.contains(page - 1), !pages[page - 1].tutorTrim.isEmpty {
+                read["text"] = pages[page - 1].tutorLimit(32_000)
+            } else { read["image"] = try Tutor.preview(item, page: page) }
         default: read["image"] = try Tutor.preview(item, page: page)
         }
         reads.append(read)
-        sources.append(item.title + " · " + String(page))
+        let title = item.title.isEmpty ? item.text.tutorLimit(42) : item.title
+        let label = title + " · " + String(page)
+        sources.append(label)
+        references.append(TutorReference(blockID: item.id, page: page - 1, label: label))
     }
 
     func edit(_ value: TutorJSON, current: [BoardBlock]) throws -> TutorEdit {
@@ -183,5 +256,32 @@ struct TutorCatalog {
             throw TutorError("未查看原始资料，无法修改")
         }
         return try Tutor.edit(item, change: change)
+    }
+}
+
+extension Tutor {
+    static func videoFrame(_ item: BoardBlock, second: Int) async throws -> CGImage {
+        guard item.kind == .video, (0..<100_000).contains(second), let data = item.data,
+              data.count > 12, data.count <= Documents.maxBytes else { throw DocumentError.invalid }
+        // Only local binary movie containers. Never resolve a URL supplied by a model or playlist.
+        let webm = data.starts(with: [0x1a, 0x45, 0xdf, 0xa3])
+        let atom = String(decoding: data.dropFirst(4).prefix(4), as: UTF8.self)
+        guard webm || ["ftyp", "moov", "mdat", "wide", "free"].contains(atom) else { throw DocumentError.unsupported }
+        let ext = webm ? "webm" : (item.videoType == "video/quicktime" ? "mov" : "mp4")
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "." + ext)
+        try Task.checkCancellation()
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let asset = AVURLAsset(url: file, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+        let duration = try await asset.load(.duration)
+        guard duration.seconds.isFinite, Double(second) < duration.seconds else { throw TutorError("视频时间超出范围") }
+        try Task.checkCancellation()
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1080, height: 780)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+        let result = try await generator.image(at: CMTime(value: Int64(second), timescale: 1))
+        return result.image
     }
 }

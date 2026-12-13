@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 @testable import MilesWrite
 
@@ -80,6 +81,54 @@ final class InkModelTests: XCTestCase {
             let knot = model.inkKnot()
             XCTAssertEqual(knot == nil, entry.knot == nil)
             if let knot, let expected = entry.knot { compare([knot.center.x, knot.center.y, knot.radius], expected, "AI gesture") }
+        }
+    }
+
+    func testTrainedTrajectoryOnlyUpdatesTemporaryTip() throws {
+        let curve = [[0.0,0,0],[1,0.1,5],[2,0.3,10],[3,0.6,15],[4,1,20]].map(sample)
+        let dt = 1.0 / 120
+        let p = try XCTUnwrap(TrajectoryModel.predict(curve, zoom: 1, frameDuration: dt))
+        XCTAssertEqual(p.point.x, 5.58254890, accuracy: 1e-6)
+        XCTAssertEqual(p.point.y, 1.84720789, accuracy: 1e-6)
+        XCTAssertNil(TrajectoryModel.predict(curve + [sample([3,1,25])], zoom: 1, frameDuration: dt))
+        XCTAssertNil(TrajectoryModel.predict(curve + [sample([4,1,25])], zoom: 1, frameDuration: dt))
+        var live = InkModel(zoom: 1, settings: ToolSettings(), instrument: .pen)
+        live.frameDuration = dt
+        live.update(curve)
+        XCTAssertTrue(live.predicted.isEmpty)
+        let real = live.points
+        live.update(curve, trackMotion: true)
+        XCTAssertFalse(live.predicted.isEmpty)
+        live.update(curve, ending: true, trackMotion: true)
+        XCTAssertEqual(live.points, real)
+        XCTAssertTrue(live.predicted.isEmpty)
+    }
+
+    func testLiftPreservesPreviewFootprintAndTiltAfterReload() throws {
+        let samples = [[40.0,40,0,0.3,1,2,1], [40,90,6,0.4,1.3,1,0],
+                       [41,92,10,0.5,1.2,1,0.4], [92,80,14,0.22,1.45,2,0.9]].map(sample)
+        for tool in [Instrument.pen, .marker] {
+            var model = InkModel(zoom: 1, settings: ToolSettings(), instrument: tool)
+            model.update(samples)
+            let real = model.points
+            let path = model.path(real)
+            model.update(samples + [sample([92,80,18,0,0,0,0])], ending: true)
+            XCTAssertEqual(real, model.points)
+            let ink = try XCTUnwrap(model.stroke(color: .black))
+            let mask = try XCTUnwrap(ink.mask)
+            let expected = path.boundingBoxOfPath
+            XCTAssertEqual(mask.bounds.minX, expected.minX, accuracy: 0.1)
+            XCTAssertEqual(mask.bounds.maxY, expected.maxY, accuracy: 0.1)
+            XCTAssertEqual(mask.bounds.maxX, expected.maxX, accuracy: 0.1)
+            let drawing = try PKDrawing(data: PKDrawing(strokes: [ink]).dataRepresentation())
+            XCTAssertEqual(drawing.strokes.count, 1)
+            let restored = try XCTUnwrap(drawing.strokes.first?.mask)
+            for p in real { XCTAssertTrue(restored.contains(p.point)) }
+            XCTAssertFalse(restored.contains(CGPoint(x: 84, y: 50)))
+            let scene = Board(drawing: drawing)
+            let web = try WebBoard.export(scene, visible: CGRect(x: 0, y: 0, width: 150, height: 150))
+            let roundTrip = try WebBoard.read(web, viewport: CGSize(width: 150, height: 150))
+            XCTAssertFalse(roundTrip.drawing.strokes.isEmpty)
         }
     }
 

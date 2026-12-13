@@ -55,7 +55,9 @@ enum TutorWorkbook {
             content += #"<row r="\#(r + 1)">"#
             for (c, value) in row.enumerated() {
                 let ref = "\(UnicodeScalar(65 + c)!)\(r + 1)"
-                if let number = Double(value), number.isFinite, value.range(of: #"^-?(0|[1-9]\d{0,13})(\.\d+)?$"#, options: .regularExpression) != nil {
+                if let typed = block.numberCells, let number = typed[r * 12 + c], Double(value) == number, number.isFinite {
+                    content += #"<c r="\#(ref)"><v>\#(number)</v></c>"#
+                } else if block.numberCells == nil, let number = Double(value), number.isFinite, value.range(of: #"^-?(0|[1-9]\d{0,13})(\.\d+)?$"#, options: .regularExpression) != nil {
                     content += #"<c r="\#(ref)"><v>\#(number)</v></c>"#
                 } else {
                     content += #"<c r="\#(ref)" t="inlineStr"><is><t xml:space="preserve">\#(xml(value))</t></is></c>"#

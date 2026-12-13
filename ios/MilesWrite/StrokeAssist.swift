@@ -24,7 +24,13 @@ extension InkModel {
             }
         }
         let ink = PKInk(instrument == .marker ? .marker : .monoline, color: color)
-        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+        // Keep the editable stroke, but constrain PencilKit's spline and end caps
+        // to the same contact footprint that was visible before lift. Normalize
+        // overlapping ellipses and bridges into contours before archiving them.
+        let footprint = shape?.path.copy(strokingWithWidth: shapeWidth, lineCap: .round,
+                                         lineJoin: .round, miterLimit: 1) ?? path(points)
+        let mask = UIBezierPath(cgPath: footprint.normalized(using: .winding))
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()), mask: mask)
     }
 }
 
@@ -37,12 +43,28 @@ final class LiveInk {
     private let outline = CAShapeLayer()
     private var chunks = [CAShapeLayer]()
     private var model: InkModel?
+    private var previewShape: InkModel.Shape?
     private var snapped: (InkModel.Shape, CGPoint)?
     private var cue: Timer?
     private var recent: (knot: InkModel.Knot, time: TimeInterval, path: PKStrokePath)?
     private var pressed: (knot: InkModel.Knot, date: Date)?
     private var consumed = false
     private let prompt = UILabel()
+    private let orb: UIVisualEffectView = {
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) { effect = UIGlassEffect(style: .regular) }
+        else { effect = UIBlurEffect(style: .systemMaterial) }
+        let view = UIVisualEffectView(effect: effect)
+        view.frame.size = CGSize(width: 50, height: 50)
+        view.isUserInteractionEnabled = false
+        view.layer.cornerRadius = 25
+        view.clipsToBounds = true
+        let mark = UIImageView(image: UIImage(named: "desk-assistant-mark"))
+        mark.frame = view.bounds.insetBy(dx: 10, dy: 10)
+        mark.tintColor = .label
+        view.contentView.addSubview(mark)
+        return view
+    }()
     private var hold: Timer?
     private var expiry: Timer?
     private let stride = 64
@@ -58,6 +80,8 @@ final class LiveInk {
         prompt.layer.cornerRadius = 12
         prompt.clipsToBounds = true
         prompt.isUserInteractionEnabled = false
+        orb.isHidden = true
+        canvas.addSubview(orb)
         canvas.addSubview(prompt)
         group.addSublayer(forecast)
         group.addSublayer(outline)
@@ -66,12 +90,65 @@ final class LiveInk {
         outline.fillColor = nil
     }
 
+    private func hideCue() {
+        prompt.isHidden = true
+        orb.isHidden = true
+        orb.layer.removeAllAnimations()
+        group.removeAnimation(forKey: "summon")
+        group.isHidden = false
+    }
+
+    private func showCue(_ knot: InkModel.Knot, in canvas: PKCanvasView) {
+        let z = canvas.zoomScale
+        let center = CGPoint(x: knot.center.x * z, y: knot.center.y * z)
+        let bounds = canvas.bounds
+        orb.center = center
+        orb.isHidden = false
+        prompt.sizeToFit()
+        prompt.bounds.size.width += 28
+        prompt.bounds.size.height += 10
+        let margin = min(bounds.width / 2, prompt.bounds.width / 2 + 6)
+        prompt.center = CGPoint(x: max(bounds.minX + margin, min(bounds.maxX - margin, center.x)),
+                                y: center.y > bounds.maxY - 90 ? center.y - 50 : center.y + 50)
+        prompt.isHidden = false
+        canvas.bringSubviewToFront(orb)
+        canvas.bringSubviewToFront(prompt)
+        UIAccessibility.post(notification: .announcement, argument: prompt.text)
+        guard !UIAccessibility.isReduceMotionEnabled else { group.isHidden = true; return }
+        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+        scale.values = [0.28, 1.08, 1]
+        scale.keyTimes = [0, 0.7, 1]
+        let appear = CABasicAnimation(keyPath: "opacity")
+        appear.fromValue = 0
+        appear.toValue = 1
+        let show = CAAnimationGroup()
+        show.animations = [scale, appear]
+        show.duration = 0.3
+        show.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        orb.layer.add(show, forKey: "appear")
+        let vanish = CABasicAnimation(keyPath: "transform")
+        vanish.fromValue = NSValue(caTransform3D: group.transform)
+        let end = CGAffineTransform(translationX: center.x, y: center.y)
+            .scaledBy(x: z * 0.32, y: z * 0.32)
+            .translatedBy(x: -knot.center.x, y: -knot.center.y)
+        vanish.toValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(end))
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = group.opacity
+        fade.toValue = 0
+        let dissolve = CAAnimationGroup()
+        dissolve.animations = [vanish, fade]
+        dissolve.duration = 0.35
+        dissolve.isRemovedOnCompletion = false
+        dissolve.fillMode = .forwards
+        group.add(dissolve, forKey: "summon")
+    }
+
     func cancel() {
         hold?.invalidate()
         hold = nil
         cue?.invalidate()
         cue = nil
-        prompt.isHidden = true
+        hideCue()
         pressed = nil
         consumed = false
         expiry?.invalidate()
@@ -80,6 +157,7 @@ final class LiveInk {
         chunks.removeAll(keepingCapacity: true)
         forecast.path = nil
         outline.path = nil
+        previewShape = nil
         snapped = nil
         model = nil
     }
@@ -110,15 +188,16 @@ final class LiveInk {
         if let (shape, held) = snapped {
             if moved(held, sample.point, zoom: board.canvas.zoomScale) {
                 cue?.invalidate()
-                prompt.isHidden = true
-                outline.path = shape.adjusted(from: held, to: sample.point).path
-            } else { outline.path = shape.path }
+                hideCue()
+                previewShape = shape.adjusted(from: held, to: sample.point)
+            } else { previewShape = shape }
+            outline.path = previewShape?.path
             return
         }
         let oldDeadline = model?.holdDeadline
         let dirty = model?.update(trace.samples, predictions: trace.preview,
                                   now: ProcessInfo.processInfo.systemUptime,
-                                  changedFrom: trace.dirtyIndex) ?? 0
+                                  changedFrom: trace.dirtyIndex, trackMotion: board.trace.observePredictions) ?? 0
         guard let model, !model.points.isEmpty else { return }
         let count = (model.points.count + stride - 1) / stride
         while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
@@ -142,7 +221,7 @@ final class LiveInk {
         if board.askGesture {
             if oldDeadline != model.holdDeadline {
                 pressed = nil
-                prompt.isHidden = true
+                hideCue()
                 armAssistant(sample, in: board)
             } else if sample.force >= 0.68, prompt.isHidden, let cue,
                       cue.fireDate.timeIntervalSinceNow > 0.24 {
@@ -156,6 +235,7 @@ final class LiveInk {
                     guard let board, let model = live.model, let tip = model.raw.last?.point,
                           let shape = model.fittedShape() else { return }
                     live.snapped = (shape, tip)
+                    live.previewShape = shape
                     live.chunks.forEach { $0.isHidden = true }
                     live.forecast.path = nil
                     live.outline.strokeColor = live.color.cgColor
@@ -177,17 +257,12 @@ final class LiveInk {
         cue = schedule(sample.time + wait) { [weak board] live in
             guard let board, board.askGesture, let model = live.model,
                   let knot = live.pressed?.knot ?? model.inkKnot() else { return }
-            let bounds = board.canvas.bounds
-            let x = min(bounds.maxX-116, max(bounds.minX+116, knot.center.x * model.zoom))
-            let y = knot.center.y * model.zoom
-            live.prompt.frame = CGRect(x: x-110, y: y + (y > bounds.maxY-90 ? -68 : 34), width: 220, height: 34)
-            live.prompt.isHidden = false
-            board.canvas.bringSubviewToFront(live.prompt)
+            live.showCue(knot, in: board.canvas)
             live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
                 guard let board, board.askGesture, board.view.window != nil,
                       board.view.window?.windowScene?.activationState == .foregroundActive else { return }
                 current.consumed = true
-                current.prompt.isHidden = true
+                current.hideCue()
                 current.chunks.forEach { $0.isHidden = true }
                 current.outline.path = nil
                 if let pressed = current.pressed {
@@ -214,11 +289,10 @@ final class LiveInk {
     func finish(_ trace: StrokeTrace, in board: CanvasController) {
         defer { cancel() }
         guard !consumed, var model, let end = trace.samples.last else { return }
-        let held = model.holdDeadline.map { end.time >= $0 } ?? false
         model.update(trace.samples, ending: true, changedFrom: trace.dirtyIndex)
-        let shape = snapped.map { fit, held in
-            moved(held, end.point, zoom: model.zoom) ? fit.adjusted(from: held, to: end.point) : fit
-        } ?? (held && board.shapeAssist ? model.fittedShape() : nil)
+        // Commit the shape the user saw. A late timer or a lift coordinate must
+        // never snap a freehand stroke or adjust the preview after the fact.
+        let shape = previewShape
         guard let stroke = model.stroke(color: color, shape: shape) else { return }
         var drawing = board.canvas.drawing
         drawing.strokes.append(stroke)

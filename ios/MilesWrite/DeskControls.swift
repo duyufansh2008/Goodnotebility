@@ -115,7 +115,15 @@ extension WritingDesk {
         return AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               summoned: tutorAuto, close: { tutorVisible = false },
-                              search: { if saveCurrent() { panel = .search } })
+                              search: { if saveCurrent() { panel = .search } },
+                              locate: { id, index in
+                                  guard let block = board.blocks.first(where: { $0.id == id }) else { return }
+                                  if index >= 0 && index != block.page { page(block, index - block.page) }
+                                  board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
+                                  board.instrument = .move
+                                  board.selected = id
+                                  tutorVisible = false
+                              }, visible: board.visible, selectedID: board.selected)
             .id(account.subject)
             .frame(width: w, height: h)
             .overlay(alignment: .top) {

@@ -76,18 +76,63 @@ struct TutorStream {
     }
 }
 
+struct TutorReference: Identifiable, Codable, Equatable {
+    let blockID: String
+    let page: Int
+    let label: String
+    var id: String { blockID + "-" + String(page) }
+}
+
 struct TutorTurn: Identifiable, Codable {
     var id = UUID()
     let question: String
     let answer: String
     let sources: [String]
     let output: BoardBlock?
+    var references: [TutorReference]?
+    var isEdit: Bool?
 }
 
 struct TutorThread: Identifiable, Codable {
     var id = UUID()
     var turns: [TutorTurn] = []
-    var title: String { turns.first?.question.tutorLimit(36) ?? "新对话" }
+    var updated: Date?
+    var customTitle: String?
+    var title: String {
+        if let name = customTitle?.tutorTrim, !name.isEmpty { return name.tutorLimit(80) }
+        return turns.first?.question.tutorLimit(36) ?? String(localized: "新对话")
+    }
+
+    func matches(_ query: String) -> Bool {
+        let term = query.tutorTrim
+        if term.isEmpty || title.localizedStandardContains(term) { return true }
+        return turns.contains { turn in
+            turn.question.localizedStandardContains(term) || turn.answer.localizedStandardContains(term) ||
+            turn.sources.contains { $0.localizedStandardContains(term) }
+        }
+    }
+
+    func transcript() -> String {
+        var lines = [title]
+        for turn in turns {
+            lines.append(String(localized: "提问") + "\n" + turn.question)
+            if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
+            lines.append(String(localized: "回答") + "\n" + turn.answer)
+            if let output = turn.output, output.kind == .sheet {
+                lines.append(output.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n"))
+            }
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    func export() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stem = title.replacingOccurrences(of: #"[/\\:*?"<>|\x00-\x1f]"#, with: "_", options: .regularExpression)
+        let url = directory.appendingPathComponent(stem.tutorLimit(56) + ".txt")
+        try Data(transcript().utf8).write(to: url, options: [.atomic, .completeFileProtection])
+        return url
+    }
 
     static func location(_ boardID: String) -> URL {
         let hash = SHA256.hash(data: Data(boardID.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -202,7 +247,7 @@ enum Tutor {
 
     @MainActor
     static func previews(_ item: BoardBlock) throws -> [String] {
-        let count = item.kind == .pdf ? min(2, Documents.pageCount(item)) : 1
+        let count = min(2, Documents.pageCount(item))
         guard count > 0 else { throw TutorError() }
         return try (1...count).map { try preview(item, page: $0) }
     }
