@@ -22,6 +22,10 @@ final class SettingsNavigationTests: XCTestCase {
             add(screenshot)
         }
 
+        button("tool-search").tap()
+        XCTAssertTrue(button("chat-close").isHittable)
+        capture("Canvas assistant")
+        button("chat-close").tap()
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)

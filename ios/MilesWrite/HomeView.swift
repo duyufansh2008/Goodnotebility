@@ -17,7 +17,7 @@ extension WritingDesk {
                     showSettings = true
                 }, route: { target in
                     showLibrary = false
-                    panel = target
+                    if target == .assistant { showTutor(auto: false) } else { panel = target }
                 })
             } else {
                 PublicHome(account: account, start: {
@@ -543,10 +543,17 @@ private struct PersonalShelf: View {
     let route: (DeskPanel) -> Void
     @State private var failure: String?
     private let copy = HomeCopy.active
+    @Environment(\.colorScheme) private var scheme
     private let accent = Color(UIColor(inkHex: "#155fc5"))
+    private var muted: Color { adaptive("#54647b", "#afbed3") }
+    private var line: Color { adaptive("#ced7e1", "#485263") }
+    private func adaptive(_ light: String, _ dark: String) -> Color {
+        Color(UIColor(inkHex: scheme == .dark ? dark : light))
+    }
+
     private let palettes = [
-        ["#4887dc", "#2156a5"], ["#368a82", "#195a57"], ["#bd7452", "#8b4732"],
-        ["#816ac1", "#544197"], ["#496a94", "#243f69"], ["#ad6781", "#783953"]
+        ["#547ec0", "#36599c"], ["#569587", "#346d64"], ["#cf7352", "#a3432c"],
+        ["#8b79b0", "#63528c"], ["#bc8b45", "#82582b"], ["#5c8194", "#365260"]
     ]
 
     var body: some View {
@@ -555,18 +562,19 @@ private struct PersonalShelf: View {
             ScrollView {
                 VStack(spacing: 0) {
                     header(compact: compact)
-                    HStack(alignment: .center) {
+                    HStack(alignment: .center, spacing: 12) {
+                        let size = compact ? 26 : max(29, min(42, frame.size.width * 0.04))
                         VStack(alignment: .leading, spacing: 9) {
                             Text(copy.boards)
-                                .font(.system(size: compact ? 26 : max(29, min(42, frame.size.width * 0.04)), weight: .bold))
-                                .tracking(-1).accessibilityAddTraits(.isHeader)
+                                .font(.system(size: size, weight: .bold))
+                                .tracking(-size * 0.04).accessibilityAddTraits(.isHeader)
                             Text(account.backupMessage.isEmpty ? copy.local : account.backupMessage)
-                                .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(2)
+                                .font(.system(size: 14)).foregroundStyle(muted).lineLimit(2)
                         }
                         Spacer(minLength: 5)
                         Button(action: newBook) {
                             HStack(spacing: 7) {
-                                Image(systemName: "plus")
+                                DeskIcon("plus", size: 21)
                                 Text(copy.create)
                             }
                             .font(.system(size: compact ? 14 : 15, weight: .semibold))
@@ -577,14 +585,16 @@ private struct PersonalShelf: View {
                         .padding(.bottom, compact ? 22 : 28)
                     shelf(compact: compact)
                 }
-                .padding(.horizontal, compact ? 18 : max(22, min(74, frame.size.width * 0.05)))
-                .padding(.vertical, 24)
-                .frame(maxWidth: 1260)
+                .padding(.horizontal, compact ? 18 : 30)
+                .padding(.top, 26)
+                .padding(.bottom, 60)
+                .frame(maxWidth: 1080)
                 .frame(maxWidth: .infinity)
             }
         }
         .buttonStyle(.plain)
-        .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
+        .foregroundStyle(adaptive("#172437", "#edf3ff"))
+        .background(adaptive("#f6f7fa", "#1c2128").ignoresSafeArea())
         .alert("Miles Write", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -617,11 +627,37 @@ private struct PersonalShelf: View {
         }
     }
 
+    // Opening a board moves it to the head of Library.books. Respect default
+    // board numbers and distribute the rest by UUID, independent of recency.
+    private var folios: [UUID: Int] {
+        var assigned: [UUID: Int] = [:]
+        var used = Set<Int>()
+        let books = library.books.sorted { $0.id.uuidString < $1.id.uuidString }
+        if let first = books.first(where: { $0.filename == "Notebook.mwpk" }) {
+            assigned[first.id] = 0
+            used.insert(0)
+        }
+        let prefix = String(localized: "画板") + " "
+        for book in books where assigned[book.id] == nil && book.name.hasPrefix(prefix) {
+            if let n = Int(book.name.dropFirst(prefix.count)), n > 0, n <= books.count, used.insert(n - 1).inserted {
+                assigned[book.id] = n - 1
+            }
+        }
+        var next = 0
+        for book in books where assigned[book.id] == nil {
+            while used.contains(next) { next += 1 }
+            assigned[book.id] = next
+            next += 1
+        }
+        return assigned
+    }
+
     private func shelf(compact: Bool) -> some View {
+        let numbers = folios
         let columns = compact ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())] : [GridItem(.adaptive(minimum: 204), spacing: 26)]
         return LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 27 : 36) {
             ForEach(library.books.filter { !$0.archived }) { item in
-                let position = library.books.firstIndex(where: { $0.id == item.id }) ?? 0
+                let position = numbers[item.id] ?? 0
                 Button {
                     do { try open(item) } catch { failure = error.localizedDescription }
                 } label: {
@@ -638,13 +674,16 @@ private struct PersonalShelf: View {
             Button(action: newBook) {
                 VStack(alignment: .leading, spacing: 13) {
                     ZStack {
-                        HomeDots(step: 15, color: Color(UIColor(inkHex: "#bfcadb")))
-                        Image(systemName: "plus").font(.system(size: 23)).foregroundStyle(accent)
-                            .frame(width: 38, height: 38).background(Color(UIColor.systemBackground), in: Circle())
+                        HomeDots(step: 15, color: line)
+                        DeskIcon("plus", size: 24).foregroundStyle(adaptive("#185fc4", "#9cc6ff"))
+                            .frame(width: 38, height: 38).background(adaptive("#ffffff", "#2a313b"), in: Circle())
                     }
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(.gray.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5])))
+                    .overlay(UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6,
+                                                   bottomTrailingRadius: 13, topTrailingRadius: 13)
+                        .stroke(line, style: StrokeStyle(lineWidth: 1.5, dash: [5])))
                     .aspectRatio(1.46, contentMode: .fit)
-                    Text(copy.blank).font(.system(size: compact ? 15 : 16, weight: .medium)).foregroundStyle(.secondary)
+                    Text(copy.blank).font(.system(size: compact ? 15 : 16, weight: .medium))
+                        .foregroundStyle(muted).padding(.leading, 3)
                 }
             }
         }
@@ -665,6 +704,7 @@ private struct HomeCover: View {
                                                bottomTrailingRadius: 13, topTrailingRadius: 13)
             ZStack(alignment: .topLeading) {
                 shape.fill(edge).offset(y: 5)
+                shape.fill(Color(UIColor(inkHex: "#bac2ce"))).offset(y: 3)
                 shape.fill(.white).offset(y: 2)
                 ZStack(alignment: .topLeading) {
                     LinearGradient(colors: [Color(UIColor(inkHex: colors[0])), edge],
@@ -677,25 +717,59 @@ private struct HomeCover: View {
                         .init(color: .white.opacity(0.13), location: 0.066),
                         .init(color: .clear, location: 0.08)
                     ], startPoint: .leading, endPoint: .trailing)
-                    Path { path in
-                        for line in 0...2 {
-                            let y = (0.80 + CGFloat(line) * 0.07) * h
-                            path.move(to: CGPoint(x: 0.14 * w, y: y))
-                            path.addCurve(to: CGPoint(x: 1.03 * w, y: h * 0.3 + CGFloat(line) * 7),
-                                          control1: CGPoint(x: 0.41 * w, y: y - 0.65 * h),
-                                          control2: CGPoint(x: 0.66 * w, y: y + 0.17 * h))
-                        }
-                    }.stroke(.white.opacity(0.37), lineWidth: 1.4)
+                    pattern.applying(CGAffineTransform(scaleX: w / 260, y: h / 154))
+                        .stroke(.white.opacity(0.37), lineWidth: 1.4 * w / 260)
                     Text(String(format: "%02d", index + 1)).font(.custom("Georgia-Italic", size: compact ? 20 : 26))
                         .foregroundStyle(.white).padding(.leading, w * 0.13).padding(.top, h * 0.12)
                     Rectangle().fill(edge).frame(width: w * 0.04)
-                        .overlay(LinearGradient(colors: [.black.opacity(0.2), .white.opacity(0.1), .black.opacity(0.22)],
-                                                startPoint: .leading, endPoint: .trailing))
+                        .overlay(LinearGradient(stops: [
+                            .init(color: .black.opacity(0.2), location: 0),
+                            .init(color: .white.opacity(0.067), location: 0.2),
+                            .init(color: .black.opacity(0.067), location: 0.85),
+                            .init(color: .black.opacity(0.267), location: 1)
+                        ], startPoint: .leading, endPoint: .trailing))
                         .shadow(color: .black.opacity(0.18), radius: 2, x: 1)
                         .offset(x: w * 0.87)
                 }.clipShape(shape)
             }
             .shadow(color: Color(UIColor(inkHex: "#162e4c")).opacity(0.18), radius: 8, y: 6)
         }
+    }
+
+    // Library.svelte's six cover designs, expressed in their 260 × 154 viewBox.
+    private var pattern: Path {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        var path = Path()
+        switch index % 6 {
+        case 0:
+            for dy: CGFloat in [0, 5] {
+                path.move(to: pt(-8, 96 + dy))
+                path.addQuadCurve(to: pt(89, 70 + dy), control: pt(30, 26 + dy))
+                path.addQuadCurve(to: pt(191, 65 + dy), control: pt(148, 114 + dy))
+                path.addQuadCurve(to: pt(310, 38 + dy), control: pt(234, 16 + dy))
+            }
+        case 1:
+            path.move(to: pt(22, 160))
+            path.addCurve(to: pt(135, 89), control1: pt(116, -20), control2: pt(235, 42))
+            path.addCurve(to: pt(261, 37), control1: pt(35, 136), control2: pt(113, -9))
+        case 2:
+            path.addLines([pt(-7, 128), pt(64, 52), pt(101, 88), pt(145, 31), pt(233, 122), pt(277, 45)])
+            path.move(to: pt(23, 130))
+            path.addLines([pt(23, 130), pt(70, 77), pt(105, 110), pt(162, 58), pt(225, 129)])
+        case 3:
+            path.move(to: pt(10, 156))
+            path.addQuadCurve(to: pt(196, 62), control: pt(199, -36))
+            path.addCurve(to: pt(226, 33), control1: pt(192, 165), control2: pt(18, 54))
+        case 4:
+            path.move(to: pt(24, 142))
+            path.addQuadCurve(to: pt(114, 64), control: pt(144, 10))
+            path.addQuadCurve(to: pt(179, 62), control: pt(84, 118))
+            path.addQuadCurve(to: pt(251, 36), control: pt(274, 6))
+        default:
+            path.move(to: pt(-7, 96))
+            path.addCurve(to: pt(117, 65), control1: pt(68, 109), control2: pt(74, 1))
+            path.addCurve(to: pt(231, 29), control1: pt(160, 129), control2: pt(141, 168))
+        }
+        return path
     }
 }

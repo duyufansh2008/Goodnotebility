@@ -44,7 +44,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case library, recognition, journal, search, editor, account, assistant, summoned, share, scanner, help, assets
+    case library, recognition, journal, search, editor, account, assistant, share, scanner, help, assets
     var id: String { rawValue }
 }
 
@@ -53,6 +53,10 @@ struct WritingDesk: View {
     @AppStorage("hasEntered") var hasEntered = false
     @AppStorage("writeAppearance") var appearance = "system"
     @State var showLibrary = false
+    @State var tutorVisible = false
+    @State var tutorAuto = false
+    @State var tutorOrigin: CGPoint?
+    @State var tutorOffset = CGSize.zero
     @State var showSettings = false
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
@@ -126,7 +130,7 @@ struct WritingDesk: View {
                 if let point { beginText(at: point); board.textPoint = nil }
             }
             .onChange(of: board.ask) { _, go in
-                if go { board.ask = false; panel = .summoned }
+                if go { board.ask = false; showTutor(auto: true) }
             }
             .task {
                 bindSync()

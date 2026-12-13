@@ -8,6 +8,10 @@ struct AssistantPanel: View {
     let blocks: () -> [BoardBlock]
     let apply: (BoardBlock) -> Void
     var summoned = false
+    var close: (() -> Void)?
+    var search: (() -> Void)?
+    @State private var preview: UIImage?
+    @State private var didSummon = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var history: [TutorThread] = []
@@ -28,14 +32,30 @@ struct AssistantPanel: View {
     @State private var added = Set<UUID>()
 
     var body: some View {
-        NavigationStack {
-            transcript
-                .navigationTitle("画布助教")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) { historyMenu.disabled(request != nil || !ready) }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { preview = snapshot() } label: {
+                    HStack(spacing: 6) {
+                        if let preview {
+                            Image(uiImage: preview).resizable().scaledToFill().frame(width: 40, height: 30)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        Text("本次画面").font(.subheadline).lineLimit(1)
+                    }
+                }.accessibilityLabel("刷新当前画面").disabled(request != nil)
+                Spacer(minLength: 0)
+                if let search {
+                    Button { search() } label: { DeskIcon("search", size: 18).frame(width: 34, height: 44) }
+                        .accessibilityIdentifier("chat-search").accessibilityLabel("搜索画板")
                 }
+                historyMenu.disabled(request != nil || !ready)
+                Button {
+                    if let close { close() } else { dismiss() }
+                } label: { DeskIcon("close", size: 18).frame(width: 36, height: 44) }
+                    .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
+            }.padding(.horizontal, 14).padding(.top, 6).foregroundStyle(.primary)
+            Divider()
+            transcript
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .image, .plainText, .commaSeparatedText,
                     UTType(filenameExtension: "xlsx") ?? .data, UTType(filenameExtension: "docx") ?? .data,
@@ -47,12 +67,15 @@ struct AssistantPanel: View {
                 }
                 .sheet(item: $share) { item in TutorShareSheet(url: item.url) }
         }
+        .deskGlass(radius: 26)
         .task(id: boardID) {
             do {
                 history = try TutorThread.load(boardID)
                 thread = history.first ?? TutorThread()
                 ready = true
-                if summoned {
+                preview = snapshot()
+                if summoned && !didSummon {
+                    didSummon = true
                     thread = TutorThread()
                     message = String(localized: "请帮我理解当前画布上的内容")
                     send()
@@ -75,7 +98,7 @@ struct AssistantPanel: View {
                     save()
                 }
             }
-        } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
+        } label: { Text("历史对话").lineLimit(1).font(.subheadline).frame(minHeight: 44) }
     }
 
     private func select(_ item: TutorThread) {
@@ -98,12 +121,15 @@ struct AssistantPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if thread.turns.isEmpty && request == nil {
-                        Text("想了解画面里的哪一步？").font(.title2.weight(.medium))
+                        Button {
+                            message = String(localized: "请帮我理解当前画布上的内容")
+                            send()
+                        } label: {
+                            Label("讲解当前画面", systemImage: "arrow.up.right")
+                                .font(.body.weight(.medium)).frame(minHeight: 44)
+                        }.disabled(!ready)
                         Text("发送问题会附上当前画面。选择附件时只上传预览，PDF 最多取前两页。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        ForEach(["逐步讲解这道题", "整理成可编辑表格", "根据画面出三道练习题"], id: \.self) { prompt in
-                            Button(LocalizedStringKey(prompt)) { message = NSLocalizedString(prompt, comment: "") }.buttonStyle(.bordered)
-                        }
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(thread.turns) { turn in
                         Text(turn.question).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
@@ -270,7 +296,9 @@ struct AssistantPanel: View {
         partial = ""
         edit = nil
         start("正在读取当前画面") {
-            let picture = try Tutor.image(snapshot())
+            let capture = snapshot()
+            preview = capture
+            let picture = try Tutor.image(capture)
             var catalog = TutorCatalog(inspect ? blocks() : [])
             while true {
                 try Task.checkCancellation()

@@ -80,6 +80,7 @@ extension WritingDesk {
                         .position(x: size.width / 2, y: max(30, geo.safeAreaInsets.top + 20))
                         .allowsHitTesting(false)
                 }
+                if tutorVisible { tutor(in: size) }
                 if let block = editingInPlace {
                     InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
                         if let result { board.apply(result, centerNew: false) }
@@ -90,6 +91,42 @@ extension WritingDesk {
             .buttonStyle(.plain)
         }
         .ignoresSafeArea(.container)
+    }
+
+    func showTutor(auto: Bool) {
+        guard !tutorVisible else { return }
+        board.selected = nil
+        if board.instrument == .lasso { board.instrument = .pen }
+        tutorAuto = auto
+        tutorOffset = .zero
+        if auto, let point = board.summonCenter {
+            tutorOrigin = CGPoint(x: (point.x-board.visible.minX)*board.canvas.zoomScale,
+                                  y: (point.y-board.visible.minY)*board.canvas.zoomScale)
+        } else { tutorOrigin = nil }
+        tutorVisible = true
+    }
+
+    private func tutor(in size: CGSize) -> some View {
+        let origin = tutorOrigin ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        let w = min(448, max(1, size.width - 28)), h = min(500, max(1, size.height - 78))
+        let left = origin.x + w + 30 <= size.width ? origin.x + 18 : origin.x - w - 18
+        let x = max(12, min(size.width-w-12, left + tutorOffset.width))
+        let y = max(64, min(size.height-h-14, origin.y-h*0.4 + tutorOffset.height))
+        return AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
+                              snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
+                              summoned: tutorAuto, close: { tutorVisible = false },
+                              search: { if saveCurrent() { panel = .search } })
+            .id(account.subject)
+            .frame(width: w, height: h)
+            .overlay(alignment: .top) {
+                Capsule().fill(.secondary.opacity(0.55)).frame(width: 36, height: 4)
+                    .frame(width: 88, height: 24).contentShape(Rectangle())
+                    .gesture(DragGesture(coordinateSpace: .global).onEnded { value in
+                        tutorOffset.width = x - left + value.translation.width
+                        tutorOffset.height = y - (origin.y-h*0.4) + value.translation.height
+                    })
+            }
+            .offset(x: x, y: y)
     }
 
     func beginText(at point: CGPoint) {
@@ -199,9 +236,9 @@ extension WritingDesk {
                     } else { board.instrument = tool }
                 }
             }
-            dockButton("search", "搜索", step, false) {
+            dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
-                if saveCurrent() { panel = .search }
+                if tutorVisible { tutorVisible = false } else { showTutor(auto: false) }
             }
             dockButton("settings", "设置", step, false) { closePopups(); showSettings = true }
         }.padding(4).deskMaterial()

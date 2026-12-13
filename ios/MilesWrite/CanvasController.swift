@@ -82,6 +82,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected) } }
     @Published var palette = false
     @Published var openSelected = false
+    var summonCenter: CGPoint?
     @Published var ask = false
     @Published var inkSelection: PKDrawing?
     @Published var textPoint: CGPoint?

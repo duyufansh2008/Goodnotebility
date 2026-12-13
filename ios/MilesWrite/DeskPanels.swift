@@ -28,7 +28,7 @@ extension WritingDesk {
                         try library.open(book)
                     }
                 }
-            }, ask: { panel = .assistant })
+            }, ask: { if !tutorVisible { showTutor(auto: false) } })
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -51,10 +51,10 @@ extension WritingDesk {
                             let copy = try WebBoard.read(data, viewport: board.canvas.bounds.size)
                             try create(copy, name)
                          })
-        case .assistant, .summoned:
+        case .assistant:
             AssistantPanel(session: account.session, boardID: account.subject + ":" + book.id.uuidString,
                            snapshot: { board.snapshot() }, blocks: { board.blocks },
-                           apply: { board.apply($0) }, summoned: target == .summoned)
+                           apply: { board.apply($0) })
                 .id(account.subject)
                 .presentationDetents([.fraction(0.42), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.42)))

@@ -195,6 +195,7 @@ final class LiveInk {
                     _ = drawing.strokes.popLast()
                     board.replaceInk(drawing)
                 }
+                board.summonCenter = knot.center
                 board.ask = true
             }
         }
