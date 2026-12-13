@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-12-local-search-title":["從個人首頁開啟畫板，搜尋手寫內容","Find boards and handwriting in your library"],
+  "2026-12-12-local-search-body":["進入個人空間後會先看到全部畫板。點左上角的首頁按鈕即可返回。\n在「設定 → 搜尋」開啟本機搜尋後才下載辨識檔案。搜尋畫板名稱、文字、手寫或文件內容，點結果回到原處。用套索圈住筆跡，還能校對、複製或插入文字。","Your library opens first. Tap Home on any board to return.\nTurn on on-device search in Settings → Search to download recognition files. Search board titles, handwriting, text and documents, then open a match at its source. Lasso handwriting to review, copy or insert the recognized text."],
   "2026-12-11-public-oauth-brand-title":["公開首頁與 Google 授權說明","Public homepage and Google authorization details"],
   "2026-12-11-public-oauth-brand-body":["Miles-write 的公開首頁一律顯示產品介紹與試寫畫板，登入後從獨立入口開啟個人畫板。隱私政策與服務條款說明 Google 授權範圍和助教使用限制。助教只產生文字、試算表和固定樣板的教學圖。","The Miles-write homepage always shows the product introduction and practice board. A separate entry opens personal boards after sign-in. The privacy policy and terms explain Google permissions and tutor limits. The tutor outputs text, spreadsheets and diagrams from fixed educational templates."],
   "2026-12-11-privacy-details-title":["補充隱私權政策和資料刪除說明","Expanded privacy policy and data deletion instructions"],

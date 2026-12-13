@@ -113,6 +113,7 @@ export async function enter(page,url,role='user'){
   }else if(new URL(url).hostname==='127.0.0.1')await fixtureSession(page,url);
   else assert.equal((await (await page.request.get(new URL('api/session',url).href)).json()).role,'user','Supply an authenticated Google browser context');
   await page.goto(new URL(role==='admin'?'admin.html':workspacePath,url).href);
+  await page.locator('.library [data-board]').first().click();
   await page.waitForFunction(()=>{
     const c=document.querySelector('canvas.paper.ready');
     return c && c.dataset.renderer!=='initializing';
@@ -127,6 +128,7 @@ export async function enterRenderFixture(page,url){
   await page.route('**/write/api/**',route=>route.fulfill({json:{role:'user',subject:'fixture-preview'}}));
   await page.addInitScript(()=>localStorage.setItem('miles-write-tutorial-seen:fixture-preview','yes'));
   await page.goto(new URL(workspacePath,url).href);
+  await page.locator('.library [data-board]').first().click();
   await page.waitForFunction(()=>{
     const paper=document.querySelector('canvas.paper.ready');
     return paper && paper.dataset.renderer!=='initializing';

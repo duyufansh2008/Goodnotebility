@@ -17,7 +17,7 @@ try{
         await p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
         assert.equal(await p.locator('input').count(),0);
         await fixtureSession(p,url,role==='admin'?'fixture-owner':'fixture-unverified');
-        await p.goto(url+'open.html');
+        await p.goto(url+'open.html');await p.locator('.library [data-board]').first().click();
         await p.locator('.paper.ready').waitFor();
         assert.equal((await (await req(p,'session')).json()).role,role);
         assert.equal(await p.getByRole('button',{name:'画布选项'}).count(),0);

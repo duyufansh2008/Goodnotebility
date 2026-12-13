@@ -46,7 +46,7 @@ try {
       await page.getByRole('button',{name:'结束采样'}).waitFor();
       const CDP=safari?null:await ctx.newCDPSession(page);
       async function marks(waitGPU=false) {
-        await page.goto(url+'open.html');
+        await page.goto(url+'open.html');await page.locator('.library [data-board]').first().click();
         if(waitGPU) await page.waitForFunction(()=>document.querySelector('canvas.paper')?.dataset.renderer?.startsWith('webgpu'));
         else await page.locator('canvas.paper.ready').waitFor();
         if(CDP){

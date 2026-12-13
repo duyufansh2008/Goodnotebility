@@ -18,6 +18,9 @@
   import DocumentPlacement from './DocumentPlacement.svelte';
   import type { boardControls } from './BoardControls';
   import {placeChat,readChat,saveChat,chatBounds,cameraForChat,type BoardChat} from './board-chat';
+  import {rotatedBounds} from './rotation';
+  import type {Hit,LocalSearch} from './search/types';
+  import type {Box} from './ink';
   import {pdfAnchor} from './pdf-ink';
   import BookReader from './BookReader.svelte';
   import {spreadFrame} from './book-spread';
@@ -47,11 +50,11 @@
 
   import {importDocument} from './local-media';
   import {genericName,previewPages} from './assistant-media';
-  type WorkspaceProps={autoNaming:boolean;cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
-    selectBoard:(id:number|'settings')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
+  type WorkspaceProps={hit?:Hit;search?:LocalSearch;changed:(id:number,batch:[string,Item|null][])=>void;autoNaming:boolean;cloudStatus:string;enabled:boolean;google:boolean;titles:Record<number,string>;renameBoard:(id:number,title:string,manual?:boolean)=>Promise<void>;role:Role;board:number;boards:number[];initialDoc:string;
+    selectBoard:(id:number|'settings'|'home')=>void;createBoard:(doc?:DocumentItem)=>Promise<void>};
   type Demo={title:string;items:(width:number,height:number)=>Item[]};
   type PublicProps=({policy:Policy;demo?:never} | {demo:Demo;policy?:never}) & Partial<Record<keyof WorkspaceProps,never>>;
-  let {policy,demo,autoNaming=false,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
+  let {policy,demo,search,hit,changed,autoNaming=false,cloudStatus='',enabled=false,google=false,titles={},renameBoard,role='offline',board=-1,boards=[],initialDoc='',selectBoard,createBoard}:
     (WorkspaceProps & {policy?:never;demo?:never}) | PublicProps=$props();
   const policyCopy=$derived(policy?.copy[language]);
   const temporary=$derived(!!(policy || demo));
@@ -431,6 +434,7 @@
         const ext=(doc.name || '').match(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i)?.[0] || (doc.kind==='pdf'?'.pdf':'');
         const name=result.file.replace(/\.(pdf|png|jpe?g|webp|avif|gif|heic|heif|bmp)$/i,'')+ext;
         if(await titleDocument(db,board,doc,name) && !disposed && engine.scene.documents.get(doc.id)?.name===doc.name){
+          changed?.(board,[[doc.id,{...doc,name}]]);
           const renamed={...current,name};
           engine.setStroke(renamed,true);
           renameInHistory(renamed);
@@ -625,6 +629,7 @@
       while(dirty.size){
         const batch=[...dirty];
         if(journal)await journal.write(batch);else await saveChange(db!,batch,board);
+        if(!journal && board>0)changed?.(board,batch);
         for(const [id,item] of batch)if(dirty.get(id)===item)dirty.delete(id);
         channel?.postMessage(batch.map(([id])=>id));
       }
@@ -810,11 +815,64 @@
     engine.camera={x:b.x+(width-w/zoom)/2,y:b.y+(height-h/zoom)/2,zoom};
     engine.changed();
   }
+  let highlight=$state.raw<Box>(),highlightTimer:ReturnType<typeof setTimeout>;
+  function focusHit(found:Hit){
+    if(!found.id)return;
+    const item=engine.scene.get(found.id);
+    if(!item)return;
+    let box=found.box;
+    if(item.tool==='document'){
+      const index=Math.max(0,(found.page??1)-1);
+      if(item.kind==='epub'){
+        rememberPage(item.id,index+1);openBook(item);return;
+      }
+      const frame=pageFrames(item)[index];
+      if(!frame)return;
+      goToPage(item,index,true);
+      box=frame.box;
+      const r=found.region;
+      if(r){
+        const {x,y}=frame.rect,{width,height}=frame.page;
+        const sx=found.kind==='ink'?width/640:width,sy=found.kind==='ink'?sx:height;
+        box=rotatedBounds(item,{x:x+r.x*sx,y:y+r.y*sy,right:x+r.right*sx,bottom:y+r.bottom*sy});
+      }
+    }else if(item.tool==='text')box=blockBox(item);
+    if(!box)return;
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const zoom=Math.max(.125,Math.min(2,(w-84)/Math.max(1,box.right-box.x),(h-154)/Math.max(1,box.bottom-box.y)));
+    engine.camera={x:(box.x+box.right-w/zoom)/2,y:(box.y+box.bottom-h/zoom)/2,zoom};
+    engine.changed();highlight=box;
+    highlightTimer=setTimeout(()=>highlight=undefined,2800);
+  }
+  let recognition=$state<HTMLDialogElement>(),transcript=$state(''),readingInk=$state(false);
+  async function readSelection(){
+    if(!search || readingInk || !inkBox)return;
+    const original=lassoStrokes;
+    readingInk=true;
+    try{
+      const value=await search.recognize(prepareMove(engine.scene,original));
+      if(disposed || !search || original!==lassoStrokes)return;
+      if(!value){message(tr('没有识别到文字'));return;}
+      transcript=value;recognition?.showModal();
+    }catch{message(tr('暂时无法识别，请在设置中检查本机搜索'));}
+    finally{readingInk=false;}
+  }
+  function insertTranscript(){
+    if(!inkBox || !transcript.trim())return;
+    const {x,bottom,right}=inkBox;
+    const text:TextItem={id:newId(),tool:'text',x,y:bottom+14,width:Math.max(220,Math.min(760,right-x)),
+      text:transcript.trim(),size:sizes.text,color:colors.text};
+    recognition?.close();leaveLasso();add([text]);selecting=true;selectBlock(text,text);
+  }
+  async function copyTranscript(){
+    try{await navigator.clipboard.writeText(transcript);recognition?.close();message(tr('已复制文字'));}
+    catch{recognition?.querySelector('textarea')?.select();message(tr('请手动复制选中文字'));}
+  }
   function toggleFiles(){
     stopInkPreview();
     finishText();clearSelection();stopReveal();panel=false;filesOpen=!filesOpen;
   }
-  async function switchTo(target:number|'new'|'settings'|DocumentItem){
+  async function switchTo(target:number|'new'|'settings'|'home'|DocumentItem){
     if(switching || placement || (typeof target!=='object' && (target===board || busy)))return;
     switching=true;
     try{
@@ -822,7 +880,7 @@
       finishText();clearLasso();engine.finish();await flush();
       if(dirty.size)throw Error(tr("当前画板尚未保存，请先导出备份"));
       closePanels();saveView();
-      if(typeof target==='number' || target==='settings')selectBoard?.(target);
+      if(typeof target==='number' || target==='settings' || target==='home')selectBoard?.(target);
       else await createBoard?.(target==='new'?undefined:target);
     }catch(err){message((err as Error).message || tr("无法打开画板"));}
     finally{switching=false;}
@@ -896,6 +954,7 @@
     finally{busy='';}
   }
   function key(e:KeyboardEvent) {
+    if(recognition?.open)return;
     if(e.target instanceof Element && e.target.closest('.book-reader,.board-media'))return;
     if(readonly || busy || placement || switching || previewing || (e.target instanceof Element && e.target.closest('.assistant-frame,.board-controls,[data-glass-popup],.plain-options')) || e.isComposing || e.keyCode===229)return;
     if((e.target as HTMLElement)?.closest('.cell textarea'))return;
@@ -1082,7 +1141,8 @@
       try{namingEligible=localStorage.getItem(namingKey())==='yes';}catch{}
       scheduleNames();
       const first=documents.find(d=>d.id===initialDoc);if(first)goToPage(first,0,true);
-      if(!log){
+      if(hit && !log)focusHit(hit);
+      else if(!log){
         const anchor={x:canvas.clientWidth-72,y:80};
         const object=readChat(board,engine.camera,anchor,boardViewport());
         if(object)openAssistant(anchor,false,undefined,object);
@@ -1092,7 +1152,7 @@
     }
     void initialize();
     const timer=journal?setInterval(refresh,2000):undefined;
-    return ()=>{clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',cloudApplied);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
+    return ()=>{clearTimeout(highlightTimer);clearInterval(timer);resumeGlass();window.removeEventListener('beforeunload',beforeLeave);disposed=true;gone=true;window.removeEventListener('write-cloud-applied',cloudApplied);clearTimeout(nameTimer);clearTimeout(clipboardTimer);naming?.abort();window.removeEventListener('online',online);clearTimeout(arrivalTimer);window.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('pagehide',saveEditor);paper.removeEventListener('pointerdown',dismiss,true);paper.removeEventListener('wheel',dismiss,true);stopReveal();
       engine.dispose();channel?.close();db?.close();clearTimeout(viewTimer);clearTimeout(noteTimer);};
   });
@@ -1118,8 +1178,23 @@
   {/if}
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
+  {#if highlight}
+    <div class="search-mark" aria-hidden="true" style:left={(highlight.x-camera.x)*camera.zoom-5+'px'} style:top={(highlight.y-camera.y)*camera.zoom-5+'px'}
+      style:width={(highlight.right-highlight.x)*camera.zoom+10+'px'} style:height={(highlight.bottom-highlight.y)*camera.zoom+10+'px'}></div>
+  {/if}
+  {#if lasso && search && !log}
+    <dialog class="transcript" bind:this={recognition} aria-label={tr('识别手写文字')}>
+      <h2>{tr('识别手写文字')}</h2>
+      <textarea aria-label={tr('识别结果')} bind:value={transcript} maxlength="16000" spellcheck="false"></textarea>
+      <div>
+        <button onclick={()=>recognition?.close()}>{tr('取消')}</button>
+        <button onclick={copyTranscript} disabled={!transcript.trim()}>{tr('复制文字')}</button>
+        <button onclick={insertTranscript} disabled={!transcript.trim() || transcript.length>16000}>{tr('插入文字')}</button>
+      </div>
+    </dialog>
+  {/if}
   {#if lasso && !filesOpen && !placement && !assistant}
-    <Lasso {camera} box={previewBox ?? inkBox} count={lassoStrokes.length} grouped={groupedInk}
+    <Lasso recognize={search?readSelection:undefined} {readingInk} {camera} box={previewBox ?? inkBox} count={lassoStrokes.length} grouped={groupedInk}
       select={inkSelect} clear={clearLasso} transform={transformSelection} group={groupInk}
       wheel={e=>engine.wheel(e)}/>
   {/if}
@@ -1158,6 +1233,8 @@
       {/each}
     </article>
   {:else if !demo}
+    <button type="button" class="return-home material" use:glass aria-label={tr('返回主页')} title={tr('返回主页')}
+      disabled={!!busy || switching || !!placement || (!loaded && !log)} onclick={()=>switchTo('home')}><Icon name="home"/></button>
     <div class="board-controls" class:named={!log && !!titles[board]} title={log?undefined:titles[board]} use:mountBoards></div>
     {#if recording && !log && !temporary}
       <div class="frame-readout">{tr('浏览器')} {browserFps ?? '—'} · {tr('平移缩放')} {navigationFps ?? '—'} FPS{#if writingFps!==undefined} · {tr('书写')} {writingFps} FPS{/if}</div>
@@ -1233,3 +1310,17 @@
   {#if cue}<AssistantCue {cue}/>{/if}
 
 </svelte:element>
+
+<style>
+  .return-home{position:absolute;z-index:2;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--control-bg,#ffffffda);color:var(--control-text,#234363)}
+  .return-home + .board-controls{left:calc(max(14px,env(safe-area-inset-left)) + 52px)}
+  .search-mark{position:absolute;pointer-events:none;z-index:2;border:2px solid #d68100;border-radius:7px;background:#ffcc3938}
+  @media(prefers-reduced-motion:no-preference){.search-mark{animation:highlight 2.8s ease-out both}@keyframes highlight{0%,10%{opacity:0}24%,73%{opacity:1}100%{opacity:0}}}
+  .transcript{width:min(440px,94%);background:var(--write-panel,#fff);color:inherit;padding:22px;border:1px solid #838d9a55;border-radius:22px;box-shadow:0 14px 72px #1f2d4440;margin:auto}
+  .transcript::backdrop{background:#17243642}
+  .transcript h2{margin:0 0 14px;font-size:18px}
+  .transcript textarea{font:inherit;font-size:17px;color:inherit;width:100%;height:140px;resize:vertical;background:#8b9dc412;border-radius:12px;padding:12px;border:1px solid #8190a480}
+  .transcript div{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .transcript button{font:inherit;color:inherit;border-radius:20px;padding:0 12px;height:44px;background:#8190a420}
+  .transcript button:last-child{background:#155fc5;color:#fff}
+</style>

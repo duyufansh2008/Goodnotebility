@@ -5,7 +5,8 @@
   import {glass} from './glass';
   import Icon from './Icon.svelte';
 
-  let {camera,box,count,grouped,select,clear,transform,group,wheel}:{
+  let {recognize,readingInk,camera,box,count,grouped,select,clear,transform,group,wheel}:{
+    recognize?:()=>void;readingInk:boolean;
     camera:Camera;
     box?:Box;
     count:number;
@@ -112,6 +113,7 @@
     </div>
     <div class="lasso-actions material" role="group" aria-label={tr('所选笔迹操作')} use:glass>
       <span class="lasso-count" aria-live="polite">{tr('已选 {0} 笔',count)}</span>
+      {#if recognize}<button type="button" disabled={readingInk} onclick={recognize}>{tr(readingInk?'识别中…':'识别文字')}</button>{/if}
       <button type="button" disabled={count<2 && !grouped} onclick={group}>{tr(grouped?'取消分组':'分组')}</button>
       <button type="button" aria-label={tr('清除套索选区')} title={tr('清除套索选区')} onclick={clear}><Icon name="close"/></button>
     </div>
@@ -134,4 +136,5 @@
   .lasso-actions button{width:auto;min-width:40px;height:40px;padding:0 7px}
   .lasso-count{font-size:.82rem}
   @media(max-width:620px){.lasso-actions{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 54px)}}
+  @media(max-width:460px){.lasso-count{display:none}}
 </style>

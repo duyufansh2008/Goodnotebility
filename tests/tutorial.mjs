@@ -32,7 +32,7 @@ try {
           observer.observe(document,{subtree:true,childList:true});
         });
       });
-      await page.goto(url+'open.html');
+      await page.goto(url+'open.html');await page.locator('.library [data-board]').first().click();
       const heading=page.getByRole('heading',{name:'Getting started',exact:true});
       await heading.waitFor();
       await page.waitForFunction(()=>document.activeElement?.textContent==='Getting started');
@@ -72,7 +72,7 @@ try {
 
       await fixtureSession(page,url,'second-user',{tutorial:true});
       await page.emulateMedia({reducedMotion:'reduce'});
-      await page.goto(url+'open.html');
+      await page.goto(url+'open.html');await page.locator('.library [data-board]').first().click();
       await heading.waitFor();
       await page.locator('.tutorial-ink').waitFor();
       const reduced=await page.locator('.tutorial-ink').evaluate(canvas=>({
