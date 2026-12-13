@@ -9,7 +9,7 @@ extension WritingDesk {
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds
-                InkRecognition(drawing: selected, rect: box, workspace: library.workspace) { text in
+                InkRecognition(drawing: selected, rect: box) { text in
                     let rect = CGRect(x: box.minX, y: box.maxY + 14,
                                       width: max(220, min(760, box.width)), height: max(60, box.height))
                     board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
@@ -18,8 +18,8 @@ extension WritingDesk {
                 }
             }
         case .search:
-            BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page in
-                openResult(book, point: point, id: id, page: page)
+            BoardSearch(books: library.books.filter { !$0.archived }, navigate: { book, point, id, page, bounds in
+                openResult(book, point: point, id: id, page: page, bounds: bounds)
             }, ask: { showLibrary = false; showTutor(auto: false) })
         case .editor:
             NavigationStack {
@@ -52,10 +52,10 @@ extension WritingDesk {
         }
     }
 
-    func openResult(_ book: Notebook, point: CGPoint, id: String?, page: Int?) {
+    func openResult(_ book: Notebook, point: CGPoint, id: String?, page: Int?, bounds: CGRect? = nil) {
         guard !book.archived, book.directory == library.current.directory,
               let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
-        let target = Destination(point: point, block: id, page: page)
+        let target = Destination(point: point, block: id, page: page, bounds: bounds)
         perform {
             if library.current.id == entry.id { navigate(target) }
             else { try library.open(entry); destination = target }

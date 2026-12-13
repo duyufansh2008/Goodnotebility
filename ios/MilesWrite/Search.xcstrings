@@ -1020,6 +1020,91 @@
           }
         }
       }
+    },
+    "手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting is recognized on this device. Turn this on to download PaddleOCR for images and scans. The index stays on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫由系統在本機辨識。開啟後下載 PaddleOCR 辨識圖片和掃描檔，索引僅儲存在這台裝置上。"
+          }
+        }
+      }
+    },
+    "无法下载图片识别模型。请重试，手写识别仍可使用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not download the image model. Try again. Handwriting recognition is still available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法下載圖片辨識模型。請重試，手寫辨識仍可使用。"
+          }
+        }
+      }
+    },
+    "无法清除索引，请重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not clear the index. Try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法清除索引，請重試。"
+          }
+        }
+      }
+    },
+    "无法读取或更新本机索引。请清除缓存后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read or update the local index. Clear the cache and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取或更新本機索引。請清除快取後重試。"
+          }
+        }
+      }
+    },
+    "画板或识别模型已更新，请重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The board or model changed. Try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板或辨識模型已更新，請重試。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

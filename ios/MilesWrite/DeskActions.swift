@@ -45,6 +45,7 @@ extension WritingDesk {
     func navigate(_ target: Destination) {
         guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
             board.go(to: target.point)
+            if let bounds = target.bounds { board.highlightSearch(bounds) }
             return
         }
         if let page = target.page, (0..<Documents.pageCount(item)).contains(page), item.page != page {

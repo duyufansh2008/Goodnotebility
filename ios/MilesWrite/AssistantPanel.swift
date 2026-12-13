@@ -44,7 +44,6 @@ struct AssistantPanel: View {
     @State private var share: TutorShare?
     @AppStorage("tutorSearchWorkspace") private var inspect = true
     @AppStorage("localOCR") private var localOCR = false
-    @AppStorage("searchOCRModel") private var ocrModel = SearchModel.temporal
     @AppStorage("lowPower") private var lowPower = false
     @State private var delivery = TutorDelivery()
     @State private var draftID = ""
@@ -546,7 +545,7 @@ struct AssistantPanel: View {
                 status = "正在查看资料"
                 let budget = eligible.isEmpty ? limit : 0
                 let snippets = try await TutorWorkspace.lookup(question, books: books, current: current, blocks: available,
-                                                               recognize: localOCR && !lowPower, model: ocrModel, limit: budget)
+                                                               recognize: localOCR && !lowPower, limit: budget)
                 catalog.include(snippets)
             }
             while true {
