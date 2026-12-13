@@ -35,7 +35,9 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-preview
-          path: ios/build/iPad.png
+          path: |
+            ios/build/iPad.png
+            ios/build/interop-fixture.mileswrite
           if-no-files-found: error
           retention-days: 7
       - name: Build and verify unsigned device IPA

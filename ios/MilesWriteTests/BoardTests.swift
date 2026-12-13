@@ -68,13 +68,35 @@ final class BoardTests: XCTestCase {
         controller.canvas.zoomScale = 2
         controller.canvas.contentOffset = CGPoint(x: 500, y: 650)
         controller.canvasViewDrawingDidChange(controller.canvas)
-        try await Task.sleep(for: .seconds(1))
+        let start = ContinuousClock.now
+        while controller.status == .pending && start.duration(to: .now) < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("AUTOSAVE_ELAPSED", start.duration(to: .now))
         XCTAssertEqual(controller.status, .saved)
         let restored = openBoard()
         XCTAssertEqual(restored.canvas.drawing.strokes.count, 1)
         XCTAssertEqual(restored.canvas.zoomScale, 2, accuracy: 0.01)
         XCTAssertEqual(restored.canvas.contentOffset.x, 500, accuracy: 1)
         XCTAssertEqual(restored.canvas.contentOffset.y, 650, accuracy: 1)
+    }
+
+    @MainActor
+    func testSaveBeforeSwitchWinsAgainstQueuedSnapshot() async throws {
+        let c = openBoard()
+        c.canvas.drawing = sample()
+        c.canvasViewDrawingDidChange(c.canvas)
+        try await Task.sleep(for: .milliseconds(470))
+        c.canvas.drawing = PKDrawing()
+        c.canvas.zoomScale = 1.5
+        c.canvasViewDrawingDidChange(c.canvas)
+        c.save()
+        XCTAssertEqual(c.status, .saved)
+        let file = try store.load()
+        XCTAssertEqual(file.zoom, 1.5, accuracy: 0.01)
+        XCTAssertTrue(file.drawing.strokes.isEmpty)
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
     @MainActor

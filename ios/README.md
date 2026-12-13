@@ -2,11 +2,25 @@
 
 [更新日志](CHANGELOG.md) · [自动构建](https://github.com/duyufansh2008/milesbar-write/actions/workflows/ios.yml)
 
-## 书写预览版
+## 开始使用
 
-在 Xcode 打开 `ios/MilesWrite.xcodeproj`，选择共享的 MilesWrite scheme。最低系统为 iOS 或 iPadOS 17，使用 SwiftUI、UIKit 和 PencilKit，无需安装网页依赖或配置服务器。画板范围是 8192 × 8192 点。单指默认平移，点按手指图标可切换到单指书写。双指平移或捏合，也可点右上角的比例。
+用 Xcode 26.3 打开 `ios/MilesWrite.xcodeproj`，选择 MilesWrite scheme。支持 iOS 和 iPadOS 17 及以上版本。SwiftUI、UIKit 和 PencilKit 负责工作区，未嵌入网页。Swift Package Manager 按项目中的固定提交拉取 [SwiftMath](https://github.com/mgriebling/SwiftMath) 和 [ZIPFoundation](https://github.com/weichsel/ZIPFoundation)，分别用于本地公式排版和 Office 容器读写。
 
-画板使用原生 PencilKit 格式，存放在 App 的 Application Support/Notebook.mwpk。停笔和视野变化约 450 毫秒后保存，切到后台时也会保存。当前只能保留一块画板。卸载会删除本机数据，暂不支持导出，请勿将唯一一份重要笔记留在预览版中。网页账号、云同步、.mileswrite 文件、文档导入、搜索和 AI 还未接入。
+- 默认 Apple Pencil 落笔，单指平移。点手指图标后可单指书写，双指平移和捏合。再次点画笔调整笔型、粗细、颜色。停笔约 0.44 秒再松开尝试整形。工具栏箭头切换到对象选择和移动，双击对象打开。
+- 从左上角菜单管理画板、查看指南或备份文件。默认保存在本机 Application Support 目录，原生快照保留 PencilKit 笔迹、对象、页面批注、视野与工具参数。切换画板前保存。首次运行会识别 0.1 的 Notebook.mwpk。卸载应用会清除本机资料，重要内容请定期另存原生备份。
+- 助教要在联网和授权后使用，只有主动提问、请求命名或设置备份时才向相应服务提交内容。手写文字识别在本地运行，默认关闭。请在账号面板手动选择需要上传的画板。详见[云服务配置及回滚](../docs/ios-cloud.md)。
+- 书写、预览和备份采用不同的执行路径。PencilKit 绘制真实笔划，Core Animation 仅更新短暂的预测笔尖和悬停标记。画板按视野装卸文件图层，后台队列串行编码快照。刷新回调统计仅在用户启用采样时工作，无法据此推断真实笔尖延迟。
+
+## 兼容范围
+
+| 功能 | 当前边界 |
+| --- | --- |
+| Apple Pencil | 双击、挤压依照设备与系统偏好切换工具或调出面板。侧旋用于读取角度和悬停投影。系统自行处理硬件特性，不承诺无法访问的私有接口。Apple Pencil Pro、手掌误触、压感、耗电与持续帧率仍需真机检验。 |
+| 画板 | 使用有限的可滚动范围。原生 .mwpk 是备份首选。跨端 .mileswrite 导入 v1–5，导出 v4，单个导出文件上限 256 MiB。原生笔刷、擦除边界和分页样式转换后可能有差异。大文件还受设备内存和单项限制。 |
+| 阅读与编辑 | Excel 导入首张工作表的已有值。Office 版式与视频编码依赖系统预览能力。PDF 批注按笔划中心归页，导出会重建页面，可能丢失原始表单、链接或数字签名。仅有一个 PDF 时优先导出它及批注，其他情况可选中一个 PDF 或导出当前视野。 |
+| 搜索和助教 | 本机识别采用 Apple Vision。原生支持部分交互题、公式和图表语法，未支持的语法显示原文。模型服务、Google 登录和真实 Drive 往返需在线验证。部分动态错误信息仍显示简体中文。 |
+| 账号与备份 | 离线画板保存在本机，退出账户不会清除这些画板。可手动拉取为独立副本。自动备份为用户选择的画板单向追加，发现冲突会暂停，目前不自动合并多端并发编辑。 |
+| 发行 | 所有预览版默认未签名，不可直接安装。当前不会上传 App Store 或 TestFlight。 |
 
 ## 验证
 

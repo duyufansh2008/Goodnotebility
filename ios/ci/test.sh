@@ -16,4 +16,8 @@ if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
   xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite
   sleep 3
   xcrun simctl io "$device" screenshot build/iPad.png
+  dir=$(xcrun simctl get_app_container "$device" bar.miles.MilesWrite data)
+  if [[ -f "$dir/Documents/interop-fixture.mileswrite" ]]; then
+    cp "$dir/Documents/interop-fixture.mileswrite" build/interop-fixture.mileswrite
+  fi
 fi

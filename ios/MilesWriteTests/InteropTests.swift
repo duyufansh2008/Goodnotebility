@@ -16,6 +16,9 @@ final class InteropTests: XCTestCase {
         let start = Board(drawing: PKDrawing(strokes: [stroke]), zoom: 2, blocks: blocks)
         let frame = CGRect(x: -100, y: 55, width: 300, height: 200)
         let data = try WebBoard.export(start, visible: frame)
+        // A synthetic cross-platform fixture only. No user documents leave this process.
+        let fixture = URL.documentsDirectory.appending(path: "interop-fixture.mileswrite")
+        try data.write(to: fixture, options: .atomic)
         let copy = try WebBoard.read(data, viewport: CGSize(width: 600, height: 400))
         XCTAssertEqual(copy.drawing.strokes.count, 1)
         XCTAssertEqual(copy.blocks.first?.text, "几何 $x$")
