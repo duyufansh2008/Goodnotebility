@@ -58,6 +58,7 @@ final class DocsTests: XCTestCase {
             return PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
         }
         var ink = PKDrawing(strokes: [stroke(75), stroke(300), stroke(204), stroke(500)])
+        XCTAssertEqual(Documents.focusInk(item, in: ink) { _ in true }, IndexSet([0, 1]))
         let before = ink.strokes.map(\.renderBounds)
         item.pageInk = [1: Data([1, 2])]
         XCTAssertThrowsError(try Documents.collectPageInk(&item, drawing: &ink))
@@ -384,6 +385,8 @@ extension DocsTests {
         }
         // The last stroke starts in the margin between pages and must stay on the desk.
         var drawing = PKDrawing(strokes: [stroke(20, 356), stroke(80, 542), stroke(4, 308)])
+        let owned = Documents.focusInk(item, in: drawing) { PDFPageStrip(item).hit($0) != nil }
+        XCTAssertEqual(owned, IndexSet([0, 1]))
         var paired = item
         paired.mode = "double"
         paired.updatePDFFrame()
@@ -448,6 +451,94 @@ extension DocsTests {
 }
 
 extension DocsTests {
+    @MainActor
+    func testFocusEditsOriginalCanvasAndSavesAllFilesAndHiddenInk() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = BoardStore(url: url)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: store.previousURL)
+        }
+        let c = CanvasController(store: store)
+        c.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        let canvas = c.canvas
+        let center = c.boardCenter
+        let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+        var file = BoardBlock(kind: .pdf, title: "Page.pdf", frame: rect, data: bytes, pdfSizes: [rect.size])
+        file.center(at: center)
+        let other = BoardBlock(kind: .text, frame: file.frame.offsetBy(dx: 260, dy: 0), text: "Hidden")
+        c.apply(file, centerNew: false)
+        c.apply(other, centerNew: false)
+        c.instrument = .pen
+        func sample(_ x: CGFloat, _ y: CGFloat = 0) -> InkSample {
+            InkSample(point: CGPoint(x: center.x + x, y: center.y + y), time: 0,
+                      force: 0.5, altitude: .pi/2, azimuth: 0, roll: 0)
+        }
+        func dot(_ x: CGFloat) throws -> PKStroke {
+            var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+            model.update([sample(x)], ending: true)
+            return try XCTUnwrap(model.stroke(color: .black))
+        }
+        let hidden = try dot(260)
+        c.replaceInk(PKDrawing(strokes: [try dot(0), hidden]))
+        c.undoManager?.removeAllActions()
+        let zoom = canvas.zoomScale
+        let origin = canvas.contentOffset
+        let all = c.blocks
+        c.enterFocus(file)
+        XCTAssertTrue(c.isFocused)
+        XCTAssertTrue(c.canvas === canvas)
+        XCTAssertEqual(canvas.zoomScale, zoom)
+        XCTAssertEqual(canvas.contentOffset, origin)
+        XCTAssertEqual(c.blocks.map(\.id), [file.id])
+        XCTAssertNil(c.hit(other.focusCenter))
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertFalse(c.canUndo)
+        XCTAssertFalse(c.mayReload)
+        for tool in Instrument.allCases {
+            c.instrument = tool
+            XCTAssertTrue(c.isFocused)
+            XCTAssertEqual(c.drawing.strokes.count, 1)
+        }
+        c.instrument = .eraser
+        c.tools.byStroke = true
+        var tap = StrokeTrace()
+        tap.append(sample(0))
+        c.trace.onUpdate?(tap)
+        c.trace.onEnd?(tap, false)
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.undo()
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        c.redo()
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.instrument = .pen
+        c.appendInk(try dot(60))
+        c.save()
+        let saved = try store.load()
+        XCTAssertEqual(saved.blocks.map(\.id), all.map(\.id))
+        XCTAssertEqual(saved.drawing.strokes.count, 2)
+        XCTAssertEqual(saved.drawing.strokes.first?.renderBounds.midX ?? 0, hidden.renderBounds.midX, accuracy: 1)
+        c.exitFocus()
+        XCTAssertFalse(c.isFocused)
+        XCTAssertEqual(c.hit(other.focusCenter)?.id, other.id)
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        XCTAssertEqual(c.drawing.strokes.last?.renderBounds.midX ?? 0, center.x + 60, accuracy: 2)
+        c.undo()
+        XCTAssertEqual(c.drawing.strokes.first?.renderBounds.midX ?? 0, center.x, accuracy: 2)
+        XCTAssertEqual(c.blocks, all)
+        c.redo()
+        XCTAssertEqual(c.drawing.strokes.last?.renderBounds.midX ?? 0, center.x + 60, accuracy: 2)
+        c.enterFocus(file)
+        c.change(file.id, to: nil)
+        XCTAssertFalse(c.isFocused)
+        XCTAssertEqual(c.blocks, [other])
+        c.undo()
+        XCTAssertEqual(c.blocks, all)
+    }
+
     @MainActor
     func testCanvasPDFNavigationOnlyHostsNearbyTilesAndCommitsReaderInkOnce() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

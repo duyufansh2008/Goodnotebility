@@ -2568,36 +2568,36 @@
         }
       }
     },
-    "专注阅读": {
+    "提示进入专注模式": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Focused Reading"
+            "value": "Suggest Focus Mode"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "專注閱讀"
+            "value": "提示進入專注模式"
           }
         }
       }
     },
-    "文件居中停留 20 秒后，轻点「专注」即可单独阅读。双指大幅捏合即可退出。": {
+    "文件居中停留 20 秒后，轻点「专注」隐藏画板上的其他内容。画笔、橡皮和套索仍可使用。轻点「退出专注」或双指大幅捏合即可返回。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep the document centered for 20 seconds, then tap Focus to read it on its own. Pinch far inward with two fingers to exit."
+            "value": "Keep a file centered for 20 seconds, then tap Focus to hide other content on the board. Pens, the eraser, and the lasso still work. Tap Exit Focus or pinch far inward to return."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件置中停留 20 秒後，輕點「專注」即可單獨閱讀。雙指大幅捏合即可退出。"
+            "value": "文件置中停留 20 秒後，輕點「專注」隱藏畫板上的其他內容。畫筆、橡皮擦與套索仍可使用。輕點「退出專注」或雙指大幅捏合即可返回。"
           }
         }
       }

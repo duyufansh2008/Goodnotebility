@@ -338,8 +338,8 @@ private struct NativeSettings: View {
             toggle("停笔整形", $shapes)
         }
         card("专注模式") {
-            toggle("专注阅读", $focusMode).accessibilityIdentifier("settings-focus")
-            note("文件居中停留 20 秒后，轻点「专注」即可单独阅读。双指大幅捏合即可退出。")
+            toggle("提示进入专注模式", $focusMode).accessibilityIdentifier("settings-focus")
+            note("文件居中停留 20 秒后，轻点「专注」隐藏画板上的其他内容。画笔、橡皮和套索仍可使用。轻点「退出专注」或双指大幅捏合即可返回。")
         }
         card("使用帮助") {
             row("在这里可以重新打开使用教程。", action: "查看使用教程", id: "settings-tutorial") { tutorial = true }

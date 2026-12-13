@@ -103,7 +103,6 @@ struct WritingDesk: View {
     @State var pickingPhoto = false
     @State var photo: PhotosPickerItem?
     @AppStorage("focusMode") var focusMode = false
-    @State var focusedReader = false
     @State var busy = false
     @State var rename = false
     @State var title = ""
@@ -146,10 +145,9 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
-                focusedReader = false
                 if library.current.id == book.id { board.endReading(pending) }
             }) {
-                DocumentReader(block: $pending, drawing: board.drawing, focus: focusedReader) { saved in
+                DocumentReader(block: $pending, drawing: board.drawing) { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
                     board.endReading(saved)
                     board.save()
@@ -178,7 +176,7 @@ struct WritingDesk: View {
             }
             .onChange(of: board.status) { _, next in
                 if next == .saved && book.id == library.current.id {
-                    if autoName && !showLibrary { perform { try library.nameIfNeeded(board.blocks, id: book.id) } }
+                    if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
                     indexRevision += 1
                 }
@@ -218,15 +216,12 @@ struct WritingDesk: View {
         .ignoresSafeArea()
         .overlay { deskControls }
         .overlay(alignment: .top) {
-            if focusMode && !editorBusy && !showLibrary && !board.palette && !filesOpen && !account.workspaceLocked {
-                FocusOffer(board: board) { file in
-                    perform {
-                        pending = try board.beginReading(file)
-                        focusedReader = true
-                        reading = true
-                    }
-                }
+            if focusMode && !board.isFocused && !editorBusy && !showLibrary && !board.palette {
+                FocusOffer(board: board)
             }
+        }
+        .onChange(of: focusMode) { _, enabled in
+            if !enabled { board.exitFocus() }
         }
         .background { if !showLibrary && panel == nil && !reading && !showSettings &&
             editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {

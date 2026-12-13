@@ -56,6 +56,7 @@ extension WritingDesk {
                         DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
                     boardPicker(width: min(147, max(118, size.width * 0.18)))
+                    if board.isFocused { exitFocusButton(width: size.width) }
                 }
                 .foregroundStyle(Color.primary).offset(x: max(14, geo.safeAreaInsets.leading), y: max(14, geo.safeAreaInsets.top))
                 history.offset(x: max(16, geo.safeAreaInsets.leading), y: size.height - 48 - max(16, geo.safeAreaInsets.bottom))
@@ -153,6 +154,25 @@ extension WritingDesk {
         editingInPlace = BoardBlock(kind: .text, title: "文字",
             frame: CGRect(origin: point, size: CGSize(width: width, height: 120)),
             color: board.tools.textColor ?? "#282828", size: board.tools.textSize ?? 20)
+    }
+
+    private func exitFocusButton(width: CGFloat) -> some View {
+        Button {
+            closePopups()
+            board.exitFocus()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "viewfinder")
+                if width >= 560 { Text("退出专注") }
+            }
+            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .contentShape(Capsule()).deskMaterial()
+        }
+        .accessibilityLabel("退出专注").accessibilityIdentifier("focus-exit")
+        .confirmationDialog("退出专注模式？", isPresented: $board.confirmFocusExit, titleVisibility: .visible) {
+            Button("退出专注") { board.exitFocus() }
+            Button("继续专注", role: .cancel) {}
+        }
     }
 
     private func boardPicker(width: CGFloat) -> some View {

@@ -45,11 +45,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
         case unreadable = "无法读取画板，原文件已保留"
     }
-    private let history: UndoManager = {
+    private static func makeHistory() -> UndoManager {
         let manager = UndoManager()
         manager.levelsOfUndo = 100
         return manager
-    }()
+    }
+    private var history = CanvasController.makeHistory()
     override var undoManager: UndoManager? { history }
     let canvas = PKCanvasView()
     let trace = PencilTrace()
@@ -93,7 +94,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         (tiles.strokes.last ?? canvas.drawing.strokes.last)?.path.creationDate
     }
     var mayReload: Bool {
-        ready && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
+        ready && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -141,9 +142,101 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var askGesture = true
     var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
+    // Rendering, hit testing and tools share one editable subset. Only a complete
+    // board may leave this controller for autosave, sync or export.
+    private struct Focus {
+        let original: Board
+        let blockIndex: Int
+        let inkIndices: IndexSet
+        let boardHistory: UndoManager
+
+        var id: String { original.blocks[blockIndex].id }
+
+        func merging(_ edits: PKDrawing) -> PKDrawing {
+            let strokes = original.drawing.strokes
+            guard inkIndices.count < strokes.count else { return edits }
+            // PencilKit preserves the path date when moving or erasing. Keep the
+            // original depth of annotations interleaved with unrelated ink.
+            var replacements = Dictionary(grouping: edits.strokes, by: { $0.path.creationDate })
+            var result = [PKStroke]()
+            for (i, stroke) in strokes.enumerated() {
+                if !inkIndices.contains(i) { result.append(stroke) }
+                else if let group = replacements.removeValue(forKey: stroke.path.creationDate) {
+                    result.append(contentsOf: group)
+                }
+            }
+            result.append(contentsOf: edits.strokes.filter { replacements[$0.path.creationDate] != nil })
+            return PKDrawing(strokes: result)
+        }
+    }
+    @Published private var focus: Focus?
+    var isFocused: Bool { focus != nil }
+    @Published var confirmFocusExit = false
+
+    var allBlocks: [BoardBlock] {
+        guard let focus else { return blocks }
+        var result = focus.original.blocks
+        if let file = blocks.first(where: { $0.id == focus.id }) { result[focus.blockIndex] = file }
+        else { result.remove(at: focus.blockIndex) }
+        result.append(contentsOf: blocks.filter { $0.id != focus.id })
+        return result
+    }
+
     var scene: Board {
-        Board(drawing: drawing, zoom: canvas.zoomScale, center: boardCenter,
-              blocks: blocks, paper: paper, tools: tools, inkGroups: inkGroups)
+        Board(drawing: focus?.merging(drawing) ?? drawing, zoom: canvas.zoomScale, center: boardCenter,
+              blocks: allBlocks, paper: paper, tools: tools, inkGroups: inkGroups)
+    }
+
+    func enterFocus(_ file: BoardBlock) {
+        guard ready, !isFocused, !liveInk.isActive, !trace.trackingInput, !zoomingBoard,
+              canvas.drawingGestureRecognizer.state == .possible, moving == nil, transformSource == nil,
+              let index = blocks.firstIndex(where: { $0.id == file.id }) else { return }
+        let original = scene
+        let item = blocks[index]
+        let indices = Documents.focusInk(item, in: original.drawing) { point in
+            self.hit(point)?.id == item.id
+        }
+        focus = Focus(original: original, blockIndex: index, inkIndices: indices, boardHistory: history)
+        history = Self.makeHistory()
+        let strokes = original.drawing.strokes
+        setContents([item], drawing: PKDrawing(strokes: indices.map { strokes[$0] }))
+    }
+
+    func exitFocus() {
+        guard let focus else { return }
+        let merged = scene
+        let edited = history.canUndo
+        history = focus.boardHistory
+        self.focus = nil
+        confirmFocusExit = false
+        setContents(merged.blocks, drawing: merged.drawing)
+        if edited {
+            history.registerUndo(withTarget: self) { [original = focus.original] in $0.restoreContents(original) }
+            updateHistory()
+            changed()
+        }
+    }
+
+    // Group the session's edits in the full board history. Its undo commands
+    // must never install a partial drawing after the other files are visible.
+    private func restoreContents(_ state: Board) {
+        let previous = scene
+        history.registerUndo(withTarget: self) { $0.restoreContents(previous) }
+        inkGroups = state.inkGroups
+        setContents(state.blocks, drawing: state.drawing)
+        changed()
+    }
+
+    private func setContents(_ items: [BoardBlock], drawing: PKDrawing) {
+        inkSelection = nil
+        selected = nil
+        // Keep unchanged tiles mounted so the current document never flashes blank.
+        let retained = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for item in blocks where retained[item.id] != item { unload(item.id) }
+        blocks = items
+        install(drawing)
+        positionObjects()
+        updateHistory()
     }
 
     init(store: BoardStore) {
@@ -372,7 +465,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
-        guard gesture.numberOfTouches == 2 else { return nil }
+        guard gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
         let targets = (0..<2).compactMap { i -> BoardBlock? in
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
@@ -442,6 +535,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.contentOffset = CGPoint(x: worldAnchor.x * actual - focus.x, y: worldAnchor.y * actual - focus.y)
             scrollViewDidZoom(canvas)
         case .ended, .cancelled, .failed:
+            if isFocused && zoomingBoard && gesture.state == .ended && gesture.scale < 0.62 {
+                confirmFocusExit = true
+            }
             zoomingBoard = false
             canvas.panGestureRecognizer.isEnabled = true
             updateMargins()
@@ -848,6 +944,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
+        if let focus, incoming.id != focus.id,
+           focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
         var block = incoming
         let existing = blocks.first { $0.id == block.id }
         if block.kind == .pdf {
@@ -962,6 +1060,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if let block { blocks[i] = block }
             else { blocks.remove(at: i); unload(id); selected = nil }
         } else if let block { blocks.append(block) }
+        if block == nil && focus?.id == id { exitFocus() }
         refresh(id)
         positionObjects()
         changed()

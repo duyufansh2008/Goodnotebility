@@ -43,6 +43,9 @@ extension WritingDesk {
     }
 
     func navigate(_ target: Destination) {
+        if board.isFocused && !board.blocks.contains(where: { $0.id == target.block }) {
+            board.exitFocus()
+        }
         guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
             board.go(to: target.point)
             if let bounds = target.bounds { board.highlightSearch(bounds) }
