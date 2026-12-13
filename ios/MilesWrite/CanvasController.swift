@@ -204,8 +204,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
             blocks = board.blocks
             canvas.drawing = board.drawing
-            lastStrokeCount = board.drawing.strokes.count
-            canvas.accessibilityValue = String(lastStrokeCount)
+            canvas.accessibilityValue = String(board.drawing.strokes.count)
             canvas.zoomScale = board.zoom
             trace.zoom = board.zoom
             updateMargins()

@@ -81,7 +81,7 @@ struct JournalContent {
                 result.rows[id] = nil
             } else {
                 guard let item = tuple[1] as? Object, item["id"] as? String == id,
-                      let tool = item["tool"] as? String, ["text", "eraser", "pencil", "marker"].contains(tool)
+                      let tool = item["tool"] as? String, ["text", "eraser", "pencil", "marker", "document"].contains(tool)
                 else { throw CloudFailure.invalid }
                 result.rows[id] = item
             }
@@ -165,6 +165,7 @@ final class JournalModel: ObservableObject {
     @Published var failure: String?
     @Published var tool = JournalTool.move
     @Published var editing: BoardBlock?
+    @Published var reading: BoardBlock?
     @Published var language = JournalLanguage.system {
         didSet {
             do { try present(content) } catch { failure = error.localizedDescription }
@@ -197,6 +198,7 @@ final class JournalModel: ObservableObject {
         canUndo = false
         canRedo = false
         editing = nil
+        reading = nil
     }
 
     func activate(_ account: CloudAccount) async {
@@ -220,14 +222,14 @@ final class JournalModel: ObservableObject {
     func refresh(_ account: CloudAccount) async {
         let subject = account.subject
         guard !subject.isEmpty, owner == subject, !fetching, !saving,
-              past.isEmpty, editing == nil, !marking else { return }
+              past.isEmpty, editing == nil, reading == nil, !marking else { return }
         fetching = true
         defer { fetching = false }
         do {
             let base = online ? content : JournalContent()
             let data = try await account.request("journal?since=\(base.revision)")
             guard !Task.isCancelled, owner == subject, account.subject == subject,
-                  past.isEmpty, !saving, editing == nil, !marking else { return }
+                  past.isEmpty, !saving, editing == nil, reading == nil, !marking else { return }
             let next = try base.applying(data)
             if !online || next.revision != base.revision {
                 try present(next)
@@ -273,9 +275,14 @@ final class JournalModel: ObservableObject {
         return String(format: "%015lld-", lastKey) + UUID().uuidString.lowercased()
     }
 
+    func openDocument(at point: CGPoint) {
+        guard !saving else { return }
+        reading = board.blocks.last(where: { $0.frame.contains(point) && content.rows[$0.id]?["tool"] as? String == "document" })
+    }
+
     func editText(at point: CGPoint) {
         guard writable, !saving else { return }
-        if var item = board.blocks.last(where: { $0.frame.contains(point) }),
+        if var item = board.blocks.last(where: { $0.frame.contains(point) && content.rows[$0.id]?["tool"] as? String == "text" }),
            let original = content.rows[item.id]?["text"] as? String {
             // Only the authoring string is persisted, never a localized presentation.
             item.text = original

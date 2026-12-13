@@ -8,13 +8,14 @@ device=$(xcrun simctl list devices available --json | jq -er '
   | sort_by(.runtime) | last | .udid')
 if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
   collect_previews() {
-    if [[ -d build/Tests.xcresult ]]; then
-      xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/Previews || true
+    if [[ -d $bundle ]]; then
+      xcrun xcresulttool export attachments --path $bundle --output-path build/Previews || true
     fi
   }
   trap collect_previews EXIT
 fi
-xcodebuild test -resultBundlePath "build/Tests.xcresult" -project MilesWrite.xcodeproj -scheme MilesWrite \
+bundle="build/Tests-$(uuidgen).xcresult"
+xcodebuild test -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath build/TestData -configuration Debug
 

@@ -119,7 +119,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
             let draw = tool != .move && tool != .text
             trace.includeFinger = fingerDrawing
             trace.isEnabled = draw
-            tap.isEnabled = tool == .text
+            tap.isEnabled = tool == .text || tool == .move
             canvas.drawingPolicy = draw && fingerDrawing ? .anyInput : .pencilOnly
             canvas.drawingGestureRecognizer.isEnabled = draw
             canvas.panGestureRecognizer.minimumNumberOfTouches = draw && fingerDrawing ? 2 : 1
@@ -159,7 +159,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
             if let old = labels[block.id] { label = old }
             else {
                 label = JournalGrid.label(block)
-                if next >= block.size * 1.5 && label.bounds.height > next {
+                if block.kind == .text && next >= block.size * 1.5 && label.bounds.height > next {
                     let fitted = max(0.65, next / label.bounds.height)
                     scales[block.id] = fitted
                 }
@@ -190,7 +190,8 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
 
     @objc private func editText() {
         let position = tap.location(in: canvas)
-        model.editText(at: CGPoint(x: position.x / canvas.zoomScale - margin, y: position.y / canvas.zoomScale - margin))
+        let point = CGPoint(x: position.x / canvas.zoomScale - margin, y: position.y / canvas.zoomScale - margin)
+        if drawingTool == .text { model.editText(at: point) } else { model.openDocument(at: point) }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -225,6 +226,17 @@ private final class JournalGrid: UIView {
 
     static func label(_ block: BoardBlock) -> UILabel {
         let view = UILabel()
+        if block.kind != .text {
+            view.bounds = CGRect(origin: .zero, size: block.frame.size)
+            let image = Documents.preview(block, maxSize: CGSize(width: 1280, height: 1540))
+            let preview = UIImageView(image: image)
+            preview.frame = view.bounds
+            preview.contentMode = .scaleAspectFit
+            view.addSubview(preview)
+            view.accessibilityLabel = block.title
+            if image == nil { view.text = block.title }
+            return view
+        }
         view.numberOfLines = 0
         view.lineBreakMode = .byCharWrapping
         let style = NSMutableParagraphStyle()

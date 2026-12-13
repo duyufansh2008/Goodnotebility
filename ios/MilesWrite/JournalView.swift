@@ -54,6 +54,9 @@ struct WebJournal: View {
             .sheet(isPresented: $settings) { preferences }
             .sheet(isPresented: $history) { JournalHistory(subject: account.subject, notebooks: notebooks) }
             .sheet(item: $model.editing) { item in JournalEditor(model: model, draft: item) }
+            .fullScreenCover(item: $model.reading) { item in
+                JournalDocument(item: item)
+            }
             .confirmationDialog("离开并放弃尚未发布的更改？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("放弃更改", role: .destructive) { dismiss() }
             }
@@ -180,6 +183,13 @@ struct WebJournal: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { settings = false } }
         }.presentationDetents([.medium, .large])
+    }
+}
+
+private struct JournalDocument: View {
+    @State var item: BoardBlock
+    var body: some View {
+        DocumentReader(block: $item)
     }
 }
 
