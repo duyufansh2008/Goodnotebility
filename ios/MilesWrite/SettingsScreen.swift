@@ -193,6 +193,7 @@ private struct NativeSettings: View {
                     .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
                     .settingsGlass(lowPower: lowPower)
             }
+            .accessibilityIdentifier("settings-home")
         }.buttonStyle(.plain)
     }
 
@@ -296,10 +297,10 @@ private struct NativeSettings: View {
             toggle("直尺", $ruler).onChange(of: ruler) { _, state in board.canvas.isRulerActive = state }
         }
         card("使用帮助") {
-            row("在这里可以重新打开使用教程。", action: "查看使用教程") { tutorial = true }
+            row("在这里可以重新打开使用教程。", action: "查看使用教程", id: "settings-tutorial") { tutorial = true }
         }
         card("最新更新") {
-            row("查看最近更新和功能变化。", action: "查看更新日志") { journal = true }
+            row("查看最近更新和功能变化。", action: "查看更新日志", id: "settings-journal") { journal = true }
         }
     }
 
@@ -560,14 +561,14 @@ private struct NativeSettings: View {
         }
     }
 
-    private func row(_ text: String, action label: String, execute: @escaping () -> Void) -> some View {
+    private func row(_ text: String, action label: String, id: String, execute: @escaping () -> Void) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 note(text).fixedSize()
                 Spacer()
-                action(label, execute: execute)
+                action(label, execute: execute).accessibilityIdentifier(id)
             }
-            VStack(alignment: .leading, spacing: 12) { note(text); action(label, execute: execute) }
+            VStack(alignment: .leading, spacing: 12) { note(text); action(label, execute: execute).accessibilityIdentifier(id) }
         }
     }
 

@@ -43,7 +43,7 @@ struct BoardSearch: View {
                         dismiss()
                         ask()
                     } label: {
-                        Label("询问画布助教", systemImage: "sparkles")
+                        Label(searchText("询问画布助教"), systemImage: "sparkles")
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
                 }
@@ -67,9 +67,9 @@ struct BoardSearch: View {
                                     HStack {
                                         Text(row.book.name).lineLimit(1)
                                         Spacer()
-                                        if row.approximate { Text("近似").foregroundStyle(.orange) }
+                                        if row.approximate { Text(searchText("近似")).foregroundStyle(.orange) }
                                         Text(row.label)
-                                        if let page = row.page { Text("第 \(page + 1) 页") }
+                                        if let page = row.page { Text(searchText("第 %d 页", page + 1)) }
                                     }
                                     .font(.footnote).foregroundStyle(.secondary)
                                 }.padding(.vertical, 3).contentShape(Rectangle())
@@ -77,7 +77,7 @@ struct BoardSearch: View {
                             .buttonStyle(.plain)
                         }
                     } header: {
-                        Text(hits.count >= BoardSearchIndex.resultLimit ? "仅显示前 100 条结果" : "找到 \(hits.count) 条")
+                        Text(hits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", hits.count))
                     }
                 } else if progress.isEmpty {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -113,23 +113,23 @@ struct BoardSearch: View {
                 Label("本机手写与图片识别", systemImage: "text.viewfinder")
             }
             if recognize {
-                Picker("识别模型", selection: $model) {
+                Picker(searchText("识别模型"), selection: $model) {
                     ForEach(SearchModel.allCases, id: \.self) { option in
                         Text(option.title).tag(option)
                     }
                 }
                 if let loading {
                     ProgressView(value: loading, total: 1) {
-                        Text("正在准备识别文件 · \(Int(100 * loading))%")
+                        Text(searchText("正在准备识别文件 · %d%%", Int(100 * loading)))
                     }
                 }
                 if let engineError {
                     Text(engineError).foregroundStyle(.secondary)
-                    Button("重新加载") { revision += 1 }
+                    Button(searchText("重新加载")) { revision += 1 }
                 }
             }
             if model != .vision {
-                Button("清除已下载的模型与识别缓存", role: .destructive) {
+                Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
                     recognize = false
                     Task {
                         do { try await BoardSearchIndex.shared.removeModels() }
@@ -143,7 +143,7 @@ struct BoardSearch: View {
             } else if model == .vision {
                 Text("开启后，查询时使用设备上的 Vision 识别手写、图片和扫描件。识别结果只在内存中缓存，关闭开关可清除缓存。")
             } else {
-                Text("首次搜索时下载与网页版相同的模型。识别在设备上进行，画板与附件不会上传。")
+                Text(searchText("首次搜索时下载与网页版相同的模型。识别在设备上进行，画板与附件不会上传。"))
             }
         }
     }
@@ -157,7 +157,7 @@ struct BoardSearch: View {
         progress = ""
         let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
         guard !text.isEmpty, phase == .active else { return }
-        progress = "正在搜索"
+        progress = searchText("正在搜索")
         do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
         let active = books.filter { !$0.archived }
         let term = BoardSearchIndex.fold(text)
@@ -186,7 +186,7 @@ struct BoardSearch: View {
                 guard !Task.isCancelled else { return }
                 let limit = BoardSearchIndex.resultLimit - hits.count
                 if limit == 0 { break }
-                let title = ink ? "正在本机识别" : "正在搜索"
+                let title = ink ? searchText("正在本机识别") : searchText("正在搜索")
                 progress = "\(title) · \(index + 1)/\(active.count)  \(book.name)"
                 do {
                     let rows = try await worker.search(book, query: term, recognize: ink, limit: limit, model: key.model)

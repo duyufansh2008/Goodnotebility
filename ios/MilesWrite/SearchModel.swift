@@ -1,6 +1,12 @@
 import CryptoKit
 import Foundation
 
+func searchText(_ key: String, _ number: Int? = nil) -> String {
+    let text = NSLocalizedString(key, tableName: "Search", comment: "")
+    guard let number else { return text }
+    return String(format: text, Int32(clamping: number))
+}
+
 enum SearchModel: String, CaseIterable {
     case vision, small, medium
 
@@ -25,9 +31,9 @@ enum SearchModelError: LocalizedError {
     case integrity, invalid, unavailable
     var errorDescription: String? {
         switch self {
-        case .integrity: return "识别文件校验失败。请重新下载。"
-        case .invalid: return "模型输出与字典不匹配，请重新加载。"
-        case .unavailable: return "无法下载识别文件。请重试或使用 Apple Vision。"
+        case .integrity: return searchText("识别文件校验失败。请重新下载。")
+        case .invalid: return searchText("模型输出与字典不匹配，请重新加载。")
+        case .unavailable: return searchText("无法下载识别文件。请重试或使用 Apple Vision。")
         }
     }
 }

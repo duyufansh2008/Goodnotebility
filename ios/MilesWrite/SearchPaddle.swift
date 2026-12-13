@@ -170,7 +170,7 @@ final class PaddleSearch {
             let line = try autoreleasepool { try read(image, region: crop) }
             guard !line.text.isEmpty else { continue }
             let point = CGPoint(x: frame.minX + box.midX * frame.width, y: frame.minY + box.midY * frame.height)
-            output.append(.init(text: line.text, label: "图片", point: point, alternatives: line.alternatives))
+            output.append(.init(text: line.text, label: searchText("图片"), point: point, alternatives: line.alternatives))
         }
         return output
     }
@@ -232,7 +232,7 @@ final class PaddleSearch {
             }
             guard let line, !line.text.isEmpty else { continue }
             let point = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
-            output.append(.init(text: line.text, label: "手写", point: point, alternatives: line.alternatives))
+            output.append(.init(text: line.text, label: searchText("手写"), point: point, alternatives: line.alternatives))
         }
         return output
     }

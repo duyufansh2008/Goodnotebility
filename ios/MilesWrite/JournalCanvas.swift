@@ -124,8 +124,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
             canvas.drawingGestureRecognizer.isEnabled = draw
             canvas.panGestureRecognizer.minimumNumberOfTouches = draw && fingerDrawing ? 2 : 1
             if draw {
-                let item: Instrument = tool == .marker ? .marker : tool == .eraser ? .eraser : .pen
-                canvas.tool = settings.tool(item, on: .plain)
+                canvas.tool = settings.tool(tool.instrument, on: .plain)
             }
         }
         guard rendered != model.generation else { return }

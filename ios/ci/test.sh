@@ -6,7 +6,15 @@ device=$(xcrun simctl list devices available --json | jq -er '
     | .key as $runtime | .value[] | select(.name | startswith("iPad"))
     | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
   | sort_by(.runtime) | last | .udid')
-xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite \
+if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios ]]; then
+  collect_previews() {
+    if [[ -d build/Tests.xcresult ]]; then
+      xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/Previews || true
+    fi
+  }
+  trap collect_previews EXIT
+fi
+xcodebuild test -resultBundlePath "build/Tests.xcresult" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath build/TestData -configuration Debug
 

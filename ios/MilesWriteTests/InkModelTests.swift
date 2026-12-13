@@ -83,6 +83,20 @@ final class InkModelTests: XCTestCase {
         }
     }
 
+    func testHoverCursorCapsLeadAndRejectsTurns() {
+        var cursor = InkModel.Cursor()
+        let model = InkModel(zoom: 2, settings: ToolSettings(), instrument: .pen)
+        _ = cursor.update(sample([0, 0, 0]), model: model)
+        let measured = cursor.update(sample([5, 0, 5]), model: model)
+        XCTAssertEqual(measured.point.x, 5)
+        let ahead = cursor.update(sample([10, 0, 10, 0.5, 1.5, 0.2, 0]), model: model)
+        XCTAssertEqual(ahead.point.x, 12, accuracy: 1e-8)
+        XCTAssertEqual(ahead.shadowAngle, 0.32, accuracy: 1e-8)
+        let turn = cursor.update(sample([10, 4, 15, 0.5, 1.5, 1.5, 0]), model: model)
+        XCTAssertEqual(turn.point, CGPoint(x: 10, y: 4))
+        XCTAssertEqual(turn.shadowAngle, 1.5, accuracy: 1e-8)
+    }
+
     func testIncrementalCorrectionDedupAndContactWinding() throws {
         var model = InkModel(zoom: 2, settings: ToolSettings(), instrument: .pen)
         var input = [[0.0,0,0],[1,.zero,10],[1,0,13],[3,0,20],[5,0,30]].map(sample)

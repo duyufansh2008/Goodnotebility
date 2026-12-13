@@ -4,13 +4,29 @@ struct BrushPalette: View {
     @ObservedObject var board: CanvasController
     @Binding var finger: Bool
     let width: CGFloat
-    private var tool: Instrument { board.instrument }
+    var body: some View {
+        InkPalette(settings: $board.tools, finger: $finger, tool: board.instrument,
+                   paper: board.paper, width: width, supportsStrokeErase: true) {
+            board.palette = false
+        }
+    }
+}
+
+struct InkPalette: View {
+    @Binding var settings: ToolSettings
+    @Binding var finger: Bool
+    let tool: Instrument
+    let paper: Paper
+    let width: CGFloat
+    let supportsStrokeErase: Bool
+    let dismiss: () -> Void
+
     private var size: Binding<CGFloat> {
         switch tool {
-        case .marker: return $board.tools.marker
-        case .eraser: return $board.tools.eraser
-        case .text: return Binding(get: { board.tools.textSize ?? 20 }, set: { board.tools.textSize = $0 })
-        default: return $board.tools.pen
+        case .marker: return $settings.marker
+        case .eraser: return $settings.eraser
+        case .text: return Binding(get: { settings.textSize ?? 20 }, set: { settings.textSize = $0 })
+        default: return $settings.pen
         }
     }
     private var limits: ClosedRange<CGFloat> {
@@ -23,15 +39,14 @@ struct BrushPalette: View {
     }
     private var ink: Binding<String> {
         switch tool {
-        case .marker: return $board.tools.markerColor
-        case .text: return Binding(get: { board.tools.textColor ?? "#282828" }, set: { board.tools.textColor = $0 })
-        default: return $board.tools.penColor
+        case .marker: return $settings.markerColor
+        case .text: return Binding(get: { settings.textColor ?? "#282828" }, set: { settings.textColor = $0 })
+        default: return $settings.penColor
         }
     }
     private var swatches: [String] {
         [tool == .pen ? "#000000" : "#282828", "#265ebb", "#c84549", "#39805b", "#f1d53c", "#885abc"]
     }
-    private func dismiss() { board.palette = false }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -39,11 +54,11 @@ struct BrushPalette: View {
             Group {
                 if tool == .text { Text("字").font(.system(size: w)) }
                 else if tool == .marker {
-                    Capsule().frame(width: w, height: w * 0.42).rotationEffect(.degrees(Double(board.tools.angle)))
+                    Capsule().frame(width: w, height: w * 0.42).rotationEffect(.degrees(Double(settings.angle)))
                 } else if tool == .eraser { Circle().stroke().frame(width: w, height: w) }
                 else { Circle().frame(width: w, height: w) }
             }
-            .foregroundStyle(Color(board.tools.color(tool, on: board.paper)))
+            .foregroundStyle(Color(settings.color(tool, on: paper)))
             .frame(width: 44, height: 44).deskMaterial().padding(.top, 7)
             VStack(spacing: 0) {
                 Slider(value: size, in: limits, step: tool == .pen ? 0.1 : 1) {
@@ -76,14 +91,14 @@ struct BrushPalette: View {
                     Divider()
                     HStack {
                         DeskIcon("angle")
-                        Slider(value: $board.tools.angle, in: 0...180, step: 1) { Text("荧光笔角度") }
+                        Slider(value: $settings.angle, in: 0...180, step: 1) { Text("荧光笔角度") }
                             onEditingChanged: { if !$0 { dismiss() } }
                     }.frame(height: 44)
-                } else if tool == .eraser {
-                    Toggle("整笔擦除", isOn: $board.tools.byStroke).font(.caption).frame(height: 44)
-                        .onChange(of: board.tools.byStroke) { _, _ in dismiss() }
+                } else if tool == .eraser && supportsStrokeErase {
+                    Toggle("整笔擦除", isOn: $settings.byStroke).font(.caption).frame(height: 44)
+                        .onChange(of: settings.byStroke) { _, _ in dismiss() }
                 }
             }.padding(10).frame(width: width).deskGlass(radius: 24)
-        }.accessibilityIdentifier("brush-palette")
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("brush-palette")
     }
 }

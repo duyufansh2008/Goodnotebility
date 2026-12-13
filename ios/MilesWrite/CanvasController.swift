@@ -68,7 +68,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let drag = UIPanGestureRecognizer()
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
-    private var lastStrokeCount = 0
+    private let liveInk = LiveInk()
     @Published private(set) var status = Status.saved
     @Published private(set) var zoomPercent = 100
     @Published private(set) var canUndo = false
@@ -136,21 +136,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.showsHorizontalScrollIndicator = false
         canvas.showsVerticalScrollIndicator = false
         trace.delegate = self
+        liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
-            guard let self else { return }
+            guard let self, self.ready, self.usesWebInk else { return }
+            self.cursor.hideTip()
             self.meter.tick(lowPower: self.lowPower)
-            if self.trace.observePredictions && (self.instrument == .pen || self.instrument == .marker) {
-                self.cursor.preview(samples)
-            }
+            self.liveInk.update(samples, in: self)
         }
-        trace.onEnd = { [weak self] samples, held in
-            guard let self else { return }
-            self.cursor.clearTrail()
-            guard self.instrument == .pen || self.instrument == .marker else { return }
-            let count = self.lastStrokeCount
-            DispatchQueue.main.async { [weak self] in
-                self?.finishStroke(samples, held: held, initialCount: count)
-            }
+        trace.onEnd = { [weak self] samples, _ in
+            guard let self, self.ready, self.usesWebInk else { return }
+            self.liveInk.finish(samples, in: self)
         }
         canvas.addGestureRecognizer(trace)
         cursor.attach(to: canvas)
@@ -245,13 +240,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    var usesWebInk: Bool {
+        instrument == .marker || (instrument == .pen && tools.style == "铅笔")
+    }
+
     func configureTool() {
+        liveInk.cancel()
         canvas.tool = tools.tool(instrument, on: paper)
-        cursor.size = tools.width(instrument)
+        cursor.settings = tools
+        cursor.tool = instrument
         cursor.color = tools.color(instrument, on: paper)
         let editing = instrument == .move || instrument == .text
-        if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing }
-        else { canvas.drawingGestureRecognizer.isEnabled = !editing }
+        if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
+        else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
         drag.isEnabled = instrument == .move
         pick.isEnabled = editing
         double.isEnabled = instrument == .move
@@ -303,8 +304,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.bounds.applying(CGAffineTransform(scaleX: 1 / canvas.zoomScale, y: 1 / canvas.zoomScale))
     }
 
-    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        lastStrokeCount = canvasView.drawing.strokes.count
+    func replaceInk(_ next: PKDrawing) {
+        let previous = canvas.drawing
+        canvas.undoManager?.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
+        canvas.drawing = next
+        canvas.accessibilityValue = String(next.strokes.count)
+        changed()
+        updateHistory()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {

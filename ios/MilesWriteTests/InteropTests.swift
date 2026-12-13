@@ -46,7 +46,9 @@ final class InteropTests: XCTestCase {
             InkSample(point: CGPoint(x: i * 9, y: i % 2), time: Double(i) / 120,
                       force: 0.5, altitude: 1, azimuth: 0, roll: 0)
         }
-        XCTAssertEqual(StrokeAssist.shape(samples)?.count, 2)
-        XCTAssertFalse(StrokeAssist.scribble(samples))
+        var model = InkModel(zoom: 1, settings: ToolSettings(), instrument: .pen)
+        model.update(samples)
+        XCTAssertEqual(model.fittedShape()?.vertices.count, 2)
+        XCTAssertNil(model.inkKnot())
     }
 }

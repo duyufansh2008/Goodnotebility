@@ -244,3 +244,53 @@ private extension InkSample {
         InkSample(point: point, time: time, force: force, altitude: altitude, azimuth: azimuth, roll: roll)
     }
 }
+
+extension InkModel {
+    /// Compensate the hover cursor only during steady travel. Display the measured
+    /// pose again after two refresh intervals if UIKit stops delivering hover events.
+    struct Cursor {
+        struct Pose {
+            let point: CGPoint
+            let width: CGFloat
+            let height: CGFloat
+            let angle: CGFloat
+            let shadowAngle: CGFloat
+            let shadowScale: CGFloat
+            let expiry: TimeInterval
+        }
+
+        private var previous: InkSample?
+        private var previousVector: CGVector?
+        private var direction: CGFloat = 0
+
+        mutating func update(_ next: InkSample, model: InkModel) -> Pose {
+            var position = next.point
+            var lead: CGFloat = 0
+            let oldDirection = direction
+            if next.altitude < .pi / 2 || next.azimuth != 0 { direction = next.azimuth }
+            if let last = previous {
+                let dt = CGFloat((next.time - last.time) * 1000)
+                let dx = next.point.x - last.point.x, dy = next.point.y - last.point.y
+                let length = hypot(dx, dy)
+                if dt >= 2, dt <= 24 {
+                    let half = CGFloat(model.frameDuration * 500)
+                    if let v = previousVector, length * model.zoom > 0.2,
+                       dx * v.dx + dy * v.dy > 0.9 * length * hypot(v.dx, v.dy) {
+                        let ahead = min(4 / (length * model.zoom), min(5, half) / dt)
+                        position = CGPoint(x: next.point.x + dx * ahead, y: next.point.y + dy * ahead)
+                    }
+                    let delta = atan2(sin(direction - oldDirection), cos(direction - oldDirection))
+                    let estimate = max(-0.12, min(0.12, delta / dt * min(6, half)))
+                    if abs(delta) < 0.5, abs(estimate) > 0.003 { lead = estimate }
+                }
+                previousVector = CGVector(dx: dx, dy: dy)
+            }
+            previous = next
+            let nib = model.nib(next)
+            return Pose(point: position, width: max(3, nib.rx * 2 * model.zoom),
+                        height: max(3, nib.ry * 2 * model.zoom), angle: nib.angle,
+                        shadowAngle: direction + lead, shadowScale: (36 + 72 * cos(next.altitude)) / 100,
+                        expiry: next.time + 2 * model.frameDuration)
+        }
+    }
+}

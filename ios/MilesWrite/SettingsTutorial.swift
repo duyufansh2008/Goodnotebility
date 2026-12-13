@@ -25,6 +25,7 @@ struct SettingsTutorial: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(settingText("关闭"))
+                .accessibilityIdentifier("tutorial-close")
             }.padding(.vertical, 12)
             TabView(selection: $current) {
                 ForEach(Self.steps.indices, id: \.self) { index in
@@ -73,6 +74,7 @@ struct SettingsTutorial: View {
                         .frame(minHeight: 46)
                         .settingsGlass(lowPower: lowPower, tinted: true)
                 }
+                .accessibilityIdentifier("tutorial-next")
             }.buttonStyle(.plain).padding(.vertical, 16)
         }
         .padding(.horizontal, 22)

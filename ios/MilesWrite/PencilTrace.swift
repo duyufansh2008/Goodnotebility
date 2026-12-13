@@ -10,6 +10,8 @@ struct InkSample: Codable, Equatable {
 struct StrokeTrace {
     private(set) var samples: [InkSample] = []
     private(set) var preview: [InkSample] = []
+    private(set) var dirtyIndex: Int?
+    mutating func acknowledged() { dirtyIndex = nil }
     private var corrections = [Int: Int]()
 
     mutating func append(_ sample: InkSample, estimate: Int? = nil) {
@@ -18,6 +20,7 @@ struct StrokeTrace {
     }
     mutating func revise(_ sample: InkSample, estimate: Int, final: Bool) {
         guard let i = corrections[estimate] else { return }
+        dirtyIndex = min(i, dirtyIndex ?? i)
         samples[i] = sample
         if final { corrections.removeValue(forKey: estimate) }
     }
@@ -25,7 +28,7 @@ struct StrokeTrace {
     mutating func finish() { preview.removeAll() }
 }
 
-/// Passively observes PencilKit's input stream. No synthetic stroke is committed.
+/// Coalesced and estimated input. Predicted points are never appended to samples.
 final class PencilTrace: UIGestureRecognizer {
     private(set) var stroke = StrokeTrace()
     private(set) var last = StrokeTrace()
@@ -71,10 +74,10 @@ final class PencilTrace: UIGestureRecognizer {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
-        capture(tracked, event)
+        capture(tracked, event, ending: true)
         stroke.finish()
         last = stroke
-        onEnd?(last, tracked.timestamp - anchorTime >= 0.44)
+        onEnd?(last, tracked.timestamp - anchorTime >= 0.45)
         self.tracked = nil
         state = .failed
     }
@@ -89,7 +92,7 @@ final class PencilTrace: UIGestureRecognizer {
             last.revise(value, estimate: i, final: final)
             updateCount += 1
         }
-        if tracked != nil { onUpdate?(stroke) }
+        if tracked != nil { onUpdate?(stroke); stroke.acknowledged() }
     }
 
     private func cancel() {
@@ -106,28 +109,31 @@ final class PencilTrace: UIGestureRecognizer {
                          time: touch.timestamp, force: min(1, max(0, pressure)),
                          altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: view), roll: roll)
     }
-    private func capture(_ touch: UITouch, _ event: UIEvent) {
+    private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
         for part in event.coalescedTouches(for: touch) ?? [touch] {
             let s = sample(part)
             if let last = stroke.samples.last, s.time <= last.time { continue }
-            if anchor == nil || hypot(s.point.x - anchor!.x, s.point.y - anchor!.y) * zoom > 6 {
+            if anchor == nil || hypot(s.point.x - anchor!.x, s.point.y - anchor!.y) * zoom > 3 {
                 anchor = s.point
                 anchorTime = s.time
             }
             stroke.append(s, estimate: part.estimationUpdateIndex?.intValue)
         }
+        if ending { return }
         stroke.predict(observePredictions ? (event.predictedTouches(for: touch) ?? []).map(sample) : [])
         onUpdate?(stroke)
+        stroke.acknowledged()
     }
 }
 
-/// Mutate only two layers while hovering or drawing, independent of SwiftUI layout.
+/// Native hover and physical Pencil interactions.
 @MainActor
 final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     private let tip = CAShapeLayer()
-    private let trail = CAShapeLayer()
     private weak var canvas: PKCanvasView?
-    var size: CGFloat = 3
+    var settings = ToolSettings()
+    var tool = Instrument.pen
+    private var tracker = InkModel.Cursor()
     var color = UIColor.black
     var hoverEnabled = true
     var onAction: ((UIPencilPreferredAction, CGPoint?) -> Void)?
@@ -138,10 +144,6 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     func attach(to canvas: PKCanvasView) {
         self.canvas = canvas
         tip.lineWidth = 1.2
-        trail.fillColor = nil
-        trail.lineJoin = .round
-        trail.lineCap = .round
-        canvas.layer.addSublayer(trail)
         canvas.layer.addSublayer(tip)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovering(_:)))
         hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -162,14 +164,23 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         }
         guard allowed, event.state == .began || event.state == .changed else {
             tip.path = nil
+            tracker = InkModel.Cursor()
             hoverHeight = nil
             return
         }
         hoverHeight = event.zOffset
-        let location = event.location(in: canvas)
-        let w = max(6, size * canvas.zoomScale)
-        let h = max(4, w * max(0.35, sin(event.altitudeAngle)))
-        let angle = event.azimuthAngle(in: canvas) + rollAngle
+        let p = event.location(in: canvas)
+        let zoom = canvas.zoomScale
+        let sample = InkSample(point: CGPoint(x: p.x / zoom, y: p.y / zoom),
+                               time: ProcessInfo.processInfo.systemUptime, force: 0.5,
+                               altitude: event.altitudeAngle, azimuth: event.azimuthAngle(in: canvas), roll: rollAngle)
+        var model = InkModel(zoom: zoom, settings: settings, instrument: tool)
+        model.frameDuration = 1 / Double(canvas.window?.screen.maximumFramesPerSecond ?? 60)
+        let pose = tracker.update(sample, model: model)
+        let location = CGPoint(x: pose.point.x * zoom, y: pose.point.y * zoom)
+        let w = pose.width, h = pose.height, angle = pose.angle
+        tip.shadowOffset = CGSize(width: cos(pose.shadowAngle) * 2, height: sin(pose.shadowAngle) * 2)
+        tip.shadowOpacity = Float(min(0.35, pose.shadowScale * 0.2))
         let path = UIBezierPath(ovalIn: CGRect(x: -w/2, y: -h/2, width: w, height: h))
         path.apply(CGAffineTransform(translationX: location.x, y: location.y).rotated(by: angle))
         CATransaction.begin()
@@ -181,31 +192,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         CATransaction.commit()
     }
 
-    func preview(_ stroke: StrokeTrace) {
-        tip.path = nil
-        guard let canvas, let end = stroke.samples.last, !stroke.preview.isEmpty else {
-            trail.path = nil
-            return
-        }
-        let z = canvas.zoomScale
-        let path = UIBezierPath()
-        path.move(to: end.point)
-        for point in stroke.preview.prefix(6) where point.time - end.time <= 0.018 {
-            path.addLine(to: point.point)
-        }
-        path.apply(CGAffineTransform(scaleX: z, y: z))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        trail.path = path.cgPath
-        trail.lineWidth = max(1, size * z * (0.35 + end.force))
-        trail.strokeColor = color.withAlphaComponent(0.35).cgColor
-        CATransaction.commit()
-        // UIKit can pause input delivery at rest. Never leave an old prediction on screen.
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(clearTrail), object: nil)
-        perform(#selector(clearTrail), with: nil, afterDelay: 0.028, inModes: [.common])
-    }
-
-    @objc func clearTrail() { trail.path = nil }
+    func hideTip() { tip.path = nil }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {

@@ -119,7 +119,16 @@ struct JournalContent {
 }
 
 enum JournalTool: String, CaseIterable {
-    case move = "平移", pencil = "铅笔", marker = "荧光笔", eraser = "橡皮擦", text = "文字"
+    case pencil = "铅笔", eraser = "橡皮擦", marker = "荧光笔", text = "文字", move = "平移"
+    var instrument: Instrument {
+        switch self {
+        case .move: return .move
+        case .pencil: return .pen
+        case .marker: return .marker
+        case .eraser: return .eraser
+        case .text: return .text
+        }
+    }
     var webIcon: String {
         switch self {
         case .move: return "select"
@@ -272,7 +281,8 @@ final class JournalModel: ObservableObject {
             item.text = original
             editing = item
         } else {
-            editing = BoardBlock(id: newID(), kind: .text, frame: CGRect(origin: point, size: CGSize(width: 420, height: 80)))
+            editing = BoardBlock(id: newID(), kind: .text, frame: CGRect(origin: point, size: CGSize(width: 420, height: 80)),
+                                 color: settings.textColor ?? "#282828", size: settings.textSize ?? 20)
         }
     }
 

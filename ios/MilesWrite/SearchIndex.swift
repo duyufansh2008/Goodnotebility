@@ -135,7 +135,7 @@ actor BoardSearchIndex {
         let snapshot = try self.snapshot(book, recognize: recognize, model: model)
         var hits: [SearchHit] = [], similar: [SearchHit] = []
         if !recognize && Self.fold(book.name).contains(query) {
-            hits.append(SearchHit(book: book, snippet: book.name, label: "画板", point: snapshot.center, block: nil, page: nil))
+            hits.append(SearchHit(book: book, snippet: book.name, label: searchText("画板"), point: snapshot.center, block: nil, page: nil))
         }
         for row in snapshot.entries {
             try Task.checkCancellation()
@@ -192,14 +192,14 @@ actor BoardSearchIndex {
                     output.append(Entry(text: value, label: label, point: center, block: item.id, page: page))
                 }
             }
-            add(item.title, "名称")
+            add(item.title, searchText("名称"))
             for (number, note) in item.notes.sorted(by: { $0.key < $1.key }) {
-                if (0..<100000).contains(number) { add(note, "笔记", number) }
+                if (0..<100000).contains(number) { add(note, searchText("笔记"), number) }
             }
             switch item.kind {
-            case .text: add(item.text, "文字")
+            case .text: add(item.text, searchText("文字"))
             case .sheet:
-                for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), "表格 · 行 \(index + 1)") }
+                for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), searchText("表格 · 行 %d", index + 1)) }
             case .pdf:
                 if let pdf = try? Documents.document(item.data) {
                     for i in 0..<pdf.pageCount {
@@ -213,13 +213,13 @@ actor BoardSearchIndex {
                     text = (try? DocumentPackage(data).book().pages.joined(separator: "\u{c}")) ?? ""
                 } else { text = item.text }
                 for (i, page) in text.components(separatedBy: "\u{c}").enumerated() where !page.hasPrefix("\u{2}") {
-                    add(page, "电子书", i)
+                    add(page, searchText("电子书"), i)
                 }
             case .word, .presentation:
                 if let data = item.data, let package = try? DocumentPackage(data) {
                     let pages = (try? package.officeText(slides: item.kind == .presentation)) ?? []
                     try Task.checkCancellation()
-                    for (index, page) in pages.enumerated() { add(page, item.kind == .word ? "Word" : "幻灯片 \(index + 1)") }
+                    for (index, page) in pages.enumerated() { add(page, item.kind == .word ? "Word" : searchText("幻灯片 %d", index + 1)) }
                 }
             default: break
             }
@@ -244,7 +244,7 @@ actor BoardSearchIndex {
                 for (number, bytes) in annotations where (0..<1000).contains(number) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
                     for result in try handwriting(drawing) {
-                        output.append(Entry(text: result.text, label: "手写批注", point: center, block: item.id, page: number,
+                        output.append(Entry(text: result.text, label: searchText("手写批注"), point: center, block: item.id, page: number,
                                             alternatives: result.alternatives))
                     }
                 }
@@ -253,7 +253,7 @@ actor BoardSearchIndex {
                 try autoreleasepool {
                     if let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage {
                         for entry in try read(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: "图片", point: entry.point, block: item.id,
+                            output.append(Entry(text: entry.text, label: searchText("图片"), point: entry.point, block: item.id,
                                                 alternatives: entry.alternatives))
                         }
                     }
@@ -265,7 +265,7 @@ actor BoardSearchIndex {
                         guard let page = pdf.page(at: i), page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
                               let image = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage else { return }
                         for entry in try read(image, frame: item.frame) {
-                            output.append(Entry(text: entry.text, label: "扫描件", point: center, block: item.id, page: i,
+                            output.append(Entry(text: entry.text, label: searchText("扫描件"), point: center, block: item.id, page: i,
                                                 alternatives: entry.alternatives))
                         }
                     }
@@ -328,7 +328,7 @@ actor BoardSearchIndex {
             let box = observation.boundingBox
             let point = CGPoint(x: frame.minX + box.midX * frame.width,
                                 y: frame.maxY - box.midY * frame.height)
-            return Entry(text: match.string, label: "手写", point: point)
+            return Entry(text: match.string, label: searchText("手写"), point: point)
         }
     }
 }

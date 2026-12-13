@@ -21,7 +21,25 @@ struct WebJournal: View {
             .ignoresSafeArea()
             .overlay(alignment: .topLeading) { leading }
             .overlay(alignment: .topTrailing) { trailing }
-            .overlay(alignment: .trailing) { if writable { tools } }
+            .overlay {
+                if selectingPen, writable {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { selectingPen = false }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if writable {
+                    HStack(alignment: .top, spacing: 10) {
+                        if selectingPen {
+                            let slot = JournalTool.allCases.firstIndex(of: model.tool) ?? 0
+                            InkPalette(settings: $model.settings, finger: $fingerDrawing,
+                                       tool: model.tool.instrument, paper: .plain, width: 194,
+                                       supportsStrokeErase: false) { selectingPen = false }
+                                .offset(y: min(130, max(0, CGFloat(slot) * 48 - 18)))
+                        }
+                        tools
+                    }
+                }
+            }
             .overlay(alignment: .bottomLeading) { if writable { edits } }
             .tint(Color(UIColor(inkHex: "#164b8a")))
             .preferredColorScheme(.light)
@@ -69,7 +87,7 @@ struct WebJournal: View {
                     }
                     .font(.system(size: 15))
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, 18).frame(width: 140, height: 46).deskMaterial()
+                    .padding(.horizontal, 20).frame(width: 147, height: 48).deskMaterial()
                 }
             }
             Text(model.status).font(.system(size: 12)).foregroundStyle(Color(UIColor(inkHex: "#455567")))
@@ -93,13 +111,13 @@ struct WebJournal: View {
             ForEach(JournalTool.allCases, id: \.self) { item in
                 let chosen = model.tool == item
                 Button {
-                    if chosen && item != .text && item != .move { selectingPen = true }
+                    selectingPen = item != .move && (!chosen || !selectingPen)
                     model.tool = item
                 } label: {
                     DeskIcon(item.webIcon, size: 24)
                         .frame(width: 48, height: 48)
-                        .foregroundStyle(chosen ? Color(UIColor(inkHex: "#164b8a")) : Color.primary)
-                        .background(chosen ? Color(UIColor(inkHex: "#cbdff1")).opacity(0.74) : .clear, in: Circle())
+                        .foregroundStyle(chosen ? Color(UIColor(inkHex: "#20569b")) : Color.primary)
+                        .background { if chosen { Lens() } }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -109,10 +127,7 @@ struct WebJournal: View {
         }
         .padding(4).deskMaterial().padding(.trailing, 14)
         .disabled(model.saving)
-        .popover(isPresented: $selectingPen) {
-            JournalBrush(model: model).padding().frame(width: 280)
-                .presentationCompactAdaptation(.popover)
-        }
+
     }
 
     private var edits: some View {
@@ -129,7 +144,7 @@ struct WebJournal: View {
     private func control(_ icon: String, _ hint: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             DeskIcon(icon, size: 20)
-                .frame(width: 46, height: 46).contentShape(Circle())
+                .frame(width: 44, height: 44).contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel(hint)
     }
 
@@ -165,39 +180,6 @@ struct WebJournal: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { settings = false } }
         }.presentationDetents([.medium, .large])
-    }
-}
-
-private struct JournalBrush: View {
-    @ObservedObject var model: JournalModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text(model.tool.rawValue).font(.headline)
-            switch model.tool {
-            case .pencil:
-                slider("粗细", $model.settings.pen, 0.6...18)
-                swatch("墨水", $model.settings.penColor)
-            case .marker:
-                slider("粗细", $model.settings.marker, 3...48)
-                slider("角度", $model.settings.angle, 0...180)
-                swatch("颜色", $model.settings.markerColor)
-            case .eraser:
-                slider("粗细", $model.settings.eraser, 4...80)
-            default: EmptyView()
-            }
-        }
-    }
-
-    private func slider(_ label: String, _ value: Binding<CGFloat>, _ range: ClosedRange<CGFloat>) -> some View {
-        Slider(value: value, in: range, onEditingChanged: { active in if !active { dismiss() } })
-            .accessibilityLabel(label)
-    }
-
-    private func swatch(_ label: String, _ value: Binding<String>) -> some View {
-        ColorPicker(label, selection: Binding(get: { Color(UIColor(inkHex: value.wrappedValue)) },
-                                             set: { value.wrappedValue = UIColor($0).inkHex }), supportsOpacity: false)
     }
 }
 

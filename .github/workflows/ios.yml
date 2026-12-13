@@ -31,12 +31,13 @@ jobs:
       - name: Test on iPad simulator
         run: ios/ci/test.sh
       - name: Save iPad preview
-        if: github.ref == 'refs/heads/feature/write-ios'
+        if: always() && github.ref == 'refs/heads/feature/write-ios'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-preview
           path: |
             ios/build/iPad.png
+            ios/build/Previews/
             ios/build/interop-fixture.mileswrite
           if-no-files-found: error
           retention-days: 7

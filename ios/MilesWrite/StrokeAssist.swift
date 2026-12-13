@@ -1,88 +1,154 @@
 import PencilKit
 
-enum StrokeAssist {
-    static func shape(_ samples: [InkSample]) -> [CGPoint]? {
-        guard samples.count > 4, let a = samples.first?.point, let b = samples.last?.point else { return nil }
-        let points = samples.map(\.point)
-        var box = CGRect(origin: a, size: .zero)
-        for p in points { box = box.union(CGRect(origin: p, size: .zero)) }
-        let length = hypot(b.x - a.x, b.y - a.y)
-        let size = max(box.width, box.height)
-        guard size > 12 else { return nil }
-        if length > 0.8 * size {
-            let dx = b.x - a.x
-            let dy = b.y - a.y
-            var error: CGFloat = 0
-            for p in points {
-                let cross = (p.x - a.x) * dy - (p.y - a.y) * dx
-                error = max(error, abs(cross) / length)
+extension InkModel {
+    /// Build editable PencilKit geometry exclusively from the corrected samples.
+    func stroke(color: UIColor, shape: Shape? = nil) -> PKStroke? {
+        guard let first = points.first else { return nil }
+        let controls: [PKStrokePoint]
+        if let shape {
+            let diameter = shapeWidth
+            let vertices = shape.kind == .rectangle || shape.kind == .square
+                ? shape.vertices.flatMap { [$0, $0, $0] } : shape.vertices
+            controls = vertices.enumerated().map { index, p in
+                PKStrokePoint(location: p, timeOffset: Double(index) * 0.005,
+                              size: CGSize(width: diameter, height: diameter),
+                              opacity: 1, force: first.force, azimuth: 0, altitude: .pi / 2)
             }
-            if error <= max(3, 0.065 * length) { return [a, b] }
+        } else {
+            controls = points.map { point in
+                let n = nib(point)
+                let az = (n.angle + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+                return PKStrokePoint(location: point.point, timeOffset: max(0, point.time - first.time),
+                                     size: CGSize(width: 2 * n.rx, height: 2 * n.ry),
+                                     opacity: 1, force: point.force, azimuth: az, altitude: point.altitude)
+            }
         }
-        guard length < size * 0.23, min(box.width, box.height) >= 9 else { return nil }
-        let normalized = points.map {
-            CGPoint(x: 2 * ($0.x - box.midX) / box.width, y: 2 * ($0.y - box.midY) / box.height)
-        }
-        let sides = normalized.filter { max(abs($0.x), abs($0.y)) > 0.84 }
-        if sides.count > normalized.count * 9 / 10 {
-            return [box.origin, CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.maxX, y: box.maxY),
-                    CGPoint(x: box.minX, y: box.maxY), box.origin]
-        }
-        let round = normalized.filter { abs(hypot($0.x, $0.y) - 1) < 0.23 }
-        guard round.count > normalized.count * 4 / 5 else { return nil }
-        return (0...60).map { i in
-            let angle = CGFloat(i) * .pi / 30
-            return CGPoint(x: box.midX + cos(angle) * box.width / 2, y: box.midY + sin(angle) * box.height / 2)
-        }
-    }
-
-    static func scribble(_ samples: [InkSample]) -> Bool {
-        guard samples.count > 24, let a = samples.first, let b = samples.last, b.time - a.time < 1.6 else { return false }
-        let bounds = samples.reduce(CGRect.null) { $0.union(CGRect(origin: $1.point, size: .zero)) }
-        guard min(bounds.width, bounds.height) >= 9, max(bounds.width, bounds.height) < 220 else { return false }
-        let length = zip(samples, samples.dropFirst()).reduce(CGFloat.zero) {
-            $0 + hypot($1.0.point.x - $1.1.point.x, $1.0.point.y - $1.1.point.y)
-        }
-        return length > 4 * (bounds.width + bounds.height)
+        let ink = PKInk(instrument == .marker ? .marker : .monoline, color: color)
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()))
     }
 }
 
-extension CanvasController {
-    func finishStroke(_ trace: StrokeTrace, held: Bool, initialCount: Int) {
-        guard !trace.samples.isEmpty, canvas.drawing.strokes.count == initialCount + 1,
-              let final = canvas.drawing.strokes.last else { return }
-        if askGesture && StrokeAssist.scribble(trace.samples) {
-            // Keep the user's actual stroke until they choose to undo it.
-            ask = true
-            return
-        }
-        guard held && shapeAssist, let raw = StrokeAssist.shape(trace.samples) else { return }
-        var points = [raw[0]]
-        for (a, b) in zip(raw, raw.dropFirst()) {
-            let n = raw.count == 5 ? 12 : 1
-            for i in 1...n {
-                let f = CGFloat(i) / CGFloat(n)
-                points.append(CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
-            }
-        }
-        let w = tools.width(instrument)
-        let controls = points.enumerated().map { i, point in
-            PKStrokePoint(location: point, timeOffset: Double(i) / 120,
-                          size: CGSize(width: w, height: w), opacity: 1, force: 0.6,
-                          azimuth: 0, altitude: .pi / 2)
-        }
-        var drawing = canvas.drawing
-        drawing.strokes[initialCount] = PKStroke(ink: final.ink,
-            path: PKStrokePath(controlPoints: controls, creationDate: Date()))
-        replaceDrawing(drawing)
-        if let end = trace.samples.last { cursor.confirmShape(at: end.point.applying(
-            CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale))) }
+/// Live paths use the Web brush equations. Only rebuild the tail or a corrected chunk.
+/// PencilKit keeps the resulting strokes editable by its native eraser and lasso.
+@MainActor
+final class LiveInk {
+    private let group = CALayer()
+    private let forecast = CAShapeLayer()
+    private let outline = CAShapeLayer()
+    private var chunks = [CAShapeLayer]()
+    private var model: InkModel?
+    private var snapped: (InkModel.Shape, CGPoint)?
+    private var hold: Timer?
+    private var expiry: Timer?
+    private let stride = 64
+    private var color = UIColor.black
+
+    func attach(to canvas: PKCanvasView) {
+        canvas.layer.addSublayer(group)
+        group.addSublayer(forecast)
+        group.addSublayer(outline)
+        outline.lineJoin = .round
+        outline.lineCap = .round
+        outline.fillColor = nil
     }
 
-    func replaceDrawing(_ new: PKDrawing) {
-        let old = canvas.drawing
-        canvas.undoManager?.registerUndo(withTarget: self) { target in target.replaceDrawing(old) }
-        canvas.drawing = new
-        canvasViewDrawingDidChange(canvas)
+    func cancel() {
+        hold?.invalidate()
+        hold = nil
+        expiry?.invalidate()
+        expiry = nil
+        chunks.forEach { $0.removeFromSuperlayer() }
+        chunks.removeAll(keepingCapacity: true)
+        forecast.path = nil
+        outline.path = nil
+        snapped = nil
+        model = nil
+    }
+
+    func update(_ trace: StrokeTrace, in board: CanvasController) {
+        guard let sample = trace.samples.last else { cancel(); return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if model == nil {
+            let zoom = board.canvas.zoomScale
+            model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
+            let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
+            model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
+            group.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            color = board.tools.color(board.instrument, on: board.paper)
+            group.opacity = board.instrument == .marker ? 0.46 : 1
+            forecast.fillColor = color.cgColor
+        }
+        if let (shape, held) = snapped {
+            outline.path = shape.adjusted(from: held, to: sample.point).path
+            return
+        }
+        let oldDeadline = model?.holdDeadline
+        let dirty = model?.update(trace.samples, predictions: trace.preview,
+                                  now: ProcessInfo.processInfo.systemUptime,
+                                  changedFrom: trace.dirtyIndex) ?? 0
+        guard let model, !model.points.isEmpty else { return }
+        let count = (model.points.count + stride - 1) / stride
+        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
+        let start = min(chunks.count, dirty / stride)
+        for index in start..<count {
+            if index == chunks.count {
+                let layer = CAShapeLayer()
+                layer.fillColor = color.cgColor
+                group.addSublayer(layer)
+                chunks.append(layer)
+            }
+            let lower = max(0, index * stride - 1)
+            let upper = min((index + 1) * stride, model.points.count)
+            chunks[index].path = model.path(model.points[lower..<upper])
+        }
+        expiry?.invalidate()
+        if !model.predicted.isEmpty {
+            forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
+            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
+        } else { forecast.path = nil }
+        if oldDeadline != model.holdDeadline {
+            hold?.invalidate()
+            if board.shapeAssist, let deadline = model.holdDeadline {
+                hold = schedule(deadline) { [weak board] live in
+                    guard let board, let model = live.model, let tip = model.raw.last?.point,
+                          let shape = model.fittedShape() else { return }
+                    live.snapped = (shape, tip)
+                    live.chunks.forEach { $0.isHidden = true }
+                    live.forecast.path = nil
+                    live.outline.strokeColor = live.color.cgColor
+                    live.outline.lineWidth = model.shapeWidth
+                    live.outline.path = shape.path
+                    board.cursor.confirmShape(at: CGPoint(x: tip.x * model.zoom, y: tip.y * model.zoom))
+                }
+            }
+        }
+    }
+
+    private func schedule(_ deadline: TimeInterval, _ action: @escaping @MainActor (LiveInk) -> Void) -> Timer {
+        let timer = Timer(timeInterval: max(0, deadline - ProcessInfo.processInfo.systemUptime),
+                          repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    func finish(_ trace: StrokeTrace, in board: CanvasController) {
+        defer { cancel() }
+        guard var model, let end = trace.samples.last else { return }
+        let held = model.holdDeadline.map { end.time >= $0 } ?? false
+        model.update(trace.samples, ending: true, changedFrom: trace.dirtyIndex)
+        if board.askGesture, model.inkKnot() != nil {
+            board.ask = true
+            return
+        }
+        let shape = snapped.map { $0.0.adjusted(from: $0.1, to: end.point) }
+            ?? (held && board.shapeAssist ? model.fittedShape() : nil)
+        guard let stroke = model.stroke(color: color, shape: shape) else { return }
+        var drawing = board.canvas.drawing
+        drawing.strokes.append(stroke)
+        board.replaceInk(drawing)
     }
 }
