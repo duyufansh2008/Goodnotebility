@@ -15,6 +15,7 @@ struct MilesWriteApp: App {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.canvasID)
+                .modifier(LocalSearchMaintenance(books: library.books))
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
                     showLibrary = true
@@ -31,11 +32,11 @@ struct Destination {
     let point: CGPoint
     let block: String?
     let page: Int?
+    var bounds: CGRect?
 }
 
 private struct Canvas: UIViewControllerRepresentable {
     let controller: CanvasController
-    let workspace: String
     @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
     @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
     @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
@@ -43,7 +44,6 @@ private struct Canvas: UIViewControllerRepresentable {
     let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
     func updateUIViewController(_ c: CanvasController, context: Context) {
-        c.inkWorkspace = workspace
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
         c.trace.pressureCurve = pressure
@@ -84,6 +84,7 @@ struct WritingDesk: View {
     @AppStorage("hover") var hover = true
     @AppStorage("prediction") var prediction = true
     @AppStorage("localOCR") var localOCR = false
+    @State private var indexRevision = 0
     @AppStorage("meter") var meter = false
     @AppStorage("holdToSendScreenshot") var gesture = false
     @AppStorage("summonAssistant") var summon = true
@@ -174,7 +175,16 @@ struct WritingDesk: View {
                 if next == .saved && book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.blocks, id: book.id) } }
                     account.didSave()
+                    indexRevision += 1
                 }
+            }
+            .task(id: indexRevision, priority: .utility) {
+                guard indexRevision > 0 else { return }
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                    guard phase == .active && localOCR && !lowPower && !account.workspaceLocked else { return }
+                    await BoardSearchIndex.shared.warm(book)
+                } catch {}
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
@@ -198,7 +208,7 @@ struct WritingDesk: View {
     }
 
     private var desk: some View {
-        Canvas(controller: board, workspace: library.workspace, fingerDrawing: fingerDrawing, prediction: prediction,
+        Canvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }

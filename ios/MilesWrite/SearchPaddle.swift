@@ -1,9 +1,8 @@
-import CryptoKit
 import OnnxRuntimeBindings
-import PencilKit
+import UIKit
 
 /// Confined to the BoardSearchIndex actor. Like search-ocr.ts, keep separate sessions
-/// for detection and recognition. Pre-segmented ink never needs to load the image detector.
+/// for detection and recognition.
 final class PaddleSearch {
     let model: SearchModel
     private var detector: ORTSession?
@@ -11,10 +10,8 @@ final class PaddleSearch {
     private let options: ORTSessionOptions
     private let recognizer: ORTSession
     private let reviewer: ORTSession?
-    private let temporal: SearchTemporal?
     private let dictionary: [String]
     private let environment: ORTEnv
-    private let lineCache = NSCache<NSData, Reading>()
 
     final class Reading {
         let text: String, alternatives: [String]
@@ -43,10 +40,9 @@ final class PaddleSearch {
 
     init(_ model: SearchModel) throws {
         let files = SearchAsset.suite(model)
-        let needed = model == .temporal ? 5 : (model == .quality ? 4 : 3)
+        let needed = model == .quality ? 4 : 3
         guard files.count == needed else { throw SearchModelError.invalid }
         self.model = model
-        temporal = model == .temporal ? try SearchTemporal(hanzi: files[3].url, notation: files[4].url) : nil
         let env = try ORTEnv(loggingLevel: .error)
         environment = env
         let options = try ORTSessionOptions()
@@ -58,7 +54,6 @@ final class PaddleSearch {
         recognizer = try ORTSession(env: env, modelPath: files[2].url.path, sessionOptions: options)
         try SearchModel.checkPower()
         reviewer = model == .quality ? try ORTSession(env: env, modelPath: files[3].url.path, sessionOptions: options) : nil
-        lineCache.countLimit = 2500
     }
 
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
@@ -224,124 +219,5 @@ final class PaddleSearch {
             output.append(.init(text: line.text, label: searchText("图片"), point: point, alternatives: line.alternatives))
         }
         return output
-    }
-
-    struct Line {
-        var bounds: CGRect
-        var strokes: [PKStroke]
-        var last: TimeInterval
-    }
-
-    static func lines(_ drawing: PKDrawing, notation: Bool = false) throws -> [Line] {
-        var rows = [Line]()
-        for stroke in drawing.strokes {
-            try SearchModel.checkPower()
-            let b = stroke.renderBounds
-            guard b.midX.isFinite, b.midY.isFinite, b.width > 0, b.height > 0 else { continue }
-            let time = stroke.path.creationDate.timeIntervalSinceReferenceDate
-            let last = time + (stroke.path.last?.timeOffset ?? 0)
-            var best: Int?, cost = CGFloat.infinity
-            for i in rows.indices.reversed() {
-                let a = rows[i].bounds, h = max(a.height, b.height)
-                let gap = max(0, b.minX - a.maxX, a.minX - b.maxX)
-                let dy = abs(b.midY - a.midY)
-                let recent = abs(time - rows[i].last) < 1.3
-                // Two horizontal bars of an equals sign or 二 can be only a
-                // pen width high. Use their common width to join that pair.
-                let bars = notation && recent && gap == 0 && dy < min(a.width, b.width) * 0.75
-                    && a.width > a.height && b.width > b.height && a.width < b.width * 2
-                if !bars && (dy > h * 0.53 || gap > h * (recent ? 1.1 : 0.52)) { continue }
-                if !bars && a.union(b).width > h * 18 { continue }
-                let score = (dy + gap) / h + (recent ? 0 : 0.12)
-                if score < cost { best = i; cost = score }
-                if score < 0.1 { break }
-            }
-            if let i = best {
-                rows[i].bounds = rows[i].bounds.union(b)
-                rows[i].strokes.append(stroke)
-                rows[i].last = last
-            } else {
-                rows.append(Line(bounds: b, strokes: [stroke], last: last))
-            }
-        }
-        if notation {
-            // Partition rows into horizontal bands before ordering expressions
-            // inside a band from left to right (ascenders may differ).
-            let sorted = rows.sorted { $0.bounds.midY < $1.bounds.midY }
-            var ordered = [Line](), band = [Line]()
-            for row in sorted {
-                if let anchor = band.first,
-                   row.bounds.midY - anchor.bounds.midY > 0.45 * max(anchor.bounds.height, row.bounds.height) {
-                    ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
-                    band.removeAll(keepingCapacity: true)
-                }
-                band.append(row)
-            }
-            return ordered + band.sorted { $0.bounds.minX < $1.bounds.minX }
-        }
-        return rows.sorted {
-            $0.bounds.minY == $1.bounds.minY ? $0.bounds.minX < $1.bounds.minX : $0.bounds.minY < $1.bounds.minY
-        }
-    }
-
-    func recognizeInk(_ drawing: PKDrawing, mode: SearchTemporal.Mode = .mixed,
-                      trainer: InkTrainer? = nil, editing: Bool = false) throws -> [BoardSearchIndex.Entry] {
-        var output = [BoardSearchIndex.Entry]()
-        for row in try Self.lines(drawing, notation: temporal != nil) {
-            try SearchModel.checkPower()
-            let line: Reading? = try autoreleasepool {
-                let ink = PKDrawing(strokes: row.strokes)
-                let key = Data(SHA256.hash(data: ink.dataRepresentation())) as NSData
-                if let hit = lineCache.object(forKey: key) { return hit }
-                let scale = min(96 / row.bounds.height, 1920 / row.bounds.width)
-                let region = row.bounds.insetBy(dx: -2 / scale, dy: -2 / scale)
-                guard let image = ink.image(from: region, scale: scale).cgImage,
-                      let (bitmap, crop) = Self.blackInk(image) else { return nil }
-                let reading = try read(bitmap, region: crop)
-                lineCache.setObject(reading, forKey: key)
-                return reading
-            }
-            let point = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
-            if let temporal {
-                let fusion = try temporal.fuse(row, image: line?.text ?? "", confidence: line?.confidence ?? 0,
-                                               mode: mode, personal: trainer?.initial ?? InkCorrections(), trainer: trainer)
-                guard !fusion.text.isEmpty else { continue }
-                let choices = fusion.alternatives + (line?.alternatives ?? [])
-                output.append(.init(text: fusion.text, label: searchText("手写"), point: point,
-                                    alternatives: choices, signatures: editing ? fusion.signatures : []))
-                continue
-            }
-            guard let line, !line.text.isEmpty else { continue }
-            output.append(.init(text: line.text, label: searchText("手写"), point: point, alternatives: line.alternatives))
-        }
-        return output
-    }
-
-    private static func blackInk(_ image: CGImage) -> (CGImage, CGRect)? {
-        let w = image.width, h = image.height
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
-                                        CGBitmapInfo.byteOrder32Big.rawValue),
-              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        var left = w, right = 0, top = h, bottom = 0
-        for index in 0..<(w * h) {
-            let offset = index * 4
-            pixels[offset] = 0
-            pixels[offset + 1] = 0
-            pixels[offset + 2] = 0
-            if pixels[offset + 3] > 25 {
-                let x = index % w, y = index / w
-                left = min(left, x)
-                right = max(right, x + 1)
-                top = min(top, y)
-                bottom = max(bottom, y + 1)
-            }
-        }
-        guard right > left, bottom > top, let output = context.makeImage() else { return nil }
-        let padding = max(2, CGFloat(bottom - top) * 0.07)
-        let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-        return (output, rect.insetBy(dx: -padding, dy: -padding))
     }
 }

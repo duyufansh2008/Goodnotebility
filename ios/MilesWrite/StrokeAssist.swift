@@ -336,10 +336,6 @@ final class LiveInk {
         let shape = previewShape
         guard let stroke = model.stroke(color: color, shape: shape) else { return }
         board.appendInk(stroke)
-        if shape == nil, let workspace = board.inkWorkspace {
-            let samples = trace.samples
-            Task { await BoardSearchIndex.shared.sampleMotion(samples, workspace: workspace) }
-        }
         if board.askGesture, let knot = model.inkKnot() {
             recent = (knot, end.time, stroke.path)
         }

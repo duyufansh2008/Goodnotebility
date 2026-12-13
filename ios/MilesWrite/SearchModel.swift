@@ -9,7 +9,7 @@ func searchText(_ key: String, _ number: Int? = nil) -> String {
 }
 
 enum SearchModel: String, CaseIterable {
-    case small, medium, quality, temporal, vision
+    case small, medium, quality, vision
     static let initial = SearchModel.small
 
     // Text-only passes do not create a download task or start an ONNX session.
@@ -23,7 +23,6 @@ enum SearchModel: String, CaseIterable {
         case .small: return "PP-OCRv6 Small · 26 MB"
         case .medium: return "PP-OCRv6 Medium · 82 MB"
         case .quality: return "PP-OCRv6 " + searchText("增强") + " · 160 MB"
-        case .temporal: return searchText("笔迹融合") + " · 27.5 MB"
         }
     }
 
@@ -145,9 +144,6 @@ struct SearchAsset {
         case "medium.onnx", "medium.json":
             repo = "PP-OCRv6_medium_rec_onnx"
             revision = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
-        case "hanzi-v1.mwt", "notation-v1.mwt":
-            let root = "https://raw.githubusercontent.com/duyufansh2008/milesbar-write/894e77b73d2eb9ab5c887f37b906aa5ab2b18bac/assets/inktext/"
-            return Origin(url: URL(string: root + name)!, bytes: bytes, yamlHash: nil)
         default: return nil
         }
         let base = "https://huggingface.co/PaddlePaddle/\(repo)/resolve/\(revision)/inference."
@@ -192,7 +188,7 @@ struct SearchAsset {
 
     static func suite(_ model: SearchModel) -> [SearchAsset] {
         guard model != .vision else { return [] }
-        let dictionary = SearchAsset(name: model == .small || model == .temporal ? "small.json" : "medium.json", bytes: 112373,
+        let dictionary = SearchAsset(name: model == .small ? "small.json" : "medium.json", bytes: 112373,
                                      digest: "b50d01361bea9087ccb896a6381c1a8334e2af14ae0f1036571bd06cdc3832bf")
         let mobileDetector = SearchAsset(name: "det.onnx", bytes: 4826518,
                                         digest: "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d")
@@ -203,13 +199,6 @@ struct SearchAsset {
         let medium = SearchAsset(name: "medium.onnx", bytes: 76554979,
                                  digest: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba")
         if model == .quality { return [dictionary, mediumDetector, medium, small] }
-        if model == .temporal {
-            let hanzi = SearchAsset(name: "hanzi-v1.mwt", bytes: 1238609,
-                                    digest: "8890a0c7abb91c89e9252fa5ce77adadceb3669ecc207853aa61b888b79c3038")
-            let notation = SearchAsset(name: "notation-v1.mwt", bytes: 145422,
-                                       digest: "5991806d3c63ca87ef251c0d473906655a96fc3c073f9e3681a90f184b7783d1")
-            return [dictionary, mobileDetector, small, hanzi, notation]
-        }
         return [dictionary, mobileDetector, model == .small ? small : medium]
     }
 
@@ -345,5 +334,103 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchec
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         continuation.finish(throwing: error)
+    }
+}
+
+// One cancellable preparation task shared by Settings, Search and the board.
+@MainActor
+final class DocumentOCR: ObservableObject {
+    static let shared = DocumentOCR()
+    @Published private(set) var transfer: SearchTransfer?
+    @Published private(set) var error: String?
+    @Published private(set) var ready = false
+    @Published var retry = 0
+    private var request = UUID()
+
+    func start() async {
+        let id = UUID()
+        request = id
+        ready = false
+        error = nil
+        transfer = SearchTransfer(phase: .checking)
+        defer { if id == request { transfer = nil } }
+        do {
+            try await BoardSearchIndex.shared.prepare(.initial) { value in
+                Task { @MainActor in
+                    if self.request == id && self.transfer != nil { self.transfer = value }
+                }
+            }
+            try Task.checkCancellation()
+            if id == request { ready = true }
+        } catch {
+            if id == request && !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct DocumentOCRStatus: View {
+    @ObservedObject private var model = DocumentOCR.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if #available(iOS 27.0, *) {
+                Label("Apple PencilKit", systemImage: "pencil.and.scribble")
+            } else {
+                Label("Apple Vision", systemImage: "pencil.and.scribble")
+            }
+            Label("PaddleOCR · 26 MB", systemImage: model.ready ? "checkmark.circle" : "doc.viewfinder")
+            if let transfer = model.transfer { SearchTransferView(transfer: transfer) }
+            if let issue = model.error {
+                Text(issue).foregroundStyle(.secondary)
+                Button(searchText("重新加载")) { model.retry += 1 }
+            }
+        }.font(.subheadline)
+    }
+}
+
+struct LocalSearchMaintenance: ViewModifier {
+    let books: [Notebook]
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("localOCR") private var enabled = false
+    @AppStorage("lowPower") private var lowPower = false
+    @ObservedObject private var model = DocumentOCR.shared
+    @State private var restricted = (try? SearchModel.checkPower()) == nil
+
+    private struct Request: Equatable {
+        let enabled, active: Bool
+        let retry: Int
+    }
+
+    func body(content: Content) -> some View {
+        let request = Request(enabled: enabled, active: phase == .active && !lowPower && !restricted, retry: model.retry)
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                restricted = (try? SearchModel.checkPower()) == nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                restricted = (try? SearchModel.checkPower()) == nil
+            }
+            .onChange(of: enabled) { _, on in
+                if !on { Task { try? await BoardSearchIndex.shared.clearIndex(); await BoardSearchIndex.shared.clear() } }
+            }
+            .task(id: request, priority: .utility) {
+                guard request.active && request.enabled else { return }
+                await model.start()
+            }
+            .task(id: Job(request: request, books: books, ready: model.ready || model.error != nil), priority: .utility) {
+                let worker = BoardSearchIndex.shared
+                guard request.active else { return }
+                try? await worker.prune(books, includeInk: enabled)
+                guard request.enabled && (model.ready || model.error != nil) else { return }
+                for book in books where !book.archived {
+                    guard !Task.isCancelled else { return }
+                    await worker.warm(book)
+                }
+            }
+    }
+
+    private struct Job: Equatable {
+        let request: Request
+        let books: [Notebook]
+        let ready: Bool
     }
 }
