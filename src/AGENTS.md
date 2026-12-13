@@ -1,7 +1,8 @@
 # 网页客户端
 
-- 先从 `main.ts`、`Entrance.svelte` 和 `Workspace.svelte` 分清公开试写、个人画板、设置和日志。试写不能进入个人存储。保留 `/write/` 路由和离线入口。
-- 笔输入在 `canvas.ts`。同一次触摸可能有 Pointer 和 Touch 两套事件，手写笔优先，第二指接管时取消临时笔迹。只将实测点入库。检查落笔、抬笔交接、撤销、重做和重载。
-- 编辑操作通过 `App.svelte` 的变更与历史记录路径提交。同步回放不应作为一次新的本地编辑重新上传。显示、选取、导出和恢复要遵守同一坐标与擦除顺序。
+- 先从 `main.ts`、`app/Entrance.svelte` 和 `app/Workspace.svelte` 分清公开试写、个人画板、设置和日志。试写不能进入个人存储。保留 `/write/` 路由和离线入口。
+- 笔输入在 `canvas/canvas.ts`。同一次触摸可能有 Pointer 和 Touch 两套事件，手写笔优先，第二指接管时取消临时笔迹。只将实测点入库。缩放、翻页和文件双指手势由两套渲染器共用的 `canvas/navigation.ts` 处理。检查落笔、抬笔交接、撤销、重做和重载。
+- 编辑操作通过 `canvas/App.svelte` 的 `commit` 提交，撤销栈由 `canvas/history.ts` 管理。文字编辑在结束时只记录已应用的变更。同步回放不应作为一次新的本地编辑重新上传。显示、选取、导出和恢复要遵守同一坐标与擦除顺序。
 - 保持已有 Liquid Glass、低功耗回退和按需加载。界面文案同时检查简中、繁中和英文。动画回归检查首个可见帧和结束帧。
 - 搜索仅在本机处理，首次启用才为用户下载模型。普通离线包不应包含搜索模型。变更离线资源时一并查看 `worker.js` 和根目录的 `vite.config.mjs`。
+- 渲染 API 修改先看[兼容源码](../compat/README.md)。从根目录运行 `bun run check` 和 `bun run build` 验证两套构建，按[测试指南](../docs/testing.md)选分组。

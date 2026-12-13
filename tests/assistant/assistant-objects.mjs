@@ -35,6 +35,8 @@ async function exercise(engine){
       const data=route.request().postDataJSON();names.push(data);
       await route.fulfill({json:{board:'采购计划笔记',file:'采购资料',summary:'这份资料列出了采购内容。'}});
     });
+    // This scenario exercises opt-in naming. Keep the product default disabled.
+    await page.addInitScript(()=>localStorage.setItem('miles-write-ai-naming:fixture-person','yes'));
     await page.addInitScript(()=>{if(!localStorage.getItem('miles-write-view-v1-1:fixture-person'))localStorage.setItem('miles-write-view-v1-1:fixture-person',JSON.stringify({sizes:{text:32}}));});
     await enter(page,url);await page.locator('.paper.ready').waitFor();
     const btn=name=>page.getByRole('button',{name,exact:true});

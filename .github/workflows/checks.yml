@@ -35,6 +35,8 @@ jobs:
       - name: Verify file and ink compatibility
         run: |
           bun tests/documents/segmented-backup.ts
+          bun tests/canvas/history.ts
+          bun tests/canvas/navigation.ts
           node tests/ink/ink-stability.mjs
           node tests/assistant/ipad-tutor.mjs
       - run: bun run build

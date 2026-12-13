@@ -32,7 +32,7 @@ Goodnotebility 原名 Miles Write。已有 `.mileswrite` 文件可直接打开�
 
 ### 网页版
 
-准备 Git、Node.js 26、Bun 1.4.5 和 curl。请完整克隆仓库，兼容渲染器的构建会读取历史提交。首次启动时，开发脚本会联网下载并校验识别模型。访问网站的用户只在启用相关功能时下载模型。
+准备 Git、Node.js 26、Bun 1.4.5 和 curl。支持浅克隆，两套渲染器都能直接从当前源码构建。首次启动时，开发脚本会联网下载并校验识别模型。访问网站的用户只在启用相关功能时下载模型。
 
 ```bash
 git clone https://github.com/duyufansh2008/Goodnotebility.git
