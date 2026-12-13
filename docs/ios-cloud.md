@@ -1,0 +1,30 @@
+# iOS 账号与云端
+
+## 兼容范围
+
+原生客户端用系统授权窗口登录 Google，用 URLSession 保存 Miles Write 会话。Google 控制台沿用网页已有的 HTTPS 回调 `/write/api/auth/google/callback`。iOS 的 `mileswrite://oauth/complete` 只接收本站的一次性票据，不注册为 Google 回调。管理员密码登录仍调用原有 `admin-session`。账号未登录时仍可在本机书写。
+
+App 为每次授权生成随机 state 和 verifier。系统浏览器仅接收 state、SHA-256 challenge。服务端仍校验原有浏览器 Cookie、Google state、PKCE、用户身份和邮箱验证状态。登录完成后，App 在 60 秒内携带票据、state 和 verifier 发起一次 POST 换取会话。服务器仅在校验成功后接受授权并签发会话。URL 不包含会话 Cookie、Google 令牌或 verifier。个人资料和授权信息不得写入 CI 日志、仓库或发布包。
+
+## 原生助教
+
+使用管理员登录后的有效会话访问 `/write/api/admin/ask` 和 `/write/api/admin/name`，服务器校验管理员身份和 X-Write-Subject。普通用户手动设置自己的兼容服务。原网页接口保留。部署时核对 `server/assistant.mjs` 对应的线上入口，只替换有变动的代码。可用 `node tests/native-admin-ai.mjs` 本地验证匿名、非管理员和会话错配都被拒绝。
+
+## 发布
+
+1. 在目标机核对当前运行的 Write 服务、入口脚本、工作目录、版本和路由。仓库模板是 `deploy/milesbar-write-ai.service`，入口为 `/usr/local/lib/milesbar-write/assistant.mjs`。实际运行配置优先。确认 Google 已为网页配置且 `/write/api/` 现有代理覆盖下列端点。不要读取或输出凭据。
+2. 保留当前服务目录内 `server/access.mjs` 和 `server/google.mjs` 对应的实际模块原件、权限及校验值。核对源码差异，避免覆盖目标机独有改动。用 SQLite 在线备份接口备份该服务的日志数据库，限制备份访问权限。无需移动凭据、替换签名密钥、清空会话或改动 Nginx。
+3. 在与现有部署匹配的依赖及 Node 环境运行 `node --test tests/ios-google.mjs`。测试使用内存数据库、本机 HTTP 和模拟 Google 响应，不连接真实 Google 服务。另执行 `node --check server/access.mjs` 和 `node --check server/google.mjs`。
+4. 获准发布后，同步替换这两个模块，先校验再只重启目标服务。启动时新增两张表 `ios_google_flows` 和 `ios_google_tickets`，不改写网页已有表结构。检查服务活动状态、日志中是否出现启动异常及原有匿名会话请求。保留访问日志中对 Google 回调查询参数的屏蔽。
+5. 对裸 GET `/write/api/auth/google/ios` 验证无 state/challenge 返回 400。无正确 Origin 的 POST 应返回 403。请勿在命令或工单中放置真实票据。正式验收还需用本人授权的 Google 账号真机测试浏览器取消、拒绝 Drive 权限、授权、退出、重登、跨设备改动画板和断网恢复。
+
+## 备份语义
+
+- Drive 访问范围为 appDataFolder，使用现有 `drive-token`、`X-Write-Subject` 和网页 v1 不可变批次协议。App 只在用户明确选择后上传。手动上传或导入会新建副本。
+- 画板可绑定云端副本。前台增量同步比较共同基线、本机内容和远端变更。独立修改可合并，冲突等待用户选择。合并前会核对已保存的本机快照，编辑与弹层期间暂停刷新。批次确认和游标保存在本机，重连后继续。
+- 合并、移除和恢复等操作保留历史记录，恢复会写入本机副本。可以单独开启可同步的偏好。手写识别索引、学习样本、AI 密钥和助教对话均留在本机。画板内的文字、笔迹和附件按用户选择同步。退出账号不会删除此前的本机画板。
+- Drive token 仅保存在内存中。云端使用网页协议的文件及批次限制。仅原生支持的批注、书签或公式需要 .mwpk 保存，遇到这些内容会拒绝有损的网页导出。
+
+## 回滚
+
+回滚时只恢复备份的两个服务模块及原有权限，校验并重启同一服务，重新验证网页会话、网页 Google 登录和画板接口。旧版本不会使用新增表，保留这两张表，避免误删新会话和日志。正常代码回滚无需还原数据库。已签发的普通网页会话沿用其原有有效期，原生新登录需等原生端点重新上线。

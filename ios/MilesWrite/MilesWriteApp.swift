@@ -1,0 +1,244 @@
+import PencilKit
+import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+import VisionKit
+
+@main
+struct MilesWriteApp: App {
+    @StateObject private var library = Library()
+    @StateObject private var account = CloudAccount()
+    @State private var target: Destination?
+    @State private var showLibrary = true
+
+    var body: some Scene {
+        WindowGroup {
+            WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
+                .id(library.canvasID)
+                .onChange(of: library.workspace) { _, _ in
+                    target = nil
+                    showLibrary = true
+                }
+                .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                    Button("知道了") {}
+                } message: { Text(library.problem ?? "") }
+                .task { try? await account.refresh() }
+        }
+    }
+}
+
+struct Destination {
+    let point: CGPoint
+    let block: String?
+    let page: Int?
+}
+
+private struct Canvas: UIViewControllerRepresentable {
+    let controller: CanvasController
+    let workspace: String
+    @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
+    @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
+    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
+    let fingerDrawing: Bool
+    let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
+    func makeUIViewController(context: Context) -> CanvasController { controller }
+    func updateUIViewController(_ c: CanvasController, context: Context) {
+        c.inkWorkspace = workspace
+        c.tapChoice = tapChoice
+        c.squeezeChoice = squeezeChoice
+        c.trace.pressureCurve = pressure
+        c.setFingerDrawing(fingerDrawing)
+        c.trace.observePredictions = prediction && !lowPower
+        c.cursor.hoverEnabled = hover && !lowPower
+        c.lowPower = lowPower
+        c.meter.enabled = meter
+        c.shapeAssist = shapes
+        c.askGesture = summon
+        c.allowGestureScreenshot = summon && gesture
+        c.liveInk.preferMetal = metal && !lowPower
+    }
+}
+
+enum DeskPanel: String, Identifiable {
+    case importFile, recognition, journal, search, editor, share, scanner
+    var id: String { rawValue }
+}
+
+struct WritingDesk: View {
+    @Environment(\.scenePhase) private var phase
+    @State var showingIntro = false
+    @AppStorage("writeAppearance") var appearance = "system"
+    @Binding var showLibrary: Bool
+    @State var tutorVisible = false
+    @State var tutorAuto = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Namespace var lens
+    @State var showSettings = false
+    @State var accountSettings = false
+    @State var tutorPlacement = 0
+    @State var filesOpen = false
+    @State var editingInPlace: BoardBlock?
+    @AppStorage("fingerDrawing") var fingerDrawing = false
+    @AppStorage("shapeAssist") var shapes = true
+    @AppStorage("lowPower") var lowPower = false
+    @AppStorage("hover") var hover = true
+    @AppStorage("prediction") var prediction = true
+    @AppStorage("localOCR") var localOCR = false
+    @AppStorage("meter") var meter = false
+    @AppStorage("holdToSendScreenshot") var gesture = false
+    @AppStorage("summonAssistant") var summon = true
+    @AppStorage("metalInk") var metal = false
+    @AppStorage("autoName") var autoName = true
+    @ObservedObject var library: Library
+    @ObservedObject var account: CloudAccount
+    let book: Notebook
+    @Binding var destination: Destination?
+    @StateObject var board: CanvasController
+    @State var panel: DeskPanel?
+    @State var pending = BoardBlock(kind: .text)
+    @State var sharing: URL?
+    @State var reading = false
+    @State var pickingPhoto = false
+    @State var photo: PhotosPickerItem?
+    @AppStorage("focusMode") var focusMode = false
+    @State var focusedReader = false
+    @State var busy = false
+    @State var rename = false
+    @State var title = ""
+    @State var sharingFolder = UUID().uuidString
+    @State var staged: BoardBlock?
+    @State var placementPoint: CGPoint?
+    @State var tutorAnchor: CGPoint?
+    @State var sheetInPlace: BoardBlock?
+
+    let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
+
+    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>, showLibrary: Binding<Bool>) {
+        self.library = library
+        self.account = account
+        self.book = book
+        self._destination = destination
+        self._showLibrary = showLibrary
+        _board = StateObject(wrappedValue: CanvasController(store: book.store))
+    }
+
+    private var editorBusy: Bool {
+        panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
+        staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        account.workspaceLocked || phase != .active
+    }
+
+    var body: some View {
+        desk
+            .onChange(of: editorBusy, initial: true) { _, editing in
+                if library.current.id == book.id { account.editingSuspended = editing }
+            }
+            .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
+            .accessibilityHidden(showLibrary || account.workspaceLocked)
+            .allowsHitTesting(!showLibrary)
+            .overlay { if showLibrary { webHome } }
+            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+            .onChange(of: account.workspaceLocked) { _, locked in
+                if locked { panel = nil; reading = false; showSettings = false; sharing = nil; pickingPhoto = false; photo = nil }
+            }
+            .fullScreenCover(isPresented: $showSettings) { webSettings }
+            .preferredColorScheme(Paper.appearanceScheme(appearance))
+            .fullScreenCover(isPresented: $reading, onDismiss: {
+                focusedReader = false
+                if library.current.id == book.id { board.endReading(pending) }
+            }) {
+                DocumentReader(block: $pending, drawing: board.drawing, focus: focusedReader)
+            }
+            .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
+            .onChange(of: photo) { _, item in
+                if let item { photo = nil; importPhoto(item) }
+            }
+            .onOpenURL { url in
+                if url.isFileURL && !account.workspaceLocked {
+                    showLibrary = false
+                    load(url)
+                }
+            }
+            .alert("重命名画板", isPresented: $rename) {
+                TextField("名称", text: $title)
+                Button("取消", role: .cancel) {}
+                Button("保存") { perform { try library.rename(title) } }
+            }
+            .alert("Miles Write", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
+                Button("好") { board.issue = nil }
+            } message: { Text(board.issue ?? "") }
+            .onChange(of: phase) { _, next in
+                if next != .active { board.liveInk.cancel(); board.save(); board.meter.stop() }
+            }
+            .onChange(of: board.status) { _, next in
+                if next == .saved && book.id == library.current.id {
+                    if autoName && !showLibrary { perform { try library.nameIfNeeded(board.blocks, id: book.id) } }
+                    account.didSave()
+                }
+            }
+            .onChange(of: book.name) { _, _ in bindSync() }
+            .onChange(of: staged?.id) { _, _ in placementPoint = nil }
+            .onChange(of: board.openSelected) { _, open in
+                if open { board.openSelected = false; openBlock() }
+            }
+            .onChange(of: board.textPoint) { _, point in
+                if let point { beginText(at: point); board.textPoint = nil }
+            }
+            .onChange(of: board.ask) { _, go in
+                if go { board.ask = false; showTutor(auto: summon && gesture) }
+            }
+            .task {
+                bindSync()
+                if let destination {
+                    self.destination = nil
+                    await Task.yield()
+                    navigate(destination)
+                }
+            }
+    }
+
+    private var desk: some View {
+        Canvas(controller: board, workspace: library.workspace, fingerDrawing: fingerDrawing, prediction: prediction,
+               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
+        .ignoresSafeArea()
+        .overlay { deskControls }
+        .overlay(alignment: .top) {
+            if focusMode && !editorBusy && !showLibrary && !board.palette && !filesOpen && !account.workspaceLocked {
+                FocusOffer(board: board) { file in
+                    perform {
+                        pending = try board.beginReading(file)
+                        focusedReader = true
+                        reading = true
+                    }
+                }
+            }
+        }
+        .background { if !showLibrary && panel == nil && !reading && !showSettings &&
+            editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
+            deskShortcuts
+        } }
+        .statusBarHidden(true)
+        .overlay {
+            if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
+        }
+        .tint(accent)
+    }
+
+    func icon(_ name: String, selected: Bool = false) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium))
+            .foregroundStyle(selected ? Color.white : .primary)
+            .frame(width: 44, height: 44)
+            .background(selected ? accent : Color.clear, in: Circle())
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    @ViewBuilder func deskMaterial() -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.tint(.indigo.opacity(0.055)), in: .capsule).edgeLight(Capsule())
+        } else {
+            background(.regularMaterial, in: Capsule())
+        }
+    }
+}

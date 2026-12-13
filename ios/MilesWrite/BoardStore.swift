@@ -1,0 +1,440 @@
+import Foundation
+import CryptoKit
+import PencilKit
+
+struct Board {
+    // Keep the original origin for 0.1 notebooks. Expand to the right and down as needed.
+    static let size = CGSize(width: 8192, height: 8192)
+    static let magnification: ClosedRange<CGFloat> = 0.125...8
+
+    var drawing = PKDrawing()
+    var zoom: CGFloat = 1
+    var center = CGPoint(x: size.width / 2, y: size.height / 2)
+    var blocks: [BoardBlock] = []
+    var paper = Paper.dots
+    var tools: ToolSettings = ToolSettings()
+    var inkGroups: [String: String] = [:]
+
+    func offset(in viewport: CGSize) -> CGPoint {
+        func axis(_ point: CGFloat, _ available: CGFloat, _ extent: CGFloat) -> CGFloat {
+            min(max(0, extent * zoom - available), max(0, point * zoom - available / 2))
+        }
+        return CGPoint(x: axis(center.x, viewport.width, Self.size.width),
+                       y: axis(center.y, viewport.height, Self.size.height))
+    }
+}
+
+struct BoardStore {
+    let url: URL
+
+    private struct File: Codable {
+        let version: Int
+        let strokes: Data
+        let zoom: CGFloat
+        let center: CGPoint
+        var blocks: [BoardBlock]?
+        var paper: Paper?
+        var tools: ToolSettings?
+        var inkGroups: [String: String]?
+        // PencilKit can discard randomSeed on non-textured strokes. Keep the
+        // classification outside its archive, alongside the original drawing.
+        var solidIndices: [Int]?
+    }
+
+    var previousURL: URL { url.appendingPathExtension("previous") }
+
+    func load() throws -> Board {
+        let data: Data
+        do { data = try Data(contentsOf: url, options: .mappedIfSafe) }
+        catch CocoaError.fileReadNoSuchFile {
+            if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
+            return Board()
+        }
+        return try Self.decode(data)
+    }
+
+    static func decode(_ data: Data) throws -> Board {
+        let file = try PropertyListDecoder().decode(File.self, from: data)
+        guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
+              file.center.x.isFinite, file.center.y.isFinite,
+              abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
+        var blocks = file.blocks ?? []
+        let groups = file.inkGroups ?? [:]
+        guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
+              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
+              blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
+        var drawing = try PKDrawing(data: file.strokes)
+        if let indices = file.solidIndices {
+            var strokes = drawing.strokes
+            var previous = -1
+            for index in indices {
+                guard index > previous, strokes.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+                previous = index
+                let stroke = strokes[index]
+                if !stroke.hasMilesFootprint, let mask = stroke.mask,
+                   stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline || stroke.ink.inkType == .pen {
+                    strokes[index] = PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform,
+                                              mask: mask, randomSeed: PKStroke.milesSolidSeed)
+                }
+            }
+            drawing = PKDrawing(strokes: strokes)
+        }
+        for index in blocks.indices.reversed() where blocks[index].kind == .pdf && blocks[index].pdfSizes == nil {
+            // A missing or unreadable source must not lock the entire legacy notebook.
+            // expandPDF stages both values and leaves the old spread intact on failure.
+            try? Documents.expandPDF(&blocks[index], drawing: &drawing)
+        }
+        return Board(drawing: drawing, zoom: file.zoom, center: file.center,
+                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups)
+    }
+
+    static func encode(_ board: Board) throws -> Data {
+        let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
+        let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
+                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
+                        solidIndices: indices.isEmpty ? nil : indices)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return try encoder.encode(file)
+    }
+
+    func save(_ board: Board) throws {
+        guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
+              abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
+              board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
+        let data = try Self.encode(board)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        // Each commit uses atomic replacement. The previous inode therefore
+        // remains immutable, even if the process stops before the next save.
+        let manager = FileManager.default
+        if manager.fileExists(atPath: url.path) {
+            let staged = previousURL.appendingPathExtension(UUID().uuidString)
+            defer { try? manager.removeItem(at: staged) }
+            try manager.linkItem(at: url, to: staged)
+            if manager.fileExists(atPath: previousURL.path) {
+                _ = try manager.replaceItemAt(previousURL, withItemAt: staged)
+            } else {
+                try manager.moveItem(at: staged, to: previousURL)
+            }
+        }
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+}
+
+struct Notebook: Identifiable, Codable, Hashable {
+    var id: UUID
+    var name: String
+    var filename: String
+    var archived = false
+    var waitingForName: Bool? = nil
+    var category: String? = nil
+    // Never honor a path supplied by the decoded index.
+    var directory: URL = .applicationSupportDirectory
+    private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category }
+    var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
+}
+
+@MainActor
+final class Library: ObservableObject {
+    @Published private(set) var books: [Notebook]
+    @Published private(set) var current: Notebook
+    @Published var problem: String?
+    @Published private(set) var workspace = ""
+    @Published private var reload = UUID()
+    var canvasID: String { current.id.uuidString + "-" + reload.uuidString }
+    private let root: URL
+    private var directory: URL
+    private var locked = false
+
+    static func key(_ subject: String) -> String {
+        guard !subject.isEmpty else { return "" }
+        return SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(root: URL = .applicationSupportDirectory) {
+        self.root = root
+        directory = root
+        let id = UUID()
+        // This placeholder never points at a real notebook. A corrupt index
+        // must not allow the hidden canvas to save over Notebook.mwpk.
+        let first = Notebook(id: id, name: "", filename: id.uuidString + ".mwpk", directory: root)
+        current = first
+        books = []
+        do { try activate(subject: "") }
+        catch {
+            locked = true
+            problem = "无法读取画板目录，已保留文件。请检查可用空间和文件权限。"
+        }
+    }
+
+    func activate(subject: String) throws {
+        let key = Self.key(subject)
+        if key == workspace, !locked, !books.isEmpty { return }
+        let destination = key.isEmpty ? root :
+            root.appending(path: "Workspaces", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
+        var next: [Notebook]
+        do {
+            next = try Self.index(at: destination)
+        } catch CocoaError.fileReadNoSuchFile {
+            let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1",
+                                 filename: "Notebook.mwpk",
+                                 waitingForName: !FileManager.default.fileExists(atPath: destination.appending(path: "Notebook.mwpk").path),
+                                 directory: destination)
+            next = [first]
+            try Self.write(next, to: destination)
+        }
+        guard let active = next.first(where: { !$0.archived }) else { throw CocoaError(.fileReadCorruptFile) }
+        // Commit only after successful validation. All paths on pre-existing
+        // controllers remain bound to the previous account's own directory.
+        locked = false
+        problem = nil
+        directory = destination
+        books = next
+        current = active
+        workspace = key
+        Task { await BoardSearchIndex.shared.clear() }
+    }
+
+    private static func index(at directory: URL) throws -> [Notebook] {
+        let data = try Data(contentsOf: directory.appending(path: "Library.json"))
+        var result = try JSONDecoder().decode([Notebook].self, from: data)
+        guard Set(result.map(\.id)).count == result.count,
+              Set(result.map(\.filename)).count == result.count,
+              result.allSatisfy({ $0.filename == "Notebook.mwpk" || $0.filename == $0.id.uuidString + ".mwpk" })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        for i in result.indices { result[i].directory = directory }
+        return result
+    }
+
+    // Only offer saved, non-archived guest notebooks. Do not create a missing
+    // guest library or mistake the unsaved default blank page for user data.
+    func guestCandidates() throws -> [Notebook] {
+        guard !workspace.isEmpty, !locked else { throw CocoaError(.fileReadNoPermission) }
+        return try Self.index(at: root).filter {
+            !$0.archived && FileManager.default.fileExists(atPath: $0.store.url.path)
+        }
+    }
+
+    private nonisolated static func stageGuest(_ original: Notebook, as copy: Notebook) async throws {
+        try Task.checkCancellation()
+        let url = original.store.url
+        let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let raw = try Data(contentsOf: url, options: .mappedIfSafe)
+        _ = try BoardStore.decode(raw)
+        try Task.checkCancellation()
+        // Preserve unknown fields, native ink, groups and embedded files
+        // byte-for-byte. No index entry exists until all copies are ready.
+        try raw.write(to: copy.store.url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+    }
+
+    @discardableResult
+    func copyGuests(_ ids: Set<UUID>, into expected: String, stillCurrent: () -> Bool) async throws -> [Notebook] {
+        guard !ids.isEmpty, !expected.isEmpty, workspace == expected, stillCurrent() else {
+            throw CancellationError()
+        }
+        let originals = try guestCandidates().filter { ids.contains($0.id) }
+        guard originals.count == ids.count else { throw CocoaError(.fileReadNoSuchFile) }
+        var staged: [Notebook] = []
+        do {
+            for original in originals {
+                try Task.checkCancellation()
+                guard workspace == expected, stillCurrent() else { throw CancellationError() }
+                let id = UUID()
+                let copy = Notebook(id: id, name: original.name, filename: id.uuidString + ".mwpk", directory: directory)
+                try await Self.stageGuest(original, as: copy)
+                staged.append(copy)
+            }
+            try Task.checkCancellation()
+            guard workspace == expected, stillCurrent() else { throw CancellationError() }
+            try persist(books + staged)
+            return staged
+        } catch {
+            for copy in staged { try? FileManager.default.removeItem(at: copy.store.url) }
+            throw error
+        }
+    }
+
+    private static func write(_ next: [Notebook], to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let index = directory.appending(path: "Library.json")
+        try JSONEncoder().encode(next).write(to: index, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    private func persist(_ next: [Notebook]) throws {
+        guard !locked, let active = next.first(where: { !$0.archived }),
+              next.allSatisfy({ $0.directory == directory }) else { throw CocoaError(.fileWriteUnknown) }
+        try Self.write(next, to: directory)
+        books = next
+        current = active
+    }
+
+    @discardableResult
+    func appendRemote(_ board: Board, title: String) throws -> Notebook {
+        try add(board, title: title, activate: false)
+    }
+
+    func create(_ board: Board, title: String) throws {
+        _ = try add(board, title: title, activate: true)
+    }
+
+    private func add(_ board: Board, title: String, activate: Bool) throws -> Notebook {
+        let id = UUID()
+        var book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
+                            filename: id.uuidString + ".mwpk", directory: directory)
+        book.waitingForName = activate && title.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty
+        try book.store.save(board)
+        do { try persist(activate ? [book] + books : books + [book]) }
+        catch {
+            try? FileManager.default.removeItem(at: book.store.url)
+            throw error
+        }
+        return book
+    }
+
+    struct History: Identifiable {
+        let id: String
+        let created: Date
+        let size: Int
+        let reason: String
+        fileprivate let boardID: UUID
+        fileprivate let folder: URL
+    }
+
+    private var historyFolder: URL {
+        directory.appending(path: "History", directoryHint: .isDirectory)
+            .appending(path: current.id.uuidString, directoryHint: .isDirectory)
+    }
+
+    func revisions() throws -> [History] {
+        let folder = historyFolder
+        guard !locked else { throw CocoaError(.fileReadNoPermission) }
+        if !FileManager.default.fileExists(atPath: folder.path) { return [] }
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        return try files.compactMap { url -> History? in
+            let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+            guard url.pathExtension == "mwpk", parts.count == 3,
+                  let time = Double(parts[0]), time.isFinite, UUID(uuidString: parts[2]) != nil else { return nil }
+            let properties = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+            guard properties.isSymbolicLink != true, properties.isRegularFile == true else { return nil }
+            return History(id: url.lastPathComponent, created: Date(timeIntervalSince1970: time / 1000),
+                           size: properties.fileSize ?? 0, reason: parts[1], boardID: current.id, folder: folder)
+        }.sorted { $0.created > $1.created }
+    }
+
+    /// History never moves across workspace directories or inherits Drive consent.
+    func snapshotHistory(reason: String, scene: Board? = nil) throws {
+        guard !locked, ["manual", "merge", "conflict", "removed", "cloud"].contains(reason) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let original = current.store.url
+        let folder = historyFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let time = Int64(Date().timeIntervalSince1970 * 1000)
+        let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
+        if let scene {
+            try BoardStore(url: path).save(scene)
+        } else if FileManager.default.fileExists(atPath: original.path) {
+            // APFS clones avoid copying unchanged attachment bytes.
+            try FileManager.default.copyItem(at: original, to: path)
+        } else {
+            try BoardStore(url: path).save(Board())
+        }
+    }
+
+    @discardableResult
+    func restore(_ entry: History) throws -> Notebook {
+        guard entry.boardID == current.id, entry.folder == historyFolder,
+              try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
+        let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
+        return try appendRemote(BoardStore.decode(raw), title: "恢复副本 · " + current.name)
+    }
+
+    func recoverPrevious(_ book: Notebook) throws {
+        guard !locked, current == book, book.directory == directory else { throw CocoaError(.fileReadNoPermission) }
+        let data = try Data(contentsOf: book.store.previousURL, options: .mappedIfSafe)
+        let restored = try BoardStore.decode(data)
+        try create(restored, title: String(localized: "恢复副本") + " · " + book.name)
+        problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
+    }
+
+    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String) throws {
+        guard !locked, !workspace.isEmpty, current == expected, !title.isEmpty,
+              let index = books.firstIndex(of: current) else { throw CocoaError(.fileWriteNoPermission) }
+        let encoded = try BoardStore.encode(changed)
+        _ = try BoardStore.decode(encoded)
+        try snapshotHistory(reason: reason)
+        let old = books
+        var updated = books
+        updated[index].name = String(title.prefix(100))
+        updated[index].waitingForName = false
+        // The existing file always remains intact on failed atomic writes.
+        // If saving fails, put the previous display name back, too.
+        if old != updated { try persist(updated) }
+        do {
+            try encoded.write(to: expected.store.url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        } catch {
+            if old != updated { try? persist(old) }
+            throw error
+        }
+        reload = UUID()
+    }
+
+    func open(_ item: Notebook) throws {
+        guard item.directory == directory,
+              var book = books.first(where: { $0.id == item.id }) else { throw CocoaError(.fileReadNoSuchFile) }
+        book.archived = false
+        try persist([book] + books.filter { $0.id != item.id })
+    }
+
+    func archive(_ item: Notebook) throws {
+        guard item.directory == directory, books.contains(item) else { throw CocoaError(.fileReadNoSuchFile) }
+        if books.filter({ !$0.archived }).count == 1 && !item.archived { try create(Board(), title: "") }
+        var next = books
+        if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
+        try persist(next)
+    }
+
+    var categories: [String] {
+        Set(books.compactMap { $0.archived ? nil : $0.category }).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+    }
+
+    func categorize(_ book: Notebook, as label: String?) throws {
+        guard book.directory == directory,
+              let index = books.firstIndex(where: { $0.id == book.id && !$0.archived }) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let name = (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.count <= 32, !name.contains(where: \.isNewline) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        var next = books
+        next[index].category = name.isEmpty ? nil : name
+        try persist(next)
+    }
+
+    func nameIfNeeded(_ blocks: [BoardBlock], id: UUID) throws {
+        guard current.id == id, current.waitingForName == true, let first = blocks.first else { return }
+        let source = first.kind == .text ? first.text : first.title
+        let text = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        try rename(String(title.prefix(38)))
+    }
+
+    func rename(_ name: String) throws {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        var next = books
+        if let i = next.firstIndex(where: { $0.id == current.id }) {
+            next[i].name = String(title.prefix(100))
+            next[i].waitingForName = false
+        }
+        try persist(next)
+    }
+}
