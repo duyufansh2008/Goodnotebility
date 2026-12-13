@@ -636,7 +636,6 @@ struct AssistantPanel: View {
             if !account.workspaceLocked { modelSettings = true }
             return
         }
-        let context = library.workspace
         let current = library.current
         let books = library.books
         start("正在读取当前画面") {
