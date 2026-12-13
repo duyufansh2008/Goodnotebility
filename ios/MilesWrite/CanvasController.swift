@@ -56,6 +56,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var previous = Instrument.eraser
     private var fingerDrawing = false
     private var moving: BoardBlock?
+    private let pinch = UIPinchGestureRecognizer()
+    private var pinchStart: CGFloat = 1
+    private var worldAnchor = CGPoint.zero
     private let drag = UIPanGestureRecognizer()
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
@@ -158,6 +161,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.addGestureRecognizer(gesture)
         }
         canvas.panGestureRecognizer.require(toFail: drag)
+        // PencilKit retains pen input. The desk owns the anchor shared by paper, files and ink.
+        canvas.pinchGestureRecognizer?.isEnabled = false
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinch.addTarget(self, action: #selector(magnify(_:)))
+        pinch.delegate = self
+        view.addGestureRecognizer(pinch)
         configureTool()
     }
 
@@ -239,7 +248,32 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready else { return }
         let old = boardCenter
         canvas.setZoomScale(scale, animated: false)
+        updateMargins()
+        scrollViewDidZoom(canvas)
         go(to: old, animated: false)
+    }
+
+    @objc private func magnify(_ gesture: UIPinchGestureRecognizer) {
+        let focus = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            pinchStart = canvas.zoomScale
+            worldAnchor = CGPoint(x: (canvas.contentOffset.x + focus.x) / pinchStart,
+                                  y: (canvas.contentOffset.y + focus.y) / pinchStart)
+            canvas.panGestureRecognizer.isEnabled = false
+        case .changed:
+            let range = Board.magnification
+            let z = min(range.upperBound, max(range.lowerBound, pinchStart * gesture.scale))
+            canvas.setZoomScale(z, animated: false)
+            let actual = canvas.zoomScale
+            canvas.contentOffset = CGPoint(x: worldAnchor.x * actual - focus.x, y: worldAnchor.y * actual - focus.y)
+            scrollViewDidZoom(canvas)
+        case .ended, .cancelled, .failed:
+            canvas.panGestureRecognizer.isEnabled = true
+            updateMargins()
+            scrollViewDidZoom(canvas)
+        default: break
+        }
     }
 
     func go(to center: CGPoint, animated: Bool = true) {
@@ -346,7 +380,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        g === trace || other === trace
+        g === trace || other === trace || g === pinch || other === pinch
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

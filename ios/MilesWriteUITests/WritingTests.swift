@@ -29,6 +29,8 @@ final class WritingTests: XCTestCase {
         let zoom = app.buttons["view-zoom"].firstMatch
         XCTAssertTrue(zoom.waitForExistence(timeout: 4))
         ink.pinch(withScale: 1.8, velocity: 1.3)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "100"), object: zoom)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 4), .completed)
         let magnification = Int(zoom.value as? String ?? "") ?? 0
         XCTAssertGreaterThan(magnification, 110)
         print("ZOOM_AFTER_PINCH", magnification)
