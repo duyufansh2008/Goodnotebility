@@ -74,6 +74,9 @@ extension WritingDesk {
                         .position(x: size.width - edge - 64 - 128, y: size.height / 2)
                 }
                 if let staged { placement(staged, size: size) }
+                if let point = board.pencilMenu {
+                    pencilWheel(point, size: size)
+                }
                 if board.instrument == .lasso, let ink = board.inkSelection {
                     LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
                 }
@@ -352,6 +355,34 @@ private struct InlineEditor: View {
 }
 
 extension WritingDesk {
+    private func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
+        let p = CGPoint(x: min(size.width - 110, max(110, point.x - board.canvas.bounds.minX)),
+                        y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
+        let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
+        return ZStack {
+            Color.clear.contentShape(Rectangle()).onTapGesture { board.pencilMenu = nil }
+            ZStack {
+                Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
+                ForEach(items.indices, id: \.self) { i in
+                    let tool = items[i]
+                    let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    Button {
+                        board.pencilMenu = nil
+                        if tool == board.instrument { board.palette = true }
+                        else { board.instrument = tool }
+                        board.cursor.confirmShape(at: point)
+                    } label: {
+                        DeskIcon(tool.web).frame(width: 50, height: 50)
+                            .background(board.instrument == tool ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                    }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                        .offset(x: 69 * cos(angle), y: 69 * sin(angle))
+                }
+                Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
+                    .accessibilityLabel("撤销").disabled(!board.canUndo)
+            }.buttonStyle(.plain).position(p)
+        }
+    }
+
     private func placement(_ item: BoardBlock, size: CGSize) -> some View {
         let zoom = board.canvas.zoomScale
         let center = placementPoint ?? CGPoint(x: size.width / 2, y: size.height / 2)

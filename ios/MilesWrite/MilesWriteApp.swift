@@ -34,10 +34,16 @@ struct Destination {
 
 private struct Canvas: UIViewControllerRepresentable {
     let controller: CanvasController
+    @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
+    @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
+    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     let fingerDrawing: Bool
     let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
     func updateUIViewController(_ c: CanvasController, context: Context) {
+        c.tapChoice = tapChoice
+        c.squeezeChoice = squeezeChoice
+        c.trace.pressureCurve = pressure
         c.setFingerDrawing(fingerDrawing)
         c.trace.observePredictions = prediction && !lowPower
         c.cursor.hoverEnabled = hover && !lowPower
@@ -120,7 +126,7 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: { board.endReading(pending) }) {
-                DocumentReader(block: $pending, drawing: board.canvas.drawing)
+                DocumentReader(block: $pending, drawing: board.drawing)
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
                 perform { load(try result.get()) }
