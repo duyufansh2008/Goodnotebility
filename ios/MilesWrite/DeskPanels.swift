@@ -154,7 +154,7 @@ extension WritingDesk {
                 }
                 Section {
                     Link("隐私政策", destination: URL(string: "https://miles.bar/write/Privacy.html")!)
-                    Link("服务条款", destination: URL(string: "https://miles.bar/write/Terms.html")!)
+                    Link("服务条款", destination: URL(string: "https://miles.bar/write/Privacy/public")!)
                 }
             }
             .navigationTitle("设置")
@@ -244,7 +244,7 @@ struct BrushPanel: View {
                 }
             }
             HStack {
-                Text("粗细 \(width.wrappedValue.formatted(.number.precision(.fractionLength(1))))")
+                Text("粗细 \(Double(width.wrappedValue).formatted(.number.precision(.fractionLength(1))))")
                 Spacer()
                 Circle().fill(Color(uiColor: board.tools.color(board.instrument, on: board.paper)))
                     .frame(width: width.wrappedValue, height: width.wrappedValue)
@@ -268,7 +268,7 @@ struct TraceDetails: View {
                 Section("最近一笔") {
                     LabeledContent("采样点", value: String(trace.samples.count))
                     LabeledContent("修正次数", value: String(board.trace.updateCount))
-                    LabeledContent("压力", value: last.force.formatted(.percent))
+                    LabeledContent("压力", value: Double(last.force).formatted(.percent))
                     LabeledContent("倾角", value: degrees(last.altitude))
                     LabeledContent("方位角", value: degrees(last.azimuth))
                     LabeledContent("侧旋", value: degrees(last.roll))
