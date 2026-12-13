@@ -116,7 +116,7 @@ class CanvasChat(ChatKitServer):
                                                    extra_body={"max_completion_tokens": 4800}))
         content = [{"type": "input_text", "text": input_user_message.content[0].text}]
         content.extend({"type": "input_image", "image_url": image, "detail": "auto"}
-                       for image in [context["image"], *context["pages"]])
+                       for image in [context.get("image"), *context["pages"]] if image)
         run = Runner.run_streamed(agent, [*context["history"], {"role": "user", "content": content}],
                                   context=ctx, max_turns=1, run_config=RunConfig(tracing_disabled=True))
         try:

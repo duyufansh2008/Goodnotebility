@@ -33,6 +33,21 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var revision = 0
     private var previous = Instrument.eraser
     private var fingerDrawing = false
+    // The live recording uses the same world coordinates and gestures as a
+    // saved object. Its unfinished audio belongs to the crash recovery draft.
+    private(set) var recordingDraft: BoardBlock?
+    private var displayedBlocks: [BoardBlock] {
+        guard let recordingDraft else { return blocks }
+        return blocks + [recordingDraft]
+    }
+
+    func showRecordingDraft(_ item: BoardBlock?) {
+        if let previous = recordingDraft { unload(previous.id) }
+        recordingDraft = item
+        setFingerDrawing(fingerDrawing)
+        positionObjects()
+    }
+
     private var moving: BoardBlock?
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
@@ -369,7 +384,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         fingerDrawing = enabled
         trace.includeFinger = enabled && instrument != .move && instrument != .text
         let editing = instrument == .move || instrument == .text
-        let canSelect = editing || !enabled || voice.itemID != nil
+        let canSelect = editing || !enabled || voice.itemID != nil || voice.capturing
+        drag.isEnabled = instrument == .move || !enabled
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
@@ -414,7 +430,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let editing = instrument == .move || instrument == .text
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
-        drag.isEnabled = instrument == .move
         if !editing, selected != nil { selected = nil }
         if swapMode { install(drawing) }
         setFingerDrawing(fingerDrawing)
@@ -472,7 +487,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             transformSource = nil
             moving = nil
             canvas.panGestureRecognizer.isEnabled = true
-            if gesture.state == .ended, let result, result != source { apply(result, centerNew: false) }
+            if gesture.state == .ended, let result, result != source { commitTransform(result) }
             positionObjects()
         default: break
         }
@@ -716,10 +731,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             stopSurface()
         }
         background.position(canvas)
-        guard !blocks.isEmpty else { return }
+        guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
         let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
-        for (depth, item) in blocks.enumerated() {
+        for (depth, item) in displayedBlocks.enumerated() {
             if item.pdfSizes != nil {
                 pdfPages.position(item, in: viewport, depth: CGFloat(depth),
                                   canvas: canvas, objects: objects, view: view,
@@ -771,13 +786,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
     private func refresh(_ id: String?) {
-        guard let id, let item = blocks.first(where: { $0.id == id }) else { return }
+        guard let id, let item = displayedBlocks.first(where: { $0.id == id }) else { return }
         guard item.pdfSizes == nil else { return }
         if let activeSurface, activeSurface.id == id,
            let exercise = activeSurface.host as? UIHostingController<BlockContent> {
             exercise.rootView = BlockContent(block: item)
         }
-        let layer = BlockLayer(item: item, selected: selected == id)
+        let layer = BlockLayer(item: item, selected: selected == id, voice: voice)
         if let host = hosts[id] { host.rootView = layer; return }
         let host = UIHostingController(rootView: layer)
         host.view.backgroundColor = .clear
@@ -792,7 +807,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return CGPoint(x: location.x / canvas.zoomScale, y: location.y / canvas.zoomScale)
     }
     func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
-        for var item in blocks.reversed() {
+        for var item in displayedBlocks.reversed() {
             if item.pdfSizes != nil {
                 let layout = pdfPages.strip(for: item)
                 let local = p.applying(item.worldToPDF)
@@ -813,11 +828,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
-        if gestureRecognizer === drag { return transformSource == nil && hit(point(drag))?.continuousPDF == false && hit(point(drag))?.recording?.locked != true }
+        if gestureRecognizer === drag {
+            guard transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
+                  item.recording?.locked != true else { return false }
+            return instrument == .move || (item.kind == .recording && !fingerDrawing)
+        }
         return true
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === drag && instrument != .move { return touch.type == .direct }
         if gestureRecognizer === pick || gestureRecognizer === double {
             return touch.type != .pencil || instrument == .move || instrument == .text
         }
@@ -836,27 +856,34 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
-        if instrument == .text { textPoint = point(gesture); return }
         let position = point(gesture)
-        if gesture === pick, voice.tapInk(position) { return }
         let touched = hit(position)
-        if let item = touched, let note = item.recording, !voice.locked {
-            selected = item.id
+        if let item = touched, item.kind == .recording {
             let delta = CGPoint(x: position.x-item.frame.midX, y: position.y-item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
             let x = delta.x / item.frame.width + 0.5, y = delta.y / item.frame.height + 0.5
+            if voice.isCapturing(item.id) {
+                if y > 0.61 {
+                    if x > 0.82 { voice.finish() }
+                    else if x > 0.64 { voice.togglePause() }
+                    else if x > 0.46 { voice.mark() }
+                }
+                return
+            }
+            guard let note = item.recording, !voice.locked || voice.itemID == item.id else { return }
+            if instrument == .move { selected = item.id }
             let wasActive = voice.itemID == item.id
-            voice.open(item, at: wasActive ? voice.elapsed : 0)
-            if y < 0.35 && x > 0.76 { voice.more = true }
-            else if y > 0.67 {
-                if x > 0.78 { voice.expanded.toggle() }
-                else if x < 0.42 { voice.seek(voice.elapsed-15) }
+            if !wasActive { voice.open(item) }
+            if y < 0.3 || (y > 0.65 && x > 0.78) { voice.expanded = true }
+            else if y > 0.65 {
+                if x < 0.42 { voice.seek(voice.elapsed-15) }
                 else if x > 0.58 { voice.seek(voice.elapsed+15) }
                 else { voice.togglePlay() }
-            } else if y >= 0.35 { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
-            else { voice.expanded = true }
+            } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
+        if instrument == .text { textPoint = position; return }
+        if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
             blocks[index].page = touched.page
@@ -876,13 +903,30 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if moving?.recording?.locked == true { moving = nil }
             selected = moving?.id
         case .changed:
-            guard let original = activeBlock else { return }
+            guard let original = displayedBlocks.first(where: { $0.id == moving?.id }) else { return }
             let delta = gesture.translation(in: view)
             moving?.frame = original.frame.offsetBy(dx: delta.x / canvas.zoomScale, dy: delta.y / canvas.zoomScale)
             positionObjects()
         case .ended:
-            if let moved = moving { moving = nil; apply(moved) }
+            if let moved = moving { moving = nil; commitTransform(moved) }
         default: moving = nil; positionObjects()
+        }
+    }
+
+    private func commitTransform(_ result: BoardBlock) {
+        if result.id == recordingDraft?.id {
+            recordingDraft = result
+            voice.savePlacement(result)
+            refresh(result.id)
+            positionObjects()
+        } else if result.kind == .recording {
+            // Transcription may have finished during the gesture.
+            guard var saved = blocks.first(where: { $0.id == result.id }) else { return }
+            saved.frame = result.frame
+            saved.rotation = result.rotation
+            change(saved.id, to: saved)
+        } else {
+            apply(result, centerNew: false)
         }
     }
 
@@ -1017,7 +1061,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
             // A remote assistant may receive this snapshot. Never include a recording thumbnail or title.
-            let privateViews = blocks.filter { $0.recording != nil }.compactMap { hosts[$0.id]?.viewIfLoaded }.filter { !$0.isHidden }
+            let privateViews = displayedBlocks.filter { $0.kind == .recording }.compactMap { hosts[$0.id]?.viewIfLoaded }.filter { !$0.isHidden }
             for view in privateViews { view.isHidden = true }
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
             for view in privateViews { view.isHidden = false }

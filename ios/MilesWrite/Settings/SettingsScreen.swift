@@ -276,7 +276,7 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .search: searchSettings
                 case .account:
-                    AccountPanel(account: account)
+                    AccountPanel(account: account, library: library)
                 }
             }
             .padding(3)
@@ -354,6 +354,9 @@ private struct NativeSettings: View {
             toggle("Metal 实时笔迹", $metal).disabled(lowPower)
             note("设备不支持时自动使用系统图层。省电模式下暂停 Metal。")
             action("采样与笔迹追踪") { showTrace = true }
+        }
+        SettingsCard {
+            VoicePreferences(voice: board.voice)
         }
         card("屏幕刷新率采样") {
             note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")

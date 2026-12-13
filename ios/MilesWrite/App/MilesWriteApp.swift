@@ -215,7 +215,7 @@ struct WritingDesk: View {
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }
-        .overlay { RecordingPanel(voice: board.voice) }
+        .background { RecordingPanel(voice: board.voice, account: account) }
         .onChange(of: showLibrary) { _, showing in
             if showing { board.voice.leave() }
             else { board.voice.recover() }

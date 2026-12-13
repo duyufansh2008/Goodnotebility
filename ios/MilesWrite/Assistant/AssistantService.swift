@@ -632,6 +632,9 @@ extension TutorProvider {
         if images.isEmpty { messages.append(["role": "user", "content": text]) }
         else { messages.append(["role": "user", "content": content]) }
         if naming { return ["model": profile.naming, "stream": false, "messages": messages] }
+        if body["recordingSummary"] as? Bool == true {
+            return ["model": profile.assistant, "stream": true, "messages": messages]
+        }
         let tools = try TutorCompletion.tools(for: body)
         return ["model": profile.assistant, "stream": true, "messages": messages, "tools": tools]
     }

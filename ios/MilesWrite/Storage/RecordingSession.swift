@@ -18,14 +18,12 @@ final class RecordingSession: ObservableObject {
     @Published var error = ""
     @Published var expanded = false
     @Published var tab = 0
-    @Published var more = false
     @Published var settings = false
     @Published var preparing = false
     @Published var followInk = true
     @Published var skipSilence = false
     @Published var progress: Double?
     @Published var installed = XASR.installed
-    @Published var minimized = false
     private var speech: Task<Void, Never>?
     private var timer: Task<Void, Never>?
     private var download: Task<Void, Never>?
@@ -35,17 +33,32 @@ final class RecordingSession: ObservableObject {
     private var clipBase = 0.0
     private var ink = [String: Double]()
     private var startPoint = CGPoint.zero
+    private var placement: CGRect?
+    private var angle: CGFloat = 0
     private var recordingRequest = UUID()
     private var targetID = ""
     private var appendID: String?
     private var durationBefore = 0.0
+    private var previousPartial = false
     private var lastInk: String?
     private var timeline: [(key: String, value: Double)] = []
     private var anchor: URL?
     private var interruption: NSObjectProtocol?
     var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
     var note: Recording? { item?.recording }
-    var active: Bool { capturing || itemID != nil }
+    func isCapturing(_ id: String) -> Bool { capturing && id == (appendID ?? targetID) }
+
+    func savePlacement(_ block: BoardBlock) {
+        guard isCapturing(block.id) else { return }
+        placement = block.frame
+        angle = block.rotation
+        try? checkpoint()
+    }
+
+    func locateRecording() {
+        guard let board, let block = board.recordingDraft ?? board.blocks.first(where: { isCapturing($0.id) }) else { return }
+        board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
+    }
     var locked: Bool { capturing || preparing || !busy.isEmpty }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
@@ -69,6 +82,7 @@ final class RecordingSession: ObservableObject {
 
     func install() {
         guard download == nil, !locked else { return }
+        error = ""
         progress = 0
         download = Task { [weak self] in
             defer { self?.installed = XASR.installed; self?.progress = nil; self?.download = nil }
@@ -94,10 +108,12 @@ final class RecordingSession: ObservableObject {
         var ink: [String: Double]
         var marks: [Double]
         var peaks: [UInt8]
+        var placement: CGRect?
+        var angle: CGFloat?
     }
     private func checkpoint() throws {
         guard let anchor else { throw CocoaError(.fileNoSuchFile) }
-        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks)
+        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks, placement: placement, angle: angle)
         let bytes = try PropertyListEncoder().encode(draft)
         try bytes.write(to: anchor.appending(path: "draft.plist"), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
@@ -108,6 +124,7 @@ final class RecordingSession: ObservableObject {
             let data = try Data(contentsOf: anchor.appending(path: "draft.plist"))
             let draft = try PropertyListDecoder().decode(Draft.self, from: data)
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
+            placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
             if board.allBlocks.contains(where: { $0.recording?.take == targetID }) {
                 if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
@@ -147,7 +164,12 @@ final class RecordingSession: ObservableObject {
         let token = targetID
         startPoint = board.boardCenter
         appendID = old?.id
+        let width = min(340 / board.canvas.zoomScale, board.visible.width * 0.72)
+        placement = CGRect(x: startPoint.x - width / 2, y: startPoint.y - width * 63 / 340,
+                           width: width, height: width * 126 / 340)
+        angle = 0
         durationBefore = old?.recording?.duration ?? 0
+        previousPartial = old?.recording?.partial ?? false
         marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""
         do {
             let session = AVAudioSession.sharedInstance()
@@ -177,7 +199,13 @@ final class RecordingSession: ObservableObject {
             }
             audio = capture
             try capture.start()
-            capturing = true; paused = false; minimized = false
+            capturing = true; paused = false
+            if let old {
+                board.go(to: CGPoint(x: old.frame.midX, y: old.frame.midY))
+                board.showRecordingDraft(nil)
+            } else if let placement {
+                board.showRecordingDraft(BoardBlock(id: targetID, kind: .recording, frame: placement))
+            }
         } catch {
             capture.stop(); audio = nil; speech?.cancel(); speech = nil
             deactivate()
@@ -214,7 +242,8 @@ final class RecordingSession: ObservableObject {
     func finish() {
         guard capturing else { return }
         audio?.stop(); audio = nil
-        capturing = false; paused = false; minimized = false
+        capturing = false; paused = false
+        board?.showRecordingDraft(nil)
         deactivate()
         do {
             try? checkpoint()
@@ -234,7 +263,10 @@ final class RecordingSession: ObservableObject {
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
             title: "录音 · " + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
-        if item.id == targetID { item.center(at: startPoint) }
+        if item.id == targetID {
+            if let placement { item.frame = placement; item.rotation = angle }
+            else { item.center(at: startPoint) }
+        }
         var recording = item.recording ?? Recording()
         let offset = recording.duration
         recording.take = targetID
@@ -244,7 +276,7 @@ final class RecordingSession: ObservableObject {
         recording.ink.merge(ink.mapValues { min(total, $0 + offset) }) { old, _ in old }
         recording.marks += marks.map { min(total, $0 + offset) }
         recording.summary = []
-        if offset > 0 && speech == nil { recording.partial = true }
+        if offset > 0 { recording.partial = true }
         guard recording.valid else { throw RecordingError("录音数据需要检查") }
         item.recording = recording
         guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
@@ -255,8 +287,8 @@ final class RecordingSession: ObservableObject {
         itemID = item.id; elapsed = offset
         timeline = recording.ink.sorted { $0.value < $1.value }
         if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
-        if !recovery && speech == nil && recording.transcript.isEmpty && UserDefaults.standard.bool(forKey: "recording.auto") {
-            transcribe()
+        if !recovery && speech == nil {
+            recognize(.files(clips), appendOffset: offset)
         }
     }
 
@@ -278,15 +310,16 @@ final class RecordingSession: ObservableObject {
         }
     }
 
-    func transcribe(summarize: Bool = false) {
+    func transcribe() {
         guard !locked, let data = note else { return }
-        recognize(.files(data.clips), summarize: summarize)
+        error = ""
+        recognize(.files(data.clips))
     }
 
-    private func recognize(_ input: SpeechSamples, liveID: String? = nil, summarize: Bool = false) {
+    private func recognize(_ input: SpeechSamples, liveID: String? = nil, appendOffset: Double? = nil) {
         let engine = VoiceEngine.current, locale = language
         let id = itemID
-        if liveID == nil { busy = "正在本机转写…"; expanded = true; tab = 0 }
+        if liveID == nil { busy = String(localized: "正在本机转写…"); tab = 0 }
         speech = Task { [weak self] in
             do {
                 let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { [weak self] value in
@@ -300,15 +333,14 @@ final class RecordingSession: ObservableObject {
                 }
                 guard !rows.isEmpty else { throw RecordingError("未识别到语音，原录音已保留。") }
                 self.busy = ""; self.speech = nil; self.caption = ""
-                let offset = liveID != nil ? self.durationBefore : 0
+                let offset = liveID != nil ? self.durationBefore : appendOffset ?? 0
                 self.update { data in
-                    if liveID == nil { data.transcript = []; data.partial = false }
-                    else if offset > 0 { data.partial = data.transcript.isEmpty || data.partial }
+                    if offset == 0 { data.transcript = []; data.partial = false }
+                    else { data.partial = data.transcript.isEmpty || self.previousPartial }
                     data.transcript += rows.map { .init(time: min(data.duration, $0.time + offset), text: $0.text) }
                     data.summary = []
                 }
-                self.expanded = true; self.tab = 0
-                if summarize || UserDefaults.standard.bool(forKey: "recording.summary") { self.summarize() }
+                self.tab = 0
             } catch {
                 if !Task.isCancelled {
                     self?.busy = ""; self?.speech = nil; self?.caption = ""
@@ -318,18 +350,19 @@ final class RecordingSession: ObservableObject {
         }
     }
 
-    func summarize() {
-        guard !locked, let data = note else { return }
-        if data.transcript.isEmpty { transcribe(summarize: true); return }
+    func summarize(using account: CloudAccount) {
+        guard !locked, let data = note, !data.transcript.isEmpty else { return }
         if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
         let id = itemID
-        expanded = true; tab = 1; busy = "正在本机总结…"
+        error = ""
+        expanded = true; tab = 1; busy = String(localized: "AI 助手正在提取重点…")
         speech = Task { [weak self] in
             do {
-                let (rows, generated) = try await SpeechNotes.summarize(data.transcript)
+                let rows = try await SpeechNotes.summarize(data.transcript, account: account)
                 try Task.checkCancellation()
-                guard let self, self.itemID == id else { return }
-                self.update { $0.summary = rows; $0.generated = generated }
+                if let self, self.itemID == id, self.note?.transcript == data.transcript {
+                    self.update { $0.summary = rows; $0.generated = true }
+                }
             } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
             if !Task.isCancelled { self?.busy = ""; self?.speech = nil }
         }
@@ -339,7 +372,6 @@ final class RecordingSession: ObservableObject {
     func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
         guard !locked, let note = item.recording else { return }
         if item.id != itemID { close(); itemID = item.id; timeline = note.ink.sorted { $0.value < $1.value } }
-        minimized = false
         if play { seek(time, start: true) }
         else if !playing { elapsed = min(note.duration, max(0, time)) }
     }
@@ -347,7 +379,7 @@ final class RecordingSession: ObservableObject {
     func close() {
         guard !capturing else { return }
         cancelTask(); pause(); player = nil; itemID = nil; elapsed = 0; lastInk = nil
-        expanded = false; minimized = false; more = false; tab = 0
+        expanded = false; tab = 0
     }
     func leave() {
         cancelPendingStart()
@@ -446,6 +478,6 @@ final class RecordingSession: ObservableObject {
         let bounds = stroke.renderBounds
         board.go(to: CGPoint(x: bounds.midX, y: bounds.midY), animated: false)
         board.highlightSearch(bounds)
-        minimized = true
+        expanded = false
     }
 }

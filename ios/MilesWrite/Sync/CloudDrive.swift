@@ -335,47 +335,61 @@ extension CloudDrive {
 }
 
 extension CloudDrive {
-    struct Backup: Decodable {
+    struct Backup: Decodable, Identifiable {
         let id, name, mimeType: String
         let modifiedTime, size, sha256Checksum: String?
     }
 
-    func backups() async throws -> [Backup] {
+    static let folderType = "application/vnd.google-apps.folder"
+
+    func entries(in id: String, foldersOnly: Bool = false) async throws -> [Backup] {
+        guard notes, id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
+            throw CloudFailure.invalid
+        }
         struct Page: Decodable {
             let files: [Backup]
             let nextPageToken: String?
             let incompleteSearch: Bool?
         }
-        let folder = "application/vnd.google-apps.folder"
-        var folders = [""], files = [Backup](), seen = Set<String>(), index = 0
-        while index < folders.count {
-            let id = folders[index]
-            index += 1
-            let query = id.isEmpty ? "mimeType = '\(folder)' and name = 'Notability'" : "'\(id)' in parents"
-            var next: String?, tokens = Set<String>()
-            repeat {
-                var parts = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
-                parts.queryItems = [
-                    URLQueryItem(name: "spaces", value: "drive"),
-                    URLQueryItem(name: "q", value: "trashed = false and " + query),
-                    URLQueryItem(name: "pageSize", value: "1000"),
-                    URLQueryItem(name: "fields", value: "nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,sha256Checksum)")
-                ]
-                if let next { parts.queryItems?.append(URLQueryItem(name: "pageToken", value: next)) }
-                guard let url = parts.url else { throw CloudFailure.invalid }
-                let (data, _) = try await transfer(url)
-                let page = try JSONDecoder().decode(Page.self, from: data)
-                guard page.incompleteSearch != true else { throw CloudFailure.transient }
-                for file in page.files where seen.insert(file.id).inserted {
-                    guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else { throw CloudFailure.invalid }
-                    if file.mimeType == folder { folders.append(file.id) }
-                    else if !id.isEmpty && ["pdf", "note"].contains((file.name as NSString).pathExtension.lowercased()) {
-                        files.append(file)
-                    }
+        var query = "trashed = false and '\(id)' in parents"
+        if foldersOnly { query += " and mimeType = '\(Self.folderType)'" }
+        var files = [Backup]()
+        var next: String?
+        var tokens = Set<String>()
+        repeat {
+            var fields = [
+                URLQueryItem(name: "spaces", value: "drive"),
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "pageSize", value: "1000"),
+                URLQueryItem(name: "fields", value: "nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,sha256Checksum)")
+            ]
+            if let next { fields.append(URLQueryItem(name: "pageToken", value: next)) }
+            let (data, _) = try await transfer(root.appending(queryItems: fields))
+            let page = try JSONDecoder().decode(Page.self, from: data)
+            guard page.incompleteSearch != true else { throw CloudFailure.transient }
+            for file in page.files {
+                guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
+                    throw CloudFailure.invalid
                 }
-                next = page.nextPageToken
-                if let next, !tokens.insert(next).inserted { throw CloudFailure.invalid }
-            } while next != nil
+                if file.mimeType == Self.folderType || (!foldersOnly && ["pdf", "note"].contains((file.name as NSString).pathExtension.lowercased())) {
+                    files.append(file)
+                }
+            }
+            next = page.nextPageToken
+            if let next, !tokens.insert(next).inserted { throw CloudFailure.invalid }
+        } while next != nil
+        return files
+    }
+
+    func backups(in folder: String) async throws -> [Backup] {
+        var folders = [folder], files = [Backup]()
+        var seen: Set<String> = [folder]
+        while let id = folders.popLast() {
+            try Task.checkCancellation()
+            for file in try await entries(in: id) where seen.insert(file.id).inserted {
+                if file.mimeType == Self.folderType { folders.append(file.id) }
+                else { files.append(file) }
+            }
         }
         return files
     }

@@ -86,7 +86,7 @@ extension WritingDesk {
 
     func openBlock() {
         guard let item = board.activeBlock else { return }
-        if item.kind == .recording { board.voice.open(item); return }
+        if item.kind == .recording { board.voice.open(item); board.voice.expanded = true; return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
         else if item.kind == .text { editingInPlace = item }
