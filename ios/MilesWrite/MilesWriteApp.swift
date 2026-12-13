@@ -88,7 +88,7 @@ struct WritingDesk: View {
     var body: some View {
         desk
             .sheet(item: $panel, onDismiss: cleanShare) { sheet($0) }
-            .fullScreenCover(isPresented: $reading, onDismiss: { board.apply(pending, centerNew: false) }) {
+            .fullScreenCover(isPresented: $reading, onDismiss: { board.endReading(pending) }) {
                 DocumentReader(block: $pending, drawing: board.canvas.drawing)
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in

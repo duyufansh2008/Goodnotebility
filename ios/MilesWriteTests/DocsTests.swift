@@ -48,8 +48,10 @@ final class DocsTests: XCTestCase {
         var item = BoardBlock(kind: .pdf, frame: frame, rotation: .pi / 2, data: data, mode: "double")
         func stroke(_ spreadX: CGFloat) -> PKStroke {
             // Rotate the double-page spread around its centre by 90 degrees at 2x scale.
-            let points = (0...4).map { index in
-                PKStrokePoint(location: CGPoint(x: frame.midX + CGFloat(index) - 2, y: frame.midY + (spreadX - 204) * 2),
+            let y = frame.midY + (spreadX - 204) * 2
+            let points = (0...4).map { index -> PKStrokePoint in
+                let point = CGPoint(x: frame.midX + CGFloat(index) - 2, y: y)
+                return PKStrokePoint(location: point,
                               timeOffset: Double(index) / 50, size: CGSize(width: 3, height: 3),
                               opacity: 1, force: 0.8, azimuth: 0, altitude: 1)
             }

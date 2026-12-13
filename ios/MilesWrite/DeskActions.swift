@@ -57,7 +57,7 @@ extension WritingDesk {
         guard let item = board.activeBlock else { return }
         pending = item
         if item.kind == .text || item.kind == .sheet { panel = .editor }
-        else { reading = true }
+        else { perform { pending = try board.beginReading(item); reading = true } }
     }
 
     func selection(_ item: BoardBlock) -> some View {

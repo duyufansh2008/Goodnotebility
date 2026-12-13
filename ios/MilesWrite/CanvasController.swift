@@ -49,6 +49,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
+    private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .utility)
+    private var revision = 0
     private var previous = Instrument.eraser
     private var fingerDrawing = false
     private var moving: BoardBlock?
@@ -359,16 +361,53 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         var block = incoming
         if centerNew && !blocks.contains(where: { $0.id == block.id }) { block.center(at: boardCenter) }
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
-        change(block.id, to: block)
+        if block.kind == .pdf, let current = blocks.first(where: { $0.id == block.id }) {
+            var old = current
+            var drawing = canvas.drawing
+            do {
+                if block.frame != current.frame || block.rotation != current.rotation ||
+                    block.page != current.page || block.mode != current.mode {
+                    try Documents.collectPageInk(&old, drawing: &drawing)
+                    block.pageInk = old.pageInk
+                    try Documents.restorePageInk(&block, drawing: &drawing)
+                    change(block.id, to: block, drawing: drawing)
+                } else {
+                    change(block.id, to: block)
+                }
+            } catch { issue = error.localizedDescription; return }
+        } else {
+            change(block.id, to: block)
+        }
         instrument = .move
         selected = block.id
     }
 
-    func change(_ id: String, to block: BoardBlock?) {
+    func beginReading(_ input: BoardBlock) throws -> BoardBlock {
+        var current = input
+        var drawing = canvas.drawing
+        if try Documents.collectPageInk(&current, drawing: &drawing) {
+            change(current.id, to: current, drawing: drawing)
+        }
+        return current
+    }
+
+    func endReading(_ input: BoardBlock) {
+        guard input.kind == .pdf else { apply(input, centerNew: false); return }
+        var current = input
+        var drawing = canvas.drawing
+        do {
+            try Documents.restorePageInk(&current, drawing: &drawing)
+            change(current.id, to: current, drawing: drawing)
+        } catch { issue = error.localizedDescription }
+    }
+
+    func change(_ id: String, to block: BoardBlock?, drawing: PKDrawing? = nil) {
         guard ready else { return }
         let old = blocks.first { $0.id == id }
-        guard old != block else { return }
-        canvas.undoManager?.registerUndo(withTarget: self) { target in target.change(id, to: old) }
+        guard old != block || drawing != nil else { return }
+        let before = drawing == nil ? nil : canvas.drawing
+        canvas.undoManager?.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
+        if let drawing { canvas.drawing = drawing }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
             if let block { blocks[i] = block }
             else { blocks.remove(at: i); unload(id); selected = nil }
@@ -393,10 +432,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func changed() {
         guard ready else { return }
         if status == .saved { status = .pending }
+        revision &+= 1
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-            self?.save()
+            self?.writeSnapshot()
+        }
+    }
+
+    private func writeSnapshot() {
+        let snapshot = scene
+        let current = revision
+        let destination = store
+        writes.async { [weak self] in
+            let success: Bool
+            do { try destination.save(snapshot); success = true }
+            catch { success = false }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.revision == current else { return }
+                self.status = success ? .saved : .failed
+            }
         }
     }
 
@@ -404,7 +459,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready, status != .saved else { return }
         pendingSave?.cancel()
         pendingSave = nil
-        do { try store.save(scene); status = .saved }
+        revision &+= 1
+        let snapshot = scene
+        do { try writes.sync { try store.save(snapshot) }; status = .saved }
         catch { status = .failed }
     }
 }

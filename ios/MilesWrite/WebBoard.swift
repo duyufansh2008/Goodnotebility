@@ -6,7 +6,7 @@ import SwiftUI
 enum WebBoardError: String, LocalizedError {
     case invalid = "画板格式无效或数据不完整，原文件未更改。"
     case large = "内容超过跨端格式限制，请使用原生备份。"
-    case erase = "画板包含网页局部擦除数据。为避免恢复被擦掉的内容，本版无法导入这类笔划。"
+    case erase = "笔迹蒙版无效，请导出原生备份。"
     case page = "文档包含独立的页面笔迹。请使用原生备份或导出带批注的 PDF。"
     case unsupported = "画板包含暂不支持的对象，原文件未更改。"
     var errorDescription: String? { rawValue }
@@ -18,7 +18,7 @@ enum WebBoard {
     private static let limit = 256 * 1024 * 1024
     private static let signature = Data("MilesWrite/5\n".utf8)
 
-    private static func value(_ any: Any?, _ range: ClosedRange<Double> = -1e8...1e8) throws -> CGFloat {
+    static func value(_ any: Any?, _ range: ClosedRange<Double> = -1e8...1e8) throws -> CGFloat {
         guard let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
             range.contains(n.doubleValue) else { throw WebBoardError.invalid }
         return CGFloat(n.doubleValue)
@@ -36,8 +36,7 @@ enum WebBoard {
         var view: Object?
         var scene = Board()
         var seen = Set<String>()
-        var strokes = [PKStroke]()
-        var count = 0
+        var ink = WebInk()
         func consume(_ items: [Object]) throws {
             for item in items {
                 guard seen.count < 500000, let id = item["id"] as? String,
@@ -48,29 +47,7 @@ enum WebBoard {
                     guard block.valid, scene.blocks.count < 10000 else { throw WebBoardError.invalid }
                     scene.blocks.append(block)
                 } else {
-                    guard tool == "pencil" || tool == "marker", item["erasures"] == nil else { throw WebBoardError.erase }
-                    guard let raw = item["points"] as? [Object], !raw.isEmpty else { throw WebBoardError.invalid }
-                    count += raw.count
-                    guard count <= 1_500_000 else { throw WebBoardError.large }
-                    let width = try value(item["size"], 0.05...1024)
-                    let color = UIColor(inkHex: item["color"] as? String ?? (tool == "marker" ? "#F4CB37" : "#151716"))
-                    let ink = PKInk(tool == "marker" ? .marker : .pen, color: color)
-                    let start = try value(raw.first?["t"], -1e15...1e15)
-                    var time = Double.zero
-                    var controls = [PKStrokePoint]()
-                    for p in raw {
-                        let point = try CGPoint(x: value(p["x"]), y: value(p["y"]))
-                        let force = try value(p["p"], 0...1)
-                        let w = tool == "marker" ? width : width * (0.65 + 0.65 * force)
-                        let az = try value(p["az"], -6.29...6.29)
-                        let alt = try value(p["alt"], 0...1.571)
-                        let roll = try value(p["roll"] ?? 0, 0...6.29)
-                        time = max(time, Double(try value(p["t"], -1e15...1e15) - start) / 1000)
-                        controls.append(PKStrokePoint(location: point, timeOffset: time,
-                            size: CGSize(width: w, height: w), opacity: 1, force: force,
-                            azimuth: (az + roll + 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi), altitude: alt))
-                    }
-                    strokes.append(PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date())))
+                    try ink.add(item, id: id, tool: tool)
                 }
             }
         }
@@ -102,12 +79,12 @@ enum WebBoard {
             try consume(items)
             view = root["view"] as? Object
         }
-        scene.drawing = PKDrawing(strokes: strokes)
+        try ink.finish(&scene)
         if let camera = view?["camera"] as? Object {
             scene.zoom = try value(camera["zoom"], 0.125...8)
             scene.center = try CGPoint(x: value(camera["x"]) + viewport.width / (2 * scene.zoom),
                                        y: value(camera["y"]) + viewport.height / (2 * scene.zoom))
-        } else if let rect = scene.blocks.first?.frame ?? strokes.first?.renderBounds {
+        } else if let rect = scene.blocks.first?.frame ?? scene.drawing.strokes.first?.renderBounds {
             scene.center = CGPoint(x: rect.midX, y: rect.midY)
         }
         if let sizes = view?["sizes"] as? Object, let colors = view?["colors"] as? Object {
@@ -180,27 +157,63 @@ enum WebBoard {
         var items = try scene.blocks.map(encodeBlock)
         var identifiers = Set(scene.blocks.map(\.id))
         var count = 0
-        for stroke in scene.drawing.strokes {
-            let marker = stroke.ink.inkType == .marker
-            for range in stroke.maskedPathRanges {
-                let lo = max(0, Int(ceil(range.lowerBound)))
-                let hi = min(stroke.path.count - 1, Int(floor(range.upperBound)))
-                guard hi >= lo else { continue }
-                let points: [Object] = (lo...hi).map { i in
-                    let p = stroke.path[i]
-                    let position = p.location.applying(stroke.transform)
-                    return ["x": position.x, "y": position.y, "p": min(1, max(0, p.force)),
-                            "t": p.timeOffset * 1000, "az": p.azimuth, "alt": p.altitude, "roll": 0]
+        func appendInk(_ drawing: PKDrawing, book: Object? = nil) throws {
+            for stroke in drawing.strokes {
+                let marker = stroke.ink.inkType == .marker
+                guard !stroke.path.isEmpty else { throw WebBoardError.invalid }
+                let last = CGFloat(stroke.path.count - 1)
+                let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+                for range in ranges {
+                    guard range.lowerBound.isFinite, range.upperBound.isFinite,
+                          range.lowerBound <= last, range.upperBound >= 0 else { throw WebBoardError.erase }
+                    let lower = max(CGFloat.zero, range.lowerBound)
+                    let upper = min(last, range.upperBound)
+                    // PencilKit can leave multiple disjoint visible fractions in one
+                    // spline interval. Never round across a gap or join the pieces.
+                    var samples = [PKStrokePoint]()
+                    if stroke.mask == nil {
+                        samples = Array(stroke.path)
+                    } else {
+                        samples.append(stroke.path.interpolatedPoint(at: lower))
+                        var t = floor(lower) + 1
+                        while t < upper {
+                            samples.append(stroke.path.interpolatedPoint(at: t))
+                            t += 1
+                        }
+                        if upper > lower { samples.append(stroke.path.interpolatedPoint(at: upper)) }
+                    }
+                    count += samples.count
+                    guard count <= 1_500_000 else { throw WebBoardError.large }
+                    let points: [Object] = samples.map { p in
+                        let point = p.location.applying(stroke.transform)
+                        return ["x": point.x, "y": point.y, "p": min(1, max(0, p.force)),
+                                "t": p.timeOffset * 1000, "az": p.azimuth, "alt": p.altitude, "roll": 0]
+                    }
+                    let seed = try JSONSerialization.data(withJSONObject: points, options: [.sortedKeys])
+                    let digest = SHA256.hash(data: seed).prefix(16).map { String(format: "%02x", $0) }.joined()
+                    var id = digest, suffix = 0
+                    while !identifiers.insert(id).inserted { suffix += 1; id = digest + "-\(suffix)" }
+                    let width = min(1024, max(0.05, samples[0].size.width * hypot(stroke.transform.a, stroke.transform.b)))
+                    var item: Object = ["id": id, "tool": marker ? "marker" : "pencil", "points": points,
+                                        "angle": 0, "size": width, "color": stroke.ink.color.inkHex]
+                    if let book { item["book"] = book }
+                    items.append(item)
                 }
-                count += points.count
-                guard count <= 1_500_000 else { throw WebBoardError.large }
-                let seed = try JSONSerialization.data(withJSONObject: points, options: [.sortedKeys])
-                let digest = SHA256.hash(data: seed).prefix(16).map { String(format: "%02x", $0) }.joined()
-                var id = digest, suffix = 0
-                while !identifiers.insert(id).inserted { suffix += 1; id = digest + "-\(suffix)" }
-                let width = min(1024, max(0.05, stroke.path[lo].size.width * hypot(stroke.transform.a, stroke.transform.b)))
-                items.append(["id": id, "tool": marker ? "marker" : "pencil", "points": points, "angle": 0,
-                              "size": width, "color": stroke.ink.color.inkHex])
+            }
+        }
+        try appendInk(scene.drawing)
+        for block in scene.blocks {
+            guard let pages = block.pageInk, !pages.isEmpty else { continue }
+            guard block.kind == .pdf else { throw WebBoardError.page }
+            let pdf = try Documents.document(block.data)
+            for index in pages.keys.sorted() {
+                guard index >= 0, index < pdf.pageCount, let page = pdf.page(at: index),
+                      let data = pages[index] else { throw WebBoardError.invalid }
+                let width = Documents.pageSize(page).width
+                guard width >= 0.01, width <= 32768 else { throw WebBoardError.invalid }
+                try appendInk(PKDrawing(data: data), book: [
+                    "id": block.id, "page": index + 1, "x": 0, "y": 0, "rotation": 0, "scale": width / 640
+                ])
             }
         }
         let tools = scene.tools
@@ -235,7 +248,6 @@ enum WebBoard {
             obj["original"] = "data:" + mime + ";base64," + data.base64EncodedString()
         }
         if item.kind == .pdf {
-            guard item.pageInk?.isEmpty != false else { throw WebBoardError.page }
             let document = try Documents.document(item.data)
             obj["pdfMode"] = item.rotation == 0 ? item.mode : "flip"
             var pages = [Object]()
