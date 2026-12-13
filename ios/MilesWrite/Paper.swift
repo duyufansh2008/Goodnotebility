@@ -97,6 +97,8 @@ struct ToolSettings: Codable {
     var valid: Bool {
         (0.6...18).contains(pen) && (3...48).contains(marker) && (4...80).contains(eraser)
             && (0...180).contains(angle) && (10...72).contains(textSize ?? 20)
+            && ["pencil", "marker", "eraser", "text"].contains(lastTool ?? "pencil")
+            && (selectedPDF ?? "").range(of: "^[a-zA-Z0-9_-]{0,96}$", options: .regularExpression) != nil
             && [penColor, markerColor, textColor ?? "#282828"].allSatisfy {
                 $0.range(of: "^#[0-9A-Fa-f]{6}$", options: .regularExpression) != nil
             }

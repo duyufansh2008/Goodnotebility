@@ -19,6 +19,9 @@ final class InteropTests: XCTestCase {
         // A synthetic cross-platform fixture only. No user documents leave this process.
         let fixture = URL.documentsDirectory.appending(path: "interop-fixture.mileswrite")
         try data.write(to: fixture, options: .atomic)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let view = try XCTUnwrap(json["view"] as? [String: Any])
+        XCTAssertEqual(view["selectedPdf"] as? String, "", "Web readView requires the key even when there is no PDF")
         let copy = try WebBoard.read(data, viewport: CGSize(width: 600, height: 400))
         XCTAssertEqual(copy.drawing.strokes.count, 1)
         XCTAssertEqual(copy.blocks.first?.text, "几何 $x$")
@@ -50,5 +53,23 @@ final class InteropTests: XCTestCase {
         model.update(samples)
         XCTAssertEqual(model.fittedShape()?.vertices.count, 2)
         XCTAssertNil(model.inkKnot())
+    }
+
+    func testToolStateSurvivesWebRoundTrip() throws {
+        var board = Board()
+        board.tools.lastTool = "text"
+        board.tools.textSize = 36
+        board.tools.textColor = "#265ebb"
+        board.tools.selectedPDF = "pages_2"
+        board.tools.penColor = "#282828"
+        let file = try WebBoard.export(board, visible: .zero)
+        let saved = try WebBoard.read(file, viewport: .zero)
+        XCTAssertEqual(saved.tools.selectedPDF, "pages_2")
+        XCTAssertEqual(saved.tools.penColor, "#282828")
+        XCTAssertEqual(saved.tools.lastTool, "text")
+        XCTAssertEqual(saved.tools.textSize, 36)
+        XCTAssertEqual(saved.tools.textColor, "#265ebb")
+        board.tools.selectedPDF = "invalid/file"
+        XCTAssertThrowsError(try WebBoard.export(board, visible: .zero))
     }
 }

@@ -91,12 +91,13 @@ enum WebBoard {
             scene.tools.pen = try value(sizes["pencil"], 0.6...18)
             scene.tools.marker = try value(sizes["marker"], 3...48)
             scene.tools.eraser = try value(sizes["eraser"], 4...80)
-            scene.tools.penColor = colors["pencil"] as? String ?? "#151716"
+            let pencil = colors["pencil"] as? String ?? "#000000"
+            scene.tools.penColor = pencil == "#282828" && view?["customGray"] as? Bool != true ? "#000000" : pencil
             scene.tools.markerColor = colors["marker"] as? String ?? "#F4CB37"
             scene.tools.textSize = try value(sizes["text"] ?? 20, 10...72)
-            scene.tools.selectedPDF = view?["selectedPdf"] as? String
+            if let id = view?["selectedPdf"] as? String, !id.isEmpty { scene.tools.selectedPDF = id }
             scene.tools.textColor = colors["text"] as? String ?? "#282828"
-            if let current = view?["tool"] as? String, Instrument(web: current) != nil {
+            if let current = view?["tool"] as? String {
                 scene.tools.lastTool = current
             }
             scene.tools.angle = try value(view?["angle"] ?? 30, 0...180)
@@ -192,16 +193,26 @@ enum WebBoard {
                     guard count <= 1_500_000 else { throw WebBoardError.large }
                     let points: [Object] = samples.map { p in
                         let point = p.location.applying(stroke.transform)
+                        let rotation = atan2(stroke.transform.b, stroke.transform.a)
+                        let angle = p.azimuth + rotation - (marker ? samples[0].azimuth : 0)
+                        let pose = (angle + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
                         return ["x": point.x, "y": point.y, "p": min(1, max(0, p.force)),
-                                "t": p.timeOffset * 1000, "az": p.azimuth, "alt": p.altitude, "roll": 0]
+                                "t": p.timeOffset * 1000, "az": marker ? 0 : pose, "alt": p.altitude,
+                                "roll": marker ? pose : 0]
                     }
                     let seed = try JSONSerialization.data(withJSONObject: points, options: [.sortedKeys])
                     let digest = SHA256.hash(data: seed).prefix(16).map { String(format: "%02x", $0) }.joined()
                     var id = digest, suffix = 0
                     while !identifiers.insert(id).inserted { suffix += 1; id = digest + "-\(suffix)" }
-                    let width = min(1024, max(0.05, samples[0].size.width * hypot(stroke.transform.a, stroke.transform.b)))
+                    let unit = InkModel(zoom: 1, size: 1, angle: 0, instrument: marker ? .marker : .pen)
+                    let first = samples[0]
+                    let tip = unit.nib(InkSample(point: first.location, time: 0, force: first.force,
+                                                 altitude: first.altitude, azimuth: first.azimuth, roll: 0))
+                    let width = min(1024, max(0.05, first.size.width * hypot(stroke.transform.a, stroke.transform.b) / (2 * tip.rx)))
                     var item: Object = ["id": id, "tool": marker ? "marker" : "pencil", "points": points,
                                         "angle": 0, "size": width, "color": stroke.ink.color.inkHex]
+                    if marker { item["angle"] = first.azimuth }
+                    else if stroke.ink.color.inkHex.lowercased() == "#282828" { item["customGray"] = true }
                     if let book { item["book"] = book }
                     items.append(item)
                 }
@@ -223,12 +234,13 @@ enum WebBoard {
             }
         }
         let tools = scene.tools
+        guard tools.valid else { throw WebBoardError.invalid }
         var view: Object = ["camera": ["x": visible.minX, "y": visible.minY, "zoom": scene.zoom],
-            "tool": tools.lastTool ?? "pencil", "angle": tools.angle, "selectedPdf": "",
+            "tool": tools.lastTool ?? "pencil", "angle": tools.angle, "selectedPdf": tools.selectedPDF ?? "",
             "colors": ["pencil": tools.penColor, "marker": tools.markerColor, "text": tools.textColor ?? "#282828"],
             "sizes": ["pencil": tools.pen, "marker": tools.marker, "eraser": tools.eraser, "text": tools.textSize ?? 20]]
+        if tools.penColor == "#282828" { view["customGray"] = true }
         guard items.count <= 100000 else { throw WebBoardError.large }
-        view["selectedPdf"] = tools.selectedPDF
         let root: Object = ["format": "miles-write", "version": 4, "view": view, "strokes": items]
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
         guard data.count <= limit else { throw WebBoardError.large }

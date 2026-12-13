@@ -40,7 +40,7 @@ final class LiveInk {
     private var snapped: (InkModel.Shape, CGPoint)?
     private var cue: Timer?
     private var recent: (knot: InkModel.Knot, time: TimeInterval, path: PKStrokePath)?
-    private var pressed: InkModel.Knot?
+    private var pressed: (knot: InkModel.Knot, date: Date)?
     private var consumed = false
     private let prompt = UILabel()
     private var hold: Timer?
@@ -102,7 +102,7 @@ final class LiveInk {
             if board.askGesture, let last = recent, sample.time - last.time < 8,
                hypot(sample.point.x-last.knot.center.x, sample.point.y-last.knot.center.y) <= last.knot.radius + 6/zoom,
                board.canvas.drawing.strokes.last?.path.creationDate == last.path.creationDate {
-                pressed = last.knot
+                pressed = (last.knot, last.path.creationDate)
                 armAssistant(sample, in: board)
             }
             recent = nil
@@ -176,7 +176,7 @@ final class LiveInk {
         let wait = delay ?? (sample.force >= 0.68 ? 0.5 : 0.72)
         cue = schedule(sample.time + wait) { [weak board] live in
             guard let board, board.askGesture, let model = live.model,
-                  let knot = live.pressed ?? model.inkKnot() else { return }
+                  let knot = live.pressed?.knot ?? model.inkKnot() else { return }
             let bounds = board.canvas.bounds
             let x = min(bounds.maxX-116, max(bounds.minX+116, knot.center.x * model.zoom))
             let y = knot.center.y * model.zoom
@@ -190,8 +190,9 @@ final class LiveInk {
                 current.prompt.isHidden = true
                 current.chunks.forEach { $0.isHidden = true }
                 current.outline.path = nil
-                if current.pressed != nil {
+                if let pressed = current.pressed {
                     var drawing = board.canvas.drawing
+                    guard drawing.strokes.last?.path.creationDate == pressed.date else { return }
                     _ = drawing.strokes.popLast()
                     board.replaceInk(drawing)
                 }

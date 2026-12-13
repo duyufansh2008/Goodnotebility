@@ -134,6 +134,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.isAccessibilityElement = true
         canvas.accessibilityLabel = "书写画板"
         canvas.backgroundColor = .clear
+        canvas.showsHorizontalScrollIndicator = false
+        canvas.showsVerticalScrollIndicator = false
         canvas.isOpaque = false
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.contentSize = Board.size

@@ -60,8 +60,9 @@ extension WebBoard {
                 let size = try WebBoard.value(item["size"], 0.05...1024)
                 var color = item["color"] as? String ?? (tool == "marker" ? "#f1d53c" : "#000000")
                 if tool == "pencil", color == "#282828", item["customGray"] as? Bool != true { color = "#000000" }
-                let ink = PKInk(tool == "marker" ? .marker : .pen, color: UIColor(inkHex: color))
-                var input = try raw.map { try sample($0, width: size, marker: tool == "marker", transform: transform) }
+                let ink = PKInk(tool == "marker" ? .marker : .monoline, color: UIColor(inkHex: color))
+                let angle = try WebBoard.value(item["angle"] ?? 0, -6.29...6.29)
+                var input = try raw.map { try sample($0, width: size, marker: tool == "marker", angle: angle, transform: transform) }
                 if item["shape"] != nil {
                     guard let shape = item["shape"] as? Object else { throw WebBoardError.invalid }
                     let middle = input[input.count / 2]
@@ -104,7 +105,7 @@ extension WebBoard {
             return raw
         }
 
-        private func sample(_ p: Object, width: CGFloat, marker: Bool, transform: CGAffineTransform) throws -> Sample {
+        private func sample(_ p: Object, width: CGFloat, marker: Bool, angle: CGFloat = 0, transform: CGAffineTransform) throws -> Sample {
             let point = try CGPoint(x: WebBoard.value(p["x"]), y: WebBoard.value(p["y"])).applying(transform)
             let force = try WebBoard.value(p["p"], 0...1)
             let altitude = try WebBoard.value(p["alt"], 0...1.571)
@@ -113,9 +114,11 @@ extension WebBoard {
             let time = try WebBoard.value(p["t"], -1e15...1e15)
             let width = width * hypot(transform.a, transform.b)
             guard abs(point.x) <= 1e8, abs(point.y) <= 1e8, width <= 32768 else { throw WebBoardError.large }
-            let diameter = marker ? width : width * (0.65 + 0.65 * force)
-            let pose = azimuth + roll + atan2(transform.b, transform.a)
-            return Sample(position: point, time: Double(time) / 1000, size: CGSize(width: diameter, height: diameter),
+            let model = InkModel(zoom: 1, size: width, angle: angle, instrument: marker ? .marker : .pen)
+            let nib = model.nib(InkSample(point: point, time: Double(time) / 1000, force: force,
+                                          altitude: altitude, azimuth: azimuth, roll: roll))
+            let pose = nib.angle + atan2(transform.b, transform.a)
+            return Sample(position: point, time: Double(time) / 1000, size: CGSize(width: 2*nib.rx, height: 2*nib.ry),
                           force: force, altitude: altitude, azimuth: (pose + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi))
         }
 

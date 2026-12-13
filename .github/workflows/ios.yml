@@ -28,6 +28,10 @@ jobs:
         with:
           persist-credentials: false
       - run: xcodebuild -version
+      - name: Compare native icons and release history to web sources
+        run: |
+          node ios/ci/icons.mjs --check
+          node ios/ci/journal.mjs --check
       - name: Test on iPad simulator
         run: ios/ci/test.sh
       - name: Save iPad preview
