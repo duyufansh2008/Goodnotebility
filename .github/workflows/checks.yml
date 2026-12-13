@@ -1,0 +1,44 @@
+name: Web, server and shared resources
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run check:shared
+      - run: bun run build:server
+      - run: bun run test:server
+      - name: Verify file and ink compatibility
+        run: |
+          bun tests/documents/segmented-backup.ts
+          node tests/ink/ink-stability.mjs
+          node tests/assistant/ipad-tutor.mjs
+      - run: bun run build
+      - run: bunx playwright install --with-deps chromium webkit
+      - run: bun run test:smoke
+      - run: node tests/ui/board-home.mjs
