@@ -126,7 +126,14 @@ struct BlockContent: View {
     let block: BoardBlock
 
     var body: some View {
-        if block.kind == .sheet {
+        if let code = block.exerciseCode, let exercise = TutorExercise.parse(code) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    TutorRichText(source: block.text, size: block.size, color: block.color.tutorColor ?? .black)
+                    TutorPlayground(exercise: exercise)
+                }.padding(14)
+            }.background(.background, in: RoundedRectangle(cornerRadius: 16))
+        } else if block.kind == .sheet {
             SwiftUI.Canvas { context, size in
                 let count = max(1, block.rows.map(\.count).max() ?? 1)
                 let w = size.width / CGFloat(count), h = size.height / CGFloat(max(1, block.rows.count))

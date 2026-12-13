@@ -74,6 +74,17 @@ actor BoardSearchIndex {
         engine = try PaddleSearch(model)
     }
 
+    /// Chat can reuse locally installed image recognition, but never downloads it.
+    func prepareForTutor(_ model: SearchModel) throws -> SearchModel {
+        try SearchModel.checkPower()
+        if model == .vision || engine?.model == model { return model }
+        let files = SearchAsset.suite(model)
+        guard !files.isEmpty, try files.allSatisfy({ try $0.verified($0.url) }) else { return .vision }
+        try Task.checkCancellation()
+        engine = try PaddleSearch(model)
+        return model
+    }
+
     func removeModels() throws {
         clear()
         let folder = SearchAsset.directory

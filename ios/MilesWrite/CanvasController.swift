@@ -57,7 +57,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     private let background = PaperView()
     private let objects = UIView()
-    private var playingVideo: (id: String, host: UIHostingController<BoardVideoPlayer>)?
+    private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private var pdfStrips = [String: PDFPageStrip]()
     private var pdfViews = [String: [Int: PDFPageTile]]()
@@ -123,7 +123,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet {
             if oldValue != instrument {
                 inkSelection = nil
-                if instrument != .move { stopVideo() }
+                if instrument != .move { stopSurface() }
                 previous = oldValue
                 palette = false
                 if ready && instrument != .move && instrument != .lasso {
@@ -603,12 +603,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         changed()
     }
 
-    private func stopVideo() {
-        guard let video = playingVideo else { return }
-        video.host.willMove(toParent: nil)
-        video.host.view.removeFromSuperview()
-        video.host.removeFromParent()
-        playingVideo = nil
+    private func stopSurface() {
+        guard let surface = activeSurface else { return }
+        hosts[surface.id]?.view.isHidden = false
+        surface.host.willMove(toParent: nil)
+        surface.host.view.removeFromSuperview()
+        surface.host.removeFromParent()
+        activeSurface = nil
     }
 
     private func strip(for item: BoardBlock) -> PDFPageStrip {
@@ -656,7 +657,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func positionObjects() {
         tiles.position(canvas)
-        if playingVideo != nil && (playingVideo?.id != selected || instrument != .move) { stopVideo() }
+        if let surface = activeSurface,
+           surface.id != selected || instrument != .move || (activeBlock?.kind != .video && activeBlock?.exerciseCode == nil) {
+            stopSurface()
+        }
         background.position(canvas)
         guard !blocks.isEmpty else { return }
         let z = canvas.zoomScale
@@ -674,21 +678,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             if hosts[item.id] == nil { refresh(item.id) }
             guard let layer = hosts[item.id]?.view else { continue }
+            layer.isHidden = false
             layer.layer.zPosition = CGFloat(depth)
             layer.bounds = CGRect(origin: .zero, size: rect.size)
             layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
             let angle = item.id == moving?.id ? moving!.rotation : item.rotation
             layer.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: z, y: z)
-            if item.kind == .video && item.id == selected && instrument == .move {
-                if playingVideo == nil {
-                    let host = UIHostingController(rootView: BoardVideoPlayer(block: item))
+            if (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
+                if activeSurface == nil {
+                    let host: UIViewController
+                    if item.kind == .video { host = UIHostingController(rootView: BoardVideoPlayer(block: item)) }
+                    else { host = UIHostingController(rootView: BlockContent(block: item)) }
                     host.view.backgroundColor = .clear
                     addChild(host)
                     view.addSubview(host.view)
                     host.didMove(toParent: self)
-                    playingVideo = (item.id, host)
+                    activeSurface = (item.id, host)
                 }
-                if let surface = playingVideo?.host.view {
+                if let surface = activeSurface?.host.view {
+                    if item.exerciseCode != nil { layer.isHidden = true }
                     surface.bounds = CGRect(origin: .zero, size: CGSize(width: max(1, rect.width - 24), height: max(1, rect.height - 24)))
                     surface.center = layer.center
                     surface.transform = layer.transform
@@ -702,7 +710,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let tiles = pdfViews.removeValue(forKey: id) {
             for tile in tiles.values { tile.cancel(); tile.removeFromSuperview() }
         }
-        if playingVideo?.id == id { stopVideo() }
+        if activeSurface?.id == id { stopSurface() }
         if let host = hosts.removeValue(forKey: id) {
             host.willMove(toParent: nil)
             host.view.removeFromSuperview()
@@ -712,6 +720,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func refresh(_ id: String?) {
         guard let id, let item = blocks.first(where: { $0.id == id }) else { return }
         guard item.pdfSizes == nil else { return }
+        if let activeSurface, activeSurface.id == id,
+           let exercise = activeSurface.host as? UIHostingController<BlockContent> {
+            exercise.rootView = BlockContent(block: item)
+        }
         let layer = BlockLayer(item: item, selected: selected == id)
         if let host = hosts[id] { host.rootView = layer; return }
         let host = UIHostingController(rootView: layer)

@@ -98,7 +98,10 @@ extension WritingDesk {
                 }
                 if let block = editingInPlace {
                     InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
-                        if let result { board.apply(result, centerNew: false) }
+                        if var result {
+                            if result.text != block.text { result.exerciseCode = nil }
+                            board.apply(result, centerNew: false)
+                        }
                         editingInPlace = nil
                     }.id(block.id)
                 }
@@ -108,7 +111,8 @@ extension WritingDesk {
         .ignoresSafeArea(.container)
     }
 
-    func showTutor(auto: Bool) {
+    func showTutor(auto: Bool, focus: TutorFocus? = nil) {
+        if !tutorVisible { tutorFocus = focus }
         tutorPlacement &+= 1
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
@@ -124,6 +128,10 @@ extension WritingDesk {
                    placement: tutorPlacement) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
                               snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
+                              focus: $tutorFocus, inkContext: { TutorFocus.describe(board.drawing, within: board.visible) },
+                              insert: { item, box in board.addLesson(item, beside: box) },
+                              addInk: { diagram, box in try board.insertDiagram(diagram, beside: box) },
+                              annotate: { item, box in try board.annotateLesson(item, around: box) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, page in
@@ -218,8 +226,13 @@ extension WritingDesk {
                     self.staged = nil
                 }
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
-        } else if board.instrument == .lasso, board.inkSelection != nil {
+        } else if board.instrument == .lasso, let selectedInk = board.inkSelection {
             HStack(spacing: 0) {
+                Button {
+                    if let focus = TutorFocus(selectedInk) { showTutor(auto: false, focus: focus) }
+                } label: { icon("text.bubble") }
+                .accessibilityLabel("询问圈选笔迹").accessibilityIdentifier("lasso-tutor")
+                .disabled(tutorVisible)
                 Button { panel = .recognition } label: {
                     Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
                 }.accessibilityIdentifier("ink-recognize")

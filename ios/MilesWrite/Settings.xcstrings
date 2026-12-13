@@ -3111,6 +3111,23 @@
           }
         }
       }
+    },
+    "在当前工作区本机检索，发送前可核对摘录和按需查看的文件。圈选提问只使用选中笔迹，不检索其他画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search the workspace on this device. Review excerpts and permitted files before sending. Lasso questions use selected strokes and skip workspace search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在目前工作區本機檢索，傳送前可核對摘錄和按需查看的檔案。圈選提問只使用選中筆跡，不檢索其他畫板。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

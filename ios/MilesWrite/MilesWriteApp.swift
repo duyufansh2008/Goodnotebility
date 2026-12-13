@@ -71,6 +71,7 @@ struct WritingDesk: View {
     @Binding var showLibrary: Bool
     @State var tutorVisible = false
     @State var tutorAuto = false
+    @State var tutorFocus: TutorFocus?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace var lens
     @State var showSettings = false
