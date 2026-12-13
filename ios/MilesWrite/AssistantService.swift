@@ -181,6 +181,7 @@ enum Tutor {
     static func preview(_ block: BoardBlock, page: Int) throws -> String {
         var copy = block
         copy.page = page - 1
+        copy.mode = "single"
         guard let bitmap = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200)) else {
             throw TutorError("这页没有可用预览")
         }
@@ -190,11 +191,6 @@ enum Tutor {
     @MainActor
     static func attachment(_ url: URL) async throws -> [String] {
         let item = try await Documents.load(url)
-        if item.kind == .text || item.kind == .sheet {
-            let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: 950, height: 1200, alignment: .topLeading))
-            guard let image = renderer.uiImage else { throw TutorError("无法预览此文件") }
-            return [try self.image(image)]
-        }
         let count = item.kind == .pdf ? min(2, Documents.pageCount(item)) : 1
         guard count > 0 else { throw TutorError() }
         return try (1...count).map { try preview(item, page: $0) }
@@ -206,14 +202,23 @@ enum Tutor {
         var stream = TutorStream()
         var total = 0
         var next = Date.distantPast
-        for try await line in result.lines {
+        var bytes = Data()
+        for try await byte in result {
+            total += 1
+            guard total <= 4_194_304, bytes.count <= 262_144 else { throw TutorError() }
+            if byte != 10 { bytes.append(byte); continue }
             try Task.checkCancellation()
-            total += line.utf8.count
-            guard total <= 4_194_304 else { throw TutorError() }
+            if bytes.last == 13 { bytes.removeLast() }
+            guard let line = String(data: bytes, encoding: .utf8) else { throw TutorError() }
+            bytes.removeAll(keepingCapacity: true)
             if let text = try stream.feed(line), Date() >= next {
                 await update(text)
                 next = Date().addingTimeInterval(0.045)
             }
+        }
+        if !bytes.isEmpty {
+            guard let line = String(data: bytes, encoding: .utf8) else { throw TutorError() }
+            _ = try stream.feed(line)
         }
         try stream.finish()
         return stream

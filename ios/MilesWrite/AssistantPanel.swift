@@ -192,7 +192,14 @@ struct AssistantPanel: View {
             }
         }
         .padding(14)
-        .background(.regularMaterial)
+        .background {
+            if #available(iOS 26, *) {
+                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26))
+            } else {
+                RoundedRectangle(cornerRadius: 24).fill(.regularMaterial)
+            }
+        }
+        .padding([.horizontal, .bottom], 8)
     }
 
     private func attach(_ url: URL) {

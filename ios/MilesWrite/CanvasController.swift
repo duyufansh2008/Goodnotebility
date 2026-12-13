@@ -47,7 +47,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let objects = UIView()
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let store: BoardStore
-    private var ready = false
+    private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
     private var previous = Instrument.eraser
     private var fingerDrawing = false

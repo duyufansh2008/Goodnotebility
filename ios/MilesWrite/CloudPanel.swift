@@ -11,6 +11,7 @@ struct AccountPanel: View {
     @State private var owner = ""
     @State private var confirming = false
     @State private var disconnecting = false
+    @State private var confirmBackup = false
 
     var body: some View {
         NavigationStack {
@@ -80,6 +81,24 @@ struct AccountPanel: View {
         if account.subject != "admin" {
             Section {
                 if account.drive {
+                    if account.hasSource {
+                        Toggle("自动备份这块画板", isOn: Binding(
+                            get: { account.backupEnabled },
+                            set: { on in
+                                if on { confirmBackup = true }
+                                else { account.enableBackup(false) }
+                            }
+                        ))
+                        .confirmationDialog("将本机画板的笔迹、文字和附件持续备份到当前 Google Drive？", isPresented: $confirmBackup, titleVisibility: .visible) {
+                            Button("开启增量备份") { account.enableBackup(true) }
+                        }
+                        if !account.backupMessage.isEmpty {
+                            Text(account.backupMessage).font(.footnote)
+                        }
+                        if account.backupEnabled {
+                            Button("重新核对本机改动") { account.didSave() }
+                        }
+                    }
                     if exportBoard != nil {
                         Button("上传当前画板副本", systemImage: "icloud.and.arrow.up") { confirming = true }
                             .confirmationDialog("上传笔迹、文字和附件到当前 Google Drive？", isPresented: $confirming, titleVisibility: .visible) {
@@ -114,7 +133,7 @@ struct AccountPanel: View {
             } header: {
                 Text("Google Drive")
             } footer: {
-                Text("上传和导入都会创建独立副本，不会覆盖已有画板。")
+                Text("手动上传和导入会新建副本。自动备份仅追加本机更改，检测到其他设备修改云端副本会暂停。关闭备份会保留云端副本。")
             }
             if account.drive, !copies.isEmpty, owner == account.subject {
                 Section("导入本机副本") {

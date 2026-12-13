@@ -22,19 +22,24 @@ struct CloudArchive {
     static let limit = 256 * 1024 * 1024
 
     static func packs(title: String, board: Data) throws -> [Data] {
+        var checkpoint = CloudCheckpoint()
+        return try delta(title: title, board: board, checkpoint: &checkpoint)
+    }
+
+    static func delta(title: String, board: Data, checkpoint: inout CloudCheckpoint) throws -> [Data] {
         guard board.count <= limit else { throw CloudFailure.exceeded }
         guard let file = try JSONSerialization.jsonObject(with: board) as? Object,
               file["format"] as? String == "miles-write", (1...4).contains(file["version"] as? Int ?? 0),
               let items = file["strokes"] as? [Object], items.count <= 100_000 else {
             throw CloudFailure.invalid
         }
-        let id = UUID().uuidString.lowercased()
+        let id = checkpoint.board
         var clipped = String(title.prefix(100))
         while clipped.utf16.count > 100 { clipped.removeLast() }
         let header: Object = ["title": clipped, "uuid": id, "manual": true]
-        let stamp: Object = ["n": 1, "writer": UUID().uuidString.lowercased()]
-        var changes: [Object] = [["key": [id, ""], "stamp": stamp, "value": header]]
-        var ids = Set<String>()
+        let stamp: Object = ["n": checkpoint.clock + 1, "writer": checkpoint.writer]
+        var changes: [Object] = []
+        var hashes: [String: Data] = [:]
         var result: [Data] = []
         func flush() throws {
             let pack: Object = ["format": "miles-write-drive", "version": 1, "changes": changes]
@@ -43,16 +48,33 @@ struct CloudArchive {
             result.append(data)
             changes.removeAll(keepingCapacity: true)
         }
-        for item in items {
-            guard let key = item["id"] as? String, validKey(key), ids.insert(key).inserted else {
-                throw CloudFailure.invalid
-            }
+        func add(_ key: String, _ item: Object) throws {
+            let data = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys, .withoutEscapingSlashes])
+            let hash = Data(SHA256.hash(data: data))
+            hashes[key] = hash
+            if checkpoint.hashes[key] == hash && !checkpoint.pending.contains(key) { return }
             let isDocument = item["tool"] as? String == "document"
             if !changes.isEmpty && (changes.count == 48 || isDocument) { try flush() }
             changes.append(["key": [id, key], "stamp": stamp, "value": item])
+            checkpoint.pending.insert(key)
             if isDocument { try flush() }
         }
+        try add("", header)
+        for item in items {
+            guard let key = item["id"] as? String, validKey(key), hashes[key] == nil else {
+                throw CloudFailure.invalid
+            }
+            try add(key, item)
+        }
+        // Replay deletions too, including an interrupted insert removed locally since.
+        for key in Set(checkpoint.hashes.keys).union(checkpoint.pending).subtracting(hashes.keys).sorted() {
+            if changes.count == 48 { try flush() }
+            changes.append(["key": [id, key], "stamp": stamp, "value": NSNull()])
+            checkpoint.pending.insert(key)
+        }
         if !changes.isEmpty { try flush() }
+        if !result.isEmpty { checkpoint.clock += 1 }
+        checkpoint.hashes = hashes
         return result
     }
 
@@ -158,6 +180,7 @@ struct CloudDrive {
             }
             let files: [File]
             let nextPageToken: String?
+            let incompleteSearch: Bool?
         }
         var token: String?
         var seen = Set<String>()
@@ -167,12 +190,13 @@ struct CloudDrive {
             var fields = [
                 URLQueryItem(name: "spaces", value: "appDataFolder"),
                 URLQueryItem(name: "q", value: "trashed = false and name contains 'miles-write-v1-'"),
-                URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,size,sha256Checksum)"),
+                URLQueryItem(name: "fields", value: "nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum)"),
                 URLQueryItem(name: "pageSize", value: "1000")
             ]
             if let token { fields.append(URLQueryItem(name: "pageToken", value: token)) }
             let (body, _) = try await transfer(root.appending(queryItems: fields))
             let page = try JSONDecoder().decode(Page.self, from: body)
+            guard page.incompleteSearch != true else { throw CloudFailure.invalid }
             for file in page.files where file.name.hasPrefix("miles-write-v1-") {
                 guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
                       let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit - bytes else {
@@ -195,7 +219,10 @@ struct CloudDrive {
     }
 
     func push(title: String, board: Data) async throws {
-        let packs = try CloudArchive.packs(title: title, board: board)
+        try await upload(CloudArchive.packs(title: title, board: board))
+    }
+
+    func upload(_ packs: [Data]) async throws {
         var uploaded = 0
         do {
             for pack in packs {
@@ -226,5 +253,86 @@ extension CloudAccount {
         let grant = try JSONDecoder().decode(CloudDrive.Grant.self, from: data)
         guard !subject.isEmpty, grant.subject == subject else { throw CloudFailure.identity }
         return CloudDrive(account: self, grant: grant)
+    }
+}
+
+/// Per-account and per-notebook, in Application Support. Never store access
+/// credentials or user content in the checkpoint. Any IO error stops writes.
+struct CloudCheckpoint: Codable {
+    var board = UUID().uuidString.lowercased()
+    var writer = UUID().uuidString.lowercased()
+    var clock = 0
+    var cursor: String?
+    var hashes: [String: Data] = [:]
+    var pending: Set<String> = []
+
+    func checkChanges(_ data: Data) throws {
+        typealias Object = CloudArchive.Object
+        guard let pack = try JSONSerialization.jsonObject(with: data) as? Object,
+              pack["format"] as? String == "miles-write-drive", pack["version"] as? Int == 1,
+              let edits = pack["changes"] as? [Object], edits.count <= 48 else { throw CloudFailure.invalid }
+        for edit in edits {
+            guard let key = edit["key"] as? [String], key.count == 2 else { throw CloudFailure.invalid }
+            if key[0] == board {
+                guard let stamp = edit["stamp"] as? Object, stamp["writer"] as? String == writer,
+                      let version = stamp["n"] as? Int, version <= clock else { throw CloudFailure.conflict }
+            }
+        }
+    }
+}
+
+extension CloudDrive {
+    /// Check every immutable v1 change since the last verified cursor before
+    /// appending. An external edit, deletion, or missing record halts backup.
+    func checkedCursor(_ checkpoint: CloudCheckpoint) async throws -> String {
+        let changes = URL(string: "https://www.googleapis.com/drive/v3/changes")!
+        guard var token = checkpoint.cursor else {
+            let (data, _) = try await transfer(changes.appending(path: "startPageToken"))
+            guard let start = try JSONDecoder().decode([String: String].self, from: data)["startPageToken"],
+                  !start.isEmpty else { throw CloudFailure.invalid }
+            return start
+        }
+        struct Page: Decodable {
+            struct Change: Decodable {
+                struct File: Decodable {
+                    let id: String
+                    let name: String
+                    let size: String?
+                    let trashed: Bool?
+                }
+                let removed: Bool?
+                let file: File?
+            }
+            let changes: [Change]
+            let nextPageToken: String?
+            let newStartPageToken: String?
+        }
+        var seen = Set<String>()
+        while seen.insert(token).inserted {
+            let url = changes.appending(queryItems: [
+                URLQueryItem(name: "spaces", value: "appDataFolder"),
+                URLQueryItem(name: "pageToken", value: token),
+                URLQueryItem(name: "fields", value: "nextPageToken,newStartPageToken,changes(removed,file(id,name,size,trashed))")
+            ])
+            let (data, _) = try await transfer(url)
+            let page = try JSONDecoder().decode(Page.self, from: data)
+            for event in page.changes {
+                guard event.removed != true, let file = event.file else { throw CloudFailure.conflict }
+                guard file.name.hasPrefix("miles-write-v1-") else { continue }
+                guard file.trashed != true else { throw CloudFailure.conflict }
+                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,
+                      file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
+                    throw CloudFailure.exceeded
+                }
+                let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
+                let (batch, _) = try await transfer(url)
+                guard batch.count == size else { throw CloudFailure.invalid }
+                try checkpoint.checkChanges(batch)
+            }
+            if let next = page.nextPageToken { token = next }
+            else if let start = page.newStartPageToken, !start.isEmpty { return start }
+            else { throw CloudFailure.invalid }
+        }
+        throw CloudFailure.invalid
     }
 }

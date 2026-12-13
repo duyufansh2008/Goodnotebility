@@ -55,3 +55,31 @@ final class CloudTests: XCTestCase {
         XCTAssertThrowsError(try archive.apply(Data("{}".utf8)))
     }
 }
+
+extension CloudTests {
+    func testIncrementalBackupAndInterruptedInsert() throws {
+        var cp = CloudCheckpoint()
+        func snapshot(_ ids: [String]) throws -> Data {
+            let items = ids.map { ["id": $0, "tool": "text"] }
+            let file: [String: Any] = ["format": "miles-write", "version": 4, "strokes": items]
+            return try JSONSerialization.data(withJSONObject: file)
+        }
+        let first = try CloudArchive.delta(title: "画板", board: snapshot(["a"]), checkpoint: &cp)
+        XCTAssertEqual(first.count, 1)
+        try cp.checkChanges(first[0])
+        cp.pending = []
+        let second = try CloudArchive.delta(title: "画板", board: snapshot(["a"]), checkpoint: &cp)
+        XCTAssertTrue(second.isEmpty)
+        _ = try CloudArchive.delta(title: "画板", board: snapshot(["a", "b"]), checkpoint: &cp)
+        XCTAssertEqual(cp.pending, ["b"])
+        let deletion = try CloudArchive.delta(title: "画板", board: snapshot(["a"]), checkpoint: &cp)
+        let batch = try XCTUnwrap(JSONSerialization.jsonObject(with: deletion[0]) as? [String: Any])
+        let changes = try XCTUnwrap(batch["changes"] as? [[String: Any]])
+        XCTAssertEqual(changes.count, 1)
+        XCTAssertTrue(changes[0]["value"] is NSNull)
+        var foreign = CloudCheckpoint()
+        foreign.board = cp.board
+        let edit = try CloudArchive.delta(title: "异地", board: snapshot(["a"]), checkpoint: &foreign)
+        XCTAssertThrowsError(try cp.checkChanges(edit[0]))
+    }
+}

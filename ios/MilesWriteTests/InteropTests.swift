@@ -1,0 +1,49 @@
+import XCTest
+import PencilKit
+@testable import MilesWrite
+
+final class InteropTests: XCTestCase {
+    @MainActor
+    func testTransferConservesPositionsTextSheetsAndInk() throws {
+        let ink = [CGPoint(x: 101, y: 202), CGPoint(x: 120, y: 210), CGPoint(x: 132, y: 201)]
+        let controls = ink.enumerated().map { i, p in
+            PKStrokePoint(location: p, timeOffset: Double(i) / 120, size: CGSize(width: 3, height: 3),
+                          opacity: 1, force: 0.6, azimuth: 1, altitude: .pi / 2)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+        let blocks = [BoardBlock(kind: .text, title: "文字", text: "几何 $x$"),
+                      BoardBlock(kind: .sheet, title: "数据", rows: [["A", "2"], ["B", "3"]])]
+        let start = Board(drawing: PKDrawing(strokes: [stroke]), zoom: 2, blocks: blocks)
+        let frame = CGRect(x: -100, y: 55, width: 300, height: 200)
+        let data = try WebBoard.export(start, visible: frame)
+        let copy = try WebBoard.read(data, viewport: CGSize(width: 600, height: 400))
+        XCTAssertEqual(copy.drawing.strokes.count, 1)
+        XCTAssertEqual(copy.blocks.first?.text, "几何 $x$")
+        XCTAssertEqual(copy.blocks.last?.rows, blocks[1].rows)
+        XCTAssertEqual(copy.zoom, 2)
+        XCTAssertEqual(copy.center, CGPoint(x: 50, y: 155))
+        XCTAssertEqual(try WebBoard.export(start, visible: frame), data)
+        let local = try BoardStore.decode(BoardStore.encode(copy))
+        XCTAssertEqual(local.blocks, copy.blocks)
+        XCTAssertEqual(local.drawing.strokes.count, 1)
+    }
+
+    func testVersion5ReadAndRejectBrokenChunks() throws {
+        let chunk = Data(##"[{"id":"a","tool":"text","x":-13,"y":200,"text":"hello","width":210,"size":18,"color":"#101012"}]"##.utf8)
+        let header = try JSONSerialization.data(withJSONObject: ["sizes": [chunk.count]])
+        let prefix = Data(("MilesWrite/5\n" + String(format: "%08d", header.count)).utf8)
+        let data = prefix + header + chunk
+        XCTAssertEqual(try WebBoard.read(data, viewport: .zero).blocks.first?.text, "hello")
+        XCTAssertThrowsError(try WebBoard.read(data.dropLast(), viewport: .zero))
+        XCTAssertThrowsError(try WebBoard.read(data + chunk, viewport: .zero))
+    }
+
+    func testShapeRecognition() {
+        let samples = (0...15).map { i in
+            InkSample(point: CGPoint(x: i * 9, y: i % 2), time: Double(i) / 120,
+                      force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+        }
+        XCTAssertEqual(StrokeAssist.shape(samples)?.count, 2)
+        XCTAssertFalse(StrokeAssist.scribble(samples))
+    }
+}

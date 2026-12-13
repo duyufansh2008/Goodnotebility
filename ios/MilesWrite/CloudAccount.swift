@@ -4,13 +4,14 @@ import Security
 import SwiftUI
 
 enum CloudFailure: LocalizedError {
-    case service(String), invalid, exceeded, identity
+    case service(String), invalid, exceeded, identity, conflict
     var errorDescription: String? {
         switch self {
         case .service(let message): return message
         case .invalid: return "无法验证服务器响应"
         case .exceeded: return "资料超过本机处理范围，请在网页中分批导出"
         case .identity: return "账号已变更，请重新打开"
+        case .conflict: return "云端副本已变更，自动备份暂停。请先导入云端副本核对，重新开启备份会另建副本。"
         }
     }
 }
@@ -119,6 +120,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func clear() {
+        stopBackup()
         subject = ""
         drive = false
         isAdmin = false
@@ -126,9 +128,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     private func accept(_ data: Data) throws {
         let identity = try JSONDecoder().decode(Identity.self, from: data)
+        let switched = identity.subject != subject || identity.drive != drive
+        if switched { stopBackup() }
         subject = identity.subject ?? ""
         drive = identity.drive ?? false
         isAdmin = identity.role == "admin"
+        if switched { restoreBackup() }
     }
 
     func perform(_ action: () async throws -> Void) async {
@@ -170,11 +175,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func disconnect() async throws {
+        stopBackup()
         _ = try await request("drive-token", method: "DELETE")
         drive = false
     }
 
     func logout() async throws {
+        stopBackup()
         defer {
             let cookies = session.configuration.httpCookieStorage
             for cookie in cookies?.cookies(for: CloudLogin.endpoint) ?? [] where cookie.name == "write_session" {
@@ -183,5 +190,116 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             clear()
         }
         _ = try await request("session", method: "DELETE")
+    }
+
+    private struct Source {
+        let id: UUID
+        let title: String
+        let export: () throws -> Data
+    }
+    private var source: Source?
+    private var task: Task<Void, Never>?
+    private var dirty = false
+    @Published private(set) var backupEnabled = false
+    @Published private(set) var backupMessage = ""
+    var hasSource: Bool { source != nil }
+
+    private var checkpointURL: URL? {
+        guard let source, !subject.isEmpty, drive else { return nil }
+        let identity = SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
+        return URL.applicationSupportDirectory.appending(path: "Drive-\(identity)-\(source.id).plist")
+    }
+
+    func configureSync(id: UUID, title: String, export: @escaping () throws -> Data) {
+        stopBackup()
+        source = Source(id: id, title: title, export: export)
+        restoreBackup()
+    }
+
+    private func stopBackup() {
+        task?.cancel()
+        task = nil
+        dirty = false
+        backupEnabled = false
+        backupMessage = ""
+    }
+
+    private func restoreBackup() {
+        guard let url = checkpointURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        backupEnabled = true
+        didSave()
+    }
+
+    private func persist(_ checkpoint: CloudCheckpoint, url: URL) throws {
+        guard checkpointURL == url, !Task.isCancelled else { throw CancellationError() }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try encoder.encode(checkpoint).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    func enableBackup(_ enabled: Bool) {
+        guard let url = checkpointURL, enabled != backupEnabled else { return }
+        do {
+            if enabled {
+                if !FileManager.default.fileExists(atPath: url.path) { try persist(CloudCheckpoint(), url: url) }
+                restoreBackup()
+            } else {
+                try FileManager.default.removeItem(at: url)
+                stopBackup()
+            }
+        } catch { backupMessage = error.localizedDescription }
+    }
+
+    func didSave() {
+        guard backupEnabled, let url = checkpointURL, let source else { return }
+        dirty = true
+        guard task == nil else { return }
+        backupMessage = "等待备份"
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.task = nil } }
+            var delay = 2
+            while self.dirty && !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                    self.dirty = false
+                    try Task.checkCancellation()
+                    let snapshot = try source.export()
+                    let stored = try Data(contentsOf: url)
+                    let (staged, packs) = try await CloudAccount.prepare(stored, source.title, snapshot)
+                    try Task.checkCancellation()
+                    if !packs.isEmpty {
+                        self.backupMessage = "正在核对云端变更"
+                        let client = try await self.driveClient()
+                        var checkpoint = staged
+                        checkpoint.cursor = try await client.checkedCursor(checkpoint)
+                        // Reserve a monotonic revision and retry keys before any write.
+                        try self.persist(checkpoint, url: url)
+                        self.backupMessage = "正在备份到 Drive"
+                        try await client.upload(packs)
+                        checkpoint.pending.removeAll()
+                        try self.persist(checkpoint, url: url)
+                    }
+                    delay = 2
+                    self.backupMessage = "已备份到 Drive"
+                } catch {
+                    if Task.isCancelled { return }
+                    self.backupMessage = error.localizedDescription
+                    guard error is URLError else { return }
+                    self.dirty = true
+                    delay = min(120, delay * 2)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func prepare(_ data: Data, _ title: String, _ snapshot: Data)
+        async throws -> (CloudCheckpoint, [Data]) {
+        var checkpoint = try PropertyListDecoder().decode(CloudCheckpoint.self, from: data)
+        guard UUID(uuidString: checkpoint.board) != nil, UUID(uuidString: checkpoint.writer) != nil,
+              (0..<9_007_199_254_740_990).contains(checkpoint.clock),
+              checkpoint.clock == 0 || checkpoint.cursor != nil else { throw CloudFailure.invalid }
+        let packs = try CloudArchive.delta(title: title, board: snapshot, checkpoint: &checkpoint)
+        return (checkpoint, packs)
     }
 }

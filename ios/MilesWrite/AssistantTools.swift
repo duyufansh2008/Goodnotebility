@@ -88,10 +88,10 @@ extension Tutor {
         }
         guard kind == "diagram", let diagram = value["diagram"] as? TutorJSON,
               let lines = diagram["lines"] as? [TutorJSON], (1...100).contains(lines.count),
-              let labels = diagram["labels"] as? [TutorJSON], labels.count <= 100 else { throw TutorError() }
+              let labels = diagram["labels"] as? [TutorJSON], labels.count <= 80 else { throw TutorError() }
         let paths = try lines.map { line -> (UIColor, UIBezierPath) in
             guard let color = (line["color"] as? String)?.tutorColor, let points = line["points"] as? [[Double]],
-                  (2...256).contains(points.count) else { throw TutorError() }
+                  (2...160).contains(points.count) else { throw TutorError() }
             let path = UIBezierPath()
             path.lineWidth = 2
             for (i, p) in points.enumerated() {
@@ -103,7 +103,7 @@ extension Tutor {
         }
         let captions = try labels.map { item -> (CGPoint, String) in
             guard let x = item["x"] as? Double, let y = item["y"] as? Double, (0...640).contains(x), (0...400).contains(y),
-                  let text = item["text"] as? String, text.utf16.count <= 96 else { throw TutorError() }
+                  let text = item["text"] as? String, text.utf16.count <= 100 else { throw TutorError() }
             return (CGPoint(x: x, y: y), text)
         }
         var block = BoardBlock(kind: .image, title: title + ".png")
@@ -139,7 +139,7 @@ struct TutorCatalog {
     var json: TutorJSON {
         let entries = items.enumerated().map { offset, item -> TutorJSON in
             let name = item.title.isEmpty ? String(item.text.prefix(48)) : item.title
-            return ["ref": offset + 1, "name": name.tutorLimit(255), "kind": item.kind.rawValue,
+            return ["ref": offset + 1, "name": name.tutorLimit(255), "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
                     "page": max(1, min(99_999, item.page) + 1), "pages": max(1, min(100_000, Documents.pageCount(item)))]
         }
         return ["items": entries, "total": total, "reads": reads]
@@ -160,6 +160,16 @@ struct TutorCatalog {
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
         case .text: read["text"] = item.text.tutorLimit(16_000)
+        case .epub:
+            let content = item.text.components(separatedBy: "\u{c}")[page - 1]
+            if content.hasPrefix("\u{2}") {
+                read["image"] = try Tutor.preview(item, page: page)
+            } else {
+                read["text"] = content.tutorLimit(27_000)
+            }
+            if let note = item.notes[page - 1], !note.isEmpty {
+                read["text"] = (read["text"] as? String ?? "") + "\n" + note.tutorLimit(4000)
+            }
         case .sheet: read["text"] = String(decoding: try JSONEncoder().encode(item.rows), as: UTF8.self).tutorLimit(32_000)
         default: read["image"] = try Tutor.preview(item, page: page)
         }
