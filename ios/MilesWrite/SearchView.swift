@@ -17,6 +17,7 @@ struct BoardSearch: View {
     @State private var progress = ""
     @State private var incomplete = false
     @State private var opening: UUID?
+    @State private var revision = 0
 
     private static var restrictedByOS: Bool {
         let process = ProcessInfo.processInfo
@@ -27,10 +28,11 @@ struct BoardSearch: View {
         let text: String
         let recognize: Bool
         let paused: Bool
+        let revision: Int
         let ready: Bool
     }
     private var request: Request {
-        Request(text: query, recognize: recognize, paused: restricted || lowPower || phase != .active, ready: documents.ready)
+        Request(text: query, recognize: recognize, paused: restricted || lowPower || phase != .active, revision: revision, ready: documents.ready)
     }
     private var enabled: Bool { recognize && !restricted && !lowPower }
 
