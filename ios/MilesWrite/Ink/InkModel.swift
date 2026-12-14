@@ -1,9 +1,41 @@
 import CoreGraphics
 import Foundation
 
+struct InkSample: Codable, Equatable {
+    let point: CGPoint
+    let time: TimeInterval
+    let force, altitude, azimuth, roll: CGFloat
+}
+
+struct StrokeTrace {
+    private(set) var samples: [InkSample] = []
+    private(set) var preview: [InkSample] = []
+    private(set) var dirtyIndex: Int?
+    mutating func acknowledged() { dirtyIndex = nil }
+    private var corrections = [Int: Int]()
+
+    mutating func append(_ sample: InkSample, estimate: Int? = nil) {
+        if let estimate { corrections[estimate] = samples.count }
+        samples.append(sample)
+    }
+    mutating func revise(_ sample: InkSample, estimate: Int, final: Bool) {
+        guard let i = corrections[estimate] else { return }
+        dirtyIndex = min(i, dirtyIndex ?? i)
+        samples[i] = sample
+        if final { corrections.removeValue(forKey: estimate) }
+    }
+    mutating func predict(_ points: [InkSample]) { preview = points }
+    mutating func finish() { preview.removeAll() }
+}
+
 /// Scalar port of canvas.ts and ink.ts. Positions are in board units, angles in radians,
 /// and all timestamps in monotonic seconds. Only the Web formulas use milliseconds.
 struct InkModel {
+    static func isBlack(red: CGFloat, green: CGFloat, blue: CGFloat) -> Bool {
+        let rgb = ((red * 255).rounded(), (green * 255).rounded(), (blue * 255).rounded())
+        return rgb == (0, 0, 0) || rgb == (21, 23, 22)
+    }
+
     struct Nib {
         let rx: CGFloat
         let ry: CGFloat
@@ -298,5 +330,27 @@ extension InkModel {
                         shadowAngle: direction + lead, shadowScale: (36 + 72 * cos(next.altitude)) / 100,
                         expiry: next.time + 2 * model.frameDuration)
         }
+    }
+}
+
+struct FrameRateWindow {
+    private var start: TimeInterval?
+    private var frames = 0
+
+    mutating func record(_ time: TimeInterval) -> Int? {
+        guard time.isFinite else { return nil }
+        guard let start else { self.start = time; return nil }
+        let elapsed = time - start
+        guard elapsed > 0 else { return nil }
+        frames += 1
+        guard elapsed >= 1 - 1e-6 else { return nil }
+        let value = Int((Double(frames) / elapsed).rounded())
+        self.start = time
+        frames = 0
+        return value
+    }
+
+    static func target(maximum: Int, limited: Bool) -> Int {
+        max(1, min(maximum, limited ? 60 : 120))
     }
 }

@@ -215,7 +215,8 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save(); board.meter.stop() }
+                board.meter.setActive(next == .active)
+                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
             }
             .onChange(of: board.status) { _, next in
                 if next == .saved && book.id == library.current.id {

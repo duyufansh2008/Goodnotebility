@@ -95,7 +95,9 @@ struct InkPalette: View {
                             ink.wrappedValue = color
                             dismiss()
                         } label: {
-                            Circle().fill(Color(UIColor(inkHex: color))).frame(width: 20, height: 20)
+                            Circle().fill(Color(UIColor { traits in
+                                Paper.displayInk(UIColor(inkHex: color), dark: paper.isDark(in: traits))
+                            })).frame(width: 20, height: 20)
                                 .padding(4).overlay(Circle().stroke(selected ? Color.primary : .clear, lineWidth: 2))
                                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                         }.accessibilityLabel(Text(LocalizedStringKey(["黑", "蓝", "红", "绿", "黄", "紫"][i])))

@@ -25,11 +25,15 @@ extension InkModel {
         }
         let ink = PKInk(instrument == .marker ? .marker : .monoline, color: color)
         // Keep the editable stroke, but constrain PencilKit's spline and end caps
-        // to the same contact footprint that was visible before lift. Normalize
-        // overlapping ellipses and bridges into contours before archiving them.
+        // to the same contact footprint that was visible before lift. All contact
+        // ellipses and bridges share a winding. Avoid a path boolean operation
+        // on nearly coincident curves on the input thread at every lift.
         let footprint = shape?.path.copy(strokingWithWidth: shapeWidth, lineCap: .round,
                                          lineJoin: .round, miterLimit: 1) ?? path(points)
-        let mask = UIBezierPath(cgPath: footprint.normalized(using: .winding))
+        guard !controls.isEmpty, !footprint.isEmpty, !footprint.boundingBox.isInfinite,
+              !footprint.boundingBox.isNull else { return nil }
+        let mask = UIBezierPath(cgPath: footprint)
+        mask.usesEvenOddFillRule = false
         return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()), mask: mask, randomSeed: PKStroke.milesSolidSeed)
     }
 }
@@ -85,6 +89,7 @@ final class LiveInk {
     private var expiry: Timer?
     private let stride = 64
     private var color = UIColor.black
+    private var sourceColor = UIColor.black
 
     var metalAttached: Bool { metal != nil && canvas != nil }
     var isActive: Bool { model != nil }
@@ -198,7 +203,8 @@ final class LiveInk {
             let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
             model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
             group.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
-            color = board.tools.color(board.instrument, on: board.paper)
+            sourceColor = board.tools.baseColor(board.instrument)
+            color = Paper.displayInk(sourceColor, dark: board.darkPaper)
             group.opacity = board.instrument == .marker ? 0.46 : 1
             forecast.fillColor = color.cgColor
             if board.askGesture, let last = recent, sample.time - last.time < 8,
@@ -224,10 +230,17 @@ final class LiveInk {
                                   changedFrom: trace.dirtyIndex,
                                   presentationTime: board.trace.estimatedPresentationTime) ?? 0
         guard let model, !model.points.isEmpty else { return }
-        if drawingOnMetal {
+        // A submitted GPU command may not have produced a visible frame yet.
+        // Show the contact immediately, including taps and short strokes.
+        if drawingOnMetal && model.points.count > 1 {
             drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
         }
-        if !drawingOnMetal { renderLayers(model, dirty: dirty) }
+        if drawingOnMetal && metal?.hasVisibleFrame == true {
+            chunks.forEach { $0.removeFromSuperlayer() }
+            chunks.removeAll(keepingCapacity: true)
+        } else {
+            renderLayers(model, dirty: dirty)
+        }
         expiry?.invalidate()
         if !model.predicted.isEmpty && !(drawingOnMetal && model.instrument == .marker) {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
@@ -330,12 +343,14 @@ final class LiveInk {
 
     func finish(_ trace: StrokeTrace, in board: CanvasController) {
         defer { cancel() }
-        guard !consumed, var model, let end = trace.samples.last else { return }
+        guard !consumed, let end = trace.samples.last else { return }
+        if model == nil { update(trace, in: board) }
+        guard var model else { return }
         model.update(trace.samples, ending: true, changedFrom: trace.dirtyIndex)
         // Commit the shape the user saw. A late timer or a lift coordinate must
         // never snap a freehand stroke or adjust the preview after the fact.
         let shape = previewShape
-        guard let stroke = model.stroke(color: color, shape: shape) else { return }
+        guard let stroke = model.stroke(color: sourceColor, shape: shape) else { return }
         board.appendInk(stroke)
         if board.askGesture, let knot = model.inkKnot() {
             recent = (knot, end.time, stroke.path)
@@ -372,7 +387,6 @@ final class EmbeddedInk {
         trace.zoom = max(0.01, view.zoomScale)
         let defaults = UserDefaults.standard
         let lowPower = defaults.bool(forKey: "lowPower")
-        trace.requestsLowLatency = next != nil && !lowPower
         trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !lowPower
         trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
         if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }

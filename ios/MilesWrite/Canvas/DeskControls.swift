@@ -173,7 +173,7 @@ extension WritingDesk {
             }
             contextualControls(layout)
             if meter && !filesOpen && !board.palette {
-                Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
+                CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
                     .font(.caption.monospacedDigit()).padding(8).deskMaterial()
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
@@ -824,5 +824,17 @@ private struct LassoHandle: View {
         guard max(box.width, box.height) * scale <= 32768 else { return }
         board.transformSelection(by: CGAffineTransform(translationX: box.minX, y: box.minY)
             .scaledBy(x: scale, y: scale).translatedBy(x: -box.minX, y: -box.minY))
+    }
+}
+
+// Only the badge observes the counter. Never invalidate the whole desk per frame.
+private struct CanvasFrameBadge: View {
+    @ObservedObject var meter: FrameMonitor
+    let zoom: Int
+
+    var body: some View {
+        Text("画面 \(meter.fps) FPS · \(zoom)%")
+            .onAppear { meter.showBadge(true) }
+            .onDisappear { meter.showBadge(false) }
     }
 }

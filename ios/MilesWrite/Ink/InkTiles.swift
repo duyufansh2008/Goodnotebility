@@ -53,7 +53,8 @@ final class InkTiles {
     private var bucket: CGFloat = 0
     private var pixels: CGFloat = 0
     private var underPressure = false
-    private var style: UIUserInterfaceStyle?
+    var darkPaper = false
+    private var renderedDark: Bool?
     private(set) var strokes: [PKStroke] = []
 
     func attach(_ canvas: PKCanvasView) {
@@ -140,8 +141,8 @@ final class InkTiles {
     }
 
     func push(_ stroke: PKStroke) {
-        precondition(stroke.hasMilesFootprint)
-        let rect = stroke.mask!.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)
+        guard stroke.hasMilesFootprint, let mask = stroke.mask else { return }
+        let rect = mask.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)
         grid.insert(rect)
         strokes.append(stroke)
         invalidate(rect)
@@ -153,7 +154,7 @@ final class InkTiles {
         cancelErase()
         guard let stroke = strokes.popLast() else { return nil }
         grid.pop()
-        invalidate(stroke.mask!.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5))
+        if let mask = stroke.mask { invalidate(mask.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)) }
         return stroke
     }
 
@@ -184,13 +185,13 @@ final class InkTiles {
                                     pressure: underPressure)
         // Only increase resolution at a tier change to avoid oscillating
         // between two full tile sets near the budget threshold.
-        if bucket != level || pixels > limit || style != canvas.traitCollection.userInterfaceStyle {
+        if bucket != level || pixels > limit || renderedDark != darkPaper {
             pixels = limit
             cache.values.forEach { $0.removeFromSuperlayer() }
             cache.removeAll(keepingCapacity: true)
             empty.removeAll(keepingCapacity: true)
             bucket = level
-            style = canvas.traitCollection.userInterfaceStyle
+            renderedDark = darkPaper
         }
         layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
         let retained = rect.insetBy(dx: -side, dy: -side)
@@ -219,7 +220,7 @@ final class InkTiles {
                             guard let mask = stroke.mask else { continue }
                             g.saveGState()
                             g.concatenate(stroke.transform)
-                            let color = stroke.ink.color.resolvedColor(with: canvas.traitCollection)
+                            let color = Paper.displayInk(stroke.ink.color, dark: darkPaper)
                             g.setFillColor(color.cgColor)
                             if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
                             g.addPath(preview[i] ?? mask.cgPath)
