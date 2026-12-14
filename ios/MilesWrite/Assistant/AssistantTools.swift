@@ -175,6 +175,7 @@ struct TutorCatalog {
     private(set) var excerpts: [TutorExcerpt] = []
     let adaptive: Bool
     private var readBytes = 0
+    var searchExhausted = false
 
     // Text extraction is partial and cannot preserve diagrams. Even on a
     // text-heavy PDF page, never silently discard its visual evidence.
