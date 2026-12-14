@@ -266,17 +266,7 @@ struct WritingDesk: View {
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
             }
             .task {
-                let scope = library.workspace
-                let id = book.id
-                board.onSavedBlocks = { [weak board, weak library, weak account] changed in
-                    guard let account, !account.workspaceLocked, scope == library?.workspace, QuestionIntake.enabled(scope) else { return }
-                    let recognize = UserDefaults.standard.bool(forKey: "localOCR") && !UserDefaults.standard.bool(forKey: "lowPower")
-                    Task(priority: .utility) { [weak board] in
-                        do { try await TutorMistakeStore.shared.scanBlocks(changed, book: id, scope: scope, recognize: recognize) }
-                        catch is CancellationError {}
-                        catch { board?.issue = error.localizedDescription }
-                    }
-                }
+                observeLocalEdits()
                 bindSync()
                 if let destination {
                     self.destination = nil
@@ -284,6 +274,20 @@ struct WritingDesk: View {
                     navigate(destination)
                 }
             }
+    }
+
+    private func observeLocalEdits() {
+        let scope = library.workspace
+        let id = book.id
+        board.onSavedBlocks = { [weak board, weak library, weak account] changed in
+            guard let account, !account.workspaceLocked, scope == library?.workspace, QuestionIntake.enabled(scope) else { return }
+            let recognize = UserDefaults.standard.bool(forKey: "localOCR") && !UserDefaults.standard.bool(forKey: "lowPower")
+            Task(priority: .utility) { [weak board] in
+                do { try await TutorMistakeStore.shared.scanBlocks(changed, book: id, scope: scope, recognize: recognize) }
+                catch is CancellationError {}
+                catch { board?.issue = error.localizedDescription }
+            }
+        }
     }
 
     private var desk: some View {
