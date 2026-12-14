@@ -190,7 +190,7 @@ final class AudioCapture: @unchecked Sendable {
         try file?.write(from: output)
         let samples = Array(UnsafeBufferPointer(start: floats[0], count: Int(output.frameLength)))
         frames += samples.count
-        if frames - segmentStart >= 60 * 16000 { file = nil }
+        if frames - segmentStart >= (index == 1 ? 5 : 45) * 16000 { file = nil }
         let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
         meter?(Double(frames) / Self.rate, UInt8(min(255, sqrt(peak) * 255)))
         if let speech, case .dropped = speech.yield(samples) {

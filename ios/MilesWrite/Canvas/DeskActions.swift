@@ -14,7 +14,7 @@ extension WritingDesk {
     func saveCurrent() -> Bool {
         board.voice.cancelPendingStart()
         board.voice.finish()
-        guard board.ready else { return board.status == .unreadable }
+        guard board.ready else { return board.canLeaveAfterLoad }
         let dirty = board.status != .saved
         board.save()
         if board.status == .failed {

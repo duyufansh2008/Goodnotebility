@@ -213,8 +213,7 @@ extension CloudAccount {
     func driveClient(interactive: Bool = true) async throws -> CloudDrive {
         guard inAccountWorkspace, drive else { throw CloudFailure.identity }
         if interactive { driveProgress(String(localized: "正在验证 Drive 授权…")) }
-        let data = try await request("drive-token", method: "POST")
-        let grant = try JSONDecoder().decode(CloudDrive.Grant.self, from: data)
+        guard let grant = try await googleGrant(notes: false) else { throw CloudFailure.invalid }
         guard !subject.isEmpty, grant.subject == subject else { throw CloudFailure.identity }
         guard !grant.token.isEmpty, grant.expires > Date().timeIntervalSince1970 * 1000 else { throw CloudFailure.invalid }
         return CloudDrive(account: self, grant: grant, generation: generation, interactive: interactive)

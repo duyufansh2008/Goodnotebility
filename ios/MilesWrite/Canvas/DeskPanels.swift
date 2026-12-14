@@ -6,10 +6,27 @@ extension WritingDesk {
     func sheet(_ target: DeskPanel) -> some View {
         switch target {
         case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .tidy:
+            if let ink = board.inkSelection {
+                TidySelection(layout: board.layoutForSelection(ink)) { result in
+                    board.arrangeSelection(ink, result: result)
+                }
+            }
+        case .equation:
+            if let ink = board.inkSelection {
+                EquationSheet(ink: ink, explain: {
+                    if let focus = TutorFocus(ink) { showTutor(auto: false, focus: focus) }
+                }, insert: { source in
+                    let box = ink.bounds
+                    let frame = CGRect(x: box.minX, y: box.maxY + 16, width: max(330, min(box.width, 680)), height: 138)
+                    board.apply(BoardBlock(kind: .text, title: String(source.prefix(36)), frame: frame,
+                                           text: "$$" + source + "$$", size: 24), centerNew: false)
+                })
+            }
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds
-                InkRecognition(drawing: selected, rect: box) { text in
+                InkRecognition(drawing: selected, rect: box, title: { suggestedTitle = $0 }) { text in
                     let rect = CGRect(x: box.minX, y: box.maxY + 14,
                                       width: max(220, min(760, box.width)), height: max(60, box.height))
                     board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
@@ -20,7 +37,7 @@ extension WritingDesk {
         case .search:
             BoardSearch(books: library.books, navigate: { book, destination in
                 searchSelection = (book, destination)
-            }, ask: { showLibrary = false; showTutor(auto: false) })
+            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery)
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -58,6 +75,14 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
+        shortcutQuery = ""
+        if let suggestedTitle {
+            self.suggestedTitle = nil
+            if !account.workspaceLocked && library.current.id == book.id {
+                title = suggestedTitle
+                rename = true
+            }
+        }
         cleanShare()
         // Opening a recording or document can present another sheet immediately.
         guard let selection = searchSelection else { return }

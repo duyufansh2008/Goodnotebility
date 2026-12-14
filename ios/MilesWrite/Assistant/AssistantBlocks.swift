@@ -10,14 +10,6 @@ struct TutorRichText: UIViewRepresentable {
     var size: CGFloat = 17
     var color: UIColor = .label
 
-    static let formulas = try! NSRegularExpression(
-        pattern: #"\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)"#)
-    static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 12 * 1024 * 1024
-        return cache
-    }()
-
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
         label.numberOfLines = 0
@@ -36,6 +28,31 @@ struct TutorRichText: UIViewRepresentable {
         let key = "\(size)|\(resolved)|\(source)"
         if context.coordinator.key == key { return }
         context.coordinator.key = key
+        view.attributedText = TutorTextRenderer(source: source, size: size, color: resolved).attributedText()
+        view.accessibilityLabel = source
+    }
+
+    final class Coordinator { var key = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+}
+
+// A render creates its own attributed string and attachments, so an offline
+// export never shares a UILabel or a layout manager with the live board.
+struct TutorTextRenderer {
+    let source: String
+    let size: CGFloat
+    let color: UIColor
+
+    static let formulas = try! NSRegularExpression(
+        pattern: #"\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)"#)
+    static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
+
+    func attributedText() -> NSAttributedString {
+        let resolved = color
         let value = NSMutableAttributedString(string: "")
         let text = source as NSString
         func append(_ fragment: String) {
@@ -74,8 +91,7 @@ struct TutorRichText: UIViewRepresentable {
         }
         append(text.substring(from: offset))
         Self.styleParagraphs(value, size: size, color: resolved)
-        view.attributedText = value
-        view.accessibilityLabel = source
+        return value
     }
 
     static func styleParagraphs(_ value: NSMutableAttributedString, size: CGFloat, color: UIColor) {
@@ -117,9 +133,37 @@ struct TutorRichText: UIViewRepresentable {
         return nil
         #endif
     }
+}
 
-    final class Coordinator { var key = "" }
-    func makeCoordinator() -> Coordinator { Coordinator() }
+/// Canvas and offline exports share the same grid, including ragged rows.
+struct BoardTableLayout {
+    let columns: Int
+    let width: CGFloat
+    let height: CGFloat
+    let fontSize: CGFloat
+    let origin: CGPoint
+
+    init(rows: [[String]], frame: CGRect) {
+        columns = max(1, rows.map(\.count).max() ?? 1)
+        width = frame.width / CGFloat(columns)
+        height = frame.height / CGFloat(max(1, rows.count))
+        fontSize = max(4, min(height * 0.42, width * 0.13, 32))
+        origin = frame.origin
+    }
+
+    func cell(_ row: Int, _ column: Int) -> CGRect {
+        CGRect(x: origin.x + CGFloat(column) * width, y: origin.y + CGFloat(row) * height,
+               width: width, height: height)
+    }
+
+    func content(_ box: CGRect) -> CGRect {
+        box.insetBy(dx: width * 0.055, dy: height * 0.18)
+    }
+
+    static func background(_ row: Int) -> UIColor {
+        row == 0 ? UIColor(red: 0.87, green: 0.93, blue: 1, alpha: 1)
+            : UIColor(white: row.isMultiple(of: 2) ? 1 : 0.98, alpha: 1)
+    }
 }
 
 struct BlockContent: View {
@@ -135,18 +179,16 @@ struct BlockContent: View {
             }.background(.background, in: RoundedRectangle(cornerRadius: 16))
         } else if block.kind == .sheet {
             SwiftUI.Canvas { context, size in
-                let count = max(1, block.rows.map(\.count).max() ?? 1)
-                let w = size.width / CGFloat(count), h = size.height / CGFloat(max(1, block.rows.count))
-                let font = max(4, min(h * 0.42, w * 0.13, 32))
+                let grid = BoardTableLayout(rows: block.rows, frame: CGRect(origin: .zero, size: size))
                 for (r, row) in block.rows.enumerated() {
-                    for c in 0..<count {
-                        let box = CGRect(x: CGFloat(c) * w, y: CGFloat(r) * h, width: w, height: h)
-                        let bg: Color = r == 0 ? Color(red: 0.87, green: 0.93, blue: 1) : (r.isMultiple(of: 2) ? .white : Color(white: 0.98))
+                    let bg = Color(uiColor: BoardTableLayout.background(r))
+                    for c in 0..<grid.columns {
+                        let box = grid.cell(r, c)
                         context.fill(Path(box), with: .color(bg))
                         context.stroke(Path(box), with: .color(.gray.opacity(0.36)), lineWidth: 0.55)
                         if row.indices.contains(c) {
-                            let text = Text(verbatim: row[c]).font(.system(size: font, weight: r == 0 ? .semibold : .regular)).foregroundColor(.black)
-                            context.draw(text, in: box.insetBy(dx: w * 0.055, dy: h * 0.18))
+                            let text = Text(verbatim: row[c]).font(.system(size: grid.fontSize, weight: r == 0 ? .semibold : .regular)).foregroundColor(.black)
+                            context.draw(text, in: grid.content(box))
                         }
                     }
                 }

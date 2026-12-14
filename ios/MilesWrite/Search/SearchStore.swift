@@ -160,6 +160,33 @@ final class SearchStore {
             SELECT payload FROM parts WHERE id IN
                 (SELECT part FROM grams WHERE owner=(SELECT owner FROM books WHERE k=?) AND gram IN (?,?)) ORDER BY id
             """, [key, left, right])
+        try visitRows(stmt, visit: visit)
+    }
+
+    func passages(_ key: String, excluding query: String) throws -> [Entry] {
+        let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
+        var result = [Entry]()
+        try visitRows(stmt) { rows in
+            for row in rows {
+                try Task.checkCancellation()
+                if BoardSearchIndex.fold(row.text).contains(query) { continue }
+                var rest = row.text[...]
+                while !rest.isEmpty {
+                    let next = rest.prefix(180)
+                    rest = rest.dropFirst(next.count)
+                    if next.count < 3 { continue }
+                    result.append(Entry(text: String(next), label: row.label, point: row.point, block: row.block,
+                                        page: row.page, localRecording: row.localRecording,
+                                        recording: row.recording, bounds: row.bounds))
+                    if result.count == 1024 { return false }
+                }
+            }
+            return true
+        }
+        return result
+    }
+
+    private func visitRows(_ stmt: OpaquePointer, visit: ([Entry]) throws -> Bool) throws {
         defer { sqlite3_finalize(stmt) }
         while true {
             try Task.checkCancellation()

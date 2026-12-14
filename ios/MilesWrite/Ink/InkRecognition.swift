@@ -4,6 +4,7 @@ import SwiftUI
 struct InkRecognition: View {
     let drawing: PKDrawing
     let rect: CGRect
+    let title: (String) -> Void
     let insert: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -45,7 +46,12 @@ struct InkRecognition: View {
                             .foregroundStyle(text.utf16.count > 16000 ? Color.red : .secondary)
                         Spacer()
                     }
-                    HStack {
+                    HStack(spacing: 6) {
+                        Button("用作标题") {
+                            let name = String((trimmed.split(whereSeparator: \.isNewline).first ?? "").prefix(100))
+                            title(name)
+                            dismiss()
+                        }.disabled(trimmed.isEmpty)
                         Spacer()
                         Button(searchText("复制文字")) {
                             UIPasteboard.general.string = text

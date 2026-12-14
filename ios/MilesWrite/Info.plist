@@ -2,12 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSUserActivityTypes</key><array><string>bar.miles.MilesWrite.continue</string></array>
     <key>NSMicrophoneUsageDescription</key><string>在画板上录制声音，与手写笔记同步回听。录音和转写保存在本机。</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+    <key>GIDClientID</key><string>131512628578-0ev90m385i0otk9nhs2so3rmf6vs7g18.apps.googleusercontent.com</string>
     <key>CFBundleURLTypes</key>
-    <array><dict><key>CFBundleURLSchemes</key><array><string>mileswrite</string></array></dict></array>
+    <array>
+        <dict><key>CFBundleURLSchemes</key><array><string>mileswrite</string></array></dict>
+        <dict><key>CFBundleURLSchemes</key><array><string>com.googleusercontent.apps.131512628578-0ev90m385i0otk9nhs2so3rmf6vs7g18</string></array></dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array><dict>
         <key>CFBundleTypeName</key><string>Goodnotebility</string>

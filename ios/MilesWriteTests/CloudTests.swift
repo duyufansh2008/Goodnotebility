@@ -743,3 +743,17 @@ extension CloudTests {
         }
     }
 }
+
+extension CloudTests {
+    func testGoogleCallbackRegisteredBesideNativeScheme() throws {
+        let client = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String)
+        let callbacks = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
+        let schemes = callbacks.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        XCTAssertTrue(schemes.contains(client.components(separatedBy: ".").reversed().joined(separator: ".")))
+        XCTAssertTrue(schemes.contains("mileswrite"))
+        XCTAssertNotEqual(NativeGoogle.appData, NativeGoogle.readOnly)
+        let login = NativeGoogle(workspace: "local", session: 42)
+        XCTAssertFalse(login.drive)
+        XCTAssertFalse(login.notes)
+    }
+}

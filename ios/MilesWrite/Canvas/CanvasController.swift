@@ -29,10 +29,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let voice = RecordingSession()
     private let store: BoardStore
     private(set) var ready = false
+    var canLeaveAfterLoad: Bool { ready || status == .unreadable }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
     private var revision = 0
+    private var baseline: UUID?
+    private var additions: [PKStroke] = []
+    private var retryAttempt = 0
+    private var lastCheckpoint = ContinuousClock.now
     private var previous = Instrument.eraser
     private var fingerDrawing = false
     // The live recording uses the same world coordinates and gestures as a
@@ -345,7 +350,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
                 // Leave damaged annotations intact instead of refusing the rest of the board.
-                _ = try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)
+                if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
+                    // Checkpoint the restored layer before any new strokes can be journaled above it.
+                    board.baseline = nil
+                }
             }
             paper = board.paper
             tools = board.tools
@@ -368,6 +376,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
+            baseline = board.baseline
             ready = true
             status = .saved
             voice.recover()
@@ -607,6 +616,24 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
+    func layoutForSelection(_ selection: PKDrawing) -> InkArrangement {
+        InkArrangement(selection, groups: inkGroups)
+    }
+
+    func arrangeSelection(_ input: PKDrawing, result: PKDrawing) {
+        guard inkSelection == input, result.strokes.count == input.strokes.count else { return }
+        let keys = Set(input.strokes.map(\.groupKey))
+        var all = drawing.strokes
+        let indices = all.indices.filter { keys.contains(all[$0].groupKey) }
+        guard indices.count == result.strokes.count else { return }
+        for (index, replacement) in zip(indices, result.strokes) {
+            guard all[index].groupKey == replacement.groupKey else { return }
+            all[index] = replacement
+        }
+        inkSelection = nil
+        replaceInk(PKDrawing(strokes: all))
+    }
+
     func transformSelection(by transform: CGAffineTransform?) {
         guard let selected = inkSelection else { return }
         let keys = Set(selected.strokes.map(\.groupKey))
@@ -648,7 +675,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         tiles.push(stroke)
         history.registerUndo(withTarget: self) { $0.undoAppend(stroke) }
-        committedInkChanged()
+        committedInkChanged(append: stroke)
     }
 
     private func undoAppend(_ stroke: PKStroke) {
@@ -662,11 +689,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         committedInkChanged()
     }
 
-    private func committedInkChanged() {
+    private func committedInkChanged(append: PKStroke? = nil) {
         strokeIndex = nil
         tiles.position(canvas)
         canvas.accessibilityValue = String(canvas.drawing.strokes.count + tiles.strokes.count)
-        changed()
+        if let append, baseline != nil, !isFocused, additions.count < 128 {
+            additions.append(append)
+            changed(incremental: true)
+        } else { changed() }
         updateHistory()
     }
 
@@ -708,7 +738,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if followsViewport { objectWillChange.send() }
         positionObjects()
         meter.tick(lowPower: lowPower, action: zoomingBoard ? .zoom : .pan)
-        changed()
+        changed(incremental: true)
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -717,7 +747,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
         positionObjects()
-        changed()
+        changed(incremental: true)
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
@@ -1134,8 +1164,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    private func changed() {
+    private func changed(incremental: Bool = false) {
         guard ready else { return }
+        if !incremental || isFocused {
+            baseline = nil
+            additions.removeAll(keepingCapacity: true)
+        }
+        retryAttempt = 0
         if status == .saved { status = .pending }
         revision &+= 1
         pendingSave?.cancel()
@@ -1150,17 +1185,48 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    private func retry(_ error: Error) {
+        status = .failed
+        guard retryAttempt < 4, (error as? CocoaError)?.code != .fileWriteOutOfSpace,
+              (error as? CocoaError)?.code != .fileWriteNoPermission else { return }
+        let delay = 1 << retryAttempt
+        retryAttempt += 1
+        pendingSave = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.writeSnapshot()
+        }
+    }
+
     private func writeSnapshot() {
-        let snapshot = scene
         let current = revision
         let destination = store
+        if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
+        let base = baseline
+        let snapshot = base == nil ? scene : nil
+        let suffix = additions, zoom = canvas.zoomScale, center = boardCenter
         writes.async { [weak self] in
-            let success: Bool
-            do { try destination.save(snapshot); success = true }
-            catch { success = false }
+            let result = Result<UUID?, Error> {
+                if let base {
+                    try destination.saveSuffix(suffix, zoom: zoom, center: center, base: base)
+                    return nil
+                }
+                guard let snapshot else { throw CocoaError(.fileWriteUnknown) }
+                let id = try destination.save(snapshot)
+                try? destination.archiveAutosave()
+                return id
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.revision == current else { return }
-                self.status = success ? .saved : .failed
+                switch result {
+                case let .success(id):
+                    if let id {
+                        self.baseline = id
+                        self.additions.removeAll(keepingCapacity: true)
+                        self.lastCheckpoint = .now
+                    }
+                    self.status = .saved
+                case let .failure(error): self.retry(error)
+                }
             }
         }
     }
@@ -1172,8 +1238,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         firstDirty = nil
         revision &+= 1
         let snapshot = scene
-        do { try writes.sync { try store.save(snapshot) }; status = .saved }
-        catch { status = .failed }
+        do {
+            baseline = try writes.sync { try store.save(snapshot) }
+            additions.removeAll(keepingCapacity: true)
+            lastCheckpoint = .now
+            status = .saved
+            let destination = store
+            writes.async { try? destination.archiveAutosave() }
+        } catch { retry(error) }
     }
 }
 

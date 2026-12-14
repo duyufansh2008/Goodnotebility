@@ -156,7 +156,9 @@ final class RecordingSession: ObservableObject {
             placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
             if board.allBlocks.contains(where: { $0.recording?.take == targetID }) {
-                if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
+                if board.status == .saved {
+                    try Self.retireDraft(anchor, complete: AudioCapture.clips(in: anchor).count)
+                }
                 else { self.error = "请先保存画板，再开始录音。" }
                 return
             }
@@ -238,7 +240,9 @@ final class RecordingSession: ObservableObject {
         } catch {
             capture.stop(); audio = nil; speech?.cancel(); speech = nil
             deactivate()
-            if (try? AudioCapture.clips(in: anchor).isEmpty) == true { try? FileManager.default.removeItem(at: anchor) }
+            if (try? AudioCapture.clips(in: anchor).isEmpty) == true {
+                _ = try? Self.retireDraft(anchor, complete: 0)
+            }
             self.error = error.localizedDescription
         }
     }
@@ -282,12 +286,39 @@ final class RecordingSession: ObservableObject {
         } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
     }
 
+    // A failed finalization must not block another session or discard the last container.
+    @discardableResult
+    static func retireDraft(_ anchor: URL, complete: Int) throws -> Bool {
+        let manager = FileManager.default
+        let files = try manager.contentsOfDirectory(at: anchor, includingPropertiesForKeys: nil)
+        let unfinished = files.filter { $0.pathExtension == "m4a" }.count > complete
+        if unfinished {
+            let quarantine = anchor.appendingPathExtension("interrupted-" + UUID().uuidString)
+            try manager.moveItem(at: anchor, to: quarantine)
+        } else { try manager.removeItem(at: anchor) }
+        return unfinished
+    }
+
+    var interruptedFiles: [URL] {
+        guard let anchor else { return [] }
+        let manager = FileManager.default
+        let folder = anchor.deletingLastPathComponent()
+        guard let entries = try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
+        let prefix = anchor.lastPathComponent + ".interrupted-"
+        return entries.compactMap { directory -> URL? in
+            guard directory.lastPathComponent.hasPrefix(prefix),
+                  UUID(uuidString: String(directory.lastPathComponent.dropFirst(prefix.count))) != nil,
+                  let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return nil }
+            return files.filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.last
+        }
+    }
+
     private func commit(recovery: Bool) throws {
         guard let board, let anchor else { return }
         let clips = try AudioCapture.clips(in: anchor)
         guard !clips.isEmpty else {
-            try FileManager.default.removeItem(at: anchor)
-            error = "没有可恢复的完整音频片段。"
+            let unfinished = try Self.retireDraft(anchor, complete: 0)
+            error = unfinished ? String(localized: "录音未完成封装，原始草稿已单独保留。") : String(localized: "没有可恢复的完整音频片段。")
             return
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
@@ -314,7 +345,7 @@ final class RecordingSession: ObservableObject {
         guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
         board.change(item.id, to: item)
         board.save()
-        if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
+        if board.status == .saved { try Self.retireDraft(anchor, complete: clips.count) }
         else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
         itemID = item.id; elapsed = offset
         timeline = recording.ink.sorted { $0.value < $1.value }

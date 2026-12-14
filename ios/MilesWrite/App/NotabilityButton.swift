@@ -48,12 +48,12 @@ struct NotabilityButton: View {
     @MainActor
     private func authorize(owner: String) async throws -> CloudDrive {
         guard account.subject == owner, account.inAccountWorkspace else { throw CloudFailure.identity }
-        var data = try await account.request("notability-token", method: "POST")
-        if !account.notability || (try? JSONDecoder().decode(CloudDrive.Grant.self, from: data)) == nil {
+        var authorized = try await account.googleGrant(notes: true)
+        if authorized == nil {
             try await account.google(notes: true)
-            data = try await account.request("notability-token", method: "POST")
+            authorized = try await account.googleGrant(notes: true)
         }
-        guard let grant = try? JSONDecoder().decode(CloudDrive.Grant.self, from: data),
+        guard let grant = authorized,
               account.notability, account.subject == owner, grant.subject == owner else {
             throw CloudFailure.service(String(localized: "请使用当前 Google 账号授权读取 Drive 文件夹。"))
         }

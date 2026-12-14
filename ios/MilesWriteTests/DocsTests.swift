@@ -620,3 +620,41 @@ extension DocsTests {
         XCTAssertEqual(cache.cost, cost * 2)
     }
 }
+
+extension DocsTests {
+    func testClassroomOverviewDrawsEquationAttachment() throws {
+        let formula = #"$$\frac{1}{2}$$"#
+        let value = TutorTextRenderer(source: formula, size: 24, color: .black).attributedText()
+        XCTAssertFalse(value.string.contains("$"))
+        let attachment = try XCTUnwrap(value.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertNotNil(attachment.image)
+        let rect = CGRect(x: 0, y: 0, width: 300, height: 160)
+        let page = UIGraphicsImageRenderer(size: rect.size)
+        let blank = page.image { _ in }
+        let equation = BoardBlock(kind: .text, frame: rect, text: formula, size: 24)
+        let drawn = page.image { _ in ClassroomExport.drawText(equation, fallback: .black) }
+        XCTAssertNotEqual(try XCTUnwrap(blank.pngData()), try XCTUnwrap(drawn.pngData()))
+        XCTAssertEqual(equation.text, formula)
+    }
+}
+
+extension DocsTests {
+    func testClassroomTableDrawsLastRowAtBoardScale() {
+        let frame = CGRect(x: 0, y: 0, width: 380, height: 180)
+        var rows = Array(repeating: ["", ""], count: 20)
+        rows[0] = ["Header"]
+        let grid = BoardTableLayout(rows: rows, frame: frame)
+        XCTAssertEqual(grid.columns, 2)
+        XCTAssertEqual(grid.cell(19, 1).maxY, frame.maxY, accuracy: 0.01)
+        XCTAssertLessThan(grid.fontSize, grid.height)
+        func rendered(_ cells: [[String]]) -> Data? {
+            let sheet = BoardBlock(kind: .sheet, frame: frame, rows: cells, size: 22)
+            return UIGraphicsImageRenderer(size: frame.size).image { renderer in
+                ClassroomExport.drawTable(sheet, in: renderer.cgContext)
+            }.pngData()
+        }
+        let before = rendered(rows)
+        rows[19][1] = "Final answer"
+        XCTAssertNotEqual(before, rendered(rows))
+    }
+}

@@ -135,7 +135,11 @@ enum SheetFormula {
         var index = 0
         var current: UInt8 { index < tokens.count ? tokens[index] : 0 }
 
-        init(_ text: String, evaluator: Evaluation) throws {
+        // Spreadsheet formulas keep their existing unary and left-associative power rules.
+        let graph: Bool
+
+        init(_ text: String, evaluator: Evaluation, graph: Bool = false) throws {
+            self.graph = graph
             guard text.first == "=", (2...240).contains(text.utf8.count),
                   text.utf8.allSatisfy({ (32...126).contains($0) }) else { throw Failure.invalid }
             tokens = Array(text.dropFirst().uppercased().utf8)
@@ -160,8 +164,8 @@ enum SheetFormula {
         mutating func expression(_ precedence: Int, _ depth: Int) throws -> Double {
             guard depth < 24 else { throw Failure.limit }
             var value: Double
-            if take(45) { value = try -expression(4, depth + 1) }
-            else if take(43) { value = try expression(4, depth + 1) }
+            if take(45) { value = try -expression(graph ? 3 : 4, depth + 1) }
+            else if take(43) { value = try expression(graph ? 3 : 4, depth + 1) }
             else if take(40) {
                 value = try expression(0, depth + 1)
                 guard take(41) else { throw Failure.invalid }
@@ -189,7 +193,7 @@ enum SheetFormula {
                 }
                 guard rank >= precedence else { return value }
                 index += 1
-                let rhs = try expression(rank + 1, depth + 1)
+                let rhs = try expression(graph && op == 94 ? rank : rank + 1, depth + 1)
                 switch op {
                 case 43: value += rhs
                 case 45: value -= rhs
@@ -262,6 +266,12 @@ enum SheetFormula {
             guard result.isFinite else { throw Failure.limit }
             return result
         }
+    }
+
+    static func curveValue(_ expression: String) -> Double? {
+        guard expression.utf8.count <= 238 else { return nil }
+        var parser = try? Parser("=" + expression, evaluator: Evaluation(BoardBlock(kind: .sheet)), graph: true)
+        return try? parser?.read()
     }
 
     static func arithmetic(_ source: String) -> Double? {
