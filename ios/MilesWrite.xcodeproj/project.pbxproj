@@ -116,6 +116,7 @@
 		FB9ED2209F44A3D9152D1B34 /* FilePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD029F2269C5DC70CAAA285 /* FilePanel.swift */; };
 		FDBA152DDF989FEFF50047B8 /* SearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF7929C4913EDA31AF88AF9 /* SearchIndex.swift */; };
 		FE5A2BB20ADC974B84A04A0D /* InkModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0763622F380F45B86FBE7861 /* InkModel.swift */; };
+		F1B8B033B777992C56E13EAF /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -263,6 +264,7 @@
 		F9639B461954CB6797DD93EB /* MilesWrite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MilesWrite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudyWidget.swift; sourceTree = "<group>"; };
 		FE1FACCEDB52D2AE3C9773CD /* FilePanel.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = FilePanel.xcstrings; sourceTree = "<group>"; };
+		2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -529,6 +531,7 @@
 			isa = PBXGroup;
 			children = (
 				F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */,
+				2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */,
 			);
 			name = StudyWidget;
 			path = StudyWidget;
@@ -703,6 +706,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1B8B033B777992C56E13EAF /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -212,10 +212,14 @@ struct InkModel {
 
     /// Use non-zero fill, with bridges and contact ellipses sharing the same winding.
     func path<C: Collection>(_ samples: C) -> CGPath where C.Element == InkSample {
+        Self.footprint(samples) { ($0.point, nib($0)) }
+    }
+
+    static func footprint<C: Collection>(_ samples: C, contact: (C.Element) -> (CGPoint, Nib)) -> CGPath {
         let path = CGMutablePath()
         var old: (CGPoint, Nib)?
         for sample in samples {
-            let p = sample.point, n = nib(sample)
+            let (p, n) = contact(sample)
             if let (previous, oldNib) = old {
                 let dx = p.x - previous.x, dy = p.y - previous.y
                 let distance = hypot(dx, dy)

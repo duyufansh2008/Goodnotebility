@@ -158,8 +158,8 @@ extension WritingDesk {
                 activity.userInfo = ["board": key, "x": Double(center.x), "y": Double(center.y)]
                 activity.requiredUserInfoKeys = ["board", "x", "y"]
             }
-            .task(id: access.ready && !busy && !board.voice.locked && board.ready ? access.request?.id : nil) {
-                guard access.ready, !busy, !board.voice.locked, board.ready, let request = access.request,
+            .task(id: access.ready && !busy && !board.voice.locked && board.canLeaveAfterLoad ? access.request?.id : nil) {
+                guard access.ready, !busy, !board.voice.locked, board.canLeaveAfterLoad, let request = access.request,
                       !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
                 access.request = nil
                 route(request.action)

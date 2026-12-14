@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "没有可恢复的完整音频片段。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No complete audio segments were available to recover."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可復原的完整音訊片段。"
+          }
+        }
+      }
+    },
     "无法恢复 Google 登录，请检查网络或重新登录。": {
       "extractionState": "manual",
       "localizations": {

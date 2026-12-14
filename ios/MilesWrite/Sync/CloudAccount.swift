@@ -119,6 +119,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var sessionExpiry: Int64 = 0
     private var nativeLogin: NativeGoogle?
     var usesNativeGoogle: Bool { nativeLogin != nil }
+    // Only a website session can load or edit the shared journal. Native sign-in
+    // keeps the public release feed and never starts cookie-based journal polling.
+    var journalSubject: String { usesNativeGoogle ? "" : subject }
     private(set) var generation: UInt64 = 0
 
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {

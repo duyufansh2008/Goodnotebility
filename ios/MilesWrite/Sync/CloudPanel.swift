@@ -108,7 +108,9 @@ struct AccountPanel: View {
                         do { try account.changeWorkspace(guest: !account.visitingGuest) }
                         catch { account.message = error.localizedDescription }
                     }.accessibilityIdentifier("workspace-switch")
-                    Button("共享更新日志") { showingJournal = true }
+                    if !account.journalSubject.isEmpty {
+                        Button("共享更新日志") { showingJournal = true }
+                    }
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                     if account.notability {
                         Button("断开 Notability 连接", role: .destructive) {

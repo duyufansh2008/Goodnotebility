@@ -29,6 +29,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let voice = RecordingSession()
     private let store: BoardStore
     private(set) var ready = false
+    var canLeaveAfterLoad: Bool { ready || status == .unreadable }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
@@ -349,7 +350,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
                 // Leave damaged annotations intact instead of refusing the rest of the board.
-                _ = try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)
+                if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
+                    // Checkpoint the restored layer before any new strokes can be journaled above it.
+                    board.baseline = nil
+                }
             }
             paper = board.paper
             tools = board.tools

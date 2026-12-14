@@ -51,6 +51,14 @@ struct InkArrangement {
                       force: $0.force, altitude: $0.altitude, azimuth: $0.azimuth, roll: 0)
         }
         guard let shape = InkModel.fitShape(samples, zoom: 1), let last = path.last else { return stroke }
+        if let mask = stroke.mask {
+            // Erasing changes only the mask. Never rebuild a full path when the
+            // original contact area (including its edges) is no longer visible.
+            let footprint = InkModel.footprint(path) { point in
+                (point.location, InkModel.Nib(rx: point.size.width / 2, ry: point.size.height / 2, angle: point.azimuth))
+            }.normalized(using: .winding)
+            guard footprint.subtracting(mask.cgPath).isEmpty else { return stroke }
+        }
         var vertices = shape.vertices
         if shape.kind == .square || shape.kind == .rectangle {
             vertices = vertices.flatMap { [$0, $0, $0] }

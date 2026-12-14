@@ -340,8 +340,8 @@ final class JournalModel: ObservableObject {
     }
 
     func activate(_ account: CloudAccount) async {
-        if owner != account.subject {
-            owner = account.subject
+        if owner != account.journalSubject {
+            owner = account.journalSubject
             online = false
             writable = false
             tool = .move
@@ -355,21 +355,21 @@ final class JournalModel: ObservableObject {
             status = "本机更新日志 · 只读"
         }
         guard !owner.isEmpty else { return }
-        while !Task.isCancelled && owner == account.subject {
+        while !Task.isCancelled && owner == account.journalSubject {
             await refresh(account)
             do { try await Task.sleep(for: .seconds(12)) } catch { return }
         }
     }
 
     func refresh(_ account: CloudAccount) async {
-        let subject = account.subject
+        let subject = account.journalSubject
         guard !subject.isEmpty, owner == subject, !fetching, canReplaceSnapshot else { return }
         fetching = true
         defer { fetching = false }
         do {
             let base = online ? content : JournalContent()
             let data = try await account.request("journal?since=\(base.revision)")
-            guard !Task.isCancelled, owner == subject, account.subject == subject,
+            guard !Task.isCancelled, owner == subject, account.journalSubject == subject,
                   canReplaceSnapshot else { return }
             let next = try base.applying(data)
             if !online || next.revision != base.revision {
@@ -380,21 +380,21 @@ final class JournalModel: ObservableObject {
             writable = account.isAdmin
             status = writable ? "共享日志 · 管理员可编辑" : "共享日志 · 只读"
         } catch {
-            guard owner == subject, account.subject == subject, !Task.isCancelled else { return }
+            guard owner == subject, account.journalSubject == subject, !Task.isCancelled else { return }
             if past.isEmpty { writable = false }
             status = online ? "同步暂停 · 下次联网重试" : "本机更新日志 · 只读"
         }
     }
 
     func save(_ account: CloudAccount) async {
-        guard writable, account.isAdmin, owner == account.subject,
+        guard writable, account.isAdmin, owner == account.journalSubject,
               !past.isEmpty, !saving, !marking else { return }
         saving = true
         do {
             status = "正在保存"
             let keys = Set(past.map(\.id))
             let data = try await account.request("journal", method: "PATCH", payload: content.patch(keys))
-            guard account.subject == owner, account.isAdmin,
+            guard account.journalSubject == owner, account.isAdmin,
                   let result = try JSONSerialization.jsonObject(with: data) as? Object,
                   let changed = result["versions"] as? [[Any]], changed.count == keys.count else {
                 throw CloudFailure.invalid

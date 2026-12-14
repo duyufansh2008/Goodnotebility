@@ -575,3 +575,68 @@ extension BoardTests {
         XCTAssertEqual(restored.drawing.strokes.count, 2)
     }
 }
+
+extension BoardTests {
+    func testGraphPowerBindsBeforeUnarySignWithoutChangingSpreadsheets() {
+        let values = InkMath.curve("y=-x^2")
+        XCTAssertEqual(values.count, 241)
+        XCTAssertEqual(values.dropFirst(160).first ?? nil, -4)
+        XCTAssertEqual(SheetFormula.curveValue("(-2)^2"), 4)
+        XCTAssertEqual(SheetFormula.curveValue("2^-2"), 0.25)
+        XCTAssertEqual(SheetFormula.curveValue("2^3^2"), 512)
+        XCTAssertEqual(SheetFormula.arithmetic("-2^2"), 4)
+    }
+
+    func testSpacedAndTabularLayoutKeepSeparatedGroupMembersTogether() {
+        let left = sample().strokes[0]
+        var right = sample().strokes[0]
+        right.transform = CGAffineTransform(translationX: 150, y: 0)
+        let group = [left.groupKey: "one"].merging([right.groupKey: "one"]) { old, _ in old }
+        let layout = InkArrangement(PKDrawing(strokes: [left, right]), groups: group)
+        for mode in [InkArrangement.Mode.spacing, .table] {
+            let result = layout.arranged(mode, factor: 2).strokes
+            XCTAssertEqual(result[1].transform.tx - result[0].transform.tx, 150, accuracy: 0.01)
+        }
+    }
+
+    @MainActor
+    func testSystemNavigationWaitsForLoadButCanLeaveDamagedBoard() throws {
+        try FileManager.default.createDirectory(at: store.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: store.url)
+        let c = CanvasController(store: store)
+        XCTAssertFalse(c.canLeaveAfterLoad)
+        c.restore()
+        XCTAssertFalse(c.ready)
+        XCTAssertTrue(c.canLeaveAfterLoad)
+        XCTAssertEqual(try Data(contentsOf: store.url), Data([0]))
+    }
+
+    @MainActor
+    func testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdf = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+        var file = BoardBlock(kind: .pdf, frame: rect, data: pdf, pdfSizes: [rect.size])
+        var note = sample().strokes[0]
+        note.transform = CGAffineTransform(translationX: -4000, y: -4000)
+        file.pageInk = [0: PKDrawing(strokes: [note]).dataRepresentation()]
+        try store.save(Board(blocks: [file]))
+        let c = CanvasController(store: store)
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        let point = CGPoint(x: c.drawing.bounds.midX, y: c.drawing.bounds.midY)
+        var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        model.update([InkSample(point: point, time: 0, force: 0.5, altitude: .pi / 2, azimuth: 0, roll: 0)], ending: true)
+        c.appendInk(try XCTUnwrap(model.stroke(color: .blue)))
+        for _ in 0..<100 {
+            if c.status == .saved { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(c.status, .saved)
+        let loaded = try store.load()
+        XCTAssertNil(loaded.blocks.first?.pageInk)
+        XCTAssertEqual(loaded.drawing.strokes.count, 2)
+        XCTAssertTrue(loaded.drawing.strokes.last?.hasMilesFootprint == true)
+    }
+}
