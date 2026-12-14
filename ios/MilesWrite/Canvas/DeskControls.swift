@@ -173,7 +173,7 @@ extension WritingDesk {
             }
             contextualControls(layout)
             if meter && !filesOpen && !board.palette {
-                Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
+                CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
                     .font(.caption.monospacedDigit()).padding(8).deskMaterial()
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
@@ -272,7 +272,11 @@ extension WritingDesk {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
                    placement: tutorPlacement) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
+                              snapshot: { board.snapshot() }, blocks: { board.allBlocks }, apply: { item in
+                                  if board.isFocused, !board.blocks.contains(where: { $0.id == item.id }),
+                                     board.allBlocks.contains(where: { $0.id == item.id }) { board.exitFocus() }
+                                  board.apply(item)
+                              },
                               focus: $tutorFocus, inkContext: { TutorFocus.describe(board.drawing, within: board.visible) },
                               insert: { item, box in board.addLesson(item, beside: box) },
                               annotate: { item, box in try board.annotateLesson(item, around: box) },
@@ -281,7 +285,7 @@ extension WritingDesk {
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, page, seconds in
-                                  guard let block = board.blocks.first(where: { $0.id == id }) else { return }
+                                  guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
                                   navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
                                                        block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) }))
                                   tutorVisible = false
@@ -824,5 +828,15 @@ private struct LassoHandle: View {
         guard max(box.width, box.height) * scale <= 32768 else { return }
         board.transformSelection(by: CGAffineTransform(translationX: box.minX, y: box.minY)
             .scaledBy(x: scale, y: scale).translatedBy(x: -box.minX, y: -box.minY))
+    }
+}
+
+// Only the badge observes the counter. Never invalidate the whole desk per frame.
+private struct CanvasFrameBadge: View {
+    @ObservedObject var meter: FrameMonitor
+    let zoom: Int
+
+    var body: some View {
+        Text("画面 \(meter.fps) FPS · \(zoom)%")
     }
 }

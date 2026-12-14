@@ -571,6 +571,13 @@ final class PDFPageTile: UIImageView {
         isAccessibilityElement = true
         accessibilityLabel = file.title + " · " + String(page + 1)
         task = Task { [weak self] in
+            // Keep a visible page in place while writing. Yield only higher
+            // resolution replacements; a missing page should appear right away.
+            if self?.image != nil {
+                do { try await LocalWorkScheduler.shared.checkpoint(.thumbnail) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
             let raster = await DocumentRasterizer.shared.image(leaf, preferredEdge: next)
             guard !Task.isCancelled else { return }
             if let raster { self?.image = raster }

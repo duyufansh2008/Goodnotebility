@@ -326,3 +326,82 @@ extension PencilTests {
         XCTAssertEqual(result.1, [42])
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testFirstContactBeforeMetalAndAfterRestoringViewport() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = BoardStore(url: url)
+        var board = Board()
+        board.zoom = 0.22
+        _ = try store.save(board)
+        let c = CanvasController(store: store)
+        c.liveInk.preferMetal = true
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        XCTAssertTrue(c.ready)
+        XCTAssertTrue(c.trace.view === c.view && c.trace.boardCanvas === c.canvas)
+        XCTAssertTrue(c.trace.ownsContact)
+        XCTAssertFalse(c.inkSurface.isUserInteractionEnabled)
+        XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
+        XCTAssertEqual(c.meter.fps, 0)
+        for finger in [false, true] {
+            c.setFingerDrawing(finger)
+            XCTAssertEqual(c.trace.includeFinger, finger)
+            XCTAssertEqual(c.canvas.panGestureRecognizer.minimumNumberOfTouches, finger ? 2 : 1)
+            var packet = StrokeTrace()
+            packet.append(InkSample(point: c.boardCenter, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0))
+            c.trace.onUpdate?(packet)
+            XCTAssertTrue(c.liveInk.isActive)
+            let layers = c.inkSurface.layer.sublayers ?? []
+            let live = layers.flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
+            XCTAssertTrue(live.contains { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
+            c.trace.onEnd?(packet, false)
+            XCTAssertFalse(c.liveInk.isActive)
+            c.setZoom(0.27)
+            XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
+        }
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        c.meter.stop()
+    }
+
+    @MainActor
+    func testRepeatedShortStrokesAndDarkPaperRoundTrip() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.liveInk.preferMetal = true
+        c.paper = .dark
+        XCTAssertTrue(c.darkPaper)
+        XCTAssertTrue(Paper.dots.isDark(in: UITraitCollection(userInterfaceStyle: .dark)))
+        XCTAssertFalse(Paper.warm.isDark(in: UITraitCollection(userInterfaceStyle: .dark)))
+        XCTAssertEqual(c.cursor.color.inkHex, "#FFFFFF")
+        for zoom: CGFloat in [0.22, 0.27] {
+            c.setZoom(zoom)
+            for i in 0..<12 {
+                var trace = StrokeTrace()
+                let sample = InkSample(point: c.boardCenter, time: Double(i), force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+                trace.append(sample)
+                if i % 2 == 0 { c.trace.onUpdate?(trace) }
+                c.trace.onEnd?(trace, false)
+            }
+        }
+        XCTAssertEqual(c.drawing.strokes.count, 24)
+        c.instrument = .lasso
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#FFFFFF")
+        let saved = try PKDrawing(data: c.drawing.dataRepresentation())
+        XCTAssertEqual(saved.strokes.first?.ink.color.inkHex, "#000000")
+        let exported = Paper.displayDrawing(saved, dark: true)
+        XCTAssertEqual(exported.strokes.first?.ink.color.inkHex, "#FFFFFF")
+        XCTAssertEqual(Paper.displayDrawing(saved, dark: false).strokes.first?.ink.color.inkHex, "#000000")
+        c.paper = .plain
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#000000")
+        let blue = UIColor(inkHex: "#265EBB")
+        XCTAssertEqual(Paper.displayInk(blue, dark: true), blue)
+        XCTAssertEqual(Paper.displayInk(.white, dark: true), .white)
+    }
+}

@@ -74,6 +74,9 @@ final class MetalInkResources: @unchecked Sendable {
         queue = commands
         pipeline = state
         buffers = [a, b]
+        for buffer in buffers {
+            _ = buffer.contents().bindMemory(to: MetalInkPrimitive.self, capacity: Self.capacity)
+        }
     }
 
     func encode(_ command: MTLCommandBuffer, slot: Int, texture: MTLTexture, view: CGRect,
@@ -105,7 +108,7 @@ final class MetalInkResources: @unchecked Sendable {
 /// fallback. Never wait for compilation, a drawable or a frame slot on input.
 @MainActor
 final class MetalInk {
-    private weak var canvas: PKCanvasView?
+    private weak var canvas: UIView?
     private let layer = CAMetalLayer()
     private var resources: MetalInkResources?
     private var occupied = [false, false]
@@ -113,6 +116,8 @@ final class MetalInk {
     private var reserved: CAMetalDrawable?
     private var acquiring = false
     private var epoch = 0
+    var hasVisibleFrame: Bool { !layer.isHidden }
+    var onFirstFrame: ((MetalInk) -> Void)?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
@@ -139,19 +144,27 @@ final class MetalInk {
         DispatchQueue.main.async { retired.layer.removeFromSuperlayer() }
     }
 
-    func attach(to canvas: PKCanvasView) {
+    func attach(to canvas: UIView) {
         self.canvas = canvas
         canvas.layer.addSublayer(layer)
         prepare()
     }
 
-    private func prepare() {
-        guard resources != nil, let canvas, !canvas.bounds.isEmpty else { return }
+    // Never wait on compilation or drawable acquisition for a new stroke.
+    func canStartStroke() -> Bool {
+        prepare()
+        return resources != nil && reserved != nil && canvas?.bounds == layer.frame
+    }
+
+    func prepare() {
+        guard resources != nil, let canvas, !canvas.bounds.isEmpty,
+              canvas.window?.windowScene?.activationState == .foregroundActive else { return }
         let rect = canvas.bounds
         let scale = min(canvas.window?.screen.scale ?? 2, sqrt(4_194_304 / (rect.width * rect.height)))
         guard scale > 0, scale.isFinite, rect.minX.isFinite, rect.minY.isFinite else { return }
         let size = CGSize(width: ceil(rect.width * scale), height: ceil(rect.height * scale))
-        guard size.width <= 8192, size.height <= 8192 else { return }
+        guard size.width <= 8192, size.height <= 8192,
+              size == layer.drawableSize || (!acquiring && !occupied.contains(true)) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if layer.frame != rect { layer.frame = rect }
@@ -198,7 +211,8 @@ final class MetalInk {
     func draw(_ model: InkModel, dirty: Int, color: UIColor) -> Bool {
         prepare()
         guard let canvas, let resources, let drawable = reserved, !canvas.bounds.isEmpty,
-              canvas.bounds == layer.frame, canvas.window != nil, !model.points.isEmpty,
+              canvas.bounds == layer.frame, canvas.window?.windowScene?.activationState == .foregroundActive,
+              !model.points.isEmpty,
               model.points.count <= MetalInkResources.capacity, let slot = occupied.firstIndex(of: false),
               let command = resources.queue.makeCommandBuffer() else { hide(); return false }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -231,8 +245,14 @@ final class MetalInk {
             Task { @MainActor in
                 guard let self else { return }
                 self.occupied[slot] = false
+                guard token == self.epoch else { return }
                 if !ok { self.resources = nil; self.hide(); return }
-                if token == self.epoch { self.layer.isHidden = false }
+                guard self.layer.isHidden else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.onFirstFrame?(self)
+                self.layer.isHidden = false
+                CATransaction.commit()
             }
         }
         command.commit()

@@ -166,6 +166,8 @@ extension Tutor {
 struct TutorCatalog {
     let items: [BoardBlock]
     let total: Int
+    let photos: TutorPhotos
+    var attachmentBytes = 0
     private(set) var reads: [TutorJSON] = []
     private(set) var sources: [String] = []
 
@@ -173,21 +175,18 @@ struct TutorCatalog {
     private(set) var excerpts: [TutorExcerpt] = []
     let adaptive: Bool
     private var readBytes = 0
-    private var canOmitPreview = [Int]()
     var searchExhausted = false
 
-    // Keep original previews for scans and annotations. For large requests keep
-    // extracted PDF text instead of sending the same information as an image too.
-    private mutating func appendRead(_ value: TutorJSON, textSuffices: Bool = false) throws {
-        readBytes += (value["image"] as? String)?.utf8.count ?? 0
-        readBytes += (value["text"] as? String)?.utf8.count ?? 0
-        if textSuffices { canOmitPreview.append(reads.count) }
-        reads.append(value)
-        while readBytes > 4 * 1024 * 1024, let index = canOmitPreview.first {
-            canOmitPreview.removeFirst()
-            if let image = reads[index].removeValue(forKey: "image") as? String { readBytes -= image.utf8.count }
+    // Text extraction is partial and cannot preserve diagrams. Even on a
+    // text-heavy PDF page, never silently discard its visual evidence.
+    private mutating func appendRead(_ value: TutorJSON) throws {
+        let bytes = ((value["image"] as? String)?.utf8.count ?? 0) +
+                    ((value["text"] as? String)?.utf8.count ?? 0)
+        guard attachmentBytes + readBytes + bytes <= 5 * 1024 * 1024 else {
+            throw TutorError("画面和附件超过 5 MB，请减少附件后重试")
         }
-        guard readBytes <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+        reads.append(value)
+        readBytes += bytes
     }
     var limit = 2
     var allowedRecordings = Set<String>()
@@ -226,6 +225,18 @@ struct TutorCatalog {
             }
             items = ranked.sorted { $0.1 > $1.1 }.prefix(100).map { $0.0 }
         } else { items = Array(values.reversed()) }
+        let entries = items.enumerated().compactMap { offset, file -> TutorPhotos.Item? in
+            guard file.kind == .image else { return nil }
+            return TutorPhotos.Item(ref: offset + 1, name: TutorSources.displayName(file),
+                                    frame: file.frame, visible: file.isVisible(in: visible))
+        }
+        let selected = items.firstIndex { $0.id == selectedID }.map { $0 + 1 }
+        photos = TutorPhotos(entries, question: question, selected: selected)
+    }
+
+    func name(at index: Int) -> String {
+        let name = TutorSources.displayName(items[index])
+        return photos.label(index + 1, name: name, english: Tutor.language == "en")
     }
 
     func isCurrent(_ current: [BoardBlock]) -> Bool {
@@ -249,7 +260,7 @@ struct TutorCatalog {
     @MainActor
     var json: TutorJSON {
         let entries = items.enumerated().map { offset, item -> TutorJSON in
-            let name = TutorSources.displayName(item)
+            let name = self.name(at: offset)
             var result: TutorJSON = ["ref": offset + 1, "name": name.tutorLimit(255),
                 "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
                 "visible": item.isVisible(in: visible), "selected": selectedID == item.id]
@@ -298,6 +309,32 @@ struct TutorCatalog {
         return (ref, item)
     }
 
+    // Stage the group atomically. Every image retains its own board ref,
+    // payload and navigable citation, including photos sharing the same name.
+    @MainActor
+    @discardableResult
+    mutating func readPhotos(current: [BoardBlock], inspecting ref: Int? = nil,
+                             missingEvidence: Bool = false) async throws -> Bool {
+        guard adaptive, photos.count > 0 else { return false }
+        let read = Set(reads.compactMap { $0["ref"] as? Int })
+        let refs = photos.requested(inspecting: ref, missingEvidence: missingEvidence, read: read)
+        guard !refs.isEmpty else { return false }
+        var staged = self
+        for (offset, number) in refs.enumerated() {
+            try Task.checkCancellation()
+            guard items.indices.contains(number - 1), items[number - 1].kind == .image else { throw TutorError() }
+            let file = items[number - 1]
+            // Reserve room for the current screenshot, history and tool definitions.
+            let room = 4608 * 1024 - attachmentBytes - staged.readBytes
+            let share = room / (refs.count - offset)
+            let detail = try await TutorSources.preparedPage(file, page: 1, imageBudget: share)
+            try Task.checkCancellation()
+            try staged.inspect(["ref": number, "page": 1], current: current, prepared: detail)
+        }
+        self = staged
+        return true
+    }
+
     @MainActor
     mutating func inspectRequested(_ value: TutorJSON, current: [BoardBlock], allowedVideo: BoardBlock?) async throws {
         let (ref, item) = try target(value, current: current)
@@ -322,6 +359,12 @@ struct TutorCatalog {
             guard reads.count < limit, let page = value["page"] as? Int, page > 0,
                   page <= Documents.pageCount(item),
                   !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
+            if item.kind == .image, adaptive {
+                guard try await readPhotos(current: current, inspecting: ref) else {
+                    throw TutorError("资料已读取，请换一个问题或指定其他页。")
+                }
+                return
+            }
             let detail = try await TutorSources.preparedPage(item, page: page)
             try Task.checkCancellation()
             try inspect(value, current: current, prepared: detail)
@@ -389,10 +432,9 @@ struct TutorCatalog {
             }
         }
         if let text = read["text"] as? String, !TutorWorkspace.safe(text) { throw TutorError("资料已改变，请重新提问") }
-        try appendRead(read, textSuffices: item.kind == .pdf && item.markupInk?[page - 1] == nil &&
-            ((read["text"] as? String)?.count ?? 0) >= 200)
-        let title = TutorSources.displayName(item)
-        let label = title + " · " + String(page)
+        try appendRead(read)
+        let title = name(at: ref - 1)
+        let label = item.kind == .image && photos.count > 1 ? title : title + " · " + String(page)
         sources.append(label)
         references.append(TutorReference(blockID: item.id, page: page - 1, label: label))
     }

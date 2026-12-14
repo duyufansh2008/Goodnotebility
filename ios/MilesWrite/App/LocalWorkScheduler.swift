@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class LocalWorkScheduler: ObservableObject {
     static let shared = LocalWorkScheduler()
-    enum Job: Sendable { case indexing, recognition, recordedSpeech, summary }
+    enum Job: Sendable { case indexing, recognition, recordedSpeech, summary, thumbnail }
     struct Load {
         var writing = false
         var speech = false
@@ -17,6 +17,7 @@ final class LocalWorkScheduler: ObservableObject {
         var suspendOCR: Bool { speech || hot || lowPower || recovering }
         func shouldWait(_ job: Job) -> Bool {
             switch job {
+            case .thumbnail: return writing || recovering
             case .indexing: return writing || capturing || suspendOCR
             case .recognition: return writing || suspendOCR
             case .recordedSpeech: return writing || recovering

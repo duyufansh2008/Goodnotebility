@@ -64,6 +64,34 @@ struct Paper: Codable, Hashable, CaseIterable {
         }
     }
 
+    func isDark(in traits: UITraitCollection) -> Bool {
+        tone == .black || (tone == .auto && traits.userInterfaceStyle == .dark)
+    }
+
+    // A fixed source color survives PKDrawing serialization and changes of paper.
+    // Include the original near-black pen, without inverting gray or chromatic ink.
+    static func displayInk(_ source: UIColor, dark: Bool) -> UIColor {
+        let base = source.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        guard dark else { return base }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard base.getRed(&r, green: &g, blue: &b, alpha: &a) else { return base }
+        return InkModel.isBlack(red: r, green: g, blue: b) ? UIColor(white: 1, alpha: a) : base
+    }
+
+    static func displayDrawing(_ source: PKDrawing, dark: Bool,
+                               original: (Date, PKInk) -> Void = { _, _ in }) -> PKDrawing {
+        guard dark else { return source }
+        var strokes = source.strokes
+        for i in strokes.indices {
+            let ink = strokes[i].ink
+            let color = Paper.displayInk(ink.color, dark: true)
+            guard !color.isEqual(ink.color) else { continue }
+            original(strokes[i].path.creationDate, ink)
+            strokes[i].ink = PKInk(ink.inkType, color: color)
+        }
+        return PKDrawing(strokes: strokes)
+    }
+
     var background: UIColor { palette(day: "#f6f7f9", white: "#ffffff", night: "#252528", cream: "#fbf0d1") }
     var marks: UIColor { palette(day: "#c9cdd3", white: "#c6cbd3", night: "#47484d", cream: "#cabe9f") }
     var foreground: UIColor { palette(day: "#151716", white: "#151716", night: "#f5f7fc", cream: "#151716") }
@@ -111,14 +139,16 @@ struct ToolSettings: Codable {
         default: return pen
         }
     }
-    func color(_ item: Instrument, on paper: Paper) -> UIColor {
+    func baseColor(_ item: Instrument) -> UIColor {
         let hex = item == .marker ? markerColor : (item == .text ? (textColor ?? "#282828") : penColor)
-        if hex == "#000000" || hex == "#151716" {
-            let black = UIColor(inkHex: hex)
-            if paper.tone == .black { return .white }
-            if paper.tone == .auto { return UIColor { $0.userInterfaceStyle == .dark ? .white : black } }
-        }
         return UIColor(inkHex: hex)
+    }
+    func color(_ item: Instrument, on paper: Paper) -> UIColor {
+        let base = baseColor(item)
+        if paper.tone == .auto {
+            return UIColor { Paper.displayInk(base, dark: paper.isDark(in: $0)) }
+        }
+        return Paper.displayInk(base, dark: paper.tone == .black)
     }
     func tool(_ item: Instrument, on paper: Paper) -> PKTool {
         switch item {
@@ -160,16 +190,21 @@ extension UIColor {
 
 final class PaperView: UIView {
     var paper = Paper.plain {
-        didSet { backgroundColor = paper.background; setNeedsDisplay() }
+        didSet { refreshPaper() }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PaperView, _: UITraitCollection) in
-            view.setNeedsDisplay()
+            view.refreshPaper()
         }
     }
 
     required init?(coder: NSCoder) { fatalError("No storyboard") }
+
+    func refreshPaper() {
+        backgroundColor = paper.background.resolvedColor(with: traitCollection)
+        setNeedsDisplay()
+    }
 
     private var origin = CGPoint.zero
     private var zoom: CGFloat = 1
@@ -208,14 +243,27 @@ final class PaperView: UIView {
 }
 
 @MainActor
-final class FrameMonitor: NSObject {
-    weak var screen: UIScreen?
+final class FrameMonitor: NSObject, ObservableObject {
+    weak var screen: UIScreen? {
+        didSet { if oldValue !== screen { configureRate() } }
+    }
     private var link: CADisplayLink?
-    private var start: TimeInterval = 0
-    private var frames = 0
-    private(set) var fps = 0
+    private var window = FrameRateWindow()
+    private var panSpeed = PanSpeed()
+    private var slowPan = false
+    var onDisplay: ((TimeInterval) -> Void)?
+    var driving: Bool { link != nil }
+    private(set) var metalSubmissions = 0
+    private(set) var callbacks = [TimeInterval]()
+    private var callbackSlot = 0
+    private var previousCallback: TimeInterval = 0
+
+    func submittedMetalFrame() {
+        if enabled { metalSubmissions += 1 }
+    }
+    @Published private(set) var fps = 0
     private(set) var worst: TimeInterval = 0
-    // Fixed-size ring of real display callback intervals during canvas activity.
+    // Intervals between changed frames. Display callbacks are sampled separately.
     private(set) var intervals: [TimeInterval] = []
     private(set) var inputSamples = [TimeInterval]()
     private var inputSlot = 0
@@ -241,7 +289,7 @@ final class FrameMonitor: NSObject {
         return (0..<n).map { values[(next + values.count - n + $0) % values.count] }
     }
 
-    enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放" }
+    enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放", hover = "悬停" }
     private var actions = [Activity]()
     private var action = Activity.writing
     func history(for action: Activity) -> [TimeInterval] {
@@ -272,6 +320,9 @@ final class FrameMonitor: NSObject {
         stop()
         intervals.removeAll(keepingCapacity: true)
         slot = 0
+        callbacks.removeAll(keepingCapacity: true)
+        callbackSlot = 0
+        metalSubmissions = 0
         inputSlot = 0
         inputSamples.removeAll(keepingCapacity: true)
         targetHz = 0
@@ -281,29 +332,90 @@ final class FrameMonitor: NSObject {
     }
 
     private var previous: TimeInterval = 0
-    private var activity: TimeInterval = 0
-    var enabled = false { didSet { if !enabled { stop() } } }
+    var enabled = false
+    var lowPower = false {
+        didSet { if oldValue != lowPower { configureRate() } }
+    }
+    private var active = true
 
-    func tick(lowPower: Bool, action: Activity = .writing) {
-        guard enabled else { return }
-        self.action = action
-        activity = CACurrentMediaTime()
-        guard link == nil else { return }
-        let driver = CADisplayLink(target: self, selector: #selector(frame))
-        displayHz = screen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
-        targetHz = min(lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 120, displayHz)
-        let maxHz = Float(targetHz)
-        driver.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maxHz), maximum: maxHz, preferred: maxHz)
-        driver.add(to: .main, forMode: .common)
-        link = driver
-        previous = 0
-        start = 0
-        frames = 0
+    func setActive(_ value: Bool) {
+        active = value
+        if !value { stop() }
     }
 
-    @objc private func frame(_ driver: CADisplayLink) {
-        if driver.timestamp - activity > 0.2 { stop(); return }
-        if previous > 0 {
+    func tick(lowPower: Bool, action: Activity = .writing, distance: CGFloat? = nil) {
+        guard active else { return }
+        let now = CACurrentMediaTime()
+        self.lowPower = lowPower
+        let switched = self.action != action
+        if switched { panSpeed = PanSpeed() }
+        let slow = action == .pan && panSpeed.add(distance: distance ?? .infinity, at: now)
+        self.action = action
+        if switched || slowPan != slow {
+            slowPan = slow
+            configureRate()
+        }
+        window.changed(at: now)
+        start()
+    }
+
+    // A display link retains its target, even after the board is closed.
+    @MainActor private final class Target: NSObject {
+        weak var owner: FrameMonitor?
+        @objc func step(_ link: CADisplayLink) {
+            guard let owner else { link.invalidate(); return }
+            owner.frame(link)
+        }
+    }
+
+    private func start() {
+        guard active, link == nil else { return }
+        let target = Target()
+        target.owner = self
+        let driver = CADisplayLink(target: target, selector: #selector(Target.step(_:)))
+        link = driver
+        configureRate()
+        driver.add(to: .main, forMode: .common)
+    }
+
+    private func configureRate() {
+        guard let link else { return }
+        displayHz = screen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+        let system = ProcessInfo.processInfo
+        let thermal = system.thermalState
+        let range = FrameRateWindow.rates(maximum: displayHz,
+            limited: lowPower || system.isLowPowerModeEnabled || thermal == .critical,
+            hot: thermal == .serious || thermal == .critical, writing: action == .writing, slow: slowPan)
+        targetHz = range.preferred
+        let prior = link.preferredFrameRateRange
+        if prior.minimum != Float(range.min) || prior.maximum != Float(range.max) || prior.preferred != Float(range.preferred) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: Float(range.min), maximum: Float(range.max),
+                                                          preferred: Float(range.preferred))
+        }
+    }
+
+    private func frame(_ driver: CADisplayLink) {
+        let updated = window.pending
+        let rate = window.record(driver.timestamp)
+        if updated { onDisplay?(driver.targetTimestamp - driver.timestamp) }
+        if let rate {
+            if rate == 0 { stop(); return }
+            configureRate()
+            if enabled { fps = min(rate, displayHz) }
+        }
+        // Ignore the empty callbacks between the last change and the idle timeout.
+        guard enabled else { previous = 0; previousCallback = 0; return }
+        defer { previousCallback = driver.timestamp }
+        guard updated else { return }
+        let callback = driver.timestamp - previousCallback
+        if previousCallback > 0, callback > 0, callback < 0.2 {
+            if callbacks.count < 1200 { callbacks.append(callback) }
+            else {
+                callbacks[callbackSlot] = callback
+                callbackSlot = (callbackSlot + 1) % callbacks.count
+            }
+        }
+        if previous > 0, driver.timestamp - previous < 0.2 {
             let interval = driver.timestamp - previous
             if intervals.count < 1200 {
                 intervals.append(interval)
@@ -314,11 +426,18 @@ final class FrameMonitor: NSObject {
                 slot = (slot + 1) % intervals.count
             }
             worst = max(worst, interval)
-            frames += 1
-            let elapsed = driver.timestamp - start
-            if elapsed > 0 { fps = Int((Double(frames) / elapsed).rounded()) }
-        } else { start = driver.timestamp }
+        }
         previous = driver.timestamp
     }
-    func stop() { link?.invalidate(); link = nil }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        previous = 0
+        previousCallback = 0
+        panSpeed = PanSpeed()
+        slowPan = false
+        window = FrameRateWindow()
+        if fps != 0 { fps = 0 }
+    }
 }
