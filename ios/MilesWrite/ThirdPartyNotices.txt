@@ -310,3 +310,7 @@ https://doi.org/10.24432/C5MG6K
 Character Trajectories, Ben Williams, https://doi.org/10.24432/C58G7V
 https://creativecommons.org/licenses/by/4.0/
 Changes include temporal resampling, normalization and model fitting.
+
+Google Sign-In for iOS 10.1.0 and dependencies
+https://github.com/google/GoogleSignIn-iOS/tree/bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c
+Copyright Google LLC. Licensed under the Apache License, Version 2.0, reproduced above.

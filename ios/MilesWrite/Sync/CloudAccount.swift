@@ -1,5 +1,6 @@
 import AuthenticationServices
 import CryptoKit
+import GoogleSignIn
 import Security
 import SwiftUI
 
@@ -116,6 +117,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var operation: Task<Void, Error>?
     private var browser: ASWebAuthenticationSession?
     private var sessionExpiry: Int64 = 0
+    private var nativeLogin: NativeGoogle?
+    var usesNativeGoogle: Bool { nativeLogin != nil }
     private(set) var generation: UInt64 = 0
 
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {
@@ -267,6 +270,17 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func refresh() async throws {
+        if let receipt = nativeLogin ?? NativeGoogle.saved {
+            let started = generation
+            do {
+                let user = try await NativeGoogle.restore()
+                guard !Task.isCancelled, generation == started,
+                      NativeGoogle.saved?.session == receipt.session else { throw CancellationError() }
+                try activateNative(user, receipt: receipt)
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw CloudFailure.service(String(localized: "无法恢复 Google 登录，请检查网络或重新登录。")) }
+            return
+        }
         // First launch and offline use need no network round trip for sign-in.
         if subject.isEmpty {
             let cookies = session.configuration.httpCookieStorage?.cookies(for: CloudLogin.endpoint) ?? []
@@ -282,7 +296,60 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         try accept(data)
     }
 
+    private func activateNative(_ user: GIDGoogleUser, receipt: NativeGoogle) throws {
+        let owner = try NativeGoogle.identity(user)
+        guard receipt.workspace == Library.key(owner) else { throw CloudFailure.identity }
+        let scopes = Set(user.grantedScopes ?? [])
+        var actual = receipt
+        actual.drive = receipt.drive && scopes.contains(NativeGoogle.appData)
+        actual.notes = receipt.notes && scopes.contains(NativeGoogle.readOnly)
+        try actual.persist()
+        nativeLogin = actual
+        let session: [String: Any] = ["subject": owner, "drive": actual.drive, "notability": actual.notes,
+                                      "role": "user", "expires": actual.session]
+        try accept(JSONSerialization.data(withJSONObject: session))
+    }
+
     func google(notes: Bool = false) async throws {
+        if !subject.isEmpty && nativeLogin == nil { try await webGoogle(notes: notes); return }
+        let owner = subject, started = generation
+        guard !notes || inAccountWorkspace, var presenter = UIApplication.shared.connectedScenes.lazy.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController
+            else { throw CloudFailure.identity }
+        while let next = presenter.presentedViewController { presenter = next }
+        do {
+            let user = try await NativeGoogle.authorize(owner: owner, notes: notes, presenting: presenter)
+            guard started == generation, owner == subject, !Task.isCancelled else { throw CancellationError() }
+            let id = try NativeGoogle.identity(user)
+            var receipt = nativeLogin ?? NativeGoogle(workspace: Library.key(id), session: Int64.random(in: 1...Int64.max))
+            if !owner.isEmpty {
+                guard id == owner, inAccountWorkspace else { throw CloudFailure.identity }
+                if notes { receipt.notes = true } else { receipt.drive = true }
+            }
+            try activateNative(user, receipt: receipt)
+        } catch is CancellationError { throw CancellationError() }
+        catch let error as CloudFailure { throw error }
+        catch {
+            if (error as NSError).code == -5 { throw CancellationError() }
+            throw CloudFailure.service(String(localized: "Google 登录未完成，请重试或使用网站授权登录。"))
+        }
+    }
+
+    func googleGrant(notes: Bool) async throws -> CloudDrive.Grant? {
+        let started = generation, owner = subject
+        guard inAccountWorkspace, notes ? notability : drive else { return nil }
+        let grant: CloudDrive.Grant?
+        if let nativeLogin {
+            grant = try await nativeLogin.grant(owner: owner, forNotes: notes)
+        } else {
+            let data = try await request(notes ? "notability-token" : "drive-token", method: "POST")
+            grant = try? JSONDecoder().decode(CloudDrive.Grant.self, from: data)
+        }
+        guard acceptsDrive(subject: owner, generation: started, notes: notes),
+              grant == nil || grant?.subject == owner else { throw CloudFailure.identity }
+        return grant
+    }
+
+    func webGoogle(notes: Bool = false) async throws {
         let owner = subject, started = generation
         if notes && !inAccountWorkspace { throw CloudFailure.identity }
         let login = try CloudLogin()
@@ -300,17 +367,28 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         if notes && (subject != owner || generation != started || !inAccountWorkspace) { throw CloudFailure.identity }
         let data = try await request("auth/google/ios", method: "POST", body: login.exchange(response))
+        if NativeGoogle.saved != nil { NativeGoogle.clear(); nativeLogin = nil }
         try accept(data)
     }
 
     func disconnectNotes() async throws {
-        _ = try await request("notability-token", method: "DELETE")
+        if var receipt = nativeLogin {
+            receipt.notes = false
+            try receipt.persist()
+            nativeLogin = receipt
+        } else { _ = try await request("notability-token", method: "DELETE") }
         notability = false
     }
 
     func disconnect() async throws {
         stopBackup()
-        do { _ = try await request("drive-token", method: "DELETE") }
+        do {
+            if var receipt = nativeLogin {
+                receipt.drive = false
+                try receipt.persist()
+                nativeLogin = receipt
+            } else { _ = try await request("drive-token", method: "DELETE") }
+        }
         catch { startAutomaticSync(); throw error }
         UserDefaults.standard.set(false, forKey: syncKey(.boards))
         UserDefaults.standard.set(false, forKey: syncKey(.settings))
@@ -328,7 +406,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             }
             clear()
         }
-        _ = try await request("session", method: "DELETE")
+        if nativeLogin != nil {
+            NativeGoogle.clear()
+            nativeLogin = nil
+        } else { _ = try await request("session", method: "DELETE") }
     }
 
     var editingSuspended = false

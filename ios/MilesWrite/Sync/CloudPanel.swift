@@ -70,6 +70,9 @@ struct AccountPanel: View {
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {
+                Button("使用 Google 网站授权登录") {
+                    Task { await account.perform { try await account.webGoogle() } }
+                }
                 TextField("账号", text: $username).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().textContentType(.username).textFieldStyle(.roundedBorder)
                 SecureField("密码", text: $password).textContentType(.password).textFieldStyle(.roundedBorder)
@@ -129,6 +132,12 @@ struct AccountPanel: View {
                     .accessibilityIdentifier("sync-all-settings")
                 Divider()
                 NotabilityButton(account: account, library: library)
+                if account.usesNativeGoogle {
+                    Link("管理 Google 第三方授权", destination: URL(string: "https://myaccount.google.com/connections")!)
+                        .font(.footnote)
+                    Text("断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
                 else if let remote = account.remoteBoard {
                     Text(account.backupMessage).font(.footnote)

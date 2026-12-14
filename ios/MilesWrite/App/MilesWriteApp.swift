@@ -182,6 +182,7 @@ struct WritingDesk: View {
                 if let item { photo = nil; importPhoto(item) }
             }
             .onOpenURL { url in
+                if NativeGoogle.handle(url) { return }
                 if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
                 if url.scheme == "mileswrite", url.host == "recent", recentTitles,
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
