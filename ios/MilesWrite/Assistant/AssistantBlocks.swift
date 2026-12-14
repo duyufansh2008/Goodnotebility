@@ -10,14 +10,6 @@ struct TutorRichText: UIViewRepresentable {
     var size: CGFloat = 17
     var color: UIColor = .label
 
-    static let formulas = try! NSRegularExpression(
-        pattern: #"\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)"#)
-    static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 12 * 1024 * 1024
-        return cache
-    }()
-
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
         label.numberOfLines = 0
@@ -36,6 +28,31 @@ struct TutorRichText: UIViewRepresentable {
         let key = "\(size)|\(resolved)|\(source)"
         if context.coordinator.key == key { return }
         context.coordinator.key = key
+        view.attributedText = TutorTextRenderer(source: source, size: size, color: resolved).attributedText()
+        view.accessibilityLabel = source
+    }
+
+    final class Coordinator { var key = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+}
+
+// A render creates its own attributed string and attachments, so an offline
+// export never shares a UILabel or a layout manager with the live board.
+struct TutorTextRenderer {
+    let source: String
+    let size: CGFloat
+    let color: UIColor
+
+    static let formulas = try! NSRegularExpression(
+        pattern: #"\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)"#)
+    static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
+
+    func attributedText() -> NSAttributedString {
+        let resolved = color
         let value = NSMutableAttributedString(string: "")
         let text = source as NSString
         func append(_ fragment: String) {
@@ -74,8 +91,7 @@ struct TutorRichText: UIViewRepresentable {
         }
         append(text.substring(from: offset))
         Self.styleParagraphs(value, size: size, color: resolved)
-        view.attributedText = value
-        view.accessibilityLabel = source
+        return value
     }
 
     static func styleParagraphs(_ value: NSMutableAttributedString, size: CGFloat, color: UIColor) {
@@ -117,9 +133,6 @@ struct TutorRichText: UIViewRepresentable {
         return nil
         #endif
     }
-
-    final class Coordinator { var key = "" }
-    func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
 struct BlockContent: View {

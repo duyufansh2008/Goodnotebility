@@ -19,6 +19,24 @@ enum ClassroomExport {
         let tracks: [Track]
     }
 
+    // TextKit draws the same Markdown runs and SwiftMath attachments as the
+    // board. A separate layout stack per block keeps export off the UI thread.
+    static func drawText(_ item: BoardBlock, fallback: UIColor) {
+        let inset: CGFloat = item.exerciseCode == nil ? 6 : 14
+        let rect = item.frame.insetBy(dx: inset, dy: inset)
+        guard rect.width > 0, rect.height > 0 else { return }
+        let text = TutorTextRenderer(source: item.text, size: item.size, color: item.color.tutorColor ?? fallback)
+        let storage = NSTextStorage(attributedString: text.attributedText())
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: rect.size)
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        let glyphs = layout.glyphRange(for: container)
+        layout.drawBackground(forGlyphRange: glyphs, at: rect.origin)
+        layout.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
+    }
+
     private static func overview(_ scene: Board) throws -> Data {
         let items = scene.blocks.filter { $0.kind != .recording }
         var extent = scene.drawing.strokes.isEmpty ? CGRect.null : scene.drawing.bounds
@@ -45,8 +63,10 @@ enum ClassroomExport {
                 context.translateBy(x: item.frame.midX, y: item.frame.midY)
                 context.rotate(by: item.rotation)
                 context.translateBy(x: -item.frame.midX, y: -item.frame.midY)
-                if item.kind == .text || item.kind == .sheet {
-                    let text = item.kind == .text ? item.text : item.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+                if item.kind == .text {
+                    autoreleasepool { drawText(item, fallback: scene.paper.foreground) }
+                } else if item.kind == .sheet {
+                    let text = item.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
                     (text as NSString).draw(in: item.frame, withAttributes: [.font: UIFont.systemFont(ofSize: item.size),
                                                        .foregroundColor: scene.paper.foreground])
                 } else if item.kind == .pdf, item.pdfSizes != nil {

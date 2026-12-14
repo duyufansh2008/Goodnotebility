@@ -620,3 +620,20 @@ extension DocsTests {
         XCTAssertEqual(cache.cost, cost * 2)
     }
 }
+
+extension DocsTests {
+    func testClassroomOverviewDrawsEquationAttachment() throws {
+        let formula = #"$$\frac{1}{2}$$"#
+        let value = TutorTextRenderer(source: formula, size: 24, color: .black).attributedText()
+        XCTAssertFalse(value.string.contains("$"))
+        let attachment = try XCTUnwrap(value.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertNotNil(attachment.image)
+        let rect = CGRect(x: 0, y: 0, width: 300, height: 160)
+        let page = UIGraphicsImageRenderer(size: rect.size)
+        let blank = page.image { _ in }
+        let equation = BoardBlock(kind: .text, frame: rect, text: formula, size: 24)
+        let drawn = page.image { _ in ClassroomExport.drawText(equation, fallback: .black) }
+        XCTAssertNotEqual(try XCTUnwrap(blank.pngData()), try XCTUnwrap(drawn.pngData()))
+        XCTAssertEqual(equation.text, formula)
+    }
+}
