@@ -214,6 +214,7 @@ actor BoardSearchIndex {
             let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
             stamp = "\(inode)-\(date)-\(attrs[.size] ?? 0)"
         }
+        stamp += book.store.journalStamp
         if ink { stamp += "-\(inkVersion)-\(engine?.model.rawValue ?? "none")" }
         if !ink { stamp += "-cue-v2" }
         return stamp + Locale.preferredLanguages.joined(separator: ",")

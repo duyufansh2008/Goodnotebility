@@ -285,9 +285,17 @@ final class RecordingSession: ObservableObject {
     private func commit(recovery: Bool) throws {
         guard let board, let anchor else { return }
         let clips = try AudioCapture.clips(in: anchor)
+        let files = try FileManager.default.contentsOfDirectory(at: anchor, includingPropertiesForKeys: nil)
+        let unfinished = files.filter { $0.pathExtension == "m4a" }.count > clips.count
+        func retireDraft() throws {
+            if unfinished {
+                let quarantine = anchor.appendingPathExtension("interrupted-" + UUID().uuidString)
+                try FileManager.default.moveItem(at: anchor, to: quarantine)
+            } else { try FileManager.default.removeItem(at: anchor) }
+        }
         guard !clips.isEmpty else {
-            try FileManager.default.removeItem(at: anchor)
-            error = "没有可恢复的完整音频片段。"
+            try retireDraft()
+            error = unfinished ? String(localized: "录音未完成封装，原始草稿已单独保留。") : String(localized: "没有可恢复的完整音频片段。")
             return
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
@@ -314,7 +322,7 @@ final class RecordingSession: ObservableObject {
         guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
         board.change(item.id, to: item)
         board.save()
-        if board.status == .saved { try FileManager.default.removeItem(at: anchor) }
+        if board.status == .saved { try retireDraft() }
         else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
         itemID = item.id; elapsed = offset
         timeline = recording.ink.sorted { $0.value < $1.value }

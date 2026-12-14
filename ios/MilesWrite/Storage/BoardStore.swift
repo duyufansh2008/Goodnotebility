@@ -15,6 +15,9 @@ struct Board {
     var tools: ToolSettings = ToolSettings()
     var inkGroups: [String: String] = [:]
 
+    // Used only by local autosave. Portable exports always contain a complete board.
+    var baseline: UUID?
+
     func offset(in viewport: CGSize) -> CGPoint {
         func axis(_ point: CGFloat, _ available: CGFloat, _ extent: CGFloat) -> CGFloat {
             min(max(0, extent * zoom - available), max(0, point * zoom - available / 2))
@@ -26,6 +29,7 @@ struct Board {
 
 struct BoardStore {
     let url: URL
+    var bookID: UUID?
 
     private struct File: Codable {
         let version: Int
@@ -39,6 +43,7 @@ struct BoardStore {
         // PencilKit can discard randomSeed on non-textured strokes. Keep the
         // classification outside its archive, alongside the original drawing.
         var solidIndices: [Int]?
+        var baseline: UUID?
     }
 
     private var audioFolder: URL { url.appendingPathExtension("audio") }
@@ -51,7 +56,22 @@ struct BoardStore {
             if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
             return Board()
         }
-        return try decodeLocal(data)
+        var board = try decodeLocal(data)
+        if let base = board.baseline {
+            let tail = journal
+            if FileManager.default.fileExists(atPath: tail.path) {
+                let raw = try Data(contentsOf: tail)
+                let header = Data(base.uuidString.utf8)
+                guard raw.starts(with: header) else { return board }
+                let extra = try Self.decode(Data(raw.dropFirst(header.count)))
+                board.drawing.strokes.append(contentsOf: extra.drawing.strokes)
+                board.zoom = extra.zoom
+                board.center = extra.center
+                // On reopening, consolidate the recovered suffix before starting another one.
+                board.baseline = nil
+            }
+        }
+        return board
     }
 
     fileprivate func decodeLocal(_ data: Data) throws -> Board {
@@ -96,29 +116,49 @@ struct BoardStore {
             try? Documents.expandPDF(&blocks[index], drawing: &drawing)
         }
         return Board(drawing: drawing, zoom: file.zoom, center: file.center,
-                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups)
+                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups, baseline: file.baseline)
     }
 
     static func encode(_ board: Board) throws -> Data {
         try encode(board, audioFolder: nil)
     }
 
-    private static func encode(_ board: Board, audioFolder: URL?) throws -> Data {
+    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil) throws -> Data {
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
                         center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
-                        solidIndices: indices.isEmpty ? nil : indices)
+                        solidIndices: indices.isEmpty ? nil : indices, baseline: baseline)
         let encoder = PropertyListEncoder()
         if let audioFolder { encoder.userInfo[Recording.Clip.folderKey] = audioFolder }
         encoder.outputFormat = .binary
         return try encoder.encode(file)
     }
 
-    func save(_ board: Board) throws {
+    // A bounded redo log is a cumulative suffix, atomically replaced. The UUID
+    // binds it to exactly one checkpoint even after a crash between two renames.
+    private var journal: URL { url.appendingPathExtension("ink") }
+
+    func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID) throws {
+        guard strokes.count <= 128, Board.magnification.contains(zoom),
+              abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
+        let delta = Board(drawing: PKDrawing(strokes: strokes), zoom: zoom, center: center)
+        try (Data(base.uuidString.utf8) + Self.encode(delta)).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    var journalStamp: String {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: journal.path) else { return "" }
+        let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(inode)-\(date)"
+    }
+
+    @discardableResult
+    func save(_ board: Board) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
-        let data = try Self.encode(board, audioFolder: audioFolder)
+        let base = UUID()
+        let data = try Self.encode(board, audioFolder: audioFolder, baseline: base)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         // Each commit uses atomic replacement. The previous inode therefore
@@ -135,6 +175,30 @@ struct BoardStore {
             }
         }
         try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try? manager.removeItem(at: journal)
+        return base
+    }
+
+    // Automatic history shares immutable audio blobs with its own notebook.
+    // Manual, sync and conflict snapshots keep separate retention policies.
+    func archiveAutosave(now: Date = Date()) throws {
+        guard let bookID else { return }
+        let folder = url.deletingLastPathComponent().appending(path: "History").appending(path: bookID.uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+            .filter { $0.lastPathComponent.contains("_auto_") && $0.pathExtension == "mwpk" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        let time = Int64(now.timeIntervalSince1970 * 1000)
+        if let last = old.first?.lastPathComponent.split(separator: "_").first, let date = Int64(last),
+           time >= date && time - date < 300_000 { return }
+        let target = folder.appending(path: "\(time)_auto_\(UUID().uuidString).mwpk")
+        try fm.linkItem(at: url, to: target)
+        var size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        for (index, item) in old.enumerated() {
+            size += try item.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            if index >= 11 || size > 256 * 1024 * 1024 { try? fm.removeItem(at: item) }
+        }
     }
 }
 
@@ -149,7 +213,7 @@ struct Notebook: Identifiable, Codable, Hashable {
     // Never honor a path supplied by the decoded index.
     var directory: URL = .applicationSupportDirectory
     private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category, notabilitySource }
-    var store: BoardStore { BoardStore(url: directory.appending(path: filename)) }
+    var store: BoardStore { BoardStore(url: directory.appending(path: filename), bookID: id) }
 }
 
 @MainActor
@@ -241,8 +305,8 @@ final class Library: ObservableObject {
             throw CocoaError(.fileReadNoPermission)
         }
         let raw = try Data(contentsOf: url, options: .mappedIfSafe)
-        let snapshot = try original.store.decodeLocal(raw)
-        if snapshot.blocks.contains(where: { $0.recording != nil }) {
+        let snapshot = try original.store.load()
+        if !original.store.journalStamp.isEmpty || snapshot.blocks.contains(where: { $0.recording != nil }) {
             try BoardStore.encode(snapshot).write(to: copy.store.url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
             return
         }
@@ -365,7 +429,7 @@ final class Library: ObservableObject {
         if let scene {
             try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
         } else if FileManager.default.fileExists(atPath: original.path) {
-            if FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
+            if !target.store.journalStamp.isEmpty || FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
                 try BoardStore.encode(target.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
                 return
             }
@@ -381,7 +445,8 @@ final class Library: ObservableObject {
         guard entry.boardID == current.id, entry.folder == historyFolder(for: current),
               try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
         let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
-        return try appendRemote(BoardStore.decode(raw), title: "恢复副本 · " + current.name)
+        let restored = try entry.reason == "auto" ? current.store.decodeLocal(raw) : BoardStore.decode(raw)
+        return try appendRemote(restored, title: "恢复副本 · " + current.name)
     }
 
     func recoverPrevious(_ book: Notebook) throws {
@@ -407,6 +472,7 @@ final class Library: ObservableObject {
         if old != updated { try persist(updated) }
         do {
             try encoded.write(to: expected.store.url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            try? FileManager.default.removeItem(at: expected.store.url.appendingPathExtension("ink"))
         } catch {
             if old != updated { try? persist(old) }
             throw error

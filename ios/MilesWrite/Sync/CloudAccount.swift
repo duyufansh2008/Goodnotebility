@@ -680,6 +680,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             return
         }
         checkpoint.pending.subtract(changes.acknowledged)
+        let previousLog = book.store.journalStamp
         let modified = try book.store.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         let canvas = library.canvasID
         let original = try book.store.load()
@@ -697,7 +698,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         checkpoint.cursor = changes.cursor
         let (next, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
         let latest = try book.store.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        guard available(), canvas == library.canvasID, modified == latest else { return }
+        guard available(), canvas == library.canvasID, modified == latest, previousLog == book.store.journalStamp else { return }
         if !packs.isEmpty || oldCursor != next.cursor || !changes.acknowledged.isEmpty {
             try write(next, url: url)
         }

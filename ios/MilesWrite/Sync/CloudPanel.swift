@@ -333,7 +333,7 @@ private struct BoardHistoryPanel: View {
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote) }
             } footer: {
-                Text("合并前会自动保留本机快照。恢复时会在当前空间新建一块画板，保留现有版本和原同步设置。")
+                Text("编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。")
             }
             if history.isEmpty { Text("尚无历史版本").foregroundStyle(.secondary) }
             ForEach(history) { entry in
@@ -369,6 +369,7 @@ private struct BoardHistoryPanel: View {
 
     private func reason(_ key: String) -> String {
         switch key {
+        case "auto": return String(localized: "自动保存")
         case "cloud": return String(localized: "含远端冲突项")
         case "merge": return String(localized: "自动合并前")
         case "conflict": return String(localized: "解决冲突前")

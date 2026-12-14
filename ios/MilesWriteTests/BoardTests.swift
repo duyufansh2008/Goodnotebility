@@ -468,3 +468,41 @@ extension BoardTests {
         XCTAssertThrowsError(try library.rename(active, to: "Cross-workspace"))
     }
 }
+
+extension BoardTests {
+    func testJournalReplaysOnceAndCannotFollowANewerCheckpoint() throws {
+        let id = try store.save(Board(drawing: sample()))
+        let before = try Data(contentsOf: store.url)
+        let tail = store.url.appendingPathExtension("ink")
+        try store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: id)
+        XCTAssertEqual(try Data(contentsOf: store.url), before)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        let interrupted = try Data(contentsOf: tail)
+        try store.save(store.load())
+        try interrupted.write(to: tail)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        XCTAssertEqual(try store.load().zoom, 2)
+        XCTAssertThrowsError(try store.save(Board(zoom: .nan)))
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+    }
+
+    @MainActor
+    func testAutomaticHistoryBoundAndIsolation() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        try book.store.save(Board(drawing: sample()))
+        try library.snapshotHistory(reason: "manual")
+        for i in 0..<15 {
+            try book.store.archiveAutosave(now: Date().addingTimeInterval(Double(i) * 301))
+        }
+        let history = try library.revisions()
+        XCTAssertEqual(history.filter { $0.reason == "auto" }.count, 12)
+        XCTAssertTrue(history.contains { $0.reason == "manual" })
+        let entry = try XCTUnwrap(history.first)
+        let copy = try library.restore(entry)
+        XCTAssertEqual(try copy.store.load().drawing.strokes.count, 1)
+        XCTAssertEqual(library.current.id, book.id)
+        try library.activate(subject: "other")
+        XCTAssertThrowsError(try library.restore(entry))
+    }
+}
