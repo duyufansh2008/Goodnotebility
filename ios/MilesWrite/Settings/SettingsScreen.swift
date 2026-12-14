@@ -422,6 +422,7 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
+        SettingsCard(String(localized: "系统集成")) { SystemPreferences() }
         card("画板") {
             toggle("自动命名", $autoName)
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")

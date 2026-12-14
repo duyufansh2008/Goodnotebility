@@ -15,6 +15,7 @@ struct MilesWriteApp: App {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.canvasID)
+                .modifier(StudyIndexing(library: library, account: account))
                 .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
@@ -23,7 +24,10 @@ struct MilesWriteApp: App {
                 .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                     Button("知道了") {}
                 } message: { Text(library.problem ?? "") }
-                .task { try? await account.refresh() }
+                .task {
+                    try? await account.refresh()
+                    if !Task.isCancelled { StudyAccess.shared.ready = true }
+                }
         }
     }
 }
@@ -67,6 +71,11 @@ enum DeskPanel: String, Identifiable {
 
 struct WritingDesk: View {
     @Environment(\.scenePhase) private var phase
+    @ObservedObject var access = StudyAccess.shared
+    @AppStorage("studyHandoff") var useHandoff = false
+    @AppStorage("studySpotlight") var spotlightTitles = false
+    @AppStorage("studyRecent") var recentTitles = false
+    @State var shortcutQuery = ""
     @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
     @Binding var showLibrary: Bool
@@ -134,7 +143,7 @@ struct WritingDesk: View {
     }
 
     var body: some View {
-        desk
+        systemActions(desk, busy: editorBusy)
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
@@ -171,6 +180,9 @@ struct WritingDesk: View {
                 if let item { photo = nil; importPhoto(item) }
             }
             .onOpenURL { url in
+                if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
+                if url.scheme == "mileswrite", url.host == "recent", recentTitles,
+                   let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
                     load(url)

@@ -657,6 +657,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         return issue
     }
 
+    func handoffKey(_ id: UUID) -> String? {
+        guard inAccountWorkspace, drive,
+              let data = try? Data(contentsOf: checkpointURL(for: id)),
+              let record = try? Self.validated(data), record.cursor != nil else { return nil }
+        return Library.key(subject + "|" + record.board)
+    }
+
     private func linkedBoards(in library: Library) -> Set<String> {
         Set(library.books.compactMap { book in
             guard let data = try? Data(contentsOf: checkpointURL(for: book.id)) else { return nil }

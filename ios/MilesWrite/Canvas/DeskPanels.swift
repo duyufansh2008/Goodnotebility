@@ -37,7 +37,7 @@ extension WritingDesk {
         case .search:
             BoardSearch(books: library.books, navigate: { book, destination in
                 searchSelection = (book, destination)
-            }, ask: { showLibrary = false; showTutor(auto: false) })
+            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery)
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -75,6 +75,7 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
+        shortcutQuery = ""
         cleanShare()
         // Opening a recording or document can present another sheet immediately.
         guard let selection = searchSelection else { return }

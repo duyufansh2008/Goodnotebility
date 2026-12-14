@@ -4,6 +4,7 @@ struct BoardSearch: View {
     let books: [Notebook]
     let navigate: (Notebook, Destination) -> Void
     var ask: (() -> Void)? = nil
+    var initialQuery: String = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("semanticSearch") private var semantic = false
@@ -81,6 +82,7 @@ struct BoardSearch: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("搜索画板")
+            .onAppear { if query.isEmpty { query = initialQuery } }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
