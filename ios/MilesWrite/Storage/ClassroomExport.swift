@@ -37,6 +37,35 @@ enum ClassroomExport {
         layout.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
     }
 
+    static func drawTable(_ item: BoardBlock, in context: CGContext) {
+        let grid = BoardTableLayout(rows: item.rows, frame: item.frame)
+        let body = UIFont.systemFont(ofSize: grid.fontSize)
+        let header = UIFont.systemFont(ofSize: grid.fontSize, weight: .semibold)
+        context.setLineWidth(0.55)
+        context.setStrokeColor(UIColor.gray.withAlphaComponent(0.36).cgColor)
+        for (r, row) in item.rows.enumerated() {
+            autoreleasepool {
+                let background = BoardTableLayout.background(r).cgColor
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: r == 0 ? header : body, .foregroundColor: UIColor.black
+                ]
+                for c in 0..<grid.columns {
+                    let box = grid.cell(r, c)
+                    context.setFillColor(background)
+                    context.fill(box)
+                    context.stroke(box)
+                    guard row.indices.contains(c), !row[c].isEmpty else { continue }
+                    let content = grid.content(box)
+                    context.saveGState()
+                    context.clip(to: box)
+                    (row[c] as NSString).draw(with: content, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                              attributes: attributes, context: nil)
+                    context.restoreGState()
+                }
+            }
+        }
+    }
+
     private static func overview(_ scene: Board) throws -> Data {
         let items = scene.blocks.filter { $0.kind != .recording }
         var extent = scene.drawing.strokes.isEmpty ? CGRect.null : scene.drawing.bounds
@@ -66,9 +95,7 @@ enum ClassroomExport {
                 if item.kind == .text {
                     autoreleasepool { drawText(item, fallback: scene.paper.foreground) }
                 } else if item.kind == .sheet {
-                    let text = item.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
-                    (text as NSString).draw(in: item.frame, withAttributes: [.font: UIFont.systemFont(ofSize: item.size),
-                                                       .foregroundColor: scene.paper.foreground])
+                    drawTable(item, in: context)
                 } else if item.kind == .pdf, item.pdfSizes != nil {
                     let pdf = try? Documents.document(item.data)
                     for page in PDFPageStrip(item).pages {

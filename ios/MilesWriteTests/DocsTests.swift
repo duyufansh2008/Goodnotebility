@@ -637,3 +637,24 @@ extension DocsTests {
         XCTAssertEqual(equation.text, formula)
     }
 }
+
+extension DocsTests {
+    func testClassroomTableDrawsLastRowAtBoardScale() {
+        let frame = CGRect(x: 0, y: 0, width: 380, height: 180)
+        var rows = Array(repeating: ["", ""], count: 20)
+        rows[0] = ["Header"]
+        let grid = BoardTableLayout(rows: rows, frame: frame)
+        XCTAssertEqual(grid.columns, 2)
+        XCTAssertEqual(grid.cell(19, 1).maxY, frame.maxY, accuracy: 0.01)
+        XCTAssertLessThan(grid.fontSize, grid.height)
+        func rendered(_ cells: [[String]]) -> Data? {
+            let sheet = BoardBlock(kind: .sheet, frame: frame, rows: cells, size: 22)
+            return UIGraphicsImageRenderer(size: frame.size).image { renderer in
+                ClassroomExport.drawTable(sheet, in: renderer.cgContext)
+            }.pngData()
+        }
+        let before = rendered(rows)
+        rows[19][1] = "Final answer"
+        XCTAssertNotEqual(before, rendered(rows))
+    }
+}
