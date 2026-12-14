@@ -19,6 +19,8 @@ bundle="build/Tests-$(uuidgen).xcresult"
 checks=()
 if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
   checks=(
+    -only-testing:MilesWriteTests/TutorPracticeTests
+    -only-testing:MilesWriteTests/TutorContextTests
     -only-testing:MilesWriteTests/PencilTests
     -only-testing:MilesWriteTests/BoardTests
     -only-testing:MilesWriteTests/CloudTests

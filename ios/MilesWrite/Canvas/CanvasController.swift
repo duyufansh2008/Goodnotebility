@@ -35,7 +35,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var strokeIndex: CanvasSpatialIndex?
     let voice = RecordingSession()
     private let store: BoardStore
-    private(set) var ready = false
+    @Published private(set) var ready = false
+    private var questionCards = [String: TutorMistake]()
+    private var questionMatches: Set<String>?
+    var onSavedBlocks: (([BoardBlock]) -> Void)?
+    private var editedBlocks = Set<String>()
+    var recognizesQuestionsSince = Date()
     var canLeaveAfterLoad: Bool { ready || status == .unreadable }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
@@ -666,9 +671,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // A selected diagram may be smaller than the distance between fingers.
         // A pinch centred on it should still move the object, not the paper.
         if instrument == .move, let selected, let center = hit(point(gesture)), center.id == selected,
-           [.image, .text, .sheet].contains(center.kind) { return center }
+           questionCards[center.id]?.locked != true, [.image, .text, .sheet].contains(center.kind) { return center }
         guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF,
-              targets[0].recording?.locked != true else { return nil }
+              targets[0].recording?.locked != true,
+              questionCards[targets[0].id] == nil || (instrument == .move && questionCards[targets[0].id]?.locked != true) else { return nil }
         return targets[0]
     }
 
@@ -1170,13 +1176,45 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         mount(item)
     }
 
+    // Question faces are resolved from the scoped ledger. The editable
+    // document only contains the geometry and the user's own ink / notes.
+    func displayQuestions(_ cards: [TutorMistake], matching: Set<String>?) {
+        guard ready else { return }
+        questionMatches = matching
+        questionCards = Dictionary(uniqueKeysWithValues: cards.map { ($0.faceID, $0) })
+        let removed = blocks.filter { $0.id.hasPrefix("q-") && questionCards[$0.id] == nil }
+        let existing = Set(blocks.map(\.id))
+        let additions = cards.filter { !existing.contains($0.faceID) }
+        if !removed.isEmpty || !additions.isEmpty {
+            var layout = blocks.filter { !$0.id.hasPrefix("q-") || questionCards[$0.id] != nil }
+            for item in removed {
+                unload(item.id)
+                if selected == item.id { selected = nil }
+            }
+            if !removed.isEmpty {
+                // Do not let undo recreate a layout whose record was deleted.
+                history.removeAllActions()
+                updateHistory()
+            }
+            if !additions.isEmpty {
+                QuestionLayout.place(additions, into: &layout, drawing: drawing)
+            }
+            blockIndex = nil
+            blocks = layout
+            changed()
+        }
+        for id in Array(hosts.keys) where questionCards[id] != nil { refresh(id) }
+        positionObjects()
+    }
+
     private func mount(_ item: BoardBlock) {
         let id = item.id
         if let activeSurface, activeSurface.id == id,
            let exercise = activeSurface.host as? UIHostingController<BlockContent> {
             exercise.rootView = BlockContent(block: item)
         }
-        let layer = BlockLayer(item: item, selected: selected == id, voice: voice)
+        let layer = BlockLayer(item: item, selected: selected == id, voice: voice,
+                               question: questionCards[id], dimmed: questionMatches?.contains(id) == false)
         if let host = hosts[id] { host.rootView = layer; return }
         let host = UIHostingController(rootView: layer)
         host.view.backgroundColor = .clear
@@ -1217,7 +1255,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
         if gestureRecognizer === drag {
             guard transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
-                  item.recording?.locked != true else { return false }
+                  item.recording?.locked != true, questionCards[item.id]?.locked != true else { return false }
             return instrument == .move || (item.kind == .recording && !fingerDrawing)
         }
         return true
@@ -1256,6 +1294,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         let position = point(gesture)
         let touched = hit(position)
+        if let item = touched, questionCards[item.id] != nil {
+            selected = item.id
+            if gesture === double { openSelected = true }
+            return
+        }
         if let item = touched, item.kind == .recording {
             let delta = CGPoint(x: position.x-item.frame.midX, y: position.y-item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
@@ -1311,7 +1354,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func commitTransform(_ result: BoardBlock) {
-        if result.id == recordingDraft?.id {
+        if let card = questionCards[result.id], let before = blocks.first(where: { $0.id == result.id }) {
+            guard card.locked != true, result.valid, result.frame.width >= 240, result.frame.height >= 160 else {
+                positionObjects()
+                return
+            }
+            let ink = QuestionLayout.movingInk(drawing, from: before, to: result)
+            change(result.id, to: result, drawing: ink)
+        } else if result.id == recordingDraft?.id {
             recordingDraft = result
             voice.savePlacement(result)
             refresh(result.id)
@@ -1433,6 +1483,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
+        if onSavedBlocks != nil {
+            if let block, QuestionIntake.changed(from: old, to: block) { editedBlocks.insert(id) }
+            else if block == nil { editedBlocks.remove(id) }
+        }
         blockIndex = nil
         if old?.pdfSizes != nil || block?.pdfSizes != nil {
             pdfPages.invalidateLayout(id)
@@ -1513,6 +1567,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func saved() {
         status = .saved
         if savedContentRevision != contentRevision { savedContentRevision = contentRevision }
+        if !editedBlocks.isEmpty {
+            let changed = allBlocks.filter { editedBlocks.contains($0.id) }
+            editedBlocks.removeAll()
+            if !changed.isEmpty { onSavedBlocks?(changed) }
+        }
     }
 
     private func retry(_ error: Error) {

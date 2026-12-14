@@ -452,7 +452,7 @@ final class EmbeddedInk {
         trace.includeFinger = view.drawingPolicy == .anyInput
         trace.zoom = max(0.01, view.zoomScale)
         trace.needsPredictions = false
-        trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
+        trace.pressureCurve = PencilPressure(rawValue: UserDefaults.standard.string(forKey: "pencilPressure") ?? "") ?? .standard
         if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }
         else { view.drawingGestureRecognizer.isEnabled = next == nil }
     }

@@ -25,6 +25,7 @@ struct AssistantPanel: View {
     var visible: CGRect?
     var selectedID: String?
     var locateSearch: ((SearchHit) -> Void)? = nil
+    var openQuestions: (() -> Void)? = nil
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
     @State private var showHistory = false
@@ -71,6 +72,7 @@ struct AssistantPanel: View {
     @State private var includeBoard = true
     @State private var includeHistory = true
     @State private var includeMemory = true
+    @State private var includePractice = true
     @State private var pinScreenshot = false
     @State private var confirmFormula = false
     @State private var following = true
@@ -152,7 +154,7 @@ struct AssistantPanel: View {
             TutorOfflineDesk(initial: message) { item in insert(item, nil) }
         }
         .sheet(isPresented: Binding(get: { memoryKey != nil }, set: { if !$0 { memoryKey = nil } })) {
-            if let memoryKey { TutorMemoryEditor(key: memoryKey, destination: destination) }
+            if let memoryKey { TutorMemoryEditor(key: memoryKey, destination: destination, workspace: library.workspace) }
         }
         .confirmationDialog("要将公式替换为固定值吗？", isPresented: $confirmFormula) {
             Button("替换公式", role: .destructive) { if let edit { accept(edit) } }
@@ -254,6 +256,7 @@ struct AssistantPanel: View {
         includeBoard = true
         includeHistory = true
         includeMemory = true
+        includePractice = true
         pinScreenshot = false
         offline = false
         source = nil
@@ -288,6 +291,9 @@ struct AssistantPanel: View {
                     }
                     Toggle("附带对话历史", isOn: $includeHistory)
                     Toggle("附带个人记忆和笔记", isOn: $includeMemory)
+                    if QuestionIntake.enabled(library.workspace) {
+                        Toggle("收录到题目本", isOn: $includePractice)
+                    }
                 } footer: {
                     Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
                     Text(verbatim: destination)
@@ -335,6 +341,7 @@ struct AssistantPanel: View {
 
     private var historyMenu: some View {
         Menu {
+            if let openQuestions { Button("题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
             Button("错题本", systemImage: "book.closed") { practiceSheet = .library }
             Button("个人记忆", systemImage: "person.crop.circle") {
                 do { memoryKey = try TutorRoute(account: account).memoryKey }
@@ -807,7 +814,15 @@ struct AssistantPanel: View {
             let memory = try TutorMemory.load(route.memoryKey)
             let early = useHistory && memory.recall ? thread.recall(question, provider: route.providerID) : ""
             let notes = includeMemory ? thread.study(provider: route.providerID, question: question, ink: "", recognized: "") : ""
-            let contextNotes = [includeMemory ? memory.prompt : "", notes].filter { !$0.isEmpty }.joined(separator: "\n")
+            let collect = includePractice && QuestionIntake.enabled(context)
+            let remember = collect && includeMemory && memory.enabled && memory.automatic != false
+            let practice = TutorMistakeStore.shared
+            var summary = ""
+            if remember {
+                let patterns = try? await practice.patterns(context, provider: route.providerID, since: memory.cleared)
+                summary = memory.guidance(patterns ?? [], question: question)
+            }
+            let contextNotes = [includeMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
             let available = searchEnabled ? blocks() : []
             let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: viewport())
             var catalog = TutorCatalog(files, question: question, visible: viewport(), selectedID: selectedID, adaptive: true)
@@ -840,7 +855,8 @@ struct AssistantPanel: View {
                       catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var first: Int?
-                var body: TutorJSON = ["question": question, "language": Tutor.language,
+                let summarize = collect && (QuestionIntake.problem(question) || selection != nil)
+                var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(question) : question, "language": Tutor.language,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if let picture { body["image"] = picture }
@@ -918,8 +934,9 @@ struct AssistantPanel: View {
                                      snippets: catalog.excerpts, anchor: marked ?? selection?.ink.bounds, diagram: diagram,
                                      sourceFocusID: selection?.id,
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),
-                                     firstTextMS: first, requests: calls, inputBytes: sentBytes)
+                                     firstTextMS: first, requests: calls, inputBytes: sentBytes, excludeFromPractice: !collect)
                 // A proposal is always a preview. Only the local Add or Apply buttons commit changes.
+                let prior = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
                 delivery.complete(outgoing.id)
                 thread.turns.append(turn)
                 thread.updated = Date()
@@ -927,6 +944,18 @@ struct AssistantPanel: View {
                 history.insert(thread, at: 0)
                 save()
                 partial = ""
+                if collect {
+                    do {
+                        try await practice.intake(turn, in: context, book: current.id, prior: prior, useMemory: remember)
+                        if remember && route.isCurrent(account) && context == library.workspace {
+                            var latest = try TutorMemory.load(route.memoryKey)
+                            let before = latest
+                            latest.learn(question)
+                            if latest != before { try latest.save(route.memoryKey) }
+                        }
+                    } catch is CancellationError {}
+                    catch { errorText = error.localizedDescription }
+                }
                 break
             }
         }

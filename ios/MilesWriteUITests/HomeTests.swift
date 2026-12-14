@@ -54,6 +54,40 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
+    @MainActor
+    func testQuestionBoardEntryAndPersistence() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let entry = app.buttons["library-questions"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        entry.tap()
+        let add = app.buttons["questions-add"].firstMatch
+        XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        capture(app, "Question board start")
+        add.tap()
+        let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Solve 2x + 5 = 17")
+        app.buttons["questions-save"].firstMatch.tap()
+        let close = app.buttons["questions-close"].firstMatch
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let next = app.buttons["questions-待作答"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        capture(app, "Question board")
+        close.tap()
+        XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        entry.tap()
+        let search = app.buttons["questions-index"].firstMatch
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2x + 5")).firstMatch.waitForExistence(timeout: 8))
+        capture(app, "Question index")
+    }
+
     private func capture(_ app: XCUIApplication, _ name: String) {
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = name

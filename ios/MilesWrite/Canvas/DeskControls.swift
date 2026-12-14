@@ -292,6 +292,8 @@ extension WritingDesk {
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
                                   tutorVisible = false
                                   openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds))
+                              }, openQuestions: {
+                                  if saveCurrent() { tutorVisible = false; showQuestions = true }
                               })
         }.id(account.subject)
     }
@@ -424,6 +426,12 @@ extension WritingDesk {
                     .accessibilityLabel("智能整理").disabled(selectedInk.strokes.count > 2500)
                 Button { panel = .equation } label: { icon("function") }.accessibilityLabel("识别公式")
                 Menu {
+                    Button("加入题目本", systemImage: "book.pages") {
+                        if let focus = TutorFocus(selectedInk), saveCurrent() {
+                            questionSeed = focus
+                            showQuestions = true
+                        }
+                    }
                     lassoTransforms(includeLabels: false)
                     if board.hasLassoLabels {
                         Section("连同圈内文字") { lassoTransforms(includeLabels: true) }

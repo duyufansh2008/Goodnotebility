@@ -1,4 +1,5 @@
 import SwiftUI
+import PencilKit
 import CryptoKit
 
 enum TutorPracticeSheet: Identifiable {
@@ -28,19 +29,35 @@ struct TutorMistake: Codable, Equatable, Identifiable {
     var step = 0
     var due = Date()
     var isCard = false
+    var outcome: QuestionState?
+    var previouslyWrong: Bool?
+    var source: QuestionSource?
+    var otherSources: [QuestionSource]?
+    var attempts: [QuestionAttempt]?
+    var followups: [String]?
+    var starred: Bool?
+    var subject: String?
+    var tag: String?
+    var provider: String?
+    var locked: Bool?
+    var created: Date?
 
     mutating func grade(_ rating: Grade, attempt: String, now: Date = Date()) {
         self.attempt = attempt.tutorTrim.tutorLimit(1200)
         reviews += 1
         switch rating {
         case .again:
+            record(.wrong, response: attempt, feedback: reason, now: now)
             step = 0
             misses += 1
             due = now.addingTimeInterval(10 * 60)
         case .difficult:
+            record(.studying, response: attempt, feedback: "", now: now)
             step = max(0, step - 1)
             due = now.addingTimeInterval(86_400)
         case .correct:
+            record(step >= 2 ? .mastered : state == .wrong ? .corrected : .correct,
+                   response: attempt, feedback: "", now: now)
             let days = [1, 3, 7, 14, 30, 60, 90]
             let index = min(max(0, step), days.count - 1)
             due = now.addingTimeInterval(86_400 * Double(days[index]))
@@ -48,8 +65,7 @@ struct TutorMistake: Codable, Equatable, Identifiable {
         }
     }
 
-    /// This is only a prefill. Nothing is stored until the student has
-    /// reviewed the question, error and correction in the sheet.
+    /// Extract a labelled field without consuming the sign of an equation.
     static func field(_ names: [String], in answer: String) -> String? {
         let trim = CharacterSet(charactersIn: " \t*#:：「」『』【】")
         for line in answer.prefix(6000).split(separator: "\n") {
@@ -79,7 +95,14 @@ actor TutorMistakeStore {
 
     init(root: URL = .applicationSupportDirectory) { self.root = root }
 
-    private func folder(_ scope: String) -> URL {
+    private var database: (String, QuestionLedger)?
+    func ledger(_ scope: String) throws -> QuestionLedger {
+        if let database, database.0 == scope { return database.1 }
+        let next = try QuestionLedger(folder: folder(scope))
+        database = (scope, next)
+        return next
+    }
+    nonisolated func folder(_ scope: String) -> URL {
         let key = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
         return root.appending(path: "Tutor/Practice", directoryHint: .isDirectory)
             .appending(path: key, directoryHint: .isDirectory)
@@ -95,47 +118,31 @@ actor TutorMistakeStore {
     }
 
     func read(_ scope: String) throws -> [TutorMistake] {
-        do {
-            let data = try Data(contentsOf: folder(scope).appending(path: "Cards.plist"))
-            let cards = try PropertyListDecoder().decode([TutorMistake].self, from: data)
-            guard Set(cards.map(\.id)).count == cards.count else { throw CocoaError(.fileReadCorruptFile) }
-            return cards.sorted { $0.due < $1.due }
-        } catch CocoaError.fileReadNoSuchFile { return [] }
+        try ledger(scope).cards().sorted { $0.due < $1.due }
     }
 
     @discardableResult
     func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil) throws -> [TutorMistake] {
-        var cards = try read(scope)
-        guard let id = previous?.id ?? new?.id,
-              cards.first(where: { $0.id == id }) == previous, new == nil || new?.id == id
-        else { throw TutorError("这道题已保存或已更改，请重新打开错题本。") }
-        cards.removeAll { $0.id == id }
-        if let new {
-            guard cards.count < 512, !new.prompt.tutorTrim.isEmpty, !new.solution.tutorTrim.isEmpty,
-                  new.prompt.utf16.count <= 1800, new.reason.utf16.count <= 800,
-                  new.solution.utf16.count <= 6000, new.topic.utf16.count <= 80,
-                  new.attempt.utf16.count <= 1200 else { throw TutorError("请精简题目或清理旧卡片。") }
-            cards.append(new)
+        let db = try ledger(scope)
+        let id = try db.transaction {
+            guard let id = previous?.id ?? new?.id, try db.cards(id: id).first == previous, new == nil || new?.id == id
+            else { throw TutorError("这道题已保存或已更改，请重新打开错题本。") }
+            if let new {
+                guard !new.prompt.tutorTrim.isEmpty,
+                      new.prompt.utf16.count <= 1800, new.reason.utf16.count <= 800,
+                      new.solution.utf16.count <= 6000, new.topic.utf16.count <= 80,
+                      new.attempt.utf16.count <= 1200 else { throw TutorError("请精简题目或清理旧卡片。") }
+                if let image {
+                    guard image.count <= 1_500_000 else { throw TutorError("图片过大，请取消保存预览。") }
+                    try image.write(to: imageURL(scope, id: id), options: [.atomic, .completeFileProtection])
+                }
+                try db.put(new)
+            } else { try db.remove(id) }
+            return id
         }
-        var directory = folder(scope)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var properties = URLResourceValues()
-        properties.isExcludedFromBackup = true
-        try directory.setResourceValues(properties)
         let photo = imageURL(scope, id: id)
-        if let image, previous == nil {
-            guard image.count <= 1_500_000 else { throw TutorError("图片过大，请取消保存预览。") }
-            try image.write(to: photo, options: [.atomic, .completeFileProtection])
-        }
-        do {
-            try PropertyListEncoder().encode(cards)
-                .write(to: directory.appending(path: "Cards.plist"), options: [.atomic, .completeFileProtection])
-        } catch {
-            if image != nil && previous == nil { try? FileManager.default.removeItem(at: photo) }
-            throw error
-        }
         if new == nil, FileManager.default.fileExists(atPath: photo.path) { try FileManager.default.removeItem(at: photo) }
-        return cards.sorted { $0.due < $1.due }
+        return try read(scope)
     }
 }
 
@@ -162,7 +169,16 @@ struct TutorMistakeBook: View {
                 case .library: catalog
                 case .save(let turn, let focus):
                     TutorMistakeEditor(turn: turn, focus: focus, book: library.current.id) { item, image in
-                        store(nil, item, image)
+                        let previous = cards.first { $0.id == turn.id || $0.origin.turn == turn.id ||
+                            $0.otherSources?.contains(where: { $0.turn == turn.id }) == true }
+                        var updated = previous ?? item
+                        updated.prompt = item.prompt
+                        updated.solution = item.solution
+                        updated.reason = item.reason
+                        updated.topic = item.topic
+                        updated.isCard = item.isCard
+                        updated.outcome = item.isCard ? .studying : .wrong
+                        store(previous, updated, image)
                     }
                 }
             }
@@ -194,6 +210,7 @@ struct TutorMistakeBook: View {
 
     private var catalog: some View {
         let now = Date()
+        let cards = self.cards.filter { $0.wasWrong || $0.isCard }
         let due = cards.filter { $0.due <= now }
         let matches = (dueOnly ? due : cards).filter { item in
             query.isEmpty || item.prompt.localizedStandardContains(query) ||
@@ -281,7 +298,7 @@ struct TutorMistakeBook: View {
                 guard library.workspace == workspace else { return }
                 cards = list
                 selection = []
-                if before == nil { dismiss() }
+                if case .save = page { dismiss() }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -354,14 +371,16 @@ private struct TutorMistakeEditor: View {
     }
 }
 
-private struct TutorCardReview: View {
+struct TutorCardReview: View {
     let card: TutorMistake
     let workspace: String
     let locate: (() -> Void)?
     let variation: () -> Void
     let save: (TutorMistake) -> Void
+    var sourceAction: ((QuestionSource) -> Void)?
 
     @State private var revealed = false
+    @State private var scratch = PKCanvasView()
     @State private var attempt = ""
     @State private var image: UIImage?
 
@@ -374,12 +393,43 @@ private struct TutorCardReview: View {
                         .accessibilityLabel("圈选笔迹")
                 }
                 if let locate { Button("回到原题", systemImage: "arrow.up.right.square", action: locate) }
+                if let sourceAction, let links = card.otherSources, !links.isEmpty {
+                    Menu("其他来源") {
+                        ForEach(links.indices, id: \.self) { index in
+                            Button("来源 \(index + 1)") { sourceAction(links[index]) }
+                        }
+                    }
+                }
                 TextField("先写下你的解答", text: $attempt, axis: .vertical).lineLimit(2...8)
+            }
+            Section("手写解答") {
+                QuestionScratch(view: scratch).frame(height: 210)
+                Button("清空草稿") { scratch.drawing = PKDrawing() }
             }
             if revealed {
                 Section("订正或答案") {
                     if !card.reason.isEmpty { Text(verbatim: card.reason).foregroundStyle(.secondary) }
-                    TutorMarkdown(source: card.solution)
+                    if card.solution.isEmpty { Text("尚未填写答案").foregroundStyle(.secondary) }
+                    else { TutorMarkdown(source: card.solution) }
+                    if let notes = card.followups, !notes.isEmpty {
+                        DisclosureGroup("追问与讲解") {
+                            ForEach(notes.indices, id: \.self) { i in Text(verbatim: notes[i]) }
+                        }
+                    }
+                    if let attempts = card.attempts, !attempts.isEmpty {
+                        DisclosureGroup("作答记录") {
+                            ForEach(attempts.indices.reversed(), id: \.self) { i in
+                                let item = attempts[i]
+                                Text(LocalizedStringKey(item.result.rawValue)).font(.headline)
+                                Text(item.date, style: .date).font(.caption)
+                                if !item.response.isEmpty { Text(verbatim: item.response) }
+                                if let bytes = item.ink, let drawing = try? PKDrawing(data: bytes) {
+                                    Image(uiImage: drawing.image(from: drawing.bounds.insetBy(dx: -5, dy: -5), scale: 1))
+                                        .resizable().scaledToFit().frame(maxHeight: 180)
+                                }
+                            }
+                        }
+                    }
                     if !card.attempt.isEmpty {
                         DisclosureGroup("上次作答") { Text(verbatim: card.attempt) }
                     }
@@ -387,7 +437,7 @@ private struct TutorCardReview: View {
                 Section("这次掌握得怎样？") {
                     Button("再练一次") { rate(.again) }
                     Button("有点难") { rate(.difficult) }
-                    Button("已掌握") { rate(.correct) }
+                    Button("答对了") { rate(.correct) }
                 }
                 Section {
                     Button("准备一道变式题", systemImage: "wand.and.stars", action: variation)
@@ -396,7 +446,7 @@ private struct TutorCardReview: View {
                 Button("查看答案") { revealed = true }
             }
         }
-        .navigationTitle(LocalizedStringKey(card.isCard ? "复习卡" : "错题"))
+        .navigationTitle(LocalizedStringKey(card.isCard ? "复习卡" : card.state.rawValue))
         .task(id: card.id) {
             if let data = try? await TutorMistakeStore.shared.picture(workspace, id: card.id) {
                 image = UIImage(data: data)
@@ -407,6 +457,20 @@ private struct TutorCardReview: View {
     private func rate(_ rating: TutorMistake.Grade) {
         var updated = card
         updated.grade(rating, attempt: attempt)
+        if !scratch.drawing.strokes.isEmpty, let count = updated.attempts?.count, count > 0 {
+            updated.attempts?[count - 1].ink = scratch.drawing.dataRepresentation()
+        }
         save(updated)
     }
+}
+
+private struct QuestionScratch: UIViewRepresentable {
+    let view: PKCanvasView
+    func makeUIView(context: Context) -> PKCanvasView {
+        view.drawingPolicy = .anyInput
+        view.tool = PKInkingTool(.pen, color: .black, width: 3)
+        view.isScrollEnabled = false
+        return view
+    }
+    func updateUIView(_ view: PKCanvasView, context: Context) {}
 }

@@ -7,6 +7,10 @@ struct TutorMemory: Codable, Equatable {
     var preferences = ""
     var enabled = true
     var recall = true
+    var automatic: Bool?
+    var learned: [String]?
+    var ignored: [String]?
+    var cleared: Date?
 
     static func location(_ key: String) -> URL {
         let id = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -70,6 +74,8 @@ extension TutorThread {
 struct TutorMemoryEditor: View {
     let key: String
     let destination: String
+    let workspace: String
+    @State private var patterns: [LearningPattern] = []
     @Environment(\.dismiss) private var dismiss
     @State private var memory = TutorMemory()
     @State private var error = ""
@@ -88,6 +94,19 @@ struct TutorMemoryEditor: View {
                     Text(verbatim: destination)
                 }
                 Section {
+                    Toggle("自动总结学习记忆", isOn: Binding(get: { memory.automatic != false }, set: { memory.automatic = $0 }))
+                    if memory.automatic != false {
+                        ForEach(memory.learned ?? [], id: \.self) { label in
+                            memoryRow(label, key: label)
+                        }
+                        ForEach(patterns.filter { !(memory.ignored ?? []).contains($0.topic) }) { item in
+                            memoryRow(item.summary, key: item.topic)
+                        }
+                    }
+                } footer: {
+                    Text("从明确的讲解偏好和同一知识点的多道题中总结。只随相关问题发送摘要，手动偏好优先。")
+                }.disabled(!memory.enabled)
+                Section {
                     Toggle("延续本题早期条件", isOn: $memory.recall)
                 } footer: {
                     Text("仅从本次对话选取最初题设和相关更正。新对话从头开始。")
@@ -97,12 +116,18 @@ struct TutorMemoryEditor: View {
             }
             .navigationTitle("个人记忆").navigationBarTitleDisplayMode(.inline)
             .task(id: key) {
-                do { memory = try TutorMemory.load(key); ready = true }
+                do {
+                    memory = try TutorMemory.load(key)
+                    ready = true
+                    if let provider = key.split(separator: "|").last {
+                        patterns = try await TutorMistakeStore.shared.patterns(workspace, provider: String(provider), since: memory.cleared)
+                    }
+                }
                 catch { self.error = error.localizedDescription }
             }
             .confirmationDialog("清除个人记忆？", isPresented: $erase) {
                 Button("清除个人记忆", role: .destructive) {
-                    memory = TutorMemory(enabled: false, recall: false)
+                    memory = TutorMemory(enabled: false, recall: false, automatic: false, cleared: Date())
                     save()
                 }
             }
@@ -112,6 +137,17 @@ struct TutorMemoryEditor: View {
                     Button("保存") { save() }.disabled(!ready || memory.background.utf16.count > 500 || memory.preferences.utf16.count > 500)
                 }
             }
+        }
+    }
+
+    private func memoryRow(_ text: String, key: String) -> some View {
+        HStack {
+            Text(verbatim: text)
+            Spacer()
+            Button("忘记") {
+                memory.ignored = (memory.ignored ?? []) + [key]
+                memory.learned?.removeAll { $0 == key }
+            }.buttonStyle(.borderless)
         }
     }
 

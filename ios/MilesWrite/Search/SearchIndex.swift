@@ -170,7 +170,7 @@ actor BoardSearchIndex {
     }
 
     private var warming = Set<String>()
-    func warm(_ book: Notebook) async {
+    func warm(_ book: Notebook, intake: (scope: String, since: Date)? = nil) async {
         do {
             try SearchModel.checkPower()
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
@@ -182,12 +182,12 @@ actor BoardSearchIndex {
             guard warming.insert(request).inserted else { return }
             defer { warming.remove(request) }
             if try store.center(key(book, ink: false), revision: initial) != nil {
-                try await update(book, ink: true, background: true)
+                try await update(book, ink: true, background: true, intake: intake)
                 return
             }
             let snapshot = (version: initial, board: try book.store.load())
             try await update(book, ink: false, background: true, snapshot: snapshot)
-            try await update(book, ink: true, background: true, snapshot: snapshot)
+            try await update(book, ink: true, background: true, snapshot: snapshot, intake: intake)
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
@@ -256,7 +256,7 @@ actor BoardSearchIndex {
 
     @discardableResult
     func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false,
-                snapshot: (version: String, board: Board)? = nil) async throws -> CGPoint {
+                snapshot: (version: String, board: Board)? = nil, intake: (scope: String, since: Date)? = nil) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
@@ -269,7 +269,7 @@ actor BoardSearchIndex {
         let board = try snapshot?.board ?? book.store.load()
         let interval = BoardSignposts.begin("Index update")
         defer { BoardSignposts.end("Index update", interval) }
-        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id))
+        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id), since: intake?.since)
         if ink {
             try await recognizeBoard(board, key: refresh ? nil : id, into: &parts)
         } else {
@@ -297,6 +297,13 @@ actor BoardSearchIndex {
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
+        if let intake, !parts.newRows.isEmpty, QuestionIntake.enabled(intake.scope) {
+            let events = parts.newRows.flatMap { row -> [QuestionEvent] in
+                let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds)
+                return QuestionIntake.fromText(row.text, source: source, uncertain: true)
+            }
+            try await TutorMistakeStore.shared.collect(events, scope: intake.scope)
+        }
         return board.center
     }
 
@@ -531,6 +538,8 @@ actor BoardSearchIndex {
 
     private struct Parts {
         let previous: Set<String>
+        var since: Date?
+        var newRows = [Entry]()
         var keep = Set<String>()
         var changes = [String: [Entry]]()
         mutating func reuse(_ id: String) -> Bool {
@@ -566,6 +575,11 @@ actor BoardSearchIndex {
             if let block {
                 results = results.map { Entry(text: $0.text, label: searchText("手写批注"), point: point,
                                              block: block.id, page: page, alternatives: $0.alternatives) }
+            }
+            // Only consume fresh local handwriting. A cold index must never
+            // import a user's old notebook as a side effect of a new stroke.
+            if let since = parts.since, row.strokes.allSatisfy({ $0.path.creationDate >= since }) {
+                parts.newRows.append(contentsOf: results)
             }
             parts.changes[id] = results
             await Task.yield()
