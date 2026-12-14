@@ -46,9 +46,22 @@ final class LiveInk {
     private let forecast = CAShapeLayer()
     private let outline = CAShapeLayer()
     private var chunks = [CAShapeLayer]()
-    private var metal: MetalInk?
+    private var metal: MetalInk? {
+        didSet {
+            metal?.onFirstFrame = { [weak self] source in
+                guard let self, self.metal === source, self.drawingOnMetal else { return }
+                self.removeFallback()
+            }
+        }
+    }
+
+    private func removeFallback() {
+        chunks.forEach { $0.removeFromSuperlayer() }
+        chunks.removeAll(keepingCapacity: true)
+    }
     private var drawingOnMetal = false
-    private weak var canvas: PKCanvasView?
+    private var frameChanges = InkFrameChanges()
+    private weak var canvas: UIView?
     var preferMetal = false {
         didSet {
             guard preferMetal != oldValue else { return }
@@ -94,7 +107,9 @@ final class LiveInk {
     var metalAttached: Bool { metal != nil && canvas != nil }
     var isActive: Bool { model != nil }
 
-    func attach(to canvas: PKCanvasView) {
+    func prepareForDisplay() { metal?.prepare() }
+
+    func attach(to canvas: UIView) {
         self.canvas = canvas
         if preferMetal { metal = MetalInk(); metal?.attach(to: canvas) }
         canvas.layer.addSublayer(group)
@@ -137,8 +152,8 @@ final class LiveInk {
         prompt.center = CGPoint(x: max(bounds.minX + margin, min(bounds.maxX - margin, center.x)),
                                 y: center.y > bounds.maxY - 90 ? center.y - 50 : center.y + 50)
         prompt.isHidden = false
-        canvas.bringSubviewToFront(orb)
-        canvas.bringSubviewToFront(prompt)
+        orb.superview?.bringSubviewToFront(orb)
+        prompt.superview?.bringSubviewToFront(prompt)
         UIAccessibility.post(notification: .announcement, argument: prompt.text)
         guard !UIAccessibility.isReduceMotionEnabled else { group.isHidden = true; return }
         let scale = CAKeyframeAnimation(keyPath: "transform.scale")
@@ -170,6 +185,7 @@ final class LiveInk {
     }
 
     func cancel() {
+        frameChanges = InkFrameChanges()
         metal?.hide()
         drawingOnMetal = false
         hold?.invalidate()
@@ -181,8 +197,7 @@ final class LiveInk {
         consumed = false
         expiry?.invalidate()
         expiry = nil
-        chunks.forEach { $0.removeFromSuperlayer() }
-        chunks.removeAll(keepingCapacity: true)
+        removeFallback()
         forecast.path = nil
         outline.path = nil
         previewShape = nil
@@ -196,13 +211,15 @@ final class LiveInk {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if model == nil {
-            drawingOnMetal = preferMetal && metal != nil && !board.lowPower
+        let firstContact = model == nil
+        if firstContact {
+            // Keep the first stroke on Core Animation if the GPU is still warming.
+            drawingOnMetal = preferMetal && !board.lowPower && metal?.canStartStroke() == true
             let zoom = board.canvas.zoomScale
             model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
             let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
             model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
-            group.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            InkLayout.position(group, in: board.canvas.bounds, zoom: zoom)
             sourceColor = board.tools.baseColor(board.instrument)
             color = Paper.displayInk(sourceColor, dark: board.darkPaper)
             group.opacity = board.instrument == .marker ? 0.46 : 1
@@ -230,22 +247,12 @@ final class LiveInk {
                                   changedFrom: trace.dirtyIndex,
                                   presentationTime: board.trace.estimatedPresentationTime) ?? 0
         guard let model, !model.points.isEmpty else { return }
-        // A submitted GPU command may not have produced a visible frame yet.
-        // Show the contact immediately, including taps and short strokes.
-        if drawingOnMetal && model.points.count > 1 {
-            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
+        // Every sample, including revised pressure, has been incorporated.
+        // Only presentation is deferred. A tap must be visible before the first callback.
+        frameChanges.invalidate(from: dirty)
+        if firstContact || !board.meter.driving || board.view.window == nil {
+            displayPending(interval: model.frameDuration, meter: board.meter, immediate: true)
         }
-        if drawingOnMetal && metal?.hasVisibleFrame == true {
-            chunks.forEach { $0.removeFromSuperlayer() }
-            chunks.removeAll(keepingCapacity: true)
-        } else {
-            renderLayers(model, dirty: dirty)
-        }
-        expiry?.invalidate()
-        if !model.predicted.isEmpty && !(drawingOnMetal && model.instrument == .marker) {
-            forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
-            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
-        } else { forecast.path = nil }
         if board.askGesture {
             if oldDeadline != model.holdDeadline {
                 pressed = nil
@@ -276,6 +283,30 @@ final class LiveInk {
         }
     }
 
+    func displayPending(interval: TimeInterval, meter: FrameMonitor, immediate: Bool = false) {
+        guard let dirty = frameChanges.take(), !consumed, snapped == nil else { return }
+        if interval.isFinite && interval > 0 { model?.frameDuration = min(interval, 1.0 / 30) }
+        guard let model, !model.points.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        // A submitted GPU command may not have produced a visible frame yet.
+        // Show the contact immediately, including taps and short strokes.
+        if !immediate && drawingOnMetal && model.points.count > 1 {
+            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
+            if drawingOnMetal { meter.submittedMetalFrame() }
+        }
+        if !drawingOnMetal || metal?.hasVisibleFrame != true {
+            renderLayers(model, dirty: dirty)
+        }
+        expiry?.invalidate()
+        if !model.predicted.isEmpty, model.predictionExpiry > ProcessInfo.processInfo.systemUptime,
+           !(drawingOnMetal && model.instrument == .marker) {
+            forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
+            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
+        } else { forecast.path = nil }
+    }
+
     private func renderLayers(_ model: InkModel, dirty: Int) {
         let count = (model.points.count + stride - 1) / stride
         while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
@@ -289,7 +320,7 @@ final class LiveInk {
             }
             let lower = max(0, index * stride - 1)
             let upper = min((index + 1) * stride, model.points.count)
-            chunks[index].path = model.path(model.points[lower..<upper])
+            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index])
         }
     }
 

@@ -46,6 +46,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sample.frames, 21)
         XCTAssertEqual(sample.p95, 1.0 / 60, accuracy: 0.00001)
         XCTAssertEqual(sample.fps, 51)
+        XCTAssertEqual(sample.p99, 0.08, accuracy: 0.00001)
     }
 
     func testPDFSelectionAndViewportFit() {
@@ -171,6 +172,7 @@ extension SettingsTests {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
         state.writing = true
+        XCTAssertTrue(state.shouldWait(.thumbnail))
         XCTAssertTrue(state.shouldWait(.recordedSpeech))
         XCTAssertTrue(state.shouldWait(.indexing))
         XCTAssertTrue(state.shouldWait(.summary))

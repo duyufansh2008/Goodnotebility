@@ -108,7 +108,7 @@ final class MetalInkResources: @unchecked Sendable {
 /// fallback. Never wait for compilation, a drawable or a frame slot on input.
 @MainActor
 final class MetalInk {
-    private weak var canvas: PKCanvasView?
+    private weak var canvas: UIView?
     private let layer = CAMetalLayer()
     private var resources: MetalInkResources?
     private var occupied = [false, false]
@@ -117,6 +117,7 @@ final class MetalInk {
     private var acquiring = false
     private var epoch = 0
     var hasVisibleFrame: Bool { !layer.isHidden }
+    var onFirstFrame: ((MetalInk) -> Void)?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
@@ -143,13 +144,19 @@ final class MetalInk {
         DispatchQueue.main.async { retired.layer.removeFromSuperlayer() }
     }
 
-    func attach(to canvas: PKCanvasView) {
+    func attach(to canvas: UIView) {
         self.canvas = canvas
         canvas.layer.addSublayer(layer)
         prepare()
     }
 
-    private func prepare() {
+    // Never wait on compilation or drawable acquisition for a new stroke.
+    func canStartStroke() -> Bool {
+        prepare()
+        return resources != nil && reserved != nil && canvas?.bounds == layer.frame
+    }
+
+    func prepare() {
         guard resources != nil, let canvas, !canvas.bounds.isEmpty,
               canvas.window?.windowScene?.activationState == .foregroundActive else { return }
         let rect = canvas.bounds
@@ -240,7 +247,12 @@ final class MetalInk {
                 self.occupied[slot] = false
                 guard token == self.epoch else { return }
                 if !ok { self.resources = nil; self.hide(); return }
+                guard self.layer.isHidden else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.onFirstFrame?(self)
                 self.layer.isHidden = false
+                CATransaction.commit()
             }
         }
         command.commit()

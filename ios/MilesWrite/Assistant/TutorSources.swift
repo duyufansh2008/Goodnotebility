@@ -92,7 +92,7 @@ enum TutorSources {
 
     /// A single page, including only its own annotations. Rendering and JPEG encoding
     /// stay on the cooperative executor in the live asynchronous inspection path.
-    static func pageDetail(_ item: BoardBlock, page: Int) throws -> (text: String?, image: String) {
+    static func pageDetail(_ item: BoardBlock, page: Int, imageBudget: Int? = nil) throws -> (text: String?, image: String) {
         try Task.checkCancellation()
         var copy = item
         copy.mode = "single"
@@ -111,11 +111,11 @@ enum TutorSources {
         guard let image = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf)
         else { throw TutorError("这页没有可用预览") }
         try Task.checkCancellation()
-        return (text, try Tutor.image(image))
+        return (text, try Tutor.image(image, budget: imageBudget))
     }
 
-    static func preparedPage(_ item: BoardBlock, page: Int) async throws -> (text: String?, image: String) {
-        try autoreleasepool { try pageDetail(item, page: page) }
+    static func preparedPage(_ item: BoardBlock, page: Int, imageBudget: Int? = nil) async throws -> (text: String?, image: String) {
+        try autoreleasepool { try pageDetail(item, page: page, imageBudget: imageBudget) }
     }
 
     static func target(in files: [BoardBlock], question: String, selected: String?) -> BoardBlock? {
@@ -144,7 +144,11 @@ extension TutorCatalog {
     @MainActor
     mutating func prefetch(question: String, current: [BoardBlock]) async throws {
         let pages = TutorSources.requestedPages(question)
-        guard !pages.isEmpty, reads.count < limit,
+        if pages.isEmpty {
+            try await readPhotos(current: current)
+            return
+        }
+        guard reads.count < limit,
               !["不要", "不看", "别看", "別看", "不用", "除外", "跳过", "跳過", "exclude", "except", "do not", "don't", "skip"]
                 .contains(where: { question.localizedStandardContains($0) }),
               let file = TutorSources.target(in: items, question: question, selected: selectedID),

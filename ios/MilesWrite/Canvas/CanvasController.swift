@@ -21,6 +21,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     private let background = PaperView()
     private let objects = UIView()
+    // Keep ink above PencilKit's lazily created drawing and scroll subviews.
+    // Use the scroll view's bounds so all existing board coordinates stay valid.
+    let inkSurface = UIView()
+    private var restoring = false
+    private var erasePending = false
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
@@ -40,6 +45,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var lastCheckpoint = ContinuousClock.now
     private var previous = Instrument.eraser
     private var fingerDrawing = false
+    private var panTouchTypes: [NSNumber]?
     // The live recording uses the same world coordinates and gestures as a
     // saved object. Its unfinished audio belongs to the crash recovery draft.
     private(set) var recordingDraft: BoardBlock?
@@ -88,16 +94,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func displayDrawing(_ source: PKDrawing, remember: Bool) -> PKDrawing {
         if remember { originalInk.removeAll(keepingCapacity: true) }
-        guard darkPaper else { return source }
-        var strokes = source.strokes
-        for i in strokes.indices {
-            let ink = strokes[i].ink
-            let color = Paper.displayInk(ink.color, dark: true)
-            guard !color.isEqual(ink.color) else { continue }
-            if remember { originalInk[strokes[i].path.creationDate] = ink }
-            strokes[i].ink = PKInk(ink.inkType, color: color)
+        return Paper.displayDrawing(source, dark: darkPaper) { date, ink in
+            if remember { originalInk[date] = ink }
         }
-        return PKDrawing(strokes: strokes)
     }
 
     var drawing: PKDrawing {
@@ -269,11 +268,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     override func loadView() {
         view = UIView()
-        for part in [background, objects, canvas] {
+        for part in [background, objects, canvas, inkSurface] {
             part.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             part.frame = view.bounds
             view.addSubview(part)
         }
+        inkSurface.isUserInteractionEnabled = false
+        inkSurface.backgroundColor = .clear
+        inkSurface.isOpaque = false
+        inkSurface.clipsToBounds = true
         background.isUserInteractionEnabled = false
         objects.isUserInteractionEnabled = false
         objects.clipsToBounds = true
@@ -300,11 +303,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         view.addGestureRecognizer(turn)
         trace.delegate = self
         trace.monitor = meter
-        tiles.attach(canvas)
-        liveInk.attach(to: canvas)
+        cursor.monitor = meter
+        meter.onDisplay = { [weak self] interval in
+            guard let self else { return }
+            if self.erasePending {
+                self.erasePending = false
+                self.tiles.position(self.canvas)
+            }
+            self.liveInk.displayPending(interval: interval, meter: self.meter)
+        }
+        trace.boardCanvas = canvas
+        tiles.attach(inkSurface)
+        liveInk.attach(to: inkSurface)
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready else { return }
             if !samples.samples.isEmpty {
+                self.alignInkSurface()
                 DeviceEvents.record(.writing)
                 self.meter.tick(lowPower: self.lowPower, action: .writing)
             }
@@ -318,12 +332,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
+            self.alignInkSurface()
+            if !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
             if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
             guard self.usesWebInk else { return }
             self.liveInk.finish(samples, in: self)
         }
-        canvas.addGestureRecognizer(trace)
+        // Observe contact at the desk boundary, independent of PKCanvasView's
+        // internal gesture setup and the drawing-enabled state of its current tool.
+        view.addGestureRecognizer(trace)
         cursor.attach(to: canvas)
         cursor.onAction = { [weak self] action, point, squeeze in
             guard let self, !self.trace.trackingInput else { return }
@@ -366,16 +384,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         configureTool()
     }
 
+    private func alignInkSurface() {
+        guard inkSurface.bounds != canvas.bounds else { return }
+        UIView.performWithoutAnimation { inkSurface.bounds = canvas.bounds }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if paper.isDark(in: traitCollection) != darkPaper { refreshAppearance() }
+        alignInkSurface()
+        liveInk.prepareForDisplay()
         if ready { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if let screen = view.window?.screen { meter.screen = screen }
-        guard !ready, status != .unreadable, !canvas.bounds.isEmpty else { return }
+        alignInkSurface()
+        restoreIfNeeded()
+    }
+
+    private func restoreIfNeeded() {
+        guard !ready, !restoring, status != .unreadable, !canvas.bounds.isEmpty else { return }
         for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
                      .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
@@ -385,7 +415,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func restore() {
-        guard !ready else { return }
+        guard !ready, !restoring, status != .unreadable else { return }
+        restoring = true
+        defer { restoring = false }
         do {
             var board = try store.load()
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
@@ -405,7 +437,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             install(board.drawing)
             canvas.accessibilityValue = String(board.drawing.strokes.count)
             canvas.zoomScale = board.zoom
-            trace.zoom = board.zoom
+            trace.zoom = canvas.zoomScale
             updateMargins()
             canvas.contentOffset = CGPoint(x: board.center.x * board.zoom - canvas.bounds.width / 2,
                                            y: board.center.y * board.zoom - canvas.bounds.height / 2)
@@ -418,6 +450,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
             baseline = board.baseline
+            alignInkSurface()
+            measuredOrigin = canvas.bounds.origin
+            measuredZoom = canvas.zoomScale
             ready = true
             status = .saved
             voice.recover()
@@ -452,6 +487,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
         let policy: PKCanvasViewDrawingPolicy = enabled ? .anyInput : .pencilOnly
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
+        // PencilKit may give back Pencil scrolling when its own pen is off.
+        // A custom pen still owns Pencil contact. Preserve touchpad and finger pan.
+        let pan = canvas.panGestureRecognizer
+        if usesWebInk {
+            if panTouchTypes == nil { panTouchTypes = pan.allowedTouchTypes }
+            let types = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { NSNumber(value: $0.rawValue) }
+            if pan.allowedTouchTypes != types { pan.allowedTouchTypes = types }
+        } else if let original = panTouchTypes {
+            pan.allowedTouchTypes = original
+            panTouchTypes = nil
+        }
         let minimum = enabled && instrument != .move && instrument != .text ? 2 : 1
         if canvas.panGestureRecognizer.minimumNumberOfTouches != minimum {
             canvas.panGestureRecognizer.minimumNumberOfTouches = minimum
@@ -469,6 +515,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func erase(_ samples: StrokeTrace, commit: Bool) {
         guard !tiles.strokes.isEmpty else { return }
         tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
+        erasePending = !commit && samples.samples.count > 1 && meter.driving && view.window != nil
+        if erasePending { return }
         if commit, let strokes = tiles.erasedStrokes() {
             replaceInk(PKDrawing(strokes: nativeDrawing.strokes + strokes))
         } else {
@@ -490,6 +538,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func configureTool() {
+        erasePending = false
         cursor.hideTip()
         tiles.cancelErase()
         tiles.position(canvas)
@@ -502,6 +551,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let editing = instrument == .move || instrument == .text
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
+        trace.ownsContact = usesWebInk
         if !editing, selected != nil { selected = nil }
         if swapMode { install(drawing) }
         setFingerDrawing(fingerDrawing)
@@ -606,6 +656,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             item.center(at: CGPoint(x: p.x + zoom*delta.x, y: p.y + zoom*delta.y))
             guard item.valid else { return }
             moving = item
+            meter.tick(lowPower: lowPower, action: .zoom)
             positionObjects()
         case .ended, .failed, .cancelled:
             let result = moving
@@ -895,18 +946,31 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     var followsViewport = false
 
+    private var measuredOrigin = CGPoint.zero
+    private var measuredZoom: CGFloat = 1
+
+    private func measureViewportChange() {
+        let zoom = canvas.zoomScale, origin = canvas.bounds.origin
+        guard ready, zoom != measuredZoom || origin != measuredOrigin else { return }
+        let scaling = zoomingBoard || zoom != measuredZoom
+        let distance = hypot(origin.x - measuredOrigin.x, origin.y - measuredOrigin.y)
+        measuredOrigin = origin
+        measuredZoom = zoom
+        meter.tick(lowPower: lowPower, action: scaling ? .zoom : .pan, distance: distance)
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !applyingViewport else { return }
         if followsViewport { objectWillChange.send() }
         positionObjects()
-        meter.tick(lowPower: lowPower, action: zoomingBoard ? .zoom : .pan)
+        measureViewportChange()
         changed(incremental: true)
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         guard !applyingViewport, Board.magnification.contains(scrollView.zoomScale) else { return }
         if followsViewport { objectWillChange.send() }
-        meter.tick(lowPower: lowPower, action: .zoom)
+        measureViewportChange()
         trace.zoom = canvas.zoomScale
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
@@ -964,6 +1028,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func positionObjects() {
         guard !applyingViewport, Board.magnification.contains(canvas.zoomScale),
               canvas.bounds.midX.isFinite, canvas.bounds.midY.isFinite else { return }
+        alignInkSurface()
         tiles.position(canvas)
         if let surface = activeSurface,
            surface.id != selected || instrument != .move || (activeBlock?.kind != .video && activeBlock?.exerciseCode == nil) {
@@ -1089,6 +1154,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === trace {
+            // Ignore palm and navigation touches *before* the recognizer starts.
+            // A rejected finger must not fail the next Pencil contact.
+            guard touch.type == .pencil || (touch.type == .direct && trace.includeFinger && !trace.pencilInContact),
+                  instrument != .move, instrument != .text, activeSurface == nil else { return false }
+            restoreIfNeeded()
+            guard ready else { return false }
+            alignInkSurface()
+            trace.zoom = canvas.zoomScale
+            return true
+        }
         if gestureRecognizer === drag && instrument != .move { return touch.type == .direct }
         if gestureRecognizer === pick || gestureRecognizer === double {
             return touch.type != .pencil || instrument == .move || instrument == .text
@@ -1156,6 +1232,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let original = displayedBlocks.first(where: { $0.id == moving?.id }) else { return }
             let delta = gesture.translation(in: view)
             moving?.frame = original.frame.offsetBy(dx: delta.x / canvas.zoomScale, dy: delta.y / canvas.zoomScale)
+            meter.tick(lowPower: lowPower, action: .pan)
             positionObjects()
         case .ended:
             if let moved = moving { moving = nil; commitTransform(moved) }
