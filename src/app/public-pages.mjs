@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { policies } from './policies.ts';
 import { appName, homePath, workspacePath } from '../../shared/routes.ts';
 import { privacy, privacyBoardPath, privacyDate, privacyLinks, privacyPath } from './privacy-copy.ts';
 
 const origin = 'https://miles.bar';
 const logoPath = '/write/goodnotebility-brand.png';
+const style = readFileSync(new URL('../../public/about.css', import.meta.url));
+const stylePath = '/write/about.css?v='+createHash('sha256').update(style).digest('hex').slice(0, 12);
 const termsPolicy = policies.find(policy => policy.path !== privacyPath);
 const termsPath = termsPolicy.path;
 const languages = {
@@ -127,7 +131,7 @@ export function publicHtml({page, language, url}) {
 ${alternates}
 <link rel="alternate" hreflang="x-default" href="${origin+paths[page].url}">
 <link rel="icon" href="${logoPath}" type="image/png">
-<link rel="stylesheet" href="/write/about.css">
+<link rel="stylesheet" href="${stylePath}">
 </head>
 <body class="${isHome ? 'home' : 'document'}">
 <header class="masthead">
