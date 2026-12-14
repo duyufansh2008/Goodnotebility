@@ -3,6 +3,13 @@ import {PDFDocument} from 'pdf-lib';
 import {chromium} from 'playwright';
 import {createServer} from 'vite';
 
+import {validBoardTool} from '../../shared/assistant-board-tools.ts';
+import {boardContext,finalizeProposal} from '../../server/canvas-tools.mjs';
+
+const batch={kind:'read_pages',ref:1,pages:[5,17,83]};
+assert(validBoardTool(batch));
+for(const pages of [null,[],[1,2.3],[0],[1,-2],[100001],['1'],[1,1]])assert(!validBoardTool({...batch,pages}));
+assert.deepEqual(finalizeProposal({...batch,pages:[5,5,17,83]}),batch);
 const pdf=await PDFDocument.create();
 for(let n=1;n<=200;n++)pdf.addPage([240,160]).drawText('Page '+n,{x:25,y:80});
 const original=await pdf.saveAsBase64({dataUri:true});
@@ -17,6 +24,9 @@ try{
   const result=await page.evaluate(async original=>{
     const {Scene}=await import('/write/src/canvas/scene.ts');
     const {boardSession,tutorBody}=await import('/write/src/assistant/assistant-board.ts');
+    const {requestedPages}=await import('/write/src/assistant/assistant-pages.ts');
+    const {attachmentPages,readAttachment}=await import('/write/src/assistant/assistant-media.ts');
+    const {tutorHistory}=await import('/write/src/assistant/assistant-history.ts');
     const scene=new Scene(),signal=new AbortController().signal;
     const base={tool:'document',x:0,y:0,pages:[{width:240,height:160}]};
     const recording={...base,id:'voice-n1',kind:'recording',name:'Lesson',original:'SECRET_AUDIO',
@@ -31,7 +41,31 @@ try{
     const read=async(kind,page)=>session.inspect({ref:input.items.find(i=>i.kind===kind).ref,page},signal);
     const refused=async(kind,page)=>{try{await read(kind,page);return false;}catch{return true;}};
     const locked=await refused('audio_locked',1);
-    for(const n of [5,190,2])await read('pdf',n);
+    const pdfRef=input.items.find(i=>i.kind==='pdf').ref;
+    const audioRef=input.items.find(i=>i.kind==='recording').ref;
+    await session.search({ref:pdfRef,query:'MissingWords'},signal);
+    const miss=input.searchContext;
+    await session.search({ref:pdfRef,query:'Page 190'},signal);
+    const match=input.searchContext;
+    await session.search({ref:audioRef,query:'TRANSCRIPT_2'},signal);
+    const transcriptHint=input.searchContext;
+    if(input.reads.length || session.sources.length)throw Error('Searching must not count as reading');
+    await session.prefetch('PDF 第五页',requestedPages('PDF 第五页'),signal);
+    if(input.reads.length!==1 || input.reads[0].page!==5)throw Error('Missing explicit page');
+    await session.inspect({kind:'read_pages',ref:pdfRef,pages:[5,190,2]},signal);
+    const file=new File([(await (await fetch(original)).blob())],'Notes.pdf',{type:'application/pdf'});
+    const attachment=await readAttachment(file);
+    const chosen=requestedPages('比较第５、17、83页');
+    const previews=await attachmentPages(attachment,chosen,signal);
+    if(attachment.pages.length!==2 || new Set(previews).size!==3 || previews.some(p=>attachment.pages.includes(p)))throw Error('Wrong attachment pages');
+    const pages=requestedPages('pages 7, 9 and 11–13, 第十五頁');
+    const ignored=requestedPages('不要看第 5 页');
+    const turns=['题设','继续','更正角度','展开','举例','为什么'].map(question=>({question,answer:'ok',output:''}));
+    if(tutorHistory(turns,false).length)throw Error('History sent after opt-out');
+    const history=tutorHistory(turns,true);
+    const selected=history.filter(item=>item.role==='user').map(item=>item.content);
+    await session.search({ref:pdfRef,query:'PAGE 190'},signal);
+    if(input.canSearch)throw Error('Repeated query loop');
     const duplicate=await refused('pdf',5);
     await read('recording',2);
     const payload=await tutorBody({board:input},signal);
@@ -45,9 +79,15 @@ try{
     const board={reads:[{ref:1,page:1,image}]};
     const compact=await tutorBody({board,padding:'x'.repeat(5*1024*1024-image.length)},signal);
     const compressed=compact.length<=5*1024*1024 && board.reads[0].image.length<image.length;
-    return {index,payload,locked,duplicate,sizeRejected,compressed,sources:session.sources};
+    return {index,payload,locked,duplicate,sizeRejected,compressed,sources:session.sources,miss,match,transcriptHint,chosen,pages,ignored,selected};
   },original);
   const index=JSON.parse(result.index);
+  assert.equal(index.canSearch,true);assert.equal(index.supportsBatch,true);
+  assert.deepEqual(boardContext(index,()=>true).available.slice(4).map(tool=>tool.function.name),['inspect','search','read_pages']);
+  assert.match(result.match,/page=190/);assert.match(result.miss,/No matches/);
+  assert.match(result.transcriptHint,/page=2 @3:08/);assert(!/TRANSCRIPT/.test(result.transcriptHint));
+  assert.deepEqual(result.chosen,[5,17,83]);assert.deepEqual(result.pages,[7,9,11,12,13,15]);
+  assert.deepEqual(result.ignored,[]);assert.deepEqual(result.selected,['题设','更正角度','为什么']);
   assert.equal(index.total,113);assert.equal(index.items.length,113);
   assert.equal(index.items.find(i=>i.kind==='pdf').pages,200);
   assert.equal(index.items.find(i=>i.kind==='recording').pages,2);
@@ -59,5 +99,5 @@ try{
   assert.match(reads[3].text,/^3:08 TRANSCRIPT_2/);
   assert.equal(result.sources[3].page,1);assert.match(result.sources[3].label,/3:08/);
   assert(result.locked && result.duplicate && result.sizeRejected && result.compressed);
-  console.log('Full index, selective 200-page PDF and recording reads, duplicates and request size passed');
+  console.log('Search and batch reads across 200 pages, transcript hints, attachments, history and payload guards passed');
 }finally{await browser.close();await server.close();}

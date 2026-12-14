@@ -1,9 +1,31 @@
 import {tr} from '../locales/i18n.ts';
+import {splitAnswer} from './intelligent-answer';
 import {scoped} from '../app/access';
 import type {DocumentItem} from '../documents/documents';
 
 export type Source={id:string;page:number;label:string};
 export type Turn={sources?:Source[];edit?:boolean;id:string;question:string;answer:string;output:string|DocumentItem};
+// The gateway accepts three pairs. Preserve the problem statement and the
+// latest correction alongside the most recent exchange in longer threads.
+export function tutorHistory(turns:Turn[],includeFiles:boolean){
+  if(!includeFiles)return [];
+  let selected=turns;
+  if(turns.length>3){
+    let middle=turns.length-2;
+    for(let i=middle;i>0;i--){
+      if(/更正|纠正|糾正|改成|改为|改為|不是|错了|錯了|应为|應為|\b(?:correction|actually|instead|i meant|should be)\b/i.test(turns[i].question)){
+        middle=i;break;
+      }
+    }
+    selected=[turns[0],turns[middle],turns[turns.length-1]];
+  }
+  return selected.flatMap(t=>{
+    const text=splitAnswer(t.answer).text;
+    const rows=typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'';
+    return [{role:'user',content:(t.question || tr("解释这张画布")).slice(0,2000)},
+      {role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+text+rows).slice(0,6000)}];
+  });
+}
 export type Conversation={id:string;updated:number;turns:Turn[]};
 export type Summary={id:string;updated:number;title:string};
 const summary=(c:Conversation):Summary=>({id:c.id,updated:c.updated,title:c.turns[0]?.question.slice(0,180) ?? ''});

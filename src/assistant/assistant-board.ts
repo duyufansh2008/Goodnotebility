@@ -6,9 +6,11 @@ import {pageInkLayer} from '../documents/export-documents';
 import {spreadFrame} from '../documents/book-spread';
 import {blockCenter,editableBlock,moveBlock,resizeBlock,rotateBlock} from '../canvas/blocks';
 import {isSheet,updatedSheet} from '../text/sheet';
+import {previewEdge,unavailable,largeRequest,uploadLimit} from './assistant-pages';
+import {bookFor,fold,locatePages,type Lookup} from './assistant-search';
 import {previewImage} from './assistant-media';
 import {clock,type Cue} from '../voice/recording';
-import type {BoardInput,BoardEntry,Edit,Inspect} from '../../shared/assistant-board-tools';
+import type {BoardInput,BoardEntry,Edit,Inspect,ReadPages,SearchPages} from '../../shared/assistant-board-tools';
 import type {TextItem} from '../text/text';
 import type {Scene} from '../canvas/scene';
 import type {Source} from './assistant-history';
@@ -19,10 +21,9 @@ export type BoardView={
   current:()=>boolean;
 };
 export type PendingEdit={before:Target;after:Target;summary:string};
-type Entry={target:Target;info:BoardEntry;segments?:number[]};
+type Entry=Lookup & {target:Target;info:BoardEntry};
 const changed=()=>Error(tr('画板内容已变化，请重新提问'));
 const invalid=()=>Error(tr('无法按此要求修改，请指定文件和改动'));
-const unavailable=()=>Error(tr('没有找到对应的画板资料或页码'));
 
 // Keep offsets only. Text leaves the device only for a requested, authorized segment.
 function segmentStarts(rows:Cue[]){
@@ -62,7 +63,8 @@ function catalog({scene,view,turns,reading,page,selected}:BoardView){
   return entries;
 }
 
-async function details(scene:Scene,{target:item,segments}:Entry,page:number,signal:AbortSignal){
+async function details(scene:Scene,entry:Entry,page:number,signal:AbortSignal,edge:number){
+  const {target:item,segments}=entry;
   const index=page-1;
   if(item.tool==='text'){
     if(index)throw unavailable();
@@ -74,13 +76,12 @@ async function details(scene:Scene,{target:item,segments}:Entry,page:number,sign
     return {text:rows.map(row=>clock(row.time)+' '+row.text).join('\n')};
   }
   if(item.kind==='epub' && item.original){
-    const {openBook}=await import('../documents/epub');
-    const book=await openBook(fileBytes(item.original));
+    const book=await bookFor(entry,item);
     const leaf=book.pages[index];
     if(!leaf)throw unavailable();
     const picture=leaf.image && await book.picture(leaf.image);
     return {text:JSON.stringify({pages:book.pages.length,body:leaf.text,note:item.notes?.find(n=>n.page===page)?.text}),
-      image:picture?await previewImage(picture):undefined};
+      image:picture?await previewImage(picture,undefined,edge):undefined};
   }
   if(item.kind==='video' && item.original && index){
     const {videoPage}=await import('../documents/video');
@@ -98,16 +99,15 @@ async function details(scene:Scene,{target:item,segments}:Entry,page:number,sign
     const marks=[...scene.bookInk.values()].filter(s=>s.book?.id===item.id && s.book.page===page);
     overlay=pageInkLayer(scene,item,pageFrames(item)[index],marks);
   }
-  return {image:await previewImage(await pageImage(item,index,signal),overlay)};
+  try{return {image:await previewImage(await pageImage(item,index,signal),overlay,edge)};}
+  finally{if(overlay)overlay.width=overlay.height=1;}
 }
-
-export const largeRequest=()=>Error(tr('本次资料超过上传容量，请指定文件或页码后重试'));
 
 // Preserve requested evidence and simplify older previews only when the entire
 // request would exceed the gateway's 5 MiB body limit.
-export async function tutorBody<T extends {board?:BoardInput}>(payload:T,signal:AbortSignal){
+export async function tutorBody<T extends {board?:BoardInput;pages?:string[]}>(payload:T,signal:AbortSignal){
   const body=JSON.stringify(payload);
-  let excess=new Blob([body]).size-5*1024*1024;
+  let excess=new Blob([body]).size-uploadLimit;
   if(excess<=0)return body;
   for(const maxEdge of [800,480]){
     for(const read of payload.board?.reads ?? []){
@@ -119,6 +119,16 @@ export async function tutorBody<T extends {board?:BoardInput}>(payload:T,signal:
       read.image=smaller;
       if(excess<=0)return JSON.stringify(payload);
     }
+    if(payload.pages)for(let i=0;i<payload.pages.length;i++){
+      signal.throwIfAborted();
+      const source=payload.pages[i];
+      if(source.length<32768)continue;
+      const smaller=await previewImage(source,undefined,maxEdge);
+      if(smaller.length>=source.length)continue;
+      excess-=source.length-smaller.length;
+      payload.pages[i]=smaller;
+      if(excess<=0)return JSON.stringify(payload);
+    }
   }
   throw largeRequest();
 }
@@ -128,11 +138,12 @@ export async function tutorBody<T extends {board?:BoardInput}>(payload:T,signal:
 export function boardSession(view:BoardView){
   const entries=catalog(view);
   if(!entries.length)return;
-  const input:BoardInput & {adaptive:true}={adaptive:true,items:entries.map(e=>e.info),total:entries.length,reads:[]};
+  const input:BoardInput={adaptive:true,canSearch:true,supportsBatch:true,items:entries.map(e=>e.info),total:entries.length,reads:[]};
   const sources:Source[]=[];
+  const lookedUp=new Set<number>(),queries=new Set<string>();
   function check(){
     if(!view.current())throw changed();
-    for(const {ref} of input.reads){
+    for(const ref of lookedUp){
       const {target}=entries[ref-1];
       if(view.scene.get(target.id)!==target)throw changed();
     }
@@ -144,18 +155,64 @@ export function boardSession(view:BoardView){
     if(view.scene.get(entry.target.id)!==entry.target)throw changed();
     return entry;
   }
-  return {
-    input,sources,check,
-    async inspect({ref,page}:Inspect,signal:AbortSignal){
-      if(input.reads.some(r=>r.ref===ref && r.page===page))throw unavailable();
-      const entry=get(ref),{target,info}=entry;
-      const detail=await details(view.scene,entry,page,signal);
+  async function inspect(request:Inspect|ReadPages,signal:AbortSignal){
+    const {ref}=request;
+    const entry=get(ref),{target,info}=entry;
+    const seen=new Set(input.reads.filter(read=>read.ref===ref).map(read=>read.page));
+    const batch=request.kind==='read_pages';
+    const pages=batch?[...new Set(request.pages)].filter(p=>!seen.has(p)):seen.has(request.page)?[]:[request.page];
+    if(!pages.length || pages.some(page=>!Number.isSafeInteger(page) || page<1 || page>(info.pages??100000)))throw unavailable();
+    if(batch && (target.tool!=='document' || ['video','image','audio_locked'].includes(info.kind)))throw unavailable();
+    lookedUp.add(ref);
+    const edge=previewEdge(pages.length);
+    let bytes=0;
+    for(const page of pages){
+      signal.throwIfAborted();
+      const detail=await details(view.scene,entry,page,signal,edge);
       signal.throwIfAborted();check();
       input.reads.push({ref,page,...detail});
+      // Process sequentially and enforce the payload limit while rendering,
+      // before a large requested range can retain an entire document in RAM.
+      bytes+=(detail.image?.length??0)+(detail.text?.length??0)*3;
+      if(bytes>=uploadLimit){
+        await tutorBody({board:input},signal);
+        bytes=0;
+      }
       const audio=info.kind==='recording';
       const suffix=audio?detail.text?.split(' ',1)[0]:info.kind==='video'?(page-1)+' s':
         info.kind==='epub' || (info.pages??0)>1?tr('第 {0} 页',page):'';
       sources.push({id:target.id,page:audio?1:page,label:suffix?info.name+' · '+suffix:info.name});
+    }
+  }
+  return {
+    input,sources,check,inspect,
+    async prefetch(question:string,pages:number[],signal:AbortSignal){
+      if(!pages.length)return;
+      const formats:Record<string,RegExp>={pdf:/pdf/i,word:/word|docx/i,presentation:/ppt|slide|幻灯片|投影片/i,epub:/epub|电子书|電子書/i};
+      const types=Object.keys(formats).filter(key=>formats[key].test(question));
+      const files=entries.filter(({info})=>Object.hasOwn(formats,info.kind) && (!types.length || types.includes(info.kind)));
+      const name=fold(question);
+      const named=files.filter(({info})=>{
+        const title=fold(info.name).replace(/\.[a-z0-9]+$/,'');
+        return title.length>1 && name.includes(title);
+      });
+      const candidates=named.length?named:files;
+      const file=candidates.length===1?candidates[0]:!named.length && candidates.find(e=>e.info.selected);
+      if(file)await inspect({kind:'read_pages',ref:file.info.ref,pages},signal);
+    },
+    async search({ref,query}:SearchPages,signal:AbortSignal){
+      const entry=get(ref);
+      if(!input.canSearch || entry.target.tool!=='document' || entry.info.kind==='audio_locked')throw unavailable();
+      const key=ref+':'+fold(query);
+      if(queries.has(key)){
+        input.canSearch=false;
+        return;
+      }
+      queries.add(key);lookedUp.add(ref);
+      const result=await locatePages(entry,entry.target,query,signal);
+      signal.throwIfAborted();check();
+      const hint='ref='+ref+' '+result;
+      input.searchContext=[input.searchContext?.split('\n').at(-1),hint].filter(Boolean).join('\n');
     },
     edit({ref,change}:Edit):PendingEdit{
       const {target:before,info}=get(ref);

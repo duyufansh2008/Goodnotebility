@@ -11,12 +11,13 @@
   import IntelligentAnswer from './IntelligentAnswer.svelte';
   import {validProposal} from '../../shared/assistant-artifacts';
   import {requestedPlacement} from './intelligent-answer';
-  import {boardSession,largeRequest,tutorBody,type BoardView,type PendingEdit} from './assistant-board';
+  import {largeRequest,requestedPages} from './assistant-pages';
+  import {boardSession,tutorBody,type BoardView,type PendingEdit} from './assistant-board';
   import {scoped} from '../app/access';
   import {readReply} from './assistant-stream';
-  import {readAttachment} from './assistant-media';
+  import {readAttachment,attachmentPages} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Source,type Conversation,type Summary,type Turn} from './assistant-history';
+  import {tutorHistory,deleteConversation,loadConversation,loadConversations,saveTurn,type Source,type Conversation,type Summary,type Turn} from './assistant-history';
   import {assistantAccept,type DocumentItem} from '../documents/documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -136,13 +137,17 @@
         if(next.version!==captureVersion())throw Error(tr('画面已变化，请重新提问'));
         useCapture(next);
       }
-      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
+      const history=tutorHistory(turns,includeFiles && !!text.trim());
       // Automatic explanations stay scoped to the visible area. Only typed questions may inspect files.
       const session=includeFiles && text.trim()?boardSession(assistantView(focusId)):undefined;
+      const selected=attachment || session?requestedPages(text):[];
+      if(selected.length)phase=tr('正在查看画板资料…');
+      const pages=attachment?await attachmentPages(attachment,selected,controller.signal):undefined;
+      if(!attachment)await session?.prefetch(text,selected,controller.signal);
       let proposal,edit:PendingEdit|undefined;
       for(;;){
         const body=await tutorBody({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
-          pages:attachment?.pages,board:session?.input},controller.signal);
+          pages,board:session?.input},controller.signal);
         session?.check();
         const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,body});
         if(response.status===413)throw largeRequest();
@@ -151,13 +156,14 @@
         });
         controller.signal.throwIfAborted();session?.check();
         if(!result || validProposal(result)){proposal=result;break;}
-        if(!session || result.kind!=='inspect' && result.kind!=='edit')throw Error(tr('生成的画板内容无效'));
+        if(!session)throw Error(tr('生成的画板内容无效'));
         cancelAnimationFrame(frame);frame=0;partial=answer='';
         if(result.kind==='edit'){
           edit=session.edit(result);answer=edit.summary;break;
         }
         phase=tr('正在查看画板资料…');
-        await session.inspect(result,controller.signal);
+        if(result.kind==='search')await session.search(result,controller.signal);
+        else await session.inspect(result,controller.signal);
       }
       if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?tr("上一条回答已准备好。"):proposal.title;
       if(!answer.trim())throw Error(tr("没有收到回答，请重试"));
