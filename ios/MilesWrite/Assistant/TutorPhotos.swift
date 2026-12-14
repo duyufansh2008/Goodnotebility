@@ -41,7 +41,14 @@ struct TutorPhotos {
         excluded = contains(["不要看","不看","不用看","别看","別看","跳过","跳過","除外","只看截图","只看截圖",
                              "仅凭","僅憑","只根据","只根據","do not","don't","skip ","except ","exclude ","screen only"])
         let named = sorted.filter { !$0.name.isEmpty && q.contains($0.name.lowercased()) }
-        if !plural && !ordinals.isEmpty {
+        // An explicit screenshot-only request also applies to a subsequent
+        // inspect call, even if the model asks for a photograph by ref.
+        if ordinals.isEmpty && contains(["不用看图","不用看圖","不要看图","不要看圖","不看图片","不看圖片",
+                                         "不要看照片","不用看照片","只看截图","只看截圖","仅看截图","僅看截圖",
+                                         "只根据截图","只根據截圖","screen only","screenshot only","only the screenshot",
+                                         "do not read images","don't read images","do not inspect photos"]) {
+            targets = []
+        } else if !plural && !ordinals.isEmpty {
             targets = ordinals.compactMap { sorted.indices.contains($0 - 1) ? sorted[$0 - 1].ref : nil }
         } else if !plural && !named.isEmpty {
             targets = named.map(\.ref)
@@ -80,7 +87,8 @@ struct TutorPhotos {
     // inspect a photograph can also resolve other parts of the same exercise.
     func requested(inspecting ref: Int? = nil, missingEvidence: Bool = false, read: Set<Int> = []) -> [Int] {
         let single: [Int] = ref.map { read.contains($0) ? [] : [$0] } ?? []
-        guard !excluded else { return single }
+        if targets?.isEmpty == true { return [] }
+        if excluded { return single.filter { !(targets?.contains($0) ?? false) } }
         if let targets { return targets.filter { !read.contains($0) } }
         guard !ordered.isEmpty else { return [] }
         guard !narrow || wantsAll else { return single }

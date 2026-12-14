@@ -160,6 +160,10 @@ enum CanvasChecks {
         precondition(TutorPhotos(items, question: "只看选中的照片", selected: 2).requested() == [2])
         precondition(TutorPhotos(items, question: "只看第9张照片").requested().isEmpty)
         precondition(TutorPhotos(items, question: "不用看图，核对文字").requested().isEmpty)
+        precondition(TutorPhotos(items, question: "只看截图").requested(inspecting: 3).isEmpty)
+        precondition(TutorPhotos(items, question: "Use only the screenshot").requested(inspecting: 2).isEmpty)
+        let skip = TutorPhotos(items, question: "不要看第二张图")
+        precondition(skip.requested(inspecting: 1).isEmpty && skip.requested(inspecting: 3) == [3])
         print("Tutor checks passed for 4 distinct photo refs, capture mapping, missing evidence and explicit scope")
     }
 }

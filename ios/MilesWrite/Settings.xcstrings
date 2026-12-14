@@ -307,6 +307,23 @@
         }
       }
     },
+    "输入处理 P99": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input handling P99"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入處理 P99"
+          }
+        }
+      }
+    },
     "热状态": {
       "extractionState": "manual",
       "localizations": {

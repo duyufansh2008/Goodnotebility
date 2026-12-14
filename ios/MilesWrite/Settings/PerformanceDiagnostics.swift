@@ -84,6 +84,9 @@ struct PerformanceDiagnostics: View {
                 if report.frames > 0 {
                     LabeledContent(settingText("帧间隔 P99"), value: String(format: "%.1f ms", report.p99 * 1000))
                 }
+                if input.frames > 0 {
+                    LabeledContent(settingText("输入处理 P99"), value: String(format: "%.2f ms", input.p99 * 1000))
+                }
                 LabeledContent(settingText("Metal 提交帧数"), value: String(monitor.metalSubmissions))
                 LabeledContent(settingText("手写识别路径"), value: handwriting)
                 LabeledContent(settingText("语音识别设置"), value: speech)
