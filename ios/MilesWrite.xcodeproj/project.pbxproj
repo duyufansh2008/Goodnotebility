@@ -89,6 +89,7 @@
 		8BC6F63A575FE65F7624753C /* TutorStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D80A1DDB2FFDA06DCDBC505F /* TutorStudio.swift */; };
 		7C1F5E1C8996ABAB0CFB7F83 /* TutorPlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8167D871CCCD82B7C61DF7C1 /* TutorPlot.swift */; };
 		E9F710BC7F5097780EF6F108 /* TutorSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C6EEB84FC7F288165B32280 /* TutorSources.swift */; };
+		A44BAD2896CD4105B0A73A62 /* TutorPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DF124793C0E4A699451EF48 /* TutorPhotos.swift */; };
 		F7226ACC8289685961276115 /* TutorMistakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B5ECA26398546F125C8E553 /* TutorMistakes.swift */; };
 		0CB50A8C1E823F4D428EB6AB /* TutorPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BECA49D42628CC64D2D17C /* TutorPractice.swift */; };
 		E0D77CCDFCB86804E70B71DA /* TutorMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */; };
@@ -252,6 +253,7 @@
 		D80A1DDB2FFDA06DCDBC505F /* TutorStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorStudio.swift; sourceTree = "<group>"; };
 		8167D871CCCD82B7C61DF7C1 /* TutorPlot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorPlot.swift; sourceTree = "<group>"; };
 		7C6EEB84FC7F288165B32280 /* TutorSources.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorSources.swift; sourceTree = "<group>"; };
+		7DF124793C0E4A699451EF48 /* TutorPhotos.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorPhotos.swift; sourceTree = "<group>"; };
 		6B5ECA26398546F125C8E553 /* TutorMistakes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorMistakes.swift; sourceTree = "<group>"; };
 		42BECA49D42628CC64D2D17C /* TutorPractice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorPractice.swift; sourceTree = "<group>"; };
 		FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorMemory.swift; sourceTree = "<group>"; };
@@ -402,6 +404,7 @@
 				D80A1DDB2FFDA06DCDBC505F /* TutorStudio.swift */,
 				8167D871CCCD82B7C61DF7C1 /* TutorPlot.swift */,
 				7C6EEB84FC7F288165B32280 /* TutorSources.swift */,
+				7DF124793C0E4A699451EF48 /* TutorPhotos.swift */,
 				6B5ECA26398546F125C8E553 /* TutorMistakes.swift */,
 				42BECA49D42628CC64D2D17C /* TutorPractice.swift */,
 				FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */,
@@ -831,6 +834,7 @@
 				8BC6F63A575FE65F7624753C /* TutorStudio.swift in Sources */,
 				7C1F5E1C8996ABAB0CFB7F83 /* TutorPlot.swift in Sources */,
 				E9F710BC7F5097780EF6F108 /* TutorSources.swift in Sources */,
+				A44BAD2896CD4105B0A73A62 /* TutorPhotos.swift in Sources */,
 				F7226ACC8289685961276115 /* TutorMistakes.swift in Sources */,
 				0CB50A8C1E823F4D428EB6AB /* TutorPractice.swift in Sources */,
 				E0D77CCDFCB86804E70B71DA /* TutorMemory.swift in Sources */,

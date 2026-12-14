@@ -117,6 +117,7 @@ final class MetalInk {
     private var acquiring = false
     private var epoch = 0
     var hasVisibleFrame: Bool { !layer.isHidden }
+    var onFirstFrame: ((MetalInk) -> Void)?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
@@ -246,7 +247,12 @@ final class MetalInk {
                 self.occupied[slot] = false
                 guard token == self.epoch else { return }
                 if !ok { self.resources = nil; self.hide(); return }
+                guard self.layer.isHidden else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.onFirstFrame?(self)
                 self.layer.isHidden = false
+                CATransaction.commit()
             }
         }
         command.commit()

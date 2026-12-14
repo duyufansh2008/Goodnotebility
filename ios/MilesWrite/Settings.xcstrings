@@ -171,19 +171,87 @@
         }
       }
     },
-    "画布刷新率": {
+    "画布实时更新": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Canvas refresh rate"
+            "value": "Live canvas updates"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "畫布更新率"
+            "value": "畫布即時更新"
+          }
+        }
+      }
+    },
+    "活动时系统回调": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active display callbacks"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活動時系統回呼"
+          }
+        }
+      }
+    },
+    "帧间隔 P99": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frame interval P99"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影格間隔 P99"
+          }
+        }
+      }
+    },
+    "Metal 提交帧数": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal frames submitted"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal 提交影格數"
+          }
+        }
+      }
+    },
+    "悬停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hover"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "懸停"
           }
         }
       }
@@ -235,6 +303,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "輸入處理 P95"
+          }
+        }
+      }
+    },
+    "输入处理 P99": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input handling P99"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入處理 P99"
           }
         }
       }
@@ -341,19 +426,19 @@
         }
       }
     },
-    "刷新率上限": {
+    "屏幕最高刷新率": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Maximum refresh rate"
+            "value": "Display maximum"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新率上限"
+            "value": "螢幕最高更新率"
           }
         }
       }
@@ -392,19 +477,19 @@
         }
       }
     },
-    "输入处理仅统计采集触点和更新预览的耗时，不含屏幕显示延迟。横线为目标帧间隔。": {
+    "画板静止时显示 0 FPS。下方统计来自活动期间的采样，横线为目标帧间隔。输入处理不含屏幕显示延迟。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Input time covers touch collection and preview updates. It excludes display latency. The line marks the target frame interval."
+            "value": "An idle canvas shows 0 FPS. Statistics below reflect active samples. The line marks the target interval. Input time excludes display latency."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "輸入處理僅計算收集觸控點和更新預覽的時間，不含螢幕顯示延遲。橫線為目標影格間隔。"
+            "value": "畫板靜止時顯示 0 FPS。下方統計來自活動期間的取樣，橫線為目標影格間隔。輸入處理不含螢幕顯示延遲。"
           }
         }
       }

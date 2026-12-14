@@ -25,6 +25,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // Use the scroll view's bounds so all existing board coordinates stay valid.
     let inkSurface = UIView()
     private var restoring = false
+    private var erasePending = false
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
@@ -93,16 +94,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func displayDrawing(_ source: PKDrawing, remember: Bool) -> PKDrawing {
         if remember { originalInk.removeAll(keepingCapacity: true) }
-        guard darkPaper else { return source }
-        var strokes = source.strokes
-        for i in strokes.indices {
-            let ink = strokes[i].ink
-            let color = Paper.displayInk(ink.color, dark: true)
-            guard !color.isEqual(ink.color) else { continue }
-            if remember { originalInk[strokes[i].path.creationDate] = ink }
-            strokes[i].ink = PKInk(ink.inkType, color: color)
+        return Paper.displayDrawing(source, dark: darkPaper) { date, ink in
+            if remember { originalInk[date] = ink }
         }
-        return PKDrawing(strokes: strokes)
     }
 
     var drawing: PKDrawing {
@@ -309,6 +303,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         view.addGestureRecognizer(turn)
         trace.delegate = self
         trace.monitor = meter
+        cursor.monitor = meter
+        meter.onDisplay = { [weak self] interval in
+            guard let self else { return }
+            if self.erasePending {
+                self.erasePending = false
+                self.tiles.position(self.canvas)
+            }
+            self.liveInk.displayPending(interval: interval, meter: self.meter)
+        }
         trace.boardCanvas = canvas
         tiles.attach(inkSurface)
         liveInk.attach(to: inkSurface)
@@ -330,6 +333,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
             self.alignInkSurface()
+            if !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
             if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
             guard self.usesWebInk else { return }
@@ -511,6 +515,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func erase(_ samples: StrokeTrace, commit: Bool) {
         guard !tiles.strokes.isEmpty else { return }
         tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
+        erasePending = !commit && samples.samples.count > 1 && meter.driving && view.window != nil
+        if erasePending { return }
         if commit, let strokes = tiles.erasedStrokes() {
             replaceInk(PKDrawing(strokes: nativeDrawing.strokes + strokes))
         } else {
@@ -532,6 +538,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func configureTool() {
+        erasePending = false
         cursor.hideTip()
         tiles.cancelErase()
         tiles.position(canvas)
@@ -946,9 +953,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let zoom = canvas.zoomScale, origin = canvas.bounds.origin
         guard ready, zoom != measuredZoom || origin != measuredOrigin else { return }
         let scaling = zoomingBoard || zoom != measuredZoom
+        let distance = hypot(origin.x - measuredOrigin.x, origin.y - measuredOrigin.y)
         measuredOrigin = origin
         measuredZoom = zoom
-        meter.tick(lowPower: lowPower, action: scaling ? .zoom : .pan)
+        meter.tick(lowPower: lowPower, action: scaling ? .zoom : .pan, distance: distance)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
