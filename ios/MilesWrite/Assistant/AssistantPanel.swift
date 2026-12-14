@@ -488,7 +488,7 @@ struct AssistantPanel: View {
                 }
             }.font(.caption).disabled(request != nil || locateSearch == nil)
         }
-        ForEach(refs) { ref in
+        ForEach(Array(refs.enumerated()), id: \.element.id) { index, ref in
             Button {
                 guard var item = blocks().first(where: { $0.id == ref.blockID }),
                       ref.page >= 0, ref.page < Documents.pageCount(item) else {
@@ -498,7 +498,7 @@ struct AssistantPanel: View {
                 if item.kind == .video { mediaSeconds = ref.seconds; source = item }
                 else if let locate { locate(ref.blockID, ref.page, ref.seconds) }
                 else { item.page = ref.page; item.mode = "single"; source = item }
-            } label: { Label(ref.label, systemImage: "arrow.up.right.square").lineLimit(1) }
+            } label: { Label("〔\(index + 1)〕" + ref.label, systemImage: "arrow.up.right.square").lineLimit(1) }
             .font(.caption).disabled(request != nil)
         }
     }
@@ -536,6 +536,9 @@ struct AssistantPanel: View {
                 if let ms = turn.elapsedMS, let count = turn.requests {
                     Text("耗时 \(ms) ms · \(count) 次请求")
                     if let first = turn.firstTextMS { Text("首字 \(first) ms") }
+                    if let bytes = turn.inputBytes {
+                        Text("累计发送 \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
+                    }
                 }
                 Button("记入学习笔记", systemImage: "bookmark") { openNotes(body) }.disabled(request != nil)
                 if let anchor = turn.anchor, turn.isEdit != true, turn.diagram == nil, turn.output?.kind != .sheet {
@@ -776,6 +779,7 @@ struct AssistantPanel: View {
         let context = library.workspace
         let current = library.current
         let books = library.books
+        let startTime = ProcessInfo.processInfo.systemUptime
         start("正在读取当前画面") {
             // Let the sent message render before encoding the reviewed capture.
             await Task.yield()
@@ -822,9 +826,7 @@ struct AssistantPanel: View {
             let attachmentHint = outgoing.pages.isEmpty ? "" : "附件与原页码 · " + outgoing.name.tutorLimit(180)
             let study = [picture == nil ? "" : canvasDescription, recognition, attachmentHint, useHistory ? early : "", contextNotes]
                 .filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
-            let startTime = ProcessInfo.processInfo.systemUptime
-            var first: Int?
-            var calls = 0
+            var calls = 0, sentBytes = 0
             while true {
                 try Task.checkCancellation()
                 try route.check(account)
@@ -833,7 +835,7 @@ struct AssistantPanel: View {
                       catalog.excerpts.allSatisfy({ $0.hit(in: library.books) != nil }),
                       catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
-                calls += 1
+                var first: Int?
                 var body: TutorJSON = ["question": question, "language": Tutor.language,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
@@ -852,6 +854,8 @@ struct AssistantPanel: View {
                 try Task.checkCancellation()
                 guard delivery.pending?.id == outgoing.id, context == library.workspace,
                       current.id == library.current.id, !workspaceSearch || inspect else { throw CloudFailure.identity }
+                calls += reply.requestCount
+                sentBytes += reply.requestBytes
                 if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
                 var answer = reply.answer
                 var output: BoardBlock?
@@ -887,6 +891,7 @@ struct AssistantPanel: View {
                         }
                     }
                 }
+                if reply.proposal == nil && !catalog.items.isEmpty { answer = catalog.citedAnswer(answer) }
                 let marked = selection?.correction(in: answer)
                 if selection != nil { answer = TutorFocus.clean(answer) }
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
@@ -900,7 +905,7 @@ struct AssistantPanel: View {
                                      snippets: catalog.excerpts, anchor: marked ?? selection?.ink.bounds, diagram: diagram,
                                      sourceFocusID: selection?.id,
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),
-                                     firstTextMS: first, requests: calls)
+                                     firstTextMS: first, requests: calls, inputBytes: sentBytes)
                 // A proposal is always a preview. Only the local Add or Apply buttons commit changes.
                 delivery.complete(outgoing.id)
                 thread.turns.append(turn)

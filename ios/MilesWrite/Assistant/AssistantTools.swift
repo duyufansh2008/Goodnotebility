@@ -269,7 +269,25 @@ struct TutorCatalog {
             ["ref": items.count + offset + 1, "name": value.label, "kind": "excerpt", "page": 1, "pages": 1]
         }
         return ["items": entries + snippets, "total": total + snippets.count, "reads": reads,
-                "canSearch": canSearch, "searchContext": searchContext, "adaptive": adaptive, "supportsBatch": adaptive]
+                "canSearch": canSearch, "searchContext": searchContext, "adaptive": adaptive, "supportsBatch": adaptive, "inlineReferences": adaptive]
+    }
+
+    // Match only a page (or cue) actually opened during this question.
+    // An untrusted model cannot create a link to a file by inventing a reference.
+    func citedAnswer(_ text: String) -> String {
+        guard text.contains("[[cite:"),
+              let regex = try? NSRegularExpression(pattern: #"\[\[cite:([0-9]+):([0-9]+)\]\]"#) else { return text }
+        let original = text as NSString
+        let output = NSMutableString(string: text)
+        let files = reads.filter { ($0["ref"] as? Int ?? 0) <= items.count }
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: original.length)).reversed() {
+            let ref = Int(original.substring(with: match.range(at: 1)))
+            let page = Int(original.substring(with: match.range(at: 2)))
+            let index = files.firstIndex { $0["ref"] as? Int == ref && $0["page"] as? Int == page }
+            let label = index.flatMap { references.indices.contains($0) ? "〔\($0 + 1)〕" : nil }
+            output.replaceCharacters(in: match.range, with: label ?? "")
+        }
+        return output as String
     }
 
     func target(_ value: TutorJSON, current: [BoardBlock]) throws -> (Int, BoardBlock) {

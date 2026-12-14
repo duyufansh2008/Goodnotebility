@@ -108,3 +108,7 @@ shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 | IOS_ADHOC_PROFILE_BASE64 | 对应设备的 Ad Hoc .mobileprovision，Base64 编码 |
 
 脚本在临时 macOS 运行器上校验描述文件，导入临时钥匙串，使用 xcodebuild archive 和 release-testing 导出，检查签名后清理。不会向 TestFlight 或 App Store 提交，不会自动续期或注册新设备。
+
+### 助教回归核对
+
+合成题在 `tests/fixtures/tutor-cases.json`。将同一版本的合成题原始回答保存为包含 `id`、`answer` 和可选的 `firstTextMS`、`requests` 的 JSON 数组，再从仓库根目录运行 `node scripts/tutor-evaluation.mjs replies.json`。用例包含简繁英、首错行、题干不足、分步提示、多页引用和录音段落。脚本只在本机核对标记、关键词和计时，不读取应用历史，不调用模型。完整解题质量仍需人工判断。运行 `node tests/assistant/tutor-evaluation.mjs` 可验证评分器能识别错误样例。

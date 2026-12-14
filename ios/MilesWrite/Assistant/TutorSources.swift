@@ -6,29 +6,22 @@ import UIKit
 /// The model sees transient references and page hints, never a storage key or an index.
 enum TutorSources {
     static func displayName(_ item: BoardBlock) -> String {
-        if !item.title.tutorTrim.isEmpty { return item.title.tutorLimit(255) }
+        if !item.title.tutorTrim.isEmpty && TutorWorkspace.safe(item.title) { return item.title.tutorLimit(255) }
         if item.kind == .text { return String(localized: "文字") }
         return item.kind.rawValue
     }
 
     static func catalog(_ blocks: [BoardBlock], question: String, selected: String?, video: BoardBlock?,
                         visible: CGRect? = nil) -> [BoardBlock] {
-        guard !blocks.isEmpty, TutorWorkspace.safe(question) else { return [] }
-        let explicit = Set(TutorWorkspace.eligible(blocks, question: question, selected: selected, video: video).map(\.id))
+        guard !blocks.isEmpty else { return [] }
         let terms = TutorWorkspace.terms(question)
         let wanted = format(in: question)
         var ranked = [(index: Int, score: Int)]()
         for (index, item) in blocks.enumerated() {
-            guard TutorWorkspace.safe(item.title) else { continue }
-            // Never manufacture a directory listing from the first lines of unrelated text.
-            if item.kind == .text && !TutorWorkspace.safe(item.text) { continue }
-            if item.kind == .sheet && !item.rows.allSatisfy({ TutorWorkspace.safe($0.joined(separator: " ")) }) {
-                continue
-            }
+            // Reading the directory must not parse unrelated documents or text bodies.
             let name = BoardSearchIndex.fold(item.title.tutorLimit(255))
             var score = item.id == selected ? 100 : 0
             if TutorWorkspace.mentions(item.title, in: question) { score += 80 }
-            if explicit.contains(item.id) { score += 40 }
             if item.kind == wanted { score += 20 }
             if item.isVisible(in: visible) { score += 2 }
             for term in terms where name.contains(term) { score += 4 }
@@ -72,16 +65,26 @@ enum TutorSources {
         let number = #"([0-9]{1,6}|[一二两兩三四五六七八九十百千零〇]{1,10})"#
         let separator = #"\s*(?:和|及|、|,|，|与|與|and|[-–~到至])\s*"#
         let chinese = #"第\s*"# + number + "(?:" + separator + #"(?:第\s*)?"# + number + #")*\s*[页頁]"#
-        let english = #"(?:(?<![a-z])(?:pages?|pp?\.?)\s*#?|#)\s*"# + number + "(?:" + separator + "#?" + number + ")*"
+        let english = #"(?:(?<![a-z])(?:pages?|pp?\.?|slides?)\s*#?|#)\s*"# + number + "(?:" + separator + "#?" + number + ")*"
         guard let regex = try? NSRegularExpression(pattern: chinese + "|" + english, options: [.caseInsensitive]),
               let numerals = try? NSRegularExpression(pattern: number) else { return [] }
         var pages = [Int]()
         var seen = Set<Int>()
         for match in regex.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)) {
+            var previous: (value: Int, end: Int)?
             for digit in numerals.matches(in: text, range: match.range) {
-                guard let value = ordinal((text as NSString).substring(with: digit.range)),
-                      value > 0, seen.insert(value).inserted else { continue }
-                pages.append(value)
+                guard let value = ordinal((text as NSString).substring(with: digit.range)), value > 0 else { continue }
+                if let last = previous, max(value, last.value) <= 100_000 {
+                    let gap = NSRange(location: last.end, length: digit.range.location - last.end)
+                    let middle = (text as NSString).substring(with: gap)
+                    if middle.contains(where: { "-–~到至".contains($0) }) {
+                        for n in stride(from: last.value, to: value, by: value > last.value ? 1 : -1) {
+                            if seen.insert(n).inserted { pages.append(n) }
+                        }
+                    }
+                }
+                if seen.insert(value).inserted { pages.append(value) }
+                previous = (value, NSMaxRange(digit.range))
             }
         }
         return pages
@@ -155,8 +158,7 @@ extension TutorCatalog {
         }
     }
 
-    /// Searching is limited separately from reading. One query returns references to at most
-    /// four candidates, never a dump of pages or a full transcript.
+    /// Rank locally. Only short candidate clues leave the device during search.
     @MainActor
     mutating func searchRequested(_ value: TutorJSON, current: [BoardBlock]) async throws {
         let (ref, file) = try target(value, current: current)

@@ -12,6 +12,8 @@ final class TutorSourcesTests: XCTestCase {
         XCTAssertEqual(TutorSources.requestedPages("比较第5、17、83、190页"), [5, 17, 83, 190])
         XCTAssertEqual(TutorSources.requestedPages("pages 5, 17 and 83"), [5, 17, 83])
         XCTAssertEqual(TutorSources.requestedPages("p. 4 and page 4"), [4])
+        XCTAssertEqual(TutorSources.requestedPages("第5至8页和第十页"), [5, 6, 7, 8, 10])
+        XCTAssertEqual(TutorSources.requestedPages("slides 8–6"), [8, 7, 6])
         XCTAssertTrue(TutorSources.requestedPages("第 5 题，面积为 200 平方米").isEmpty)
         let a = BoardBlock(kind: .pdf, title: "Physics.pdf")
         let b = BoardBlock(kind: .pdf, title: "Chemistry.pdf")
@@ -63,6 +65,8 @@ final class TutorSourcesTests: XCTestCase {
         try await catalog.readPages(["ref": ref, "pages": [3, 8, 167]], current: blocks)
         XCTAssertEqual(catalog.reads.count, 5)
         XCTAssertEqual(catalog.references.map { $0.page }, [186, 4, 2, 7, 166])
+        XCTAssertEqual(catalog.citedAnswer("A[[cite:\(ref):5]]B[[cite:\(ref):167]]C[[cite:\(ref):200]]"),
+                       "A〔2〕B〔5〕C")
         XCTAssertThrowsError(try catalog.check(current: [image, voice]))
     }
 

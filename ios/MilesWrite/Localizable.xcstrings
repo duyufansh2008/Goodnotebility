@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "累计发送 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total sent %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累計發送 %@"
+          }
+        }
+      }
+    },
     "逐行核对我的解法。只讲第一处错误，有错时用「原题」「知识点」「错因」「订正」分行简述。看不清时先问我，不要猜。": {
       "extractionState": "manual",
       "localizations": {

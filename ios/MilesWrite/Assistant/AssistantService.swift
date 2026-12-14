@@ -30,6 +30,8 @@ struct TutorStream {
     private var streamed = Set<String>()
     private var completed = false
     private var buffer = ""
+    var requestBytes = 0
+    var requestCount = 1
     private(set) var answer = ""
     private(set) var proposal: TutorJSON?
 
@@ -110,6 +112,7 @@ struct TutorTurn: Identifiable, Codable {
     var elapsedMS: Int?
     var firstTextMS: Int?
     var requests: Int?
+    var inputBytes: Int?
 }
 
 struct TutorThread: Identifiable, Codable {
@@ -320,9 +323,11 @@ enum Tutor {
 
     private static func adminStream(session: URLSession, subject: String, body: TutorJSON,
                                     update: @MainActor (String) -> Void) async throws -> TutorStream {
-        let (result, response) = try await session.bytes(for: request("ask", body, admin: subject))
+        let outgoing = try request("ask", body, admin: subject)
+        let (result, response) = try await session.bytes(for: outgoing)
         try check(response, type: "text/event-stream")
         var stream = TutorStream()
+        stream.requestBytes = outgoing.httpBody?.count ?? 0
         var total = 0
         var next = Date.distantPast
         var bytes = Data()
@@ -600,7 +605,7 @@ extension TutorProvider {
             If explicitly requested you may respond with one JSON object instead of Markdown:
             {"kind":"text","text":"..."} or {"kind":"sheet","title":"...","rows":[["..."],[1]]}.
             Only when a board catalog is present, request one source page with {"kind":"inspect","ref":1,"page":1}.
-            If there is enough evidence, answer directly. For a missing page use search with ref and short query when canSearch, then inspect the best candidate. Use explicit page numbers directly. Cite the actual source name and page with each claim. Never access audio_locked. For recording, page is the transcript cue index. When comparing multiple pages or cues, request read_pages once with ref and pages. Only use necessary sources. No page budget unless remaining is explicitly provided. Never inspect a page twice. A video page is the elapsed second plus one.
+            If there is enough evidence, answer directly. For a missing page use search with ref and short query when canSearch, then inspect the best candidate. Use explicit page numbers directly. After a claim supported by a read, include the real name and [[cite:ref:page]], for example [[cite:1:5]]. Cite only the exact reads, never search hints. Label inferences separately. Never access audio_locked. For recording, page is the transcript cue index. When comparing multiple pages or cues, request read_pages once with ref and pages. Only use necessary sources. No page budget unless remaining is explicitly provided. Never inspect a page twice. A video page is the elapsed second plus one.
             When the user asks to change an inspected object propose a change with
             {"kind":"edit","ref":1,"change":{"action":"rewrite","text":"..."}}, or action cells with cells:[{row,column,value}],
             rename with name, or transform with scale and degrees. Never claim edits were applied.
@@ -721,10 +726,13 @@ extension TutorProvider {
                         update: @MainActor (String) -> Void) async throws -> TutorStream {
         var message = try payload(profile, naming: naming, body: body)
         let bytes: Data
+        var attempts = 0, sentBytes = 0
         while true {
             try Task.checkCancellation()
             let stream = message["stream"] as? Bool == true
             let request = try Self.request(base: profile.base, key: profile.token, body: message)
+            attempts += 1
+            sentBytes += request.httpBody?.count ?? 0
             do {
                 bytes = try await exchange(request, limit: 1_048_576, stream: stream, update: update)
                 break
@@ -736,7 +744,9 @@ extension TutorProvider {
                 throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。")
             }
         }
-        let result = try parse(bytes, naming: naming, catalogEnabled: body["board"] != nil)
+        var result = try parse(bytes, naming: naming, catalogEnabled: body["board"] != nil)
+        result.requestBytes = sentBytes
+        result.requestCount = attempts
         if !result.answer.isEmpty { await update(result.answer) }
         return result
     }
