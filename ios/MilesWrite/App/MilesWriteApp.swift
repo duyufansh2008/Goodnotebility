@@ -14,7 +14,8 @@ struct MilesWriteApp: App {
 
     init() {
         DeviceEvents.record(.launch)
-        MXMetricManager.shared.add(CrashSummaries.shared)
+        _ = PerformanceArchive.previous
+        CrashSummaries.shared.start()
     }
 
     var body: some Scene {

@@ -7,51 +7,37 @@ import SwiftUI
 enum DeviceEvents {
     enum Event: String { case launch, writing, zoom, object, memoryWarning, saveFailed }
     static let key = "deviceEvents.v1"
+    private static let queue = DispatchQueue(label: "bar.miles.events", qos: .utility)
     private(set) static var recent = (UserDefaults.standard.stringArray(forKey: key) ?? [])
         .compactMap(Event.init(rawValue:))
 
     static func record(_ event: Event) {
         guard event == .launch || recent.last != event else { return }
         recent = Array(recent.suffix(31)) + [event]
-        UserDefaults.standard.set(recent.map(\.rawValue), forKey: key)
+        let snapshot = recent
+        let storageKey = key
+        queue.async { UserDefaults.standard.set(snapshot.map(\.rawValue), forKey: storageKey) }
     }
 }
 
-struct DeviceReport: Encodable {
-    struct Crash: Codable {
-        let signal, exception: Int
-        let binary: UUID?
-        let offsets: [Int]
-    }
-    let schema = 1
-    let version, system, device: String
-    let build, memoryMB, thermal, refreshHz, zoom: Int
-    let lowPower, metal: Bool
-    let events: [String]
-    let frameMicros: [Int]
-    let crashes: [Crash]
-
+extension DeviceReport {
     @MainActor init(board: CanvasController) {
-        version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0"
-        build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        system = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
-        device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-        memoryMB = Int(PerformanceDiagnostics.memoryMB() ?? 0)
-        thermal = ProcessInfo.processInfo.thermalState.rawValue
-        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        metal = board.liveInk.metalAttached
-        zoom = board.zoomPercent
-        refreshHz = board.meter.screen?.maximumFramesPerSecond ?? board.meter.displayHz
-        events = DeviceEvents.recent.map(\.rawValue)
-        frameMicros = board.meter.recentIntervals.compactMap {
-            guard $0.isFinite, $0 >= 0 else { return nil }
-            return Int(min($0, 10) * 1_000_000)
-        }
-        crashes = CrashSummaries.saved
+        let saved = CrashSummaries.saved
+        self.init(samples: board.meter.sampleReport, incidents: saved.incidents, exits: saved.exits,
+                  version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0",
+                  system: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+                  device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone",
+                  build: PerformanceArchive.build, memoryMB: Int(PerformanceDiagnostics.memoryMB() ?? 0),
+                  thermal: ProcessInfo.processInfo.thermalState.rawValue,
+                  refreshHz: board.meter.screen?.maximumFramesPerSecond ?? board.meter.displayHz,
+                  zoom: board.zoomPercent, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled || board.lowPower,
+                  metal: board.liveInk.metalAttached, events: DeviceEvents.recent.map(\.rawValue),
+                  frameMicros: board.meter.recentIntervals.map { Int(min($0, 10) * 1_000_000) },
+                  crashes: saved.crashes)
     }
 
-    func send() async throws -> String {
+    func send() async throws -> (String, Bool) {
         var request = URLRequest(url: URL(string: "https://miles.bar/write/api/ios/diagnostics")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -62,8 +48,10 @@ struct DeviceReport: Encodable {
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         struct Receipt: Decodable { let id: UUID }
-        guard (response as? HTTPURLResponse)?.statusCode == 201 else { throw URLError(.badServerResponse) }
-        return try JSONDecoder().decode(Receipt.self, from: data).id.uuidString.lowercased()
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if schema == 2, status == 422 || status == 413 { return try await legacy.send() }
+        guard status == 201 else { throw URLError(.badServerResponse) }
+        return (try JSONDecoder().decode(Receipt.self, from: data).id.uuidString.lowercased(), schema == 2)
     }
 }
 
@@ -79,47 +67,83 @@ private final class NoReportRedirect: NSObject, URLSessionTaskDelegate {
 // exception and app-relative frame offsets, never the system's raw payload.
 final class CrashSummaries: NSObject, MXMetricManagerSubscriber {
     static let shared = CrashSummaries()
-    private static let key = "deviceCrashes.v1"
-    static var saved: [DeviceReport.Crash] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let values = try? JSONDecoder().decode([DeviceReport.Crash].self, from: data) else { return [] }
-        return Array(values.suffix(3))
+    private static let key = "deviceCrashes.v2"
+    private let queue = DispatchQueue(label: "bar.miles.system-diagnostics", qos: .utility)
+    static var saved: DiagnosticHistory {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let values = try? JSONDecoder().decode(DiagnosticHistory.self, from: data) { return values }
+        let data = UserDefaults.standard.data(forKey: "deviceCrashes.v1") ?? Data()
+        let old = (try? JSONDecoder().decode([DeviceReport.Crash].self, from: data)) ?? []
+        return DiagnosticHistory(crashes: Array(old.suffix(3)))
+    }
+
+    // Fetch missed deliveries off the main thread. Sampling never installs a
+    // signal handler and is not required for diagnostics delivered by iPadOS.
+    func start() {
+        MXMetricManager.shared.add(self)
+        queue.async {
+            let manager = MXMetricManager.shared
+            self.receive(manager.pastDiagnosticPayloads, metrics: manager.pastPayloads)
+        }
     }
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
-        let crashes = payloads.flatMap { $0.crashDiagnostics ?? [] }.suffix(3)
-        guard !crashes.isEmpty else { return }
+        queue.async { self.receive(payloads, metrics: []) }
+    }
+
+    func didReceive(_ payloads: [MXMetricPayload]) {
+        queue.async { self.receive([], metrics: payloads) }
+    }
+
+    private static func numericVersion(_ raw: String) -> String? {
+        guard raw.utf8.count <= 24, raw.range(of: #"^[0-9]{1,10}(?:\.[0-9]{1,5}){0,2}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return raw
+    }
+
+    private func receive(_ diagnostics: [MXDiagnosticPayload], metrics: [MXMetricPayload]) {
+        guard !diagnostics.isEmpty || !metrics.isEmpty else { return }
         var next = Self.saved
-        for crash in crashes {
-            let data = crash.callStackTree.jsonRepresentation()
-            let frames = Self.appFrames(data)
-            next.append(.init(signal: crash.signal?.intValue ?? -1, exception: crash.exceptionType?.intValue ?? -1,
-                              binary: frames.0, offsets: frames.1))
+        for payload in diagnostics {
+            let period = Int(payload.timeStampEnd.timeIntervalSince1970)
+            for (index, crash) in (payload.crashDiagnostics ?? []).enumerated().suffix(16) {
+                if next.crashes.contains(where: { $0.period == period && $0.occurrence == index }) { continue }
+                let frames = autoreleasepool { DiagnosticHistory.appFrames(crash.callStackTree.jsonRepresentation()) }
+                next.add(.init(signal: min(255, max(-1, crash.signal?.intValue ?? -1)),
+                               exception: min(65535, max(-1, crash.exceptionType?.intValue ?? -1)),
+                               binary: frames.0, offsets: frames.1, version: Self.numericVersion(crash.applicationVersion),
+                               period: period, occurrence: index))
+            }
+            let hangs = payload.hangDiagnostics ?? []
+            let longest = hangs.map { $0.hangDuration.converted(to: .milliseconds).value }.filter(\.isFinite).max() ?? 0
+            let cpu = payload.cpuExceptionDiagnostics?.count ?? 0
+            let disk = payload.diskWriteExceptionDiagnostics?.count ?? 0
+            if !hangs.isEmpty || cpu > 0 || disk > 0 {
+                next.incidents.removeAll { $0.period == period }
+                next.incidents.append(.init(period: period, hangs: hangs.count,
+                                           longestHangMS: Int(min(86_400_000, max(0, longest))),
+                                           cpu: cpu, disk: disk))
+            }
         }
-        if let data = try? JSONEncoder().encode(Array(next.suffix(3))) {
+        next.incidents = Array(next.incidents.sorted { $0.period < $1.period }.suffix(8))
+        for payload in metrics {
+            let period = Int(payload.timeStampEnd.timeIntervalSince1970)
+            guard let exits = payload.applicationExitMetrics, period > (next.exits?.period ?? 0) else { continue }
+            let fg = exits.foregroundExitData, bg = exits.backgroundExitData
+            next.exits = .init(period: period, version: Self.numericVersion(payload.latestApplicationVersion),
+                               mixedVersions: payload.includesMultipleApplicationVersions,
+                               abnormal: fg.cumulativeAbnormalExitCount, badAccess: fg.cumulativeBadAccessExitCount,
+                               watchdog: fg.cumulativeAppWatchdogExitCount, memoryLimit: fg.cumulativeMemoryResourceLimitExitCount,
+                               backgroundWatchdog: bg.cumulativeAppWatchdogExitCount,
+                               backgroundMemoryLimit: bg.cumulativeMemoryResourceLimitExitCount,
+                               backgroundPressure: bg.cumulativeMemoryPressureExitCount)
+        }
+        if let data = try? JSONEncoder().encode(next) {
             UserDefaults.standard.set(data, forKey: Self.key)
+            UserDefaults.standard.removeObject(forKey: "deviceCrashes.v1")
         }
     }
 
-    static func appFrames(_ data: Data) -> (UUID?, [Int]) {
-        typealias Object = [String: Any]
-        guard data.count <= 8_000_000,
-              let root = try? JSONSerialization.jsonObject(with: data) as? Object,
-              let stacks = ((root["callStackTree"] as? Object) ?? root)["callStacks"] as? [Object],
-              let stack = stacks.first(where: { $0["threadAttributed"] as? Bool == true }) ?? stacks.first,
-              var frames = stack["callStackRootFrames"] as? [Object] else { return (nil, []) }
-        var uuid: UUID?
-        var offsets = [Int]()
-        while let frame = frames.popLast(), offsets.count < 24 {
-            if frame["binaryName"] as? String == "MilesWrite", let offset = frame["offsetIntoBinaryTextSegment"] as? Int,
-               (0...Int(UInt32.max)).contains(offset) {
-                uuid = uuid ?? UUID(uuidString: frame["binaryUUID"] as? String ?? "")
-                offsets.append(offset)
-            }
-            if let children = frame["subFrames"] as? [Object] { frames.append(contentsOf: children) }
-        }
-        return (uuid, offsets)
-    }
 }
 
 struct DeviceReportButton: View {
@@ -128,8 +152,14 @@ struct DeviceReportButton: View {
     @State private var sending = false
     @State private var receipt: String?
     @State private var failed = false
+    @State private var exportFailed = false
+    @State private var crashCount = 0
+    @State private var partial = false
+    @State private var export: TutorShare?
 
     var body: some View {
+        LabeledContent(settingText("本机崩溃摘要"), value: String(crashCount))
+            .task { crashCount = CrashSummaries.saved.crashes.count }
         Button {
             confirm = true
         } label: {
@@ -148,14 +178,36 @@ struct DeviceReportButton: View {
                 receipt = nil
                 Task {
                     defer { sending = false }
-                    do { receipt = try await DeviceReport(board: board).send() }
+                    do {
+                        let result = try await DeviceReport(board: board).send()
+                        receipt = result.0
+                        partial = !result.1
+                    }
                     catch { failed = true }
                 }
             }
         } message: {
-            Text(settingText("仅发送本次诊断包，包含设备类型、系统与应用版本、内存与性能数据、最近操作类型及可用的崩溃摘要。服务器保留 14 天。不含笔记、截图、录音或账号信息。"))
+            Text(settingText("将发送设备和版本信息、内存、近期操作类型、采样统计及系统提供的崩溃、卡顿与退出摘要。服务器保留 14 天。不含笔记、截图、录音或账号信息。"))
+        }
+        Button {
+            exportFailed = false
+            do {
+                let file = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("Goodnotebility-\(UUID().uuidString).json")
+                try JSONEncoder().encode(DeviceReport(board: board)).write(to: file, options: [.atomic, .completeFileProtection])
+                export = TutorShare(url: file)
+            } catch { exportFailed = true }
+        } label: {
+            Label(settingText("导出本机诊断报告"), systemImage: "square.and.arrow.up")
+        }
+        .sheet(item: $export) { TutorShareSheet(url: $0.url) }
+        if exportFailed {
+            Text(settingText("无法导出诊断报告，请检查可用存储空间。")).font(.footnote).foregroundStyle(.secondary)
         }
         if let receipt {
+            if partial {
+                Text(settingText("服务器仅接收了兼容摘要，完整报告可在本机导出。")).font(.footnote).foregroundStyle(.secondary)
+            }
             Text(settingText("已发送，报告编号")).font(.footnote).foregroundStyle(.secondary)
             Text(verbatim: receipt).font(.footnote.monospaced()).textSelection(.enabled)
         }

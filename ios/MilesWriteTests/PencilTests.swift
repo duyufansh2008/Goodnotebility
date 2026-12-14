@@ -321,7 +321,7 @@ extension PencilTests {
 
     func testDeviceReportKeepsOnlyAppRelativeFrames() throws {
         let frame = #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"UIKitCore","address":1234,"subFrames":[{"binaryName":"MilesWrite","offsetIntoBinaryTextSegment":42,"address":9999}]}]}]}"#
-        let result = CrashSummaries.appFrames(Data(frame.utf8))
+        let result = DiagnosticHistory.appFrames(Data(frame.utf8))
         XCTAssertNil(result.0)
         XCTAssertEqual(result.1, [42])
     }

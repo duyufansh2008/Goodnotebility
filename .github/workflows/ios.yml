@@ -66,8 +66,9 @@ jobs:
           node ios/ci/tutor.mjs --check
       - name: Check canvas input, colors and frame pacing on macOS
         run: |
-          swiftc ios/MilesWrite/Ink/InkModel.swift ios/MilesWrite/Assistant/TutorPhotos.swift ios/ci/CanvasChecks.swift -o "$RUNNER_TEMP/CanvasChecks"
-          "$RUNNER_TEMP/CanvasChecks"
+          swiftc ios/MilesWrite/Ink/InkModel.swift ios/MilesWrite/Assistant/TutorPhotos.swift ios/MilesWrite/Settings/DiagnosticSamples.swift ios/ci/CanvasChecks.swift -o "$RUNNER_TEMP/CanvasChecks"
+          "$RUNNER_TEMP/CanvasChecks" "$RUNNER_TEMP/diagnostic-fixture.json"
+          node ios/ci/check-diagnostic.mjs "$RUNNER_TEMP/diagnostic-fixture.json"
       - name: Test on iPad simulator before main and other manual builds
         if: github.event_name != 'pull_request' && github.ref_type != 'tag' && github.ref != 'refs/heads/feature/write-ios' && !startsWith(github.ref, 'refs/heads/release/ios-')
         run: ios/ci/test.sh

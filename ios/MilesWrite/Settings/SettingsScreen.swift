@@ -363,7 +363,7 @@ private struct NativeSettings: View {
 
     @ViewBuilder private var performanceSettings: some View {
         card("设备日志") {
-            note("遇到闪退或卡顿时，可主动发送诊断包。不会自动上传。")
+            note("系统可能在下次启动后才提供崩溃摘要。报告仅在确认后发送。")
             DeviceReportButton(board: board)
         }
         card("性能") {
@@ -390,8 +390,8 @@ private struct NativeSettings: View {
                     if meter { meter = false; board.meter.enabled = false }
                     else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
                 }
-                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty {
-                    action("清除记录") { board.meter.reset(); measuring.toggle() }
+                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty || PerformanceArchive.previous != nil {
+                    action("清除记录") { board.meter.reset(clearArchive: true); measuring.toggle() }
                 }
             }
             if showDiagnostics {
@@ -400,7 +400,8 @@ private struct NativeSettings: View {
             let report = SettingsSample(board.meter.intervals)
             if report.frames > 0 {
                 VStack(spacing: 10) {
-                    LabeledContent(settingText("采样点"), value: String(report.frames))
+                    LabeledContent(settingText("累计画板更新"), value: String(board.meter.changedFrameCount))
+                    LabeledContent(settingText("近期帧间隔样本"), value: String(report.frames))
                     LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
                     ForEach(FrameMonitor.Activity.allCases, id: \.self) { activity in
                         let sample = SettingsSample(board.meter.history(for: activity))

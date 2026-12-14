@@ -11,7 +11,8 @@ struct ToolSettings {
 
 @main
 enum CanvasChecks {
-    @MainActor static func main() {
+    @MainActor static func main() throws {
+        try checkDiagnostics()
         checkPhotoGroup()
         let normal = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: true)
         let hot = FrameRateWindow.rates(maximum: 120, limited: false, hot: true, writing: true)
@@ -165,5 +166,57 @@ enum CanvasChecks {
         let skip = TutorPhotos(items, question: "不要看第二张图")
         precondition(skip.requested(inspecting: 1).isEmpty && skip.requested(inspecting: 3) == [3])
         print("Tutor checks passed for 4 distinct photo refs, capture mapping, missing evidence and explicit scope")
+    }
+
+    private static func checkDiagnostics() throws {
+        var ring = TimingSeries()
+        ring.prepare()
+        ring.add(.nan)
+        ring.add(.infinity)
+        ring.add(-1)
+        precondition(ring.values.isEmpty)
+        let cap = ring.values.capacity
+        let start = ProcessInfo.processInfo.systemUptime
+        for n in 0..<144_000 { ring.add(n % 1000 == 0 ? 0.32 : 1.0 / 120) }
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        precondition(ring.values.capacity == cap && ring.values.count == 1200)
+        precondition(ring.totals.count == 144_000 && ring.totals.peakMicros == 320_000 && ring.totals.over50ms == 144)
+        ring.add(0.001)
+        ring.add(0.002)
+        precondition(TimingSeries.tail(ring.values, next: ring.next, limit: 2) == [0.001, 0.002])
+        let summary = TimingSummary(ring.values)
+        precondition(summary.p95 == 8333 && summary.p99 == 8333)
+        let record = PerformanceCheckpoint(build: 123, updatedFrames: 144003, metal: 900,
+                                           frames: ring.totals, callbacks: ring.totals, inputs: ring.totals)
+        let samples = SampleReport(current: record, previous: record, frames: summary, callbacks: summary,
+                                   inputs: summary, writing: summary, pan: TimingSummary([]), zoom: TimingSummary([]),
+                                   hover: TimingSummary([]), preferredHz: 120)
+        var history = DiagnosticHistory()
+        let frame = #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"UIKitCore","address":1234,"subFrames":[{"binaryName":"MilesWrite","offsetIntoBinaryTextSegment":42,"address":9999}]}]}]}"#
+        precondition(DiagnosticHistory.appFrames(Data(frame.utf8)).1 == [42])
+        for i in 0..<18 {
+            let crash = DeviceReport.Crash(signal: 6, exception: 10, binary: UUID(),
+                offsets: Array(repeating: 4_294_967_295, count: 24), version: "129",
+                period: 1_700_000_000 + i / 2, occurrence: i % 2)
+            history.add(crash)
+            history.add(crash)
+        }
+        let encoded = try JSONEncoder().encode(history)
+        let restored = try JSONDecoder().decode(DiagnosticHistory.self, from: encoded)
+        precondition(restored.crashes.count == 16 && restored.crashes == history.crashes)
+        let exits = DeviceReport.Exits(period: 1_700_000_000, version: "129", mixedVersions: false,
+                                       abnormal: 3, badAccess: 1, watchdog: 1, memoryLimit: 1,
+                                       backgroundWatchdog: 1, backgroundMemoryLimit: 0, backgroundPressure: 1)
+        let report = DeviceReport(samples: samples, incidents: [.init(period: 1_700_000_000, hangs: 1,
+                                  longestHangMS: 638, cpu: 0, disk: 0)], exits: exits,
+                                  version: "1.6.3", system: "17.0.0", device: "iPad", build: 123, memoryMB: 200,
+                                  thermal: 1, refreshHz: 120, zoom: 120, lowPower: false, metal: true,
+                                  events: ["launch", "writing"], frameMicros: Array(repeating: 8333, count: 60),
+                                  crashes: restored.crashes)
+        precondition(report.legacy.crashes.count == 3 && report.legacy.samples == nil && report.legacy.crashes[0].version == nil)
+        if let file = CommandLine.arguments.dropFirst().first {
+            try JSONEncoder().encode([report, report.legacy]).write(to: URL(fileURLWithPath: file))
+        }
+        print("Diagnostic checks passed for 144000 timing writes in \(elapsed * 1000) ms with fixed capacity, crash replay, offsets and legacy reports")
     }
 }
