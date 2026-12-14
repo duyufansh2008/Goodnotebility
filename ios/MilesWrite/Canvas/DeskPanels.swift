@@ -26,7 +26,7 @@ extension WritingDesk {
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds
-                InkRecognition(drawing: selected, rect: box) { text in
+                InkRecognition(drawing: selected, rect: box, title: { suggestedTitle = $0 }) { text in
                     let rect = CGRect(x: box.minX, y: box.maxY + 14,
                                       width: max(220, min(760, box.width)), height: max(60, box.height))
                     board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
@@ -76,6 +76,13 @@ extension WritingDesk {
 
     func panelDidDismiss() {
         shortcutQuery = ""
+        if let suggestedTitle {
+            self.suggestedTitle = nil
+            if !account.workspaceLocked && library.current.id == book.id {
+                title = suggestedTitle
+                rename = true
+            }
+        }
         cleanShare()
         // Opening a recording or document can present another sheet immediately.
         guard let selection = searchSelection else { return }

@@ -4,7 +4,7 @@ import SwiftUI
 /// Translate whole glyphs or lines without rebuilding pressure samples or recording anchors.
 struct InkArrangement {
     enum Mode: String, CaseIterable, Identifiable {
-        case lines = "行对齐", spacing = "字间距", table = "表格", arrows = "箭头吸附"
+        case lines = "行对齐", spacing = "字间距", table = "表格", arrows = "箭头吸附", geometry = "图形修正"
         var id: String { rawValue }
     }
 
@@ -20,9 +20,11 @@ struct InkArrangement {
     let source: PKDrawing
     let rows: [Group]
     let height: CGFloat
+    let members: [String: String]
 
     init(_ source: PKDrawing, groups: [String: String]) {
         self.source = source
+        members = groups
         var units: [String: Group] = [:]
         for (index, stroke) in source.strokes.enumerated() {
             let key = groups[stroke.groupKey] ?? stroke.groupKey
@@ -41,6 +43,28 @@ struct InkArrangement {
         rows = result
     }
 
+    private static func correctShape(_ stroke: PKStroke) -> PKStroke {
+        guard stroke.mask == nil || stroke.hasMilesFootprint, stroke.path.count <= 8192 else { return stroke }
+        let path = stroke.path
+        let samples = path.map {
+            InkSample(point: $0.location.applying(stroke.transform), time: $0.timeOffset,
+                      force: $0.force, altitude: $0.altitude, azimuth: $0.azimuth, roll: 0)
+        }
+        guard let shape = InkModel.fitShape(samples, zoom: 1), let last = path.last else { return stroke }
+        var vertices = shape.vertices
+        if shape.kind == .square || shape.kind == .rectangle {
+            vertices = vertices.flatMap { [$0, $0, $0] }
+        }
+        let points: [PKStrokePoint] = vertices.enumerated().map { i, location in
+            let t = Double(i) / Double(max(1, vertices.count - 1))
+            let sample = path[Int(t * Double(path.count - 1))]
+            return PKStrokePoint(location: location, timeOffset: last.timeOffset * t,
+                                 size: sample.size, opacity: sample.opacity, force: sample.force,
+                                 azimuth: sample.azimuth, altitude: sample.altitude)
+        }
+        return PKStroke(ink: stroke.ink, path: PKStrokePath(controlPoints: points, creationDate: path.creationDate))
+    }
+
     func arranged(_ mode: Mode, factor: CGFloat) -> PKDrawing {
         var strokes = source.strokes
         func translate(_ unit: Group, x: CGFloat, y: CGFloat) {
@@ -48,6 +72,9 @@ struct InkArrangement {
                 let previous = strokes[i].transform
                 strokes[i].transform = previous.concatenating(CGAffineTransform(translationX: x, y: y))
             }
+        }
+        if mode == .geometry {
+            return PKDrawing(strokes: strokes.map(Self.correctShape))
         }
         if mode == .arrows {
             // Use the longest segment as shaft. Rotate the complete arrow,
@@ -73,8 +100,14 @@ struct InkArrangement {
         var grid = [[Group]]()
         for row in rows {
             var cells = [Group]()
-            for id in row.ids.sorted(by: { strokes[$0].renderBounds.minX < strokes[$1].renderBounds.minX }) {
-                let part = Group(ids: [id], box: strokes[id].renderBounds)
+            let combined = Dictionary(grouping: row.ids) { index in
+                let key = strokes[index].groupKey
+                return members[key] ?? key
+            }
+            let units = combined.values.map { ids in
+                Group(ids: ids, box: ids.reduce(CGRect.null) { $0.union(strokes[$1].renderBounds) })
+            }
+            for part in units.sorted(by: { $0.box.minX < $1.box.minX }) {
                 let gap = height * (mode == .table ? 0.65 : 0.09)
                 if let last = cells.last, part.box.minX <= last.box.maxX + gap {
                     cells[cells.count - 1].include(part)
@@ -119,16 +152,16 @@ struct TidySelection: View {
                     ForEach(InkArrangement.Mode.allCases) { item in
                         Text(LocalizedStringKey(item.rawValue)).tag(item)
                     }
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.menu).font(.headline)
                 if let preview {
                     Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: .infinity)
                         .accessibilityLabel(original ? Text("原始笔迹") : Text("整理预览"))
                 } else { ProgressView().frame(maxHeight: .infinity) }
-                if mode != .arrows {
+                if mode != .arrows && mode != .geometry {
                     Slider(value: $spacing, in: 0.2...2.5, step: 0.1).accessibilityLabel("间距")
                 }
                 Toggle("查看原始笔迹", isOn: $original)
-                Text("只调整圈选笔迹的位置或方向。应用后可一次撤销。")
+                Text("只整理圈选笔迹，应用后可一次撤销。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(20).frame(maxWidth: 620)

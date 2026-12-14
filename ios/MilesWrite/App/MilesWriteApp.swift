@@ -75,6 +75,7 @@ struct WritingDesk: View {
     @AppStorage("studyHandoff") var useHandoff = false
     @AppStorage("studySpotlight") var spotlightTitles = false
     @AppStorage("studyRecent") var recentTitles = false
+    @State var suggestedTitle: String?
     @State var shortcutQuery = ""
     @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
