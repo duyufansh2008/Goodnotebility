@@ -201,10 +201,10 @@ struct QuestionBoard: View {
         .onChange(of: board.issue) { _, issue in
             if let issue { error = issue; board.issue = nil }
         }
-        .onChange(of: board.openSelected) { _, open in
-            if open {
+        .onChange(of: board.openSelected) { _, shouldOpen in
+            if shouldOpen {
                 board.openSelected = false
-                if let selected { open(selected) }
+                if let selected { presentCard(selected) }
             }
         }
         .onChange(of: board.textPoint) { _, point in
@@ -266,8 +266,8 @@ struct QuestionBoard: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if let selected {
-                    Button("复习") { open(selected) }.frame(minHeight: 44)
-                    Button("编辑") { open(selected, edit: true) }.frame(minHeight: 44)
+                    Button("复习") { presentCard(selected) }.frame(minHeight: 44)
+                    Button("编辑") { presentCard(selected, edit: true) }.frame(minHeight: 44)
                     Divider()
                 } else if let note = board.activeBlock {
                     Button("编辑") { sheet = .note(note) }.frame(minHeight: 44)
@@ -425,7 +425,7 @@ struct QuestionBoard: View {
         sheet = .edit(value, true)
     }
 
-    private func open(_ item: TutorMistake, edit: Bool = false) {
+    private func presentCard(_ item: TutorMistake, edit: Bool = false) {
         Task {
             do {
                 guard let full = try await store.detail(scope, id: item.id) else { await reload(); return }
