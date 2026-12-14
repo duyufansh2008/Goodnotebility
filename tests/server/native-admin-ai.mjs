@@ -89,7 +89,19 @@ try {
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);
   assert.deepEqual(context.tools,[]);
-  console.log('iPad admin authentication, budget, study context and legacy requests passed');
+  const adaptive={adaptive:true,canSearch:true,supportsBatch:true,total:2,
+    items:[{ref:1,kind:'pdf',name:'Course.pdf',pages:200},{ref:2,kind:'recording',name:'Seminar',pages:80}],
+    reads:[...[5,19,190].map(page=>({ref:1,page,image})),{ref:2,page:4,text:'[00:24] Proof'}]};
+  assert.equal(await ask({board:adaptive,pages:[image,image,image]}),200);
+  assert.equal(context.pages.length,6);
+  assert.equal(JSON.parse(context.question).board.details.at(-1).text,'[00:24] Proof');
+  assert.equal(JSON.parse(context.question).board.remaining,undefined);
+  assert(context.tools.some(t=>t.function.name==='read_pages'));
+  assert(context.tools.some(t=>t.function.name==='search'));
+  assert.equal(await ask({textOnly:true,image:undefined,study:'Study preference'}),200);
+  assert.equal(context.image,undefined);
+  assert.deepEqual(context.pages,[]);
+  console.log('iPad authentication, text-only, selective page and transcript reading, legacy clients passed');
 
 }finally{
   chat.close();

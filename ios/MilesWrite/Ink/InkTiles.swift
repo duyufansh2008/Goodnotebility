@@ -50,13 +50,15 @@ final class InkTiles {
     private var cache = [InkGrid.Cell: CALayer]()
     private var empty = Set<InkGrid.Cell>()
     private var viewport = CGRect.null
+    private var dirty = CGRect.null
     private var bucket: CGFloat = 0
     private var pixels: CGFloat = 0
     private var underPressure = false
-    private var style: UIUserInterfaceStyle?
+    var darkPaper = false
+    private var renderedDark: Bool?
     private(set) var strokes: [PKStroke] = []
 
-    func attach(_ canvas: PKCanvasView) {
+    func attach(_ canvas: UIView) {
         layer.anchorPoint = .zero
         canvas.layer.addSublayer(layer)
     }
@@ -67,6 +69,7 @@ final class InkTiles {
     }
 
     private func invalidate(_ region: CGRect) {
+        dirty = dirty.union(region)
         empty = empty.filter { !tile($0).intersects(region) }
         for key in Array(cache.keys) where tile(key).intersects(region) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
@@ -127,9 +130,12 @@ final class InkTiles {
         for key in Array(cache.keys) where !tile(key).intersects(viewport) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
         }
+        viewport = .null
     }
 
     func reset() {
+        viewport = .null
+        dirty = .null
         empty.removeAll()
         preview.removeAll()
         processed = 0
@@ -140,8 +146,8 @@ final class InkTiles {
     }
 
     func push(_ stroke: PKStroke) {
-        precondition(stroke.hasMilesFootprint)
-        let rect = stroke.mask!.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)
+        guard stroke.hasMilesFootprint, let mask = stroke.mask else { return }
+        let rect = mask.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)
         grid.insert(rect)
         strokes.append(stroke)
         invalidate(rect)
@@ -153,7 +159,7 @@ final class InkTiles {
         cancelErase()
         guard let stroke = strokes.popLast() else { return nil }
         grid.pop()
-        invalidate(stroke.mask!.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5))
+        if let mask = stroke.mask { invalidate(mask.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)) }
         return stroke
     }
 
@@ -172,6 +178,7 @@ final class InkTiles {
         guard Board.magnification.contains(z), canvas.bounds.width <= 16384, canvas.bounds.height <= 16384 else { return }
         let rect = canvas.bounds.applying(.init(scaleX: 1 / z, y: 1 / z))
         guard abs(rect.midX) < 1e9, abs(rect.midY) < 1e9 else { return }
+        let stationary = viewport == rect
         viewport = rect
         // Hysteresis on zoom-out avoids rebuilding every tile when a pinch
         // oscillates across a power of two. Zoom-in never shows a coarser tier.
@@ -184,22 +191,31 @@ final class InkTiles {
                                     pressure: underPressure)
         // Only increase resolution at a tier change to avoid oscillating
         // between two full tile sets near the budget threshold.
-        if bucket != level || pixels > limit || style != canvas.traitCollection.userInterfaceStyle {
+        var refresh = rect
+        if bucket != level || pixels > limit || renderedDark != darkPaper {
             pixels = limit
             cache.values.forEach { $0.removeFromSuperlayer() }
             cache.removeAll(keepingCapacity: true)
             empty.removeAll(keepingCapacity: true)
             bucket = level
-            style = canvas.traitCollection.userInterfaceStyle
+            renderedDark = darkPaper
+        } else if stationary {
+            // The viewport did not move. Only visit cells intersecting the
+            // changed ink; do not walk every visible tile after each short mark.
+            // A stroke just outside the viewport can invalidate a partly
+            // visible edge tile. Include that tile when rebuilding its bitmap.
+            refresh = dirty.isNull ? .null : rect.intersection(dirty.insetBy(dx: -side, dy: -side))
         }
-        layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
+        dirty = .null
+        guard !refresh.isNull else { return }
+        InkLayout.position(layer, in: canvas.bounds, zoom: z)
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
         }
-        for y in Int(floor(rect.minY / side))...Int(floor(rect.maxY / side)) {
-            for x in Int(floor(rect.minX / side))...Int(floor(rect.maxX / side)) {
+        for y in Int(floor(refresh.minY / side))...Int(floor(refresh.maxY / side)) {
+            for x in Int(floor(refresh.minX / side))...Int(floor(refresh.maxX / side)) {
                 let key = InkGrid.Cell(x: x, y: y)
                 guard cache[key] == nil, !empty.contains(key) else { continue }
                 let frame = tile(key)
@@ -219,7 +235,7 @@ final class InkTiles {
                             guard let mask = stroke.mask else { continue }
                             g.saveGState()
                             g.concatenate(stroke.transform)
-                            let color = stroke.ink.color.resolvedColor(with: canvas.traitCollection)
+                            let color = Paper.displayInk(stroke.ink.color, dark: darkPaper)
                             g.setFillColor(color.cgColor)
                             if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
                             g.addPath(preview[i] ?? mask.cgPath)

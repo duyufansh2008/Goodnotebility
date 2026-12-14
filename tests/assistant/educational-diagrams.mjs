@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {finalizeProposal,tools} from '../../server/canvas-tools.mjs';
+import {finalizeProposal,tools,tutorTools} from '../../server/canvas-tools.mjs';
 import {streamChatKit} from '../../server/chatkit-proxy.mjs';
 import {frame} from '../fixtures/chatkit-events.mjs';
 
@@ -39,7 +39,7 @@ let output=chart;
 const frontend=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const protocol=url.searchParams.get('protocol') || 'chatkit';
-  const context={tools:url.searchParams.has('no-tools')?[]:tools,toolResults:{diagram:'Educational diagram'},streamError:'Output rejected'};
+  const context={tools:url.searchParams.has('no-tools')?[]:url.searchParams.has('materials')?tutorTools:tools,toolResults:{diagram:'Educational diagram'},streamError:'Output rejected'};
   void streamChatKit(context,res,AbortSignal.timeout(5000),protocol)
     .catch(()=>{if(!res.writableEnded)res.end(frame('failure','Output rejected'));});
 });
@@ -54,6 +54,18 @@ try{
   assert.doesNotMatch(accepted,/"layout":"line"/);
   assert.match(await ask('/?protocol=legacy'),/event: proposal/);
   assert.doesNotMatch(await ask('/?no-tools'),/canvas\.proposal/);
+  for(const command of [{kind:'read_pages',ref:1,pages:[5,17,83]},{kind:'search',ref:1,query:'derivative'}]){
+    output=command;
+    const result=await ask('/?materials');
+    assert(result.includes(JSON.stringify(command)));
+    assert.match(await ask('/'),/Output rejected/);
+  }
+  output={kind:'read_pages',ref:1,pages:[5,5,16,3,16]};
+  assert.match(await ask('/?materials'),/"pages":\[5,16,3\]/);
+  for(const pages of [[0],[1,1.2],[],[true],['5']]){
+    output={kind:'read_pages',ref:1,pages};
+    assert.match(await ask('/?materials'),/Output rejected/);
+  }
   output=arbitrary;
   for(const path of ['/','/?protocol=legacy']){
     const rejected=await ask(path);

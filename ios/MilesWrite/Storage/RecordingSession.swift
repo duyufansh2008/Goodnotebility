@@ -421,18 +421,27 @@ final class RecordingSession: ObservableObject {
         }
     }
 
-    func summarize(using account: CloudAccount) {
+    func summarize(using account: CloudAccount, local: Bool = false, refresh: Bool = false) {
         guard !locked, let data = note, !data.transcript.isEmpty else { return }
         if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
         let id = itemID
         error = ""
-        expanded = true; tab = 1; busy = String(localized: "AI 助手正在提取重点…")
+        expanded = true; tab = 1
+        let taskName = local ? String(localized: "正在本机摘录…") : String(localized: "AI 助手正在提取重点…")
+        busy = taskName
+        let recording = [anchor?.lastPathComponent ?? "", id ?? "", data.take ?? ""].joined(separator: "/")
         speech = Task(priority: .background) { [weak self] in
             do {
-                let rows = try await SpeechNotes.summarize(data.transcript, account: account)
+                let rows = try await SpeechNotes.summarize(data.transcript, account: account, recording: recording,
+                                                           local: local, refresh: refresh) { current, count in
+                    guard let self, self.itemID == id, self.note?.transcript == data.transcript else {
+                        throw RecordingError(String(localized: "资料已改变，请重新提问"))
+                    }
+                    self.busy = "\(taskName) \(current)/\(count)"
+                }
                 try Task.checkCancellation()
                 if let self, self.itemID == id, self.note?.transcript == data.transcript {
-                    self.update { $0.summary = rows; $0.generated = true }
+                    self.update { $0.summary = rows; $0.generated = !local }
                 }
             } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
             if !Task.isCancelled { self?.busy = ""; self?.speech = nil }

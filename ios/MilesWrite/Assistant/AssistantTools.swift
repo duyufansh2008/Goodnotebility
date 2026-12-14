@@ -6,6 +6,7 @@ struct TutorEdit {
     let original: BoardBlock
     let result: BoardBlock
     let summary: String
+    var overwritesFormula: Bool = false
 }
 
 extension Tutor {
@@ -23,6 +24,7 @@ extension Tutor {
     static func edit(_ original: BoardBlock, change: TutorJSON) throws -> TutorEdit {
         var result = original
         var summary = ""
+        var overwritesFormula = false
         switch change["action"] as? String {
         case "rewrite":
             guard original.kind == .text, let text = change["text"] as? String,
@@ -46,6 +48,10 @@ extension Tutor {
                 summary += "\(UnicodeScalar(64 + c)!)\(r)  \(result.rows[r-1][c-1]) → \(text)\n"
                 result.rows[r-1][c-1] = text
                 let index = (r - 1) * 12 + c - 1
+                if let formula = original.formulaCells?[index] {
+                    overwritesFormula = true
+                    summary += String(localized: "将替换公式") + " " + formula + "\n"
+                }
                 result.formulaCells?[index] = nil
                 if let number = value["value"] as? NSNumber {
                     if result.numberCells == nil { result.numberCells = [:] }
@@ -53,6 +59,12 @@ extension Tutor {
                 } else { result.numberCells?[index] = nil }
             }
             SheetFormula.recalculate(&result)
+            for index in (result.formulaCells ?? [:]).keys.sorted() {
+                let r = index / 12, c = index % 12
+                guard result.rows.indices.contains(r), result.rows[r].indices.contains(c),
+                      result.rows[r][c] != original.rows[r][c] else { continue }
+                summary += "\(UnicodeScalar(65 + c)!)\(r + 1)  \(original.rows[r][c]) → \(result.rows[r][c])\n"
+            }
         case "transform":
             guard let scale = change["scale"] as? Double, (0.1...10).contains(scale),
                   let degrees = change["degrees"] as? Double, abs(degrees) <= 360 else { throw TutorError() }
@@ -64,7 +76,7 @@ extension Tutor {
             summary = "\(original.title) ×\(scale) · \(degrees)°"
         default: throw TutorError()
         }
-        return TutorEdit(original: original, result: result, summary: summary)
+        return TutorEdit(original: original, result: result, summary: summary, overwritesFormula: overwritesFormula)
     }
 
     static func textBlock(_ text: String) throws -> BoardBlock {
@@ -154,28 +166,55 @@ extension Tutor {
 struct TutorCatalog {
     let items: [BoardBlock]
     let total: Int
+    let photos: TutorPhotos
+    var attachmentBytes = 0
     private(set) var reads: [TutorJSON] = []
     private(set) var sources: [String] = []
 
     private(set) var references: [TutorReference] = []
     private(set) var excerpts: [TutorExcerpt] = []
+    let adaptive: Bool
+    private var readBytes = 0
+    var searchExhausted = false
+
+    // Text extraction is partial and cannot preserve diagrams. Even on a
+    // text-heavy PDF page, never silently discard its visual evidence.
+    private mutating func appendRead(_ value: TutorJSON) throws {
+        let bytes = ((value["image"] as? String)?.utf8.count ?? 0) +
+                    ((value["text"] as? String)?.utf8.count ?? 0)
+        guard attachmentBytes + readBytes + bytes <= 5 * 1024 * 1024 else {
+            throw TutorError("画面和附件超过 5 MB，请减少附件后重试")
+        }
+        reads.append(value)
+        readBytes += bytes
+    }
     var limit = 2
+    var allowedRecordings = Set<String>()
+    var recognize = false
+    var semantic = false
+    var searches: [(ref: Int, key: String, message: String)] = []
 
     mutating func include(_ snippets: [TutorExcerpt]) {
-        guard reads.isEmpty else { return }
-        excerpts = Array(snippets.prefix(min(2, max(0, limit))))
+        guard excerpts.isEmpty else { return }
+        let remaining = max(0, limit - reads.count)
+        excerpts = Array(snippets.prefix(max(0, min(remaining, (adaptive ? 100_000 : 100) - items.count))))
         for (index, entry) in excerpts.enumerated() {
             reads.append(["ref": items.count + index + 1, "page": 1, "text": entry.text])
         }
     }
     private let visible: CGRect?
-    private let selectedID: String?
+    let selectedID: String?
 
-    init(_ values: [BoardBlock], question: String = "", visible: CGRect? = nil, selectedID: String? = nil) {
+    init(_ values: [BoardBlock], question: String = "", visible: CGRect? = nil, selectedID: String? = nil, adaptive: Bool = false) {
+        self.adaptive = adaptive
+        if adaptive {
+            limit = Int.max
+            allowedRecordings = Set(values.filter { $0.kind == .recording }.map(\.id))
+        }
         self.visible = visible
         self.selectedID = selectedID
         total = values.count
-        if total > 100 {
+        if total > 100 && !adaptive {
             let ranked = values.reversed().map { item -> (BoardBlock, Int) in
                 let name = item.title.isEmpty ? item.text.tutorLimit(42) : (item.title as NSString).deletingPathExtension
                 var rank = selectedID == item.id ? 8 : 0
@@ -186,9 +225,32 @@ struct TutorCatalog {
             }
             items = ranked.sorted { $0.1 > $1.1 }.prefix(100).map { $0.0 }
         } else { items = Array(values.reversed()) }
+        let entries = items.enumerated().compactMap { offset, file -> TutorPhotos.Item? in
+            guard file.kind == .image else { return nil }
+            return TutorPhotos.Item(ref: offset + 1, name: TutorSources.displayName(file),
+                                    frame: file.frame, visible: file.isVisible(in: visible))
+        }
+        let selected = items.firstIndex { $0.id == selectedID }.map { $0 + 1 }
+        photos = TutorPhotos(entries, question: question, selected: selected)
+    }
+
+    func name(at index: Int) -> String {
+        let name = TutorSources.displayName(items[index])
+        return photos.label(index + 1, name: name, english: Tutor.language == "en")
+    }
+
+    func isCurrent(_ current: [BoardBlock]) -> Bool {
+        var map = [String: BoardBlock]()
+        for item in current { map[item.id] = item }
+        return items.allSatisfy { map[$0.id] == $0 }
     }
 
     func check(current: [BoardBlock]) throws {
+        for result in searches {
+            guard items.indices.contains(result.ref - 1), current.contains(items[result.ref - 1]) else {
+                throw TutorError("资料已改变，请重新提问")
+            }
+        }
         for ref in references {
             guard let original = items.first(where: { $0.id == ref.blockID }), current.contains(original)
             else { throw TutorError("资料已改变，请重新提问") }
@@ -198,11 +260,17 @@ struct TutorCatalog {
     @MainActor
     var json: TutorJSON {
         let entries = items.enumerated().map { offset, item -> TutorJSON in
-            let name = item.title.isEmpty ? String(item.text.prefix(48)) : item.title
+            let name = self.name(at: offset)
             var result: TutorJSON = ["ref": offset + 1, "name": name.tutorLimit(255),
                 "kind": item.kind == .text ? "text_block" : item.kind.rawValue,
                 "visible": item.isVisible(in: visible), "selected": selectedID == item.id]
-            if item.kind != .video {
+            if item.kind == .recording {
+                let count = item.recording?.transcript.count ?? 0
+                let allowed = count > 0 && allowedRecordings.contains(item.id)
+                result["kind"] = allowed ? "recording" : "audio_locked"
+                result["page"] = 1
+                result["pages"] = allowed ? min(100_000, count) : 1
+            } else if item.kind != .video {
                 result["page"] = max(1, min(99_999, item.page) + 1)
                 result["pages"] = max(1, min(100_000, Documents.pageCount(item)))
             }
@@ -211,7 +279,26 @@ struct TutorCatalog {
         let snippets: [TutorJSON] = excerpts.enumerated().map { offset, value in
             ["ref": items.count + offset + 1, "name": value.label, "kind": "excerpt", "page": 1, "pages": 1]
         }
-        return ["items": entries + snippets, "total": total + snippets.count, "reads": reads]
+        return ["items": entries + snippets, "total": total + snippets.count, "reads": reads,
+                "canSearch": canSearch, "searchContext": searchContext, "adaptive": adaptive, "supportsBatch": adaptive, "inlineReferences": adaptive]
+    }
+
+    // Match only a page (or cue) actually opened during this question.
+    // An untrusted model cannot create a link to a file by inventing a reference.
+    func citedAnswer(_ text: String) -> String {
+        guard text.contains("[[cite:"),
+              let regex = try? NSRegularExpression(pattern: #"\[\[cite:([0-9]+):([0-9]+)\]\]"#) else { return text }
+        let original = text as NSString
+        let output = NSMutableString(string: text)
+        let files = reads.filter { ($0["ref"] as? Int ?? 0) <= items.count }
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: original.length)).reversed() {
+            let ref = Int(original.substring(with: match.range(at: 1)))
+            let page = Int(original.substring(with: match.range(at: 2)))
+            let index = files.firstIndex { $0["ref"] as? Int == ref && $0["page"] as? Int == page }
+            let label = index.flatMap { references.indices.contains($0) ? "〔\($0 + 1)〕" : nil }
+            output.replaceCharacters(in: match.range, with: label ?? "")
+        }
+        return output as String
     }
 
     func target(_ value: TutorJSON, current: [BoardBlock]) throws -> (Int, BoardBlock) {
@@ -222,25 +309,84 @@ struct TutorCatalog {
         return (ref, item)
     }
 
+    // Stage the group atomically. Every image retains its own board ref,
+    // payload and navigable citation, including photos sharing the same name.
+    @MainActor
+    @discardableResult
+    mutating func readPhotos(current: [BoardBlock], inspecting ref: Int? = nil,
+                             missingEvidence: Bool = false) async throws -> Bool {
+        guard adaptive, photos.count > 0 else { return false }
+        let read = Set(reads.compactMap { $0["ref"] as? Int })
+        let refs = photos.requested(inspecting: ref, missingEvidence: missingEvidence, read: read)
+        guard !refs.isEmpty else { return false }
+        var staged = self
+        for (offset, number) in refs.enumerated() {
+            try Task.checkCancellation()
+            guard items.indices.contains(number - 1), items[number - 1].kind == .image else { throw TutorError() }
+            let file = items[number - 1]
+            // Reserve room for the current screenshot, history and tool definitions.
+            let room = 4608 * 1024 - attachmentBytes - staged.readBytes
+            let share = room / (refs.count - offset)
+            let detail = try await TutorSources.preparedPage(file, page: 1, imageBudget: share)
+            try Task.checkCancellation()
+            try staged.inspect(["ref": number, "page": 1], current: current, prepared: detail)
+        }
+        self = staged
+        return true
+    }
+
     @MainActor
     mutating func inspectRequested(_ value: TutorJSON, current: [BoardBlock], allowedVideo: BoardBlock?) async throws {
         let (ref, item) = try target(value, current: current)
+        if item.kind == .recording {
+            guard allowedRecordings.contains(item.id), let transcript = item.recording?.transcript,
+                  let page = value["page"] as? Int, (1...100_000).contains(page), page <= transcript.count,
+                  reads.count < limit,
+                  !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else {
+                throw TutorError("请先允许查看这段录音的转写文字。")
+            }
+            let cue = transcript[page - 1]
+            guard cue.time.isFinite, (0...86400).contains(cue.time), !cue.display.tutorTrim.isEmpty,
+                  TutorWorkspace.safe(cue.display) else { throw TutorError("资料已改变，请重新提问") }
+            let stamp = Recording.clock(cue.time)
+            let label = item.title + " · " + stamp
+            try appendRead(["ref": ref, "page": page, "text": "[" + stamp + "] " + cue.display.tutorLimit(1600)])
+            sources.append(label)
+            references.append(TutorReference(blockID: item.id, page: 0, label: label, seconds: cue.time))
+            return
+        }
+        if item.kind == .pdf || item.kind == .image {
+            guard reads.count < limit, let page = value["page"] as? Int, page > 0,
+                  page <= Documents.pageCount(item),
+                  !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
+            if item.kind == .image, adaptive {
+                guard try await readPhotos(current: current, inspecting: ref) else {
+                    throw TutorError("资料已读取，请换一个问题或指定其他页。")
+                }
+                return
+            }
+            let detail = try await TutorSources.preparedPage(item, page: page)
+            try Task.checkCancellation()
+            try inspect(value, current: current, prepared: detail)
+            return
+        }
         guard item.kind == .video else { try inspect(value, current: current); return }
-        guard item == allowedVideo, reads.count < limit, let page = value["page"] as? Int,
+        guard adaptive || item == allowedVideo, reads.count < limit, let page = value["page"] as? Int,
               (1...100_000).contains(page), !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page })
         else { throw TutorError("请先指定允许截取画面的视频。") }
         let second = page - 1
         let frame = try await Tutor.videoFrame(item, second: second)
         try Task.checkCancellation()
         let image = try Tutor.image(UIImage(cgImage: frame))
-        reads.append(["ref": ref, "page": page, "text": "{\"seconds\":\(second)}", "image": image])
+        try appendRead(["ref": ref, "page": page, "text": "{\"seconds\":\(second)}", "image": image])
         let label = item.title + " · \(second)s"
         sources.append(label)
-        references.append(TutorReference(blockID: item.id, page: 0, label: label))
+        references.append(TutorReference(blockID: item.id, page: 0, label: label, seconds: Double(second)))
     }
 
     @MainActor
-    mutating func inspect(_ value: TutorJSON, current: [BoardBlock]) throws {
+    mutating func inspect(_ value: TutorJSON, current: [BoardBlock],
+                          prepared: (text: String?, image: String)? = nil) throws {
         let (ref, item) = try target(value, current: current)
         guard reads.count < limit, let page = value["page"] as? Int, page > 0, page <= max(1, Documents.pageCount(item)),
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
@@ -250,7 +396,9 @@ struct TutorCatalog {
         case .video: throw TutorError("请先指定允许截取画面的视频。")
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
-            let content = item.text.components(separatedBy: "\u{c}")[page - 1]
+            let sections = item.text.components(separatedBy: "\u{c}")
+            guard sections.indices.contains(page - 1) else { throw TutorError("资料已改变，请重新提问") }
+            let content = sections[page - 1]
             if content.hasPrefix("\u{2}") || item.markupInk?[page - 1] != nil {
                 read["image"] = try Tutor.preview(item, page: page)
             } else {
@@ -270,10 +418,10 @@ struct TutorCatalog {
             let text = String(decoding: try JSONEncoder().encode(sheet), as: UTF8.self)
             if text.utf16.count <= 32_000 { read["text"] = text }
             else { read["image"] = try Tutor.preview(item, page: page) }
-        case .pdf:
-            guard let selected = try Documents.document(item.data).page(at: page - 1) else { throw DocumentError.pdf }
-            if let text = selected.string?.tutorTrim, !text.isEmpty { read["text"] = text.tutorLimit(32_000) }
-            read["image"] = try Tutor.preview(item, page: page)
+        case .pdf, .image:
+            let detail = try prepared ?? TutorSources.pageDetail(item, page: page)
+            if let text = detail.text { read["text"] = text }
+            read["image"] = detail.image
         case .word, .presentation:
             let pages = item.text.components(separatedBy: "\u{c}")
             if pages.indices.contains(page - 1), !pages[page - 1].tutorTrim.isEmpty {
@@ -282,19 +430,33 @@ struct TutorCatalog {
             if read["text"] == nil || item.webPages != nil || item.markupInk?[page - 1] != nil {
                 read["image"] = try Tutor.preview(item, page: page)
             }
-        default: read["image"] = try Tutor.preview(item, page: page)
         }
         if let text = read["text"] as? String, !TutorWorkspace.safe(text) { throw TutorError("资料已改变，请重新提问") }
-        reads.append(read)
-        let title = item.title.isEmpty ? item.text.tutorLimit(42) : item.title
-        let label = title + " · " + String(page)
+        try appendRead(read)
+        let title = name(at: ref - 1)
+        let label = item.kind == .image && photos.count > 1 ? title : title + " · " + String(page)
         sources.append(label)
         references.append(TutorReference(blockID: item.id, page: page - 1, label: label))
     }
 
+    @MainActor
+    mutating func readPages(_ value: TutorJSON, current: [BoardBlock]) async throws {
+        let (ref, file) = try target(value, current: current)
+        guard adaptive, file.supportsMarkup || file.kind == .recording,
+              let pages = value["pages"] as? [Int], !pages.isEmpty else { throw TutorError() }
+        let before = reads.count
+        var seen = Set(reads.compactMap { ($0["ref"] as? Int) == ref ? $0["page"] as? Int : nil })
+        for page in pages where seen.insert(page).inserted {
+            try Task.checkCancellation()
+            try await inspectRequested(["ref": ref, "page": page], current: current, allowedVideo: nil)
+            await Task.yield()
+        }
+        guard reads.count > before else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+    }
+
     func edit(_ value: TutorJSON, current: [BoardBlock]) throws -> TutorEdit {
         let (ref, item) = try target(value, current: current)
-        guard reads.contains(where: { $0["ref"] as? Int == ref }), let change = value["change"] as? TutorJSON else {
+        guard item.kind != .recording, reads.contains(where: { $0["ref"] as? Int == ref }), let change = value["change"] as? TutorJSON else {
             throw TutorError("未查看原始资料，无法修改")
         }
         return try Tutor.edit(item, change: change)
@@ -438,11 +600,13 @@ enum TutorWorkspace {
     /// Use existing local OCR caches/engines only. Never initiate a download or a
     /// cloud request from the tutor's local search pass.
     static func lookup(_ query: String, books: [Notebook], current: Notebook,
-                       blocks: [BoardBlock], recognize: Bool, limit: Int) async throws -> [TutorExcerpt] {
+                       blocks: [BoardBlock], recognize: Bool, limit: Int, semantic: Bool = false,
+                       includeCurrent: Bool = true) async throws -> [TutorExcerpt] {
         guard limit > 0, !current.archived, !autoPrompt(query), safe(query) else { return [] }
         let tokens = terms(query)
         let available = books.filter { book in
-            !book.archived && book.directory.standardizedFileURL == current.directory.standardizedFileURL &&
+            !book.archived && (includeCurrent || book.id != current.id) &&
+            book.directory.standardizedFileURL == current.directory.standardizedFileURL &&
             (book.filename == "Notebook.mwpk" || book.filename == book.id.uuidString + ".mwpk") &&
             book.store.url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path ==
                 current.directory.resolvingSymlinksInPath().standardizedFileURL.path
@@ -479,7 +643,7 @@ enum TutorWorkspace {
             let namedBoard = named.contains { $0.id == book.id }
             if local || namedBoard {
                 let scene: Board
-                if local { scene = Board(blocks: blocks) }
+                if local { scene = Board(blocks: blocks.filter { $0.kind != .recording }) }
                 else if let saved = try? book.store.load() { scene = saved }
                 else { continue }
                 var rows = try BoardSearchIndex.entries(scene)
@@ -525,6 +689,20 @@ enum TutorWorkspace {
                         for hit in hits where !hit.approximate {
                             append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
                         }
+                    }
+                } catch { try Task.checkCancellation() }
+                if ranking.count >= limit { break }
+            }
+        }
+        if semantic && ranking.count < limit && !tokens.isEmpty && (try? SearchModel.checkPower()) != nil {
+            // Consult only this workspace's local, revision-checked index. Never include
+            // recording titles or transcript passages in a semantic fallback.
+            for book in candidates {
+                try Task.checkCancellation()
+                do {
+                    let hits = try await BoardSearchIndex.shared.related(book, query: query, ink: false, includeRecordings: false)
+                    for hit in hits where hit.recording == nil {
+                        append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 2)
                     }
                 } catch { try Task.checkCancellation() }
                 if ranking.count >= limit { break }

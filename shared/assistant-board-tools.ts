@@ -6,18 +6,23 @@ export type Edit={kind:'edit';ref:number;change:
   | {action:'cells';cells:{row:number;column:number;value:string|number}[]}
   | {action:'transform';scale:number;degrees:number}
 };
-export type BoardTool=Inspect|Edit;
+export type SearchPages={kind:'search';ref:number;query:string};
+export type ReadPages={kind:'read_pages';ref:number;pages:number[]};
+export type BoardTool=Inspect|Edit|SearchPages|ReadPages;
 export type BoardEntry={ref:number;kind:string;name:string;visible:boolean;selected:boolean;pages?:number;page?:number};
 export type BoardRead={ref:number;page:number;text?:string;image?:string};
-export type BoardInput={items:BoardEntry[];total:number;reads:BoardRead[]};
+export type BoardInput={items:BoardEntry[];total:number;reads:BoardRead[];adaptive?:boolean;canSearch?:boolean;supportsBatch?:boolean;searchContext?:string};
 
-export const catalogSize=100;
+export const catalogSize=100000;
 export const readLimit=2;
 const integer=(n:number,max=100000)=>Number.isSafeInteger(n) && n>0 && n<=max;
 const label=(s:string,max:number)=>typeof s==='string' && !!s.trim() && s.length<=max;
 export function validBoardTool(value:unknown):value is BoardTool{
   const p=value as BoardTool;
   if(!p || !integer(p.ref))return false;
+  if(p.kind==='search')return label(p.query,96) && !/[\x00-\x1f]/.test(p.query);
+  if(p.kind==='read_pages')return Array.isArray(p.pages) && p.pages.length>0 &&
+    p.pages.every(page=>integer(page)) && new Set(p.pages).size===p.pages.length;
   if(p.kind==='inspect')return integer(p.page);
   if(p.kind!=='edit' || !p.change)return false;
   const c=p.change;

@@ -5,18 +5,25 @@ import SwiftUI
 struct TutorFocus: Identifiable {
     let id = UUID()
     let ink: PKDrawing
-    let image: UIImage
+    let selectionImage: UIImage
+    let rows: [CGRect]
+    var paperImage: UIImage?
+    var paperRect: CGRect?
+    var formula = ""
+    var image: UIImage { paperImage ?? selectionImage }
+    var includesPaper: Bool { paperImage != nil }
 
     @MainActor init?(_ drawing: PKDrawing) {
         let box = drawing.bounds.insetBy(dx: -12, dy: -12)
         guard !drawing.strokes.isEmpty, !box.isEmpty, box.width.isFinite, box.height.isFinite else { return nil }
         ink = drawing
+        rows = drawing.strokes.count <= 2500 ? InkArrangement(drawing, groups: [:]).rows.map(\.box) : []
         let scale = min(4, 1200 / max(box.width, box.height))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let rect = CGRect(origin: .zero, size: CGSize(width: box.width * scale, height: box.height * scale))
-        image = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
+        selectionImage = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
             UIColor.white.setFill()
             renderer.fill(rect)
             UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
@@ -70,7 +77,7 @@ extension TutorThread {
             let folded = BoardSearchIndex.fold(note.text)
             return (terms.filter { folded.contains($0) }.count, note)
         }.sorted { $0.0 > $1.0 }
-        let memory = ranked.prefix(6).map { "学习笔记 · " + $0.1.text }
+        let memory = ranked.filter { $0.0 > 0 }.prefix(6).map { "学习笔记 · " + $0.1.text }
         return ([ink, recognized] + memory).filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
     }
 }
@@ -119,68 +126,6 @@ struct TutorNotesView: View {
     }
 }
 
-struct TutorReview: Identifiable {
-    let id = UUID()
-    let destination: String
-    let excerpts: [TutorExcerpt]
-    let items: [BoardBlock]
-    let resume: CheckedContinuation<Set<String>?, Never>
-}
-
-struct TutorReviewView: View {
-    let review: TutorReview
-    let finish: (Set<String>?) -> Void
-    @State private var excluded = Set<String>()
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(verbatim: review.destination)
-                } header: { Text("本次发送到") } footer: {
-                    Text("取消勾选可排除资料。画面、提问、附件和本对话上下文仍会一起发送。")
-                }
-                if !review.excerpts.isEmpty {
-                    Section("检索摘录") {
-                        ForEach(review.excerpts) { entry in
-                            row(entry.id, title: entry.label, detail: entry.text)
-                        }
-                    }
-                }
-                if !review.items.isEmpty {
-                    Section("允许模型按需查看") {
-                        ForEach(review.items) { item in
-                            row(item.id, title: item.title.isEmpty ? String(item.text.prefix(48)) : item.title,
-                                detail: item.kind.rawValue)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("核对资料").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { finish(nil) } }
-                ToolbarItem(placement: .confirmationAction) { Button("发送") { finish(excluded) } }
-            }
-        }
-    }
-
-    private func row(_ id: String, title: String, detail: String) -> some View {
-        Button {
-            if !excluded.insert(id).inserted { excluded.remove(id) }
-        } label: {
-            HStack(alignment: .top) {
-                Image(systemName: excluded.contains(id) ? "circle" : "checkmark.circle.fill")
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: title).font(.headline)
-                    Text(verbatim: detail).font(.callout).foregroundStyle(.secondary)
-                }
-            }.frame(minHeight: 44)
-        }.accessibilityAddTraits(excluded.contains(id) ? [] : .isSelected)
-    }
-}
-
-/// Managed replies already contain paths. Direct providers can only choose
-/// data for the same three fixed layouts. Never accept arbitrary drawing code.
 struct TutorDiagram: Codable, Equatable {
     struct Line: Codable, Equatable {
         var color: String
@@ -193,9 +138,10 @@ struct TutorDiagram: Codable, Equatable {
     }
     var lines: [Line] = []
     var labels: [Label] = []
+    var plot: TutorPlot? = nil
 
     var valid: Bool {
-        (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
+        (plot?.valid ?? true) && (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
             line.color.tutorColor != nil && (2...160).contains(line.points.count) && line.points.allSatisfy {
                 $0.count == 2 && (0...640).contains($0[0]) && (0...400).contains($0[1])
             }

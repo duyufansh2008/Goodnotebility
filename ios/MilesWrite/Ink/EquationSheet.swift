@@ -49,19 +49,25 @@ enum InkMath {
         return rows.first ?? ""
     }
 
-    static func curve(_ source: String) -> [Double?] {
+    static func curve(_ source: String, lower: Double = -6, upper: Double = 6) -> [Double?] {
+        guard lower.isFinite, upper.isFinite, lower < upper, abs(lower) <= 1e6, abs(upper) <= 1e6 else { return [] }
         let input = source.replacingOccurrences(of: " ", with: "").lowercased()
         let parts = input.components(separatedBy: "=")
         guard parts.count == 1 || (parts.count == 2 && ["y", "f(x)"].contains(parts[0])),
-              var rhs = parts.last, rhs.contains("x"), rhs.count < 120 else { return [] }
+              var rhs = parts.last, !rhs.isEmpty, rhs.count < 120 else { return [] }
         rhs = rhs.replacingOccurrences(of: "\\times", with: "*").replacingOccurrences(of: "\\cdot", with: "*")
             .replacingOccurrences(of: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#, with: "(($1)/($2))", options: .regularExpression)
             .replacingOccurrences(of: "\\sqrt", with: "sqrt")
             .replacingOccurrences(of: "{", with: "(").replacingOccurrences(of: "}", with: ")")
             .replacingOccurrences(of: #"([0-9)])x"#, with: "$1*x", options: .regularExpression)
         guard rhs.replacingOccurrences(of: "sqrt", with: "").allSatisfy({ "0123456789.x()+-*/^".contains($0) }) else { return [] }
-        return (-120...120).map { i in
-            let x = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), Double(i) / 20)
+        if !rhs.contains("x") {
+            guard let constant = SheetFormula.curveValue(rhs), constant.isFinite else { return [] }
+            return Array(repeating: Optional(constant), count: 241)
+        }
+        return (0...240).map { i in
+            let value = lower + (upper - lower) * Double(i) / 240
+            let x = String(format: lower == -6 && upper == 6 ? "%.3f" : "%.9f", locale: Locale(identifier: "en_US_POSIX"), value)
             return SheetFormula.curveValue(rhs.replacingOccurrences(of: "x", with: "(" + x + ")"))
         }
     }

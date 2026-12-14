@@ -71,7 +71,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner
+    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot
     var id: String { rawValue }
 }
 
@@ -215,7 +215,11 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save(); board.meter.stop() }
+                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
+            }
+            .onChange(of: phase == .active && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
+                      initial: true) { _, visible in
+                board.meter.setActive(visible)
             }
             .onChange(of: board.status) { _, next in
                 if next == .saved && book.id == library.current.id {

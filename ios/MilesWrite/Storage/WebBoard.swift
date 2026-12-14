@@ -178,8 +178,16 @@ enum WebBoard {
             let size = try value(obj["size"], 8...96)
             let h = (string as NSString).boundingRect(with: CGSize(width: width, height: 32700),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: size)], context: nil).height
-            return BoardBlock(id: id, kind: .text, title: "文字", frame: CGRect(origin: pos, size: CGSize(width: width, height: max(64, h + size))),
+            var block = BoardBlock(id: id, kind: .text, title: "文字", frame: CGRect(origin: pos, size: CGSize(width: width, height: max(64, h + size))),
                               rotation: rotation, text: string, color: obj["color"] as? String ?? "#151716", size: size)
+            if let raw = obj["milesExercise"] {
+                guard let code = raw as? String, code.utf8.count <= 21_336,
+                      let bytes = Data(base64Encoded: code), bytes.count < 16_000,
+                      let value = String(data: bytes, encoding: .utf8) else { throw WebBoardError.invalid }
+                block.exerciseCode = value
+                block.frame.size.height = max(360, block.frame.height)
+            }
+            return block
         }
         guard let raw = obj["kind"] as? String, let kind = BlockKind(rawValue: raw),
               let pages = obj["pages"] as? [Object], let first = pages.first, pages.count <= 1000,
@@ -395,6 +403,9 @@ enum WebBoard {
             guard item.text.utf16.count <= 16000 else { throw WebBoardError.large }
             obj["tool"] = "text"
             obj["text"] = item.text
+            if let exercise = item.exerciseCode {
+                obj["milesExercise"] = Data(exercise.utf8).base64EncodedString()
+            }
             obj["color"] = item.color
             obj["width"] = min(4096, max(32, item.frame.width))
             obj["size"] = min(96, max(8, item.size))

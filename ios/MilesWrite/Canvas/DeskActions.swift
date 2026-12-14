@@ -126,6 +126,12 @@ extension WritingDesk {
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
                 }
+                if item.diagram?.plot != nil {
+                    Button("编辑函数图", systemImage: "function") {
+                        pending = item
+                        panel = .plot
+                    }
+                }
                 if item.diagram != nil {
                     Button("拆分为笔迹和文字", systemImage: "square.on.square.dashed") {
                         perform { try board.splitDiagram(item) }

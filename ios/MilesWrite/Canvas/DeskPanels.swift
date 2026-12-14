@@ -12,6 +12,19 @@ extension WritingDesk {
                     board.arrangeSelection(ink, result: result)
                 }
             }
+        case .plot:
+            if let plot = pending.diagram?.plot {
+                TutorPlotEditor(plot: plot) { updated in
+                    guard !account.workspaceLocked, library.current.id == book.id,
+                          board.ready, board.blocks.contains(pending) else { throw TutorError("资料已改变，请重新提问") }
+                    var replacement = pending
+                    replacement.diagram = updated.diagram
+                    replacement.data = updated.data
+                    replacement.thumbnail = nil
+                    guard replacement.valid else { throw TutorError() }
+                    board.apply(replacement, centerNew: false)
+                }
+            }
         case .equation:
             if let ink = board.inkSelection {
                 EquationSheet(ink: ink, explain: {
