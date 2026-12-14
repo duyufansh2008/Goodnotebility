@@ -12,6 +12,31 @@ struct ToolSettings {
 @main
 enum CanvasChecks {
     @MainActor static func main() {
+        checkPhotoGroup()
+        let normal = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: true)
+        let hot = FrameRateWindow.rates(maximum: 120, limited: false, hot: true, writing: true)
+        let pan = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: false)
+        let saving = FrameRateWindow.rates(maximum: 120, limited: true, hot: false, writing: true)
+        precondition(normal == (60, 120, 120) && pan == (30, 120, 120))
+        let hotPan = FrameRateWindow.rates(maximum: 120, limited: false, hot: true, writing: false)
+        let slow = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: false, slow: true)
+        precondition(hot == (60, 120, 120) && saving == (60, 60, 60))
+        precondition(hotPan == (30, 120, 60) && slow == (30, 60, 60))
+        var speed = PanSpeed()
+        precondition(!speed.add(distance: 0, at: 0))
+        precondition(speed.add(distance: 8, at: 0.1))
+        precondition(speed.add(distance: 27, at: 0.2))
+        precondition(!speed.add(distance: 100, at: 0.3))
+        precondition(speed.add(distance: 1, at: 0.4))
+        precondition(!speed.add(distance: 1, at: 0.8))
+        var changes = InkFrameChanges()
+        precondition(changes.take() == nil)
+        for index in [89, 64, 78, 38, 105] { changes.invalidate(from: index) }
+        precondition(changes.take() == 38)
+        precondition(changes.take() == nil)
+        let diagnostics = SettingsSample(Array(repeating: 1.0 / 120, count: 95) + Array(repeating: 1.0 / 60, count: 5))
+        precondition(diagnostics.p95 == 1.0 / 120 && diagnostics.p99 == 1.0 / 60)
+        print("Pacing checks passed for slow pan, acceleration, hot input, power limits, corrections and percentiles")
         var window = FrameRateWindow()
         precondition(window.record(0) == 0)
         window.changed(at: 0)
@@ -103,5 +128,38 @@ enum CanvasChecks {
         precondition(abs(point.x - viewport.midX) < 0.01 && abs(point.y - viewport.midY) < 0.01)
         precondition(ink.bounds.contains(center) && group.bounds.contains(center))
         precondition(ink.path?.contains(center) == true)
+    }
+
+    private static func checkPhotoGroup() {
+        let items = [3, 1, 4, 2].enumerated().map { offset, ref in
+            TutorPhotos.Item(ref: ref, name: "照片.png",
+                             frame: CGRect(x: 0, y: offset * 300, width: 400, height: 250),
+                             visible: offset == 0)
+        }
+        let plan = TutorPhotos(items, question: "我写的 Bank account 对吗？")
+        let refs = plan.requested()
+        precondition(refs == [3, 1, 4, 2])
+        precondition(Set(refs.map { plan.label($0, name: "照片.png", english: false) }).count == 4)
+        let reads: [[String: Any]] = refs.map { ["ref": $0, "page": 1, "image": "test-\($0)"] }
+        var photos = ["capture"]
+        let payload = TutorPhotos.attach(reads, to: &photos)
+        precondition(photos == ["capture", "test-3", "test-1", "test-4", "test-2"])
+        precondition(payload.compactMap { $0["imageNumber"] as? Int } == [2, 3, 4, 5])
+        precondition(payload.compactMap { $0["ref"] as? Int } == refs)
+        precondition(payload.allSatisfy { $0["image"] == nil })
+        let plain = TutorPhotos(items, question: "解释 cash 的意思")
+        precondition(plain.requested().isEmpty)
+        precondition(plain.requested(inspecting: 2) == refs)
+        precondition(TutorPhotos.insufficient("我还没看到完整的题干和交易资料。"))
+        precondition(plain.requested(missingEvidence: true, read: [3]) == [1, 4, 2])
+        precondition(plain.requested(missingEvidence: true, read: Set(refs)).isEmpty)
+        precondition(TutorPhotos(items, question: "只看第二张照片").requested() == [1])
+        precondition(TutorPhotos(items, question: "请对比这四张图").requested() == refs)
+        precondition(TutorPhotos(items, question: "核对第二张和第四张照片").requested() == [1, 2])
+        precondition(TutorPhotos(items, question: "Only check the third image").requested() == [4])
+        precondition(TutorPhotos(items, question: "只看选中的照片", selected: 2).requested() == [2])
+        precondition(TutorPhotos(items, question: "只看第9张照片").requested().isEmpty)
+        precondition(TutorPhotos(items, question: "不用看图，核对文字").requested().isEmpty)
+        print("Tutor checks passed for 4 distinct photo refs, capture mapping, missing evidence and explicit scope")
     }
 }

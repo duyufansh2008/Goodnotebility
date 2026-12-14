@@ -235,9 +235,21 @@ final class FrameMonitor: NSObject, ObservableObject {
     }
     private var link: CADisplayLink?
     private var window = FrameRateWindow()
+    private var panSpeed = PanSpeed()
+    private var slowPan = false
+    var onDisplay: ((TimeInterval) -> Void)?
+    var driving: Bool { link != nil }
+    private(set) var metalSubmissions = 0
+    private(set) var callbacks = [TimeInterval]()
+    private var callbackSlot = 0
+    private var previousCallback: TimeInterval = 0
+
+    func submittedMetalFrame() {
+        if enabled { metalSubmissions += 1 }
+    }
     @Published private(set) var fps = 0
     private(set) var worst: TimeInterval = 0
-    // Fixed-size ring of real display callback intervals during canvas activity.
+    // Intervals between changed frames. Display callbacks are sampled separately.
     private(set) var intervals: [TimeInterval] = []
     private(set) var inputSamples = [TimeInterval]()
     private var inputSlot = 0
@@ -263,7 +275,7 @@ final class FrameMonitor: NSObject, ObservableObject {
         return (0..<n).map { values[(next + values.count - n + $0) % values.count] }
     }
 
-    enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放" }
+    enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放", hover = "悬停" }
     private var actions = [Activity]()
     private var action = Activity.writing
     func history(for action: Activity) -> [TimeInterval] {
@@ -294,6 +306,9 @@ final class FrameMonitor: NSObject, ObservableObject {
         stop()
         intervals.removeAll(keepingCapacity: true)
         slot = 0
+        callbacks.removeAll(keepingCapacity: true)
+        callbackSlot = 0
+        metalSubmissions = 0
         inputSlot = 0
         inputSamples.removeAll(keepingCapacity: true)
         targetHz = 0
@@ -314,11 +329,19 @@ final class FrameMonitor: NSObject, ObservableObject {
         if !value { stop() }
     }
 
-    func tick(lowPower: Bool, action: Activity = .writing) {
+    func tick(lowPower: Bool, action: Activity = .writing, distance: CGFloat? = nil) {
         guard active else { return }
+        let now = CACurrentMediaTime()
         self.lowPower = lowPower
+        let switched = self.action != action
+        if switched { panSpeed = PanSpeed() }
+        let slow = action == .pan && panSpeed.add(distance: distance ?? .infinity, at: now)
         self.action = action
-        window.changed(at: CACurrentMediaTime())
+        if switched || slowPan != slow {
+            slowPan = slow
+            configureRate()
+        }
+        window.changed(at: now)
         start()
     }
 
@@ -344,23 +367,41 @@ final class FrameMonitor: NSObject, ObservableObject {
     private func configureRate() {
         guard let link else { return }
         displayHz = screen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
-        targetHz = FrameRateWindow.target(maximum: displayHz, limited: lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled)
-        let hz = Float(targetHz)
-        if link.preferredFrameRateRange.preferred != hz {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, hz), maximum: hz, preferred: hz)
+        let system = ProcessInfo.processInfo
+        let thermal = system.thermalState
+        let range = FrameRateWindow.rates(maximum: displayHz,
+            limited: lowPower || system.isLowPowerModeEnabled || thermal == .critical,
+            hot: thermal == .serious || thermal == .critical, writing: action == .writing, slow: slowPan)
+        targetHz = range.preferred
+        let prior = link.preferredFrameRateRange
+        if prior.minimum != Float(range.min) || prior.maximum != Float(range.max) || prior.preferred != Float(range.preferred) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: Float(range.min), maximum: Float(range.max),
+                                                          preferred: Float(range.preferred))
         }
     }
 
     private func frame(_ driver: CADisplayLink) {
-        if let rate = window.record(driver.timestamp) {
+        let updated = window.pending
+        let rate = window.record(driver.timestamp)
+        if updated { onDisplay?(driver.targetTimestamp - driver.timestamp) }
+        if let rate {
             if rate == 0 { stop(); return }
             configureRate()
-            if enabled { fps = min(rate, targetHz) }
+            if enabled { fps = min(rate, displayHz) }
         }
-        // Diagnostic intervals still measure display link pacing, independent
-        // of the number of changed frames shown on the canvas badge.
-        guard enabled else { previous = 0; return }
-        if previous > 0 {
+        // Ignore the empty callbacks between the last change and the idle timeout.
+        guard enabled else { previous = 0; previousCallback = 0; return }
+        defer { previousCallback = driver.timestamp }
+        guard updated else { return }
+        let callback = driver.timestamp - previousCallback
+        if previousCallback > 0, callback > 0, callback < 0.2 {
+            if callbacks.count < 1200 { callbacks.append(callback) }
+            else {
+                callbacks[callbackSlot] = callback
+                callbackSlot = (callbackSlot + 1) % callbacks.count
+            }
+        }
+        if previous > 0, driver.timestamp - previous < 0.2 {
             let interval = driver.timestamp - previous
             if intervals.count < 1200 {
                 intervals.append(interval)
@@ -379,6 +420,9 @@ final class FrameMonitor: NSObject, ObservableObject {
         link?.invalidate()
         link = nil
         previous = 0
+        previousCallback = 0
+        panSpeed = PanSpeed()
+        slowPan = false
         window = FrameRateWindow()
         if fps != 0 { fps = 0 }
     }

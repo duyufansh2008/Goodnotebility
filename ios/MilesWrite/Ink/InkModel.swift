@@ -339,7 +339,7 @@ extension InkModel {
 struct FrameRateWindow {
     private var start: TimeInterval?
     private var lastChange: TimeInterval?
-    private var pending = false
+    private(set) var pending = false
     private var frames = 0
     private var primed = false
 
@@ -373,6 +373,13 @@ struct FrameRateWindow {
         return value
     }
 
+    static func rates(maximum: Int, limited: Bool, hot: Bool, writing: Bool,
+                      slow: Bool = false) -> (min: Int, max: Int, preferred: Int) {
+        let ceiling = target(maximum: maximum, limited: limited || (slow && !writing))
+        let preferred = hot && !writing ? min(60, ceiling) : ceiling
+        return (min(writing ? 60 : 30, preferred), ceiling, preferred)
+    }
+
     static func target(maximum: Int, limited: Bool) -> Int {
         max(1, min(maximum, limited ? 60 : 120))
     }
@@ -397,5 +404,58 @@ enum InkLayout {
         layer.bounds = rect
         layer.position = rect.origin
         layer.path = path
+    }
+}
+
+// Revisions of estimated pressure can reach back before the last visible
+// point. Merge from the earliest revision, never drop the intervening samples.
+struct InkFrameChanges {
+    private var first: Int?
+    mutating func invalidate(from index: Int) {
+        first = max(0, min(first ?? index, index))
+    }
+    mutating func take() -> Int? {
+        defer { first = nil }
+        return first
+    }
+}
+
+// Use distances in screen points, independent of the board zoom. Two thresholds
+// keep small changes of velocity from repeatedly switching the preferred rate.
+struct PanSpeed {
+    private var since: TimeInterval?
+    private var distance: CGFloat = 0
+    private(set) var slow = false
+
+    mutating func add(distance delta: CGFloat, at time: TimeInterval) -> Bool {
+        guard delta.isFinite, time.isFinite else { return slow }
+        guard let since, time >= since, time - since < 0.2 else {
+            self.since = time
+            distance = 0
+            slow = false
+            return false
+        }
+        distance += abs(delta)
+        let elapsed = time - since
+        guard elapsed >= 0.06 else { return slow }
+        let speed = distance / CGFloat(elapsed)
+        if speed < 200 { slow = true }
+        else if speed > 350 { slow = false }
+        distance = 0
+        self.since = time
+        return slow
+    }
+}
+
+struct SettingsSample {
+    let frames: Int
+    let fps: Int
+    let p95, p99: TimeInterval
+    init(_ intervals: [TimeInterval]) {
+        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
+        frames = valid.count
+        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
+        p99 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.99)) - 1]
+        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
     }
 }

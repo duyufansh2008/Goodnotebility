@@ -294,9 +294,11 @@ struct AssistantPanel: View {
                 }
                 if includeBoard && !textOnly && focus == nil {
                     Section("本画板资料") {
-                        ForEach(TutorSources.catalog(blocks(), question: message, selected: selectedID, video: nil)) { item in
+                        let directory = TutorCatalog(TutorSources.catalog(blocks(), question: message, selected: selectedID,
+                                                                          video: nil, visible: viewport()), adaptive: true)
+                        ForEach(Array(directory.items.enumerated()), id: \.element.id) { index, item in
                             HStack {
-                                Text(verbatim: TutorSources.displayName(item)).lineLimit(2)
+                                Text(verbatim: directory.name(at: index)).lineLimit(2)
                                 Spacer()
                                 if item.supportsMarkup {
                                     Text("\(Documents.pageCount(item)) 页").foregroundStyle(.secondary)
@@ -809,6 +811,7 @@ struct AssistantPanel: View {
             let available = searchEnabled ? blocks() : []
             let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: viewport())
             var catalog = TutorCatalog(files, question: question, visible: viewport(), selectedID: selectedID, adaptive: true)
+            catalog.attachmentBytes = outgoing.pages.reduce(picture?.utf8.count ?? 0) { $0 + $1.utf8.count }
             catalog.recognize = localOCR && !lowPower
             catalog.semantic = semanticSearch && !lowPower
             if outgoing.pages.isEmpty && !files.isEmpty {
@@ -827,6 +830,7 @@ struct AssistantPanel: View {
             let study = [picture == nil ? "" : canvasDescription, recognition, attachmentHint, useHistory ? early : "", contextNotes]
                 .filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
             var calls = 0, sentBytes = 0
+            var retriedPhotos = false
             while true {
                 try Task.checkCancellation()
                 try route.check(account)
@@ -857,6 +861,15 @@ struct AssistantPanel: View {
                 calls += reply.requestCount
                 sentBytes += reply.requestBytes
                 if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
+                if reply.proposal == nil, !retriedPhotos, outgoing.pages.isEmpty,
+                   TutorSources.requestedPages(question).isEmpty, TutorPhotos.insufficient(reply.answer) {
+                    retriedPhotos = true
+                    if try await catalog.readPhotos(current: blocks(), missingEvidence: true) {
+                        partial = ""
+                        status = "正在查看资料"
+                        continue
+                    }
+                }
                 var answer = reply.answer
                 var output: BoardBlock?
                 if let value = reply.proposal {

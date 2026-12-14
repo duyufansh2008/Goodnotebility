@@ -145,6 +145,8 @@ final class PencilTrace: UIGestureRecognizer {
 @MainActor
 final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     private let tip = CAShapeLayer()
+    weak var monitor: FrameMonitor?
+    private var lastHover: InkSample?
     private weak var canvas: PKCanvasView?
     var settings = ToolSettings()
     var tool = Instrument.pen
@@ -178,17 +180,22 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
             rollAngle = event.rollAngle
         }
         guard allowed, event.state == .began || event.state == .changed else {
-            tip.path = nil
-            tracker = InkModel.Cursor()
+            hideTip()
             hoverHeight = nil
             return
         }
-        hoverHeight = event.zOffset
         let p = event.location(in: canvas)
         let zoom = canvas.zoomScale
         let sample = InkSample(point: CGPoint(x: p.x / zoom, y: p.y / zoom),
                                time: ProcessInfo.processInfo.systemUptime, force: 0.5,
                                altitude: event.altitudeAngle, azimuth: event.azimuthAngle(in: canvas), roll: rollAngle)
+        if let last = lastHover,
+           hypot(sample.point.x - last.point.x, sample.point.y - last.point.y) * zoom < 0.5,
+           abs(sample.roll - last.roll) < 0.02, abs(sample.azimuth - last.azimuth) < 0.02,
+           abs(sample.altitude - last.altitude) < 0.02, abs((hoverHeight ?? 0) - event.zOffset) < 0.03 { return }
+        lastHover = sample
+        hoverHeight = event.zOffset
+        if let monitor { monitor.tick(lowPower: monitor.lowPower, action: .hover) }
         var model = InkModel(zoom: zoom, settings: settings, instrument: tool)
         model.frameDuration = 1 / Double(canvas.window?.screen.maximumFramesPerSecond ?? 60)
         let pose = tracker.update(sample, model: model)
@@ -207,7 +214,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         CATransaction.commit()
     }
 
-    func hideTip() { tip.path = nil; tracker = InkModel.Cursor() }
+    func hideTip() { tip.path = nil; lastHover = nil; tracker = InkModel.Cursor() }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {
