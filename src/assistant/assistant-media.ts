@@ -1,9 +1,9 @@
 import {imageOf,importDocument,pageImage} from '../documents/local-media';
 import type {DocumentItem} from '../documents/documents';
 
-export async function previewImage(source:string,overlay?:HTMLCanvasElement){
+export async function previewImage(source:string,overlay?:HTMLCanvasElement,maxEdge=1200){
   const img=await imageOf(source);
-  const scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
+  const scale=Math.min(1,maxEdge/Math.max(img.naturalWidth,img.naturalHeight));
   const c=document.createElement('canvas');
   c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
   try{

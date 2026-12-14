@@ -11,7 +11,7 @@
   import IntelligentAnswer from './IntelligentAnswer.svelte';
   import {validProposal} from '../../shared/assistant-artifacts';
   import {requestedPlacement} from './intelligent-answer';
-  import {boardSession,type BoardView,type PendingEdit} from './assistant-board';
+  import {boardSession,largeRequest,tutorBody,type BoardView,type PendingEdit} from './assistant-board';
   import {scoped} from '../app/access';
   import {readReply} from './assistant-stream';
   import {readAttachment} from './assistant-media';
@@ -44,7 +44,7 @@
     catch{fileError=tr("Excel 下载失败，请重试");}
   }
   const directoryKey=scoped('miles-write-tutor-directory');
-  let includeFiles=$state(false);
+  let includeFiles=$state(true);
   function rememberDirectory(){
     try{localStorage.setItem(directoryKey,String(includeFiles));}catch{}
   }
@@ -138,13 +138,14 @@
       }
       const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
       // Automatic explanations stay scoped to the visible area. Only typed questions may inspect files.
-      const session=includeFiles && text.trim()?boardSession(assistantView(focusId),current,attachment?.pages.length):undefined;
+      const session=includeFiles && text.trim()?boardSession(assistantView(focusId)):undefined;
       let proposal,edit:PendingEdit|undefined;
       for(;;){
+        const body=await tutorBody({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
+          pages:attachment?.pages,board:session?.input},controller.signal);
         session?.check();
-        const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
-          body:JSON.stringify({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
-            pages:attachment?.pages,board:session?.input})});
+        const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,body});
+        if(response.status===413)throw largeRequest();
         const result=await readReply(response,()=>{phase=tr("思考中");},text=>{
           phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
         });
@@ -188,7 +189,7 @@
   }
   onMount(()=>{
     let alive=true;
-    try{includeFiles=localStorage.getItem(directoryKey)==='true';}catch{}
+    try{includeFiles=localStorage.getItem(directoryKey)!=='false';}catch{}
     if(restore){
       restoring=true;
       void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
@@ -284,7 +285,7 @@
     {#if !showHistory && !historyOnly}
     <footer>
       <label class="scope"><input type="checkbox" bind:checked={includeFiles} onchange={()=>tick().then(rememberDirectory)} disabled={pending}/>
-        {tr('提问时发送本画板目录，按需查看资料')}</label>
+        {tr('提问时发送本画板目录，按需读取资料和录音文稿')}</label>
       <TextFormats field={()=>composer}/>
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
       {#if attachment || reading}<div class="attachment">

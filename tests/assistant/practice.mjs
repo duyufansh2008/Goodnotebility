@@ -34,6 +34,7 @@ try{
   });
   await enter(page,server.resolvedUrls.local[0]);await page.locator('.paper.ready').waitFor();
   await btn('搜索 · 询问画布助教').click();
+  await page.locator('.scope input').uncheck();
   await send('不要加入画板');
   await btn('加入画板').waitFor();
   assert.equal(await btn('已加入画板').count(),0);
@@ -60,5 +61,5 @@ try{
   await flash.click();assert.equal(await flash.getAttribute('aria-pressed'),'true');
   await page.keyboard.press('Escape');
   await page.locator('dialog.exercise').waitFor({state:'hidden'});
-  console.log('Screen-only default, explicit placement and local flashcard round trip passed');
+  console.log('Screen-only opt-out, explicit placement and local flashcard round trip passed');
 }finally{await browser.close();await server.close();}

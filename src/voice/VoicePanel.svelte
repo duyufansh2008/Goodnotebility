@@ -290,7 +290,7 @@
         </div>
       {/if}
     {:else if !busy}
-      <p>{tr('录音和文稿仅保存在此浏览器。请先征得参与者同意。')}</p>
+      <p>{tr('请先征得参与者同意。音频保存在本机。使用助教时，可关闭目录以阻止读取文稿。')}</p>
       <button class="start" onclick={start}><span class="dot"></span>{tr('开始录音')}</button>
       {#if ready}
         <label><input type="checkbox" bind:checked={live}/>{tr('实时字幕')} · X-ASR</label>
