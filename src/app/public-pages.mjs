@@ -6,8 +6,6 @@ import { privacy, privacyBoardPath, privacyDate, privacyLinks, privacyPath } fro
 
 const origin = 'https://miles.bar';
 const logoPath = '/write/goodnotebility-brand.png';
-const style = readFileSync(new URL('../../public/about.css', import.meta.url));
-const stylePath = '/write/about.css?v='+createHash('sha256').update(style).digest('hex').slice(0, 12);
 const termsPolicy = policies.find(policy => policy.path !== privacyPath);
 const termsPath = termsPolicy.path;
 const languages = {
@@ -75,6 +73,8 @@ export function renderPolicySections(sections) {
 }
 
 export function publicHtml({page, language, url}) {
+  const style = readFileSync(new URL('../../public/about.css', import.meta.url));
+  const stylePath = '/write/about.css?v='+createHash('sha256').update(style).digest('hex').slice(0, 12);
   const strings = languages[language];
   const policy = page === 'privacy' ? privacy[language] : termsPolicy.copy[language];
   const isHome = page === 'home';
