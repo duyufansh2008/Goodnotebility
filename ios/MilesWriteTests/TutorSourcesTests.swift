@@ -23,6 +23,24 @@ final class TutorSourcesTests: XCTestCase {
     }
 
     @MainActor
+    func testDensePagesKeepDiagramsAndFailAtomicallyOnOverflow() throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 120, height: 120)).pdfData { renderer in
+            for _ in 1...4 { renderer.beginPage() }
+        }
+        let pdf = BoardBlock(kind: .pdf, title: "notes.pdf", data: data)
+        var catalog = TutorCatalog([pdf], adaptive: true)
+        let dense = (String(repeating: "t", count: 6000), String(repeating: "A", count: 1_500_000))
+        for page in 1...3 {
+            try catalog.inspect(["ref": 1, "page": page], current: [pdf], prepared: dense)
+        }
+        XCTAssertThrowsError(try catalog.inspect(["ref": 1, "page": 4], current: [pdf], prepared: dense))
+        XCTAssertEqual(catalog.reads.count, 3)
+        XCTAssertEqual(catalog.reads.compactMap { $0["image"] as? String }.count, 3)
+        try catalog.inspect(["ref": 1, "page": 4], current: [pdf], prepared: (nil, "smaller"))
+        XCTAssertEqual(catalog.references.count, 4)
+    }
+
+    @MainActor
     func testTwoHundredPagesStayLocalUntilRead() async throws {
         let rect = CGRect(x: 0, y: 0, width: 320, height: 360)
         let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in

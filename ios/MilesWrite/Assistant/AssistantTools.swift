@@ -175,21 +175,17 @@ struct TutorCatalog {
     private(set) var excerpts: [TutorExcerpt] = []
     let adaptive: Bool
     private var readBytes = 0
-    private var canOmitPreview = [Int]()
-    var searchExhausted = false
 
-    // Keep original previews for scans and annotations. For large requests keep
-    // extracted PDF text instead of sending the same information as an image too.
-    private mutating func appendRead(_ value: TutorJSON, textSuffices: Bool = false) throws {
-        readBytes += (value["image"] as? String)?.utf8.count ?? 0
-        readBytes += (value["text"] as? String)?.utf8.count ?? 0
-        if textSuffices { canOmitPreview.append(reads.count) }
-        reads.append(value)
-        while readBytes > 4 * 1024 * 1024, let index = canOmitPreview.first {
-            canOmitPreview.removeFirst()
-            if let image = reads[index].removeValue(forKey: "image") as? String { readBytes -= image.utf8.count }
+    // Text extraction is partial and cannot preserve diagrams. Even on a
+    // text-heavy PDF page, never silently discard its visual evidence.
+    private mutating func appendRead(_ value: TutorJSON) throws {
+        let bytes = ((value["image"] as? String)?.utf8.count ?? 0) +
+                    ((value["text"] as? String)?.utf8.count ?? 0)
+        guard attachmentBytes + readBytes + bytes <= 5 * 1024 * 1024 else {
+            throw TutorError("画面和附件超过 5 MB，请减少附件后重试")
         }
-        guard readBytes <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+        reads.append(value)
+        readBytes += bytes
     }
     var limit = 2
     var allowedRecordings = Set<String>()
@@ -435,8 +431,7 @@ struct TutorCatalog {
             }
         }
         if let text = read["text"] as? String, !TutorWorkspace.safe(text) { throw TutorError("资料已改变，请重新提问") }
-        try appendRead(read, textSuffices: item.kind == .pdf && item.markupInk?[page - 1] == nil &&
-            ((read["text"] as? String)?.count ?? 0) >= 200)
+        try appendRead(read)
         let title = name(at: ref - 1)
         let label = item.kind == .image && photos.count > 1 ? title : title + " · " + String(page)
         sources.append(label)

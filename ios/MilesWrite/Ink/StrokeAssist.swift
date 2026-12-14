@@ -46,7 +46,19 @@ final class LiveInk {
     private let forecast = CAShapeLayer()
     private let outline = CAShapeLayer()
     private var chunks = [CAShapeLayer]()
-    private var metal: MetalInk?
+    private var metal: MetalInk? {
+        didSet {
+            metal?.onFirstFrame = { [weak self] source in
+                guard let self, self.metal === source, self.drawingOnMetal else { return }
+                self.removeFallback()
+            }
+        }
+    }
+
+    private func removeFallback() {
+        chunks.forEach { $0.removeFromSuperlayer() }
+        chunks.removeAll(keepingCapacity: true)
+    }
     private var drawingOnMetal = false
     private var frameChanges = InkFrameChanges()
     private weak var canvas: UIView?
@@ -185,8 +197,7 @@ final class LiveInk {
         consumed = false
         expiry?.invalidate()
         expiry = nil
-        chunks.forEach { $0.removeFromSuperlayer() }
-        chunks.removeAll(keepingCapacity: true)
+        removeFallback()
         forecast.path = nil
         outline.path = nil
         previewShape = nil
@@ -285,10 +296,7 @@ final class LiveInk {
             drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
             if drawingOnMetal { meter.submittedMetalFrame() }
         }
-        if drawingOnMetal && metal?.hasVisibleFrame == true {
-            chunks.forEach { $0.removeFromSuperlayer() }
-            chunks.removeAll(keepingCapacity: true)
-        } else {
+        if !drawingOnMetal || metal?.hasVisibleFrame != true {
             renderLayers(model, dirty: dirty)
         }
         expiry?.invalidate()

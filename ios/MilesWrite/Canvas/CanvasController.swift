@@ -94,16 +94,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func displayDrawing(_ source: PKDrawing, remember: Bool) -> PKDrawing {
         if remember { originalInk.removeAll(keepingCapacity: true) }
-        guard darkPaper else { return source }
-        var strokes = source.strokes
-        for i in strokes.indices {
-            let ink = strokes[i].ink
-            let color = Paper.displayInk(ink.color, dark: true)
-            guard !color.isEqual(ink.color) else { continue }
-            if remember { originalInk[strokes[i].path.creationDate] = ink }
-            strokes[i].ink = PKInk(ink.inkType, color: color)
+        return Paper.displayDrawing(source, dark: darkPaper) { date, ink in
+            if remember { originalInk[date] = ink }
         }
-        return PKDrawing(strokes: strokes)
     }
 
     var drawing: PKDrawing {

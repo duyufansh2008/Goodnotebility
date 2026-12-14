@@ -395,6 +395,9 @@ extension PencilTests {
         XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#FFFFFF")
         let saved = try PKDrawing(data: c.drawing.dataRepresentation())
         XCTAssertEqual(saved.strokes.first?.ink.color.inkHex, "#000000")
+        let exported = Paper.displayDrawing(saved, dark: true)
+        XCTAssertEqual(exported.strokes.first?.ink.color.inkHex, "#FFFFFF")
+        XCTAssertEqual(Paper.displayDrawing(saved, dark: false).strokes.first?.ink.color.inkHex, "#000000")
         c.paper = .plain
         XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#000000")
         let blue = UIColor(inkHex: "#265EBB")

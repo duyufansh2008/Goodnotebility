@@ -36,6 +36,10 @@ final class TutorStudioTests: XCTestCase {
         plot.first = "y=2*x^2"
         let changed = try plot.geometry()
         XCTAssertNotEqual(first.lines, changed.lines)
+        XCTAssertTrue(try TutorPlot(first: "y=2").geometry().valid)
+        XCTAssertTrue(try TutorPlot(first: "y=x^2", second: "y=2").geometry().valid)
+        XCTAssertEqual(InkMath.curve("f(x)=6/3"), Array(repeating: 2.0, count: 241))
+        XCTAssertTrue(InkMath.curve("y=1/0").isEmpty)
         XCTAssertThrowsError(try TutorPlot(first: "y=alert(x)").geometry())
         plot.upper = plot.lower
         XCTAssertThrowsError(try plot.geometry())

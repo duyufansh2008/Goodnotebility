@@ -78,6 +78,20 @@ struct Paper: Codable, Hashable, CaseIterable {
         return InkModel.isBlack(red: r, green: g, blue: b) ? UIColor(white: 1, alpha: a) : base
     }
 
+    static func displayDrawing(_ source: PKDrawing, dark: Bool,
+                               original: (Date, PKInk) -> Void = { _, _ in }) -> PKDrawing {
+        guard dark else { return source }
+        var strokes = source.strokes
+        for i in strokes.indices {
+            let ink = strokes[i].ink
+            let color = Paper.displayInk(ink.color, dark: true)
+            guard !color.isEqual(ink.color) else { continue }
+            original(strokes[i].path.creationDate, ink)
+            strokes[i].ink = PKInk(ink.inkType, color: color)
+        }
+        return PKDrawing(strokes: strokes)
+    }
+
     var background: UIColor { palette(day: "#f6f7f9", white: "#ffffff", night: "#252528", cream: "#fbf0d1") }
     var marks: UIColor { palette(day: "#c9cdd3", white: "#c6cbd3", night: "#47484d", cream: "#cabe9f") }
     var foreground: UIColor { palette(day: "#151716", white: "#151716", night: "#f5f7fc", cream: "#151716") }

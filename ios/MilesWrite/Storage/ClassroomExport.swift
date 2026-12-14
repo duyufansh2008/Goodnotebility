@@ -83,7 +83,8 @@ enum ClassroomExport {
         format.scale = 1
         let raster = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
             let context = renderer.cgContext
-            context.setFillColor(scene.paper.background.cgColor)
+            let traits = UITraitCollection.current
+            context.setFillColor(scene.paper.background.resolvedColor(with: traits).cgColor)
             context.fill(CGRect(origin: .zero, size: size))
             context.scaleBy(x: scale, y: scale)
             context.translateBy(x: -box.minX, y: -box.minY)
@@ -113,7 +114,10 @@ enum ClassroomExport {
                 }
                 context.restoreGState()
             }
-            if !scene.drawing.strokes.isEmpty { scene.drawing.image(from: box, scale: scale).draw(in: box) }
+            if !scene.drawing.strokes.isEmpty {
+                let visible = Paper.displayDrawing(scene.drawing, dark: scene.paper.isDark(in: traits))
+                visible.image(from: box, scale: scale).draw(in: box)
+            }
         }
         guard let data = raster.jpegData(compressionQuality: 0.93) else { throw DocumentError.invalid }
         return data
