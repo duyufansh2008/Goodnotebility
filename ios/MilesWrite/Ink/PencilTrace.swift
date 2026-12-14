@@ -77,6 +77,8 @@ final class PencilTrace: UIGestureRecognizer {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
+        let start = monitor?.enabled == true ? CACurrentMediaTime() : nil
+        defer { if let start { monitor?.recordInput(CACurrentMediaTime() - start) } }
         capture(tracked, event, ending: true)
         stroke.finish()
         last = stroke
@@ -90,6 +92,8 @@ final class PencilTrace: UIGestureRecognizer {
     }
 
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        let start = monitor?.enabled == true ? CACurrentMediaTime() : nil
+        defer { if let start { monitor?.recordInput(CACurrentMediaTime() - start) } }
         for touch in touches {
             guard let i = touch.estimationUpdateIndex?.intValue else { continue }
             let final = touch.estimatedPropertiesExpectingUpdates.isEmpty
@@ -118,7 +122,7 @@ final class PencilTrace: UIGestureRecognizer {
                          altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: coordinateView), roll: roll)
     }
     private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
-        let start = !ending && monitor?.enabled == true ? CACurrentMediaTime() : nil
+        let start = monitor?.enabled == true && !ending ? CACurrentMediaTime() : nil
         defer {
             if let start { monitor?.recordInput(CACurrentMediaTime() - start) }
         }

@@ -7,6 +7,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import test from 'node:test';
 import {makeAccounts} from '../../server/accounts.mjs';
+import {openDiagnostics} from '../../server/ios-diagnostics.mjs';
 import {openAccess} from '../../server/access.mjs';
 
 test('iOS diagnostics accepts a limited anonymous report and never serves it',async t=>{
@@ -47,4 +48,32 @@ test('iOS diagnostics accepts a limited anonymous report and never serves it',as
   assert.equal((await send(report)).status,201);
   assert.equal((await send(report)).status,201);
   assert.equal((await send(report)).status,429);
+});
+
+test('v2 accepts bounded timing and delayed incidents without private fields',async t=>{
+  const db=new DatabaseSync(':memory:');
+  const sink=openDiagnostics(db);
+  t.after(()=>{sink.close();db.close()});
+  const totals={count:72000,totalMicros:600000000,peakMicros:251000,over50ms:3};
+  const current={build:135,metal:430,updatedFrames:72001,frames:totals,callbacks:totals,inputs:totals};
+  const summary={count:1200,p95:8333,p99:16667};
+  const samples={current,previous:{...current,build:129},preferredHz:120,frames:summary,callbacks:summary,
+    inputs:summary,writing:summary,pan:summary,zoom:summary,hover:summary};
+  const report={schema:2,device:'iPad',version:'1.6.3',system:'18.5.0',build:135,thermal:1,memoryMB:310,
+    lowPower:false,metal:true,refreshHz:120,zoom:250,events:['launch','writing','zoom'],frameMicros:Array(60).fill(8333),
+    samples,incidents:[{period:1700000000,hangs:2,longestHangMS:840,cpu:1,disk:0}],
+    exits:{period:1700000000,version:'129',mixedVersions:true,abnormal:0,badAccess:1,watchdog:1,memoryLimit:1,
+      backgroundWatchdog:0,backgroundMemoryLimit:1,backgroundPressure:0},
+    crashes:Array.from({length:16},(_,occurrence)=>({occurrence,period:1700000000,version:'129',
+      signal:6,exception:10,binary:randomUUID(),offsets:Array(24).fill(0xffffffff)}))};
+  const send=value=>sink.submit({method:'POST',headers:{'x-real-ip':'local','content-length':String(Buffer.byteLength(JSON.stringify(value)))}},async()=>value);
+  const {id}=await send(report);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT report FROM ios_diagnostics WHERE id=?').get(id).report),report);
+  for(const patch of [{samples:{...samples,notes:'private'}},{samples:{...samples,inputs:{...summary,count:1201}}},
+    {incidents:[{...report.incidents[0],url:'private'}]},{crashes:[{...report.crashes[0],version:'private'}]},
+    {crashes:[...report.crashes,report.crashes[0]]},{exits:{...report.exits,rawStack:'private'}},{schema:1,crashes:[]}]){
+    await assert.rejects(send({...report,...patch}),{status:422});
+  }
+  await assert.rejects(send({...report,pad:'x'.repeat(16384)}),{status:413});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ios_diagnostics').get().n,1);
 });

@@ -91,7 +91,7 @@ struct PerformanceDiagnostics: View {
                 LabeledContent(settingText("手写识别路径"), value: handwriting)
                 LabeledContent(settingText("语音识别设置"), value: speech)
             }
-            Text(settingText("画板静止时显示 0 FPS。下方统计来自活动期间的采样，横线为目标帧间隔。输入处理不含屏幕显示延迟。"))
+            Text(settingText("画板静止时显示 0 FPS。均值和百分位数取最近 1,200 个样本，横线为目标帧间隔。输入处理不含屏幕显示延迟。"))
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline)

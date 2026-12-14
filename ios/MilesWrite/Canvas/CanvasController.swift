@@ -78,24 +78,39 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let tiles = InkTiles()
     var darkPaper: Bool { tiles.darkPaper }
     // PencilKit runs in a fixed light appearance so it cannot also adjust colored ink.
-    // Only black strokes have a display substitute. Preserve original white strokes.
-    private var originalInk = [Date: PKInk]()
-    private var nativeStart: Int?
+    // Keep the stored ink separate from its on-screen substitute even when
+    // several imported strokes share the same creation date.
+    private struct InkIdentity: Hashable {
+        let date: Date
+        let seed: UInt32
+        init(_ stroke: PKStroke) {
+            date = stroke.path.creationDate
+            seed = stroke.randomSeed
+        }
+    }
+    private var originalInk = [InkIdentity: PKInk]()
+    private struct NativeContact {
+        let start: Int
+        let ink: PKInk
+        var ended = false
+    }
+    private var nativeContact: NativeContact?
+    private var applyingInkAppearance = false
 
     private var nativeDrawing: PKDrawing {
         let native = canvas.drawing
         guard !originalInk.isEmpty else { return native }
         var strokes = native.strokes
         for i in strokes.indices {
-            if let ink = originalInk[strokes[i].path.creationDate] { strokes[i].ink = ink }
+            if let ink = originalInk[InkIdentity(strokes[i])] { strokes[i].ink = ink }
         }
         return PKDrawing(strokes: strokes)
     }
 
     private func displayDrawing(_ source: PKDrawing, remember: Bool) -> PKDrawing {
         if remember { originalInk.removeAll(keepingCapacity: true) }
-        return Paper.displayDrawing(source, dark: darkPaper) { date, ink in
-            if remember { originalInk[date] = ink }
+        return Paper.displayDrawing(source, dark: darkPaper) { stroke in
+            if remember { originalInk[InkIdentity(stroke)] = stroke.ink }
         }
     }
 
@@ -285,9 +300,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.accessibilityLabel = "书写画板"
         canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (board: CanvasController, _: UITraitCollection) in
-            board.refreshAppearance()
-        }
+        background.onStyleChange = { [weak self] in self?.refreshAppearance() }
         canvas.showsHorizontalScrollIndicator = false
         canvas.showsVerticalScrollIndicator = false
         canvas.isOpaque = false
@@ -391,7 +404,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if paper.isDark(in: traitCollection) != darkPaper { refreshAppearance() }
+        synchronizeAppearance()
         alignInkSurface()
         liveInk.prepareForDisplay()
         if ready { canvas.becomeFirstResponder() }
@@ -399,9 +412,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        synchronizeAppearance()
         if let screen = view.window?.screen { meter.screen = screen }
         alignInkSurface()
         restoreIfNeeded()
+        // A style change can arrive while the desk has no drawable bounds.
+        if ready, tiles.needsLayout { tiles.position(canvas) }
     }
 
     private func restoreIfNeeded() {
@@ -525,16 +541,33 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    func synchronizeAppearance() {
+        guard isViewLoaded else { return }
+        if paper.isDark(in: background.traitCollection) != darkPaper { refreshAppearance() }
+    }
+
     private func refreshAppearance() {
+        let next = paper.isDark(in: background.traitCollection)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         background.refreshPaper()
         background.position(canvas)
-        let dark = paper.isDark(in: traitCollection)
-        if dark != darkPaper {
-            let original = nativeDrawing
-            tiles.darkPaper = dark
-            if !original.strokes.isEmpty { installNative(original) }
-        }
-        configureTool()
+        guard next != darkPaper else { return }
+        // Reconstruct original ink under the old mapping before changing it.
+        rememberNativeInk(canvas)
+        let source = nativeDrawing
+        tiles.darkPaper = next
+        if !source.strokes.isEmpty { installNative(source, appearanceOnly: true) }
+        tiles.position(canvas)
+        liveInk.recolor(dark: next)
+        cursor.hideTip()
+        refreshToolInk()
+    }
+
+    private func refreshToolInk() {
+        canvas.tool = tools.tool(instrument, on: darkPaper ? .dark : .plain)
+        cursor.color = Paper.displayInk(tools.baseColor(instrument), dark: darkPaper)
     }
 
     func configureTool() {
@@ -544,10 +577,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         tiles.position(canvas)
         liveInk.cancel()
         let swapMode = ready && (displaysTiles ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
-        canvas.tool = tools.tool(instrument, on: darkPaper ? .dark : .plain)
+        refreshToolInk()
         cursor.settings = tools
         cursor.tool = instrument
-        cursor.color = Paper.displayInk(tools.baseColor(instrument), dark: darkPaper)
         let editing = instrument == .move || instrument == .text
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
@@ -846,12 +878,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.accessibilityValue = String(drawing.strokes.count)
     }
 
-    private func installNative(_ source: PKDrawing) {
-        nativeStart = nil
+    private func installNative(_ source: PKDrawing, appearanceOnly: Bool = false) {
+        let wasAdapted = !originalInk.isEmpty
+        let display = displayDrawing(source, remember: true)
+        if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
+        if !appearanceOnly { nativeContact = nil }
+        let wasApplying = applyingInkAppearance
+        applyingInkAppearance = appearanceOnly
+        defer { applyingInkAppearance = wasApplying }
         let registrar = canvas.undoManager
         registrar?.disableUndoRegistration()
         defer { registrar?.enableUndoRegistration() }
-        canvas.drawing = displayDrawing(source, remember: true)
+        canvas.drawing = display
     }
 
     func appendInk(_ stroke: PKStroke) {
@@ -898,28 +936,40 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        nativeStart = nil
-        guard darkPaper, !usesWebInk, instrument == .pen || instrument == .marker else { return }
+        nativeContact = nil
+        guard darkPaper, !usesWebInk, instrument == .pen || instrument == .marker,
+              let pen = canvasView.tool as? PKInkingTool else { return }
         let source = tools.baseColor(instrument)
         guard !Paper.displayInk(source, dark: true).isEqual(source) else { return }
-        nativeStart = canvasView.drawing.strokes.count
+        // Capture the chosen ink at contact, never infer it from a white stroke
+        // or from the tool selected when PencilKit eventually finishes.
+        nativeContact = NativeContact(start: canvasView.drawing.strokes.count,
+                                      ink: PKInk(pen.inkType, color: source))
     }
 
     private func rememberNativeInk(_ view: PKCanvasView) {
-        guard let start = nativeStart, let pen = view.tool as? PKInkingTool else { return }
+        guard let contact = nativeContact else { return }
         let strokes = view.drawing.strokes
-        guard strokes.count > start else { return }
-        for stroke in strokes.dropFirst(start) {
-            originalInk[stroke.path.creationDate] = PKInk(pen.inkType, color: tools.baseColor(instrument))
+        guard strokes.count > contact.start else { return }
+        for stroke in strokes.dropFirst(contact.start) {
+            originalInk[InkIdentity(stroke)] = contact.ink
         }
-        nativeStart = nil
+        // Drawing-change callbacks may arrive before or after the tool-end event.
+        if contact.ended {
+            nativeContact = nil
+            // The final white display stroke can arrive after the paper has
+            // already returned to light. Restore the captured source now.
+            if !darkPaper { installNative(nativeDrawing, appearanceOnly: true) }
+        }
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        nativeContact?.ended = true
         rememberNativeInk(canvasView)
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        guard !applyingInkAppearance else { return }
         rememberNativeInk(canvasView)
         strokeIndex = nil
         inkSelection = nil

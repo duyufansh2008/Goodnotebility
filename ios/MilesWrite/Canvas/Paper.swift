@@ -79,14 +79,14 @@ struct Paper: Codable, Hashable, CaseIterable {
     }
 
     static func displayDrawing(_ source: PKDrawing, dark: Bool,
-                               original: (Date, PKInk) -> Void = { _, _ in }) -> PKDrawing {
+                               original: (PKStroke) -> Void = { _ in }) -> PKDrawing {
         guard dark else { return source }
         var strokes = source.strokes
         for i in strokes.indices {
             let ink = strokes[i].ink
             let color = Paper.displayInk(ink.color, dark: true)
             guard !color.isEqual(ink.color) else { continue }
-            original(strokes[i].path.creationDate, ink)
+            original(strokes[i])
             strokes[i].ink = PKInk(ink.inkType, color: color)
         }
         return PKDrawing(strokes: strokes)
@@ -189,13 +189,17 @@ extension UIColor {
 }
 
 final class PaperView: UIView {
+    // Let the desk update the paper and ink together from these same traits.
+    // The settings preview is a standalone paper view.
+    var onStyleChange: (() -> Void)?
     var paper = Paper.plain {
         didSet { refreshPaper() }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PaperView, _: UITraitCollection) in
-            view.refreshPaper()
+            if let update = view.onStyleChange { update() }
+            else { view.refreshPaper() }
         }
     }
 
@@ -254,39 +258,56 @@ final class FrameMonitor: NSObject, ObservableObject {
     var onDisplay: ((TimeInterval) -> Void)?
     var driving: Bool { link != nil }
     private(set) var metalSubmissions = 0
-    private(set) var callbacks = [TimeInterval]()
-    private var callbackSlot = 0
+    private var frameLog = TimingSeries()
+    private var inputLog = TimingSeries()
+    private var callbackLog = TimingSeries()
     private var previousCallback: TimeInterval = 0
+    private var updatedFrames = 0
+    var changedFrameCount: Int { updatedFrames }
+    private var lastCheckpoint: TimeInterval = 0
+    private var needsCheckpoint = false
+    var callbacks: [TimeInterval] { callbackLog.values }
+    var intervals: [TimeInterval] { frameLog.values }
+    var inputSamples: [TimeInterval] { inputLog.values }
+    var recentIntervals: [TimeInterval] { Self.tail(intervals, next: frameLog.next) }
+    static func tail(_ values: [TimeInterval], next: Int) -> [TimeInterval] {
+        TimingSeries.tail(values, next: next)
+    }
 
     func submittedMetalFrame() {
         if enabled { metalSubmissions += 1 }
     }
     @Published private(set) var fps = 0
-    private(set) var worst: TimeInterval = 0
-    // Intervals between changed frames. Display callbacks are sampled separately.
-    private(set) var intervals: [TimeInterval] = []
-    private(set) var inputSamples = [TimeInterval]()
-    private var inputSlot = 0
     private(set) var displayHz = 0
     private(set) var targetHz = 0
 
     func recordInput(_ elapsed: TimeInterval) {
-        guard enabled, elapsed.isFinite, elapsed > 0 else { return }
-        if inputSamples.count < 1200 { inputSamples.append(elapsed) }
-        else {
-            inputSamples[inputSlot] = elapsed
-            inputSlot = (inputSlot + 1) % inputSamples.count
-        }
+        guard enabled else { return }
+        inputLog.add(elapsed)
+        needsCheckpoint = true
     }
 
-    var recentIntervals: [TimeInterval] {
-        Self.tail(intervals, next: slot)
+    private var checkpoint: PerformanceCheckpoint {
+        PerformanceCheckpoint(build: PerformanceArchive.build, updatedFrames: updatedFrames,
+                              metal: metalSubmissions, frames: frameLog.totals,
+                              callbacks: callbackLog.totals, inputs: inputLog.totals)
     }
 
-    static func tail(_ values: [TimeInterval], next: Int) -> [TimeInterval] {
-        let n = min(60, values.count)
-        guard n > 0 else { return [] }
-        return (0..<n).map { values[(next + values.count - n + $0) % values.count] }
+    private func persistIfNeeded(force: Bool) {
+        guard needsCheckpoint else { return }
+        let now = CACurrentMediaTime()
+        guard force || now - lastCheckpoint >= 10 else { return }
+        needsCheckpoint = false
+        lastCheckpoint = now
+        PerformanceArchive.save(checkpoint)
+    }
+
+    var sampleReport: SampleReport {
+        SampleReport(current: checkpoint, previous: PerformanceArchive.previous,
+                     frames: TimingSummary(intervals), callbacks: TimingSummary(callbacks),
+                     inputs: TimingSummary(inputSamples), writing: TimingSummary(history(for: .writing)),
+                     pan: TimingSummary(history(for: .pan)), zoom: TimingSummary(history(for: .zoom)),
+                     hover: TimingSummary(history(for: .hover)), preferredHz: targetHz)
     }
 
     enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放", hover = "悬停" }
@@ -315,24 +336,41 @@ final class FrameMonitor: NSObject, ObservableObject {
         return (["Goodnotebility · CADisplayLink"] + statistics + counts).joined(separator: "\n")
     }
 
-    private var slot = 0
-    func reset() {
+    func reset(clearArchive: Bool = false) {
+        needsCheckpoint = false
         stop()
-        intervals.removeAll(keepingCapacity: true)
-        slot = 0
-        callbacks.removeAll(keepingCapacity: true)
-        callbackSlot = 0
+        frameLog = TimingSeries()
+        inputLog = TimingSeries()
+        callbackLog = TimingSeries()
         metalSubmissions = 0
-        inputSlot = 0
-        inputSamples.removeAll(keepingCapacity: true)
+        updatedFrames = 0
+        lastCheckpoint = 0
         targetHz = 0
         actions.removeAll(keepingCapacity: true)
-        fps = 0
-        worst = 0
+        if enabled { prepareSamples() }
+        if clearArchive { PerformanceArchive.clear() }
+    }
+
+    private func prepareSamples() {
+        frameLog.prepare()
+        inputLog.prepare()
+        callbackLog.prepare()
+        actions.reserveCapacity(TimingSeries.capacity)
     }
 
     private var previous: TimeInterval = 0
-    var enabled = false
+    var enabled = false {
+        didSet {
+            guard oldValue != enabled else { return }
+            previous = 0
+            previousCallback = 0
+            if enabled { prepareSamples() }
+            else {
+                persistIfNeeded(force: true)
+                if fps != 0 { fps = 0 }
+            }
+        }
+    }
     var lowPower = false {
         didSet { if oldValue != lowPower { configureRate() } }
     }
@@ -340,7 +378,7 @@ final class FrameMonitor: NSObject, ObservableObject {
 
     func setActive(_ value: Bool) {
         active = value
-        if !value { stop() }
+        if !value { stop(); persistIfNeeded(force: true) }
     }
 
     func tick(lowPower: Bool, action: Activity = .writing, distance: CGFloat? = nil) {
@@ -396,41 +434,39 @@ final class FrameMonitor: NSObject, ObservableObject {
 
     private func frame(_ driver: CADisplayLink) {
         let updated = window.pending
-        let rate = window.record(driver.timestamp)
-        if updated { onDisplay?(driver.targetTimestamp - driver.timestamp) }
+        let timestamp = driver.timestamp
+        let rate = window.record(timestamp)
+        if updated { onDisplay?(driver.targetTimestamp - timestamp) }
+        // A delayed callback can both present pending changes and time out
+        // the link. Keep the last long interval before resetting the driver.
+        if enabled {
+            if updated {
+                updatedFrames += 1
+                needsCheckpoint = true
+                if previousCallback > 0 { callbackLog.add(timestamp - previousCallback) }
+                if previous > 0, timestamp > previous {
+                    let slot = frameLog.next
+                    frameLog.add(timestamp - previous)
+                    if actions.count < TimingSeries.capacity { actions.append(action) }
+                    else { actions[slot] = action }
+                }
+                previous = timestamp
+            }
+            previousCallback = timestamp
+        }
         if let rate {
             if rate == 0 { stop(); return }
             configureRate()
-            if enabled { fps = min(rate, displayHz) }
-        }
-        // Ignore the empty callbacks between the last change and the idle timeout.
-        guard enabled else { previous = 0; previousCallback = 0; return }
-        defer { previousCallback = driver.timestamp }
-        guard updated else { return }
-        let callback = driver.timestamp - previousCallback
-        if previousCallback > 0, callback > 0, callback < 0.2 {
-            if callbacks.count < 1200 { callbacks.append(callback) }
-            else {
-                callbacks[callbackSlot] = callback
-                callbackSlot = (callbackSlot + 1) % callbacks.count
+            if enabled {
+                let published = min(rate, displayHz)
+                if fps != published { fps = published }
+                persistIfNeeded(force: false)
             }
         }
-        if previous > 0, driver.timestamp - previous < 0.2 {
-            let interval = driver.timestamp - previous
-            if intervals.count < 1200 {
-                intervals.append(interval)
-                actions.append(action)
-            } else {
-                intervals[slot] = interval
-                actions[slot] = action
-                slot = (slot + 1) % intervals.count
-            }
-            worst = max(worst, interval)
-        }
-        previous = driver.timestamp
     }
 
     func stop() {
+        persistIfNeeded(force: false)
         link?.invalidate()
         link = nil
         previous = 0
