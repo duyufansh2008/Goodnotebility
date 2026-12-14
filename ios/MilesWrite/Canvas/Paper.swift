@@ -272,30 +272,16 @@ final class FrameMonitor: NSObject, ObservableObject {
         didSet { if oldValue !== screen { configureRate() } }
     }
     private var link: CADisplayLink?
-    private var updateLink: AnyObject?
     private var idleTask: Task<Void, Never>?
     private var idleDeadline = ContinuousClock.now
-    private var lastPresentation: TimeInterval?
     private var isPad = false
 
-    func attach(to view: UIView) {
+    func observePower() {
         isPad = UIDevice.current.userInterfaceIdiom == .pad
         guard isPad else { return }
         for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(powerChanged), name: name, object: nil)
         }
-        guard #available(iOS 18, *) else { return }
-        let updates = UIUpdateLink(view: view)
-        updates.requiresContinuousUpdates = false
-        updates.addAction { [weak self] _, info in
-            guard let self, self.idleTask != nil else { return }
-            let next = info.estimatedPresentationTime
-            let interval = self.lastPresentation.map { next - $0 } ?? 1 / Double(max(1, self.targetHz))
-            self.lastPresentation = next
-            self.frame(timestamp: info.modelTime, interval: interval)
-        }
-        updates.isEnabled = active
-        updateLink = updates
     }
 
     @objc nonisolated private func powerChanged() {
@@ -306,7 +292,7 @@ final class FrameMonitor: NSObject, ObservableObject {
     private var panSpeed = PanSpeed()
     private var slowPan = false
     var onDisplay: ((TimeInterval) -> Void)?
-    var driving: Bool { link != nil || idleTask != nil }
+    var driving: Bool { link != nil }
     private(set) var metalSubmissions = 0
     private var frameLog = TimingSeries()
     private var inputLog = TimingSeries()
@@ -383,8 +369,7 @@ final class FrameMonitor: NSObject, ObservableObject {
             let name = NSLocalizedString(mode.rawValue, tableName: "Settings", comment: "")
             return name + String(format: " · %d · P95 %.2f ms", series.count, p95 * 1000)
         }
-        let driver = updateLink == nil ? "CADisplayLink" : "UIUpdateLink"
-        return (["Goodnotebility · " + driver] + statistics + counts).joined(separator: "\n")
+        return (["Goodnotebility · CADisplayLink"] + statistics + counts).joined(separator: "\n")
     }
 
     func reset(clearArchive: Bool = false) {
@@ -429,7 +414,6 @@ final class FrameMonitor: NSObject, ObservableObject {
 
     func setActive(_ value: Bool) {
         active = value
-        if #available(iOS 18, *) { (updateLink as? UIUpdateLink)?.isEnabled = value }
         if !value { stop(); persistIfNeeded(force: true) }
     }
 
@@ -459,21 +443,10 @@ final class FrameMonitor: NSObject, ObservableObject {
     }
 
     private func start() {
-        guard active, link == nil else { return }
-        if updateLink != nil {
-            // Passive links receive no callback on an idle screen. Clear the
-            // diagnostic window without driving the display for another 200 ms.
-            idleDeadline = .now + .milliseconds(200)
-            guard idleTask == nil else { return }
-            idleTask = Task { [weak self] in
-                while let deadline = self?.idleDeadline {
-                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-                    guard self?.idleDeadline == deadline else { continue }
-                    self?.stop()
-                    return
-                }
-            }
-            configureRate()
+        guard active else { return }
+        if isPad { idleDeadline = .now + .milliseconds(200) }
+        if let link {
+            if link.isPaused { link.isPaused = false }
             return
         }
         let target = Target()
@@ -482,6 +455,22 @@ final class FrameMonitor: NSObject, ObservableObject {
         link = driver
         configureRate()
         driver.add(to: .main, forMode: .common)
+        guard isPad else { return }
+        // Reuse the paused driver across a burst of samples. There is no
+        // callback to tear it down once paused, so one sleeper owns expiry.
+        idleTask = Task { [weak self] in
+            defer { driver.invalidate() }
+            while let deadline = self?.idleDeadline {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard self?.idleDeadline == deadline else { continue }
+                guard let self, self.link === driver else { return }
+                // A delayed display callback may still owe the last sample.
+                if self.window.pending { self.onDisplay?(1 / Double(max(1, self.targetHz))) }
+                guard self.idleDeadline == deadline else { continue }
+                self.stop()
+                return
+            }
+        }
     }
 
     private func configureRate() {
@@ -497,14 +486,15 @@ final class FrameMonitor: NSObject, ObservableObject {
         let desired = CAFrameRateRange(minimum: Float(range.min), maximum: Float(range.max),
                                        preferred: Float(range.preferred))
         if let link, link.preferredFrameRateRange != desired { link.preferredFrameRateRange = desired }
-        if #available(iOS 18, *), let updates = updateLink as? UIUpdateLink,
-           updates.preferredFrameRateRange != desired { updates.preferredFrameRateRange = desired }
     }
 
     private func frame(timestamp: TimeInterval, interval: TimeInterval) {
         let updated = window.pending
         let rate = window.record(timestamp)
         if updated { onDisplay?(interval) }
+        // Only the input path schedules the next callback. A stationary
+        // iPad must never keep drawing frames for the diagnostic window.
+        if isPad && !window.pending { link?.isPaused = true }
         // A delayed callback can both present pending changes and time out
         // the link. Keep the last long interval before resetting the driver.
         if enabled {
@@ -537,8 +527,6 @@ final class FrameMonitor: NSObject, ObservableObject {
         persistIfNeeded(force: false)
         idleTask?.cancel()
         idleTask = nil
-        lastPresentation = nil
-        if #available(iOS 18, *) { (updateLink as? UIUpdateLink)?.preferredFrameRateRange = .default }
         link?.invalidate()
         link = nil
         previous = 0

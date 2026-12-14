@@ -327,7 +327,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         view.addGestureRecognizer(turn)
         trace.delegate = self
-        meter.attach(to: inkSurface)
+        meter.observePower()
         trace.monitor = meter
         cursor.monitor = meter
         meter.onDisplay = { [weak self] interval in
