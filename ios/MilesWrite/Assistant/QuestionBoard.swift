@@ -1,6 +1,20 @@
 import SwiftUI
 import PencilKit
 
+// Small text on paper and in the search sheet needs a solid foreground
+// even when the system accent is translucent or the paper is off-white.
+private enum QuestionText {
+    static let accent = adaptive("#114F9C", "#98CAFF")
+    static let secondary = adaptive("#46576C", "#C4CEDB")
+    static let error = adaptive("#A2252C", "#FFABA9")
+
+    private static func adaptive(_ light: String, _ dark: String) -> Color {
+        Color(UIColor { traits in
+            UIColor(inkHex: traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+}
+
 enum QuestionFilter: String, CaseIterable {
     case all = "全部", wrong = "错题", check = "待确认", unanswered = "待作答", learning = "学习中"
     case corrected = "已订正", correct = "已答对", mastered = "已掌握", starred = "收藏", due = "待复习", past = "曾错过"
@@ -24,11 +38,11 @@ struct QuestionTile: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Label(LocalizedStringKey(card.state.rawValue), systemImage: card.state == .wrong ? "exclamationmark.circle" : "bookmark")
-                    .foregroundStyle(card.state == .wrong ? Color.red : Color.accentColor)
+                    .foregroundStyle(card.state == .wrong ? QuestionText.error : QuestionText.accent)
                 Spacer(minLength: 4)
                 if card.starred == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
                 if card.locked == true { Image(systemName: "lock") }
-                Text(verbatim: card.topic).lineLimit(1).foregroundStyle(.secondary)
+                Text(verbatim: card.topic).lineLimit(1).foregroundStyle(QuestionText.secondary)
             }.font(.subheadline.weight(.medium))
             Text(verbatim: card.prompt).font(.body.weight(.medium)).lineSpacing(3).lineLimit(picture == nil ? 5 : 2)
             if let picture {
@@ -40,7 +54,7 @@ struct QuestionTile: View {
                 Spacer()
                 if let page = card.origin.page { Text("第 \(page + 1) 页") }
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-            }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }.font(.caption).foregroundStyle(QuestionText.secondary).lineLimit(1)
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -130,6 +144,7 @@ struct QuestionBoard: View {
                     .toolbar { Button("关闭") { dismiss() } }
             }
         }
+        .tint(QuestionText.accent)
         .interactiveDismissDisabled()
         .onAppear {
             guard !leased else { return }
@@ -150,7 +165,7 @@ struct QuestionBoard: View {
         .onChange(of: library.workspace) { _, _ in dismiss() }
         .onChange(of: account.workspaceLocked) { _, locked in if locked { dismiss() } }
         .sheet(item: $sheet, onDismiss: { initialImage = nil }) { page in
-            sheetContent(page).disabled(saving).interactiveDismissDisabled(saving)
+            sheetContent(page).tint(QuestionText.accent).disabled(saving).interactiveDismissDisabled(saving)
                 .alert("题目本", isPresented: hasError) { Button("好") {} } message: { Text(verbatim: error ?? "") }
         }
         .alert("题目本", isPresented: Binding(get: { sheet == nil && error != nil }, set: { if !$0 { error = nil } })) {
@@ -177,14 +192,14 @@ struct QuestionBoard: View {
                 } else if cards.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty {
                     VStack(spacing: 6) {
                         Text("在这里写下解法").font(.title3.weight(.semibold))
-                        if automatic { Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(.secondary) }
+                        if automatic { Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(QuestionText.secondary) }
                     }.multilineTextAlignment(.center).padding().allowsHitTesting(false)
                 } else if matches.isEmpty && filter != .all {
                     Text("暂无符合条件的题目").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 }
             }
             if board.status == .failed {
-                Button("保存失败，点按重试") { board.save() }.foregroundStyle(.red)
+                Button("保存失败，点按重试") { board.save() }.foregroundStyle(QuestionText.error)
             }
             Divider()
             tools.disabled(!loaded)
@@ -244,12 +259,13 @@ struct QuestionBoard: View {
                             if filter == value { Text(verbatim: String(matches.count)).monospacedDigit() }
                         }
                         .font(.subheadline.weight(filter == value ? .semibold : .regular))
-                        .foregroundStyle(filter == value ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(filter == value ? QuestionText.accent : QuestionText.secondary)
                         .frame(minWidth: 44, minHeight: 44)
                         .overlay(alignment: .bottom) {
                             if filter == value { Rectangle().fill(Color.accentColor).frame(height: 2) }
                         }
                     }
+                    .buttonStyle(.plain)
                     .accessibilityAddTraits(value == filter ? .isSelected : [])
                     .accessibilityIdentifier("questions-" + value.rawValue)
                 }
@@ -357,13 +373,13 @@ struct QuestionBoard: View {
                     focus(card)
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(verbatim: card.prompt).lineLimit(3).foregroundStyle(.primary)
+                        Text(verbatim: card.prompt).lineLimit(3).foregroundStyle(Color(uiColor: .label))
                         HStack {
                             Text(LocalizedStringKey(card.state.rawValue))
                             Text(verbatim: card.topic)
                             Spacer()
                             Image(systemName: "scope")
-                        }.font(.footnote)
+                        }.font(.footnote).foregroundStyle(QuestionText.accent)
                     }
                 }
             }
