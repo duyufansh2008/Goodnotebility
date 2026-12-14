@@ -71,7 +71,7 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner
+    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot
     var id: String { rawValue }
 }
 
