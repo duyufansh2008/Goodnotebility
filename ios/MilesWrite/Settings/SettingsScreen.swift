@@ -435,9 +435,8 @@ private struct NativeSettings: View {
             action("AI 模型") { showModelSettings = true }
                 .accessibilityIdentifier("settings-ai-models")
             Divider()
-            toggle("允许助教按需检索画板", $tutorSearchWorkspace)
-            note("在当前工作区本机检索，发送前可核对摘录和按需查看的文件。圈选提问只使用选中笔迹，不检索其他画板。")
-            note("只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。")
+            toggle("检索工作区资料", $tutorSearchWorkspace)
+            note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
             Divider()
             action("根据当前画面建议名称") { dismiss(); suggest() }
             toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in

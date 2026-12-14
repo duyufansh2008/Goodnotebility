@@ -10,9 +10,9 @@ export type SearchPages={kind:'search';ref:number;query:string};
 export type BoardTool=Inspect|Edit|SearchPages;
 export type BoardEntry={ref:number;kind:string;name:string;visible:boolean;selected:boolean;pages?:number;page?:number};
 export type BoardRead={ref:number;page:number;text?:string;image?:string};
-export type BoardInput={items:BoardEntry[];total:number;reads:BoardRead[];canSearch?:boolean;searchContext?:string};
+export type BoardInput={items:BoardEntry[];total:number;reads:BoardRead[];adaptive?:boolean;canSearch?:boolean;searchContext?:string};
 
-export const catalogSize=100;
+export const catalogSize=100000;
 export const readLimit=2;
 const integer=(n:number,max=100000)=>Number.isSafeInteger(n) && n>0 && n<=max;
 const label=(s:string,max:number)=>typeof s==='string' && !!s.trim() && s.length<=max;

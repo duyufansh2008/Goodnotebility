@@ -2,12 +2,12 @@ import Foundation
 import PDFKit
 import UIKit
 
-/// The user approves files first. Discovery uses only the approved copies for this turn.
+/// The directory is scoped to the open board. Search runs on the device.
 /// The model sees transient references and page hints, never a storage key or an index.
 enum TutorSources {
     static func displayName(_ item: BoardBlock) -> String {
         if !item.title.tutorTrim.isEmpty { return item.title.tutorLimit(255) }
-        if item.kind == .text && TutorWorkspace.safe(item.text) { return item.text.tutorLimit(48) }
+        if item.kind == .text { return String(localized: "文字") }
         return item.kind.rawValue
     }
 
@@ -20,9 +20,8 @@ enum TutorSources {
         var ranked = [(index: Int, score: Int)]()
         for (index, item) in blocks.enumerated() {
             guard TutorWorkspace.safe(item.title) else { continue }
-            if item.kind == .video && item != video { continue }
             // Never manufacture a directory listing from the first lines of unrelated text.
-            if item.kind == .text && !explicit.contains(item.id) { continue }
+            if item.kind == .text && !TutorWorkspace.safe(item.text) { continue }
             if item.kind == .sheet && !item.rows.allSatisfy({ TutorWorkspace.safe($0.joined(separator: " ")) }) {
                 continue
             }
@@ -37,7 +36,7 @@ enum TutorSources {
         }
         ranked.sort { a, b in a.score == b.score ? a.index > b.index : a.score > b.score }
         // TutorCatalog keeps its public initializer's newest-first convention.
-        return ranked.prefix(64).reversed().map { blocks[$0.index] }
+        return ranked.reversed().map { blocks[$0.index] }
     }
 
     private static func format(in request: String) -> BlockKind? {
@@ -72,17 +71,17 @@ enum TutorSources {
         let text = question.folding(options: [.widthInsensitive, .caseInsensitive], locale: nil)
         let number = #"([0-9]{1,6}|[一二两兩三四五六七八九十百千零〇]{1,10})"#
         let separator = #"\s*(?:和|及|、|,|，|与|與|and|[-–~到至])\s*"#
-        let chinese = #"第\s*"# + number + "(?:" + separator + #"(?:第\s*)?"# + number + #")?\s*[页頁]"#
-        let english = #"(?:(?<![a-z])(?:pages?|pp?\.?)\s*#?|#)\s*"# + number + "(?:" + separator + "#?" + number + ")?"
-        guard let regex = try? NSRegularExpression(pattern: chinese + "|" + english, options: [.caseInsensitive]) else { return [] }
+        let chinese = #"第\s*"# + number + "(?:" + separator + #"(?:第\s*)?"# + number + #")*\s*[页頁]"#
+        let english = #"(?:(?<![a-z])(?:pages?|pp?\.?)\s*#?|#)\s*"# + number + "(?:" + separator + "#?" + number + ")*"
+        guard let regex = try? NSRegularExpression(pattern: chinese + "|" + english, options: [.caseInsensitive]),
+              let numerals = try? NSRegularExpression(pattern: number) else { return [] }
         var pages = [Int]()
+        var seen = Set<Int>()
         for match in regex.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)) {
-            for i in 1..<match.numberOfRanges {
-                let range = match.range(at: i)
-                guard range.location != NSNotFound, let value = ordinal((text as NSString).substring(with: range)),
-                      value > 0, !pages.contains(value) else { continue }
+            for digit in numerals.matches(in: text, range: match.range) {
+                guard let value = ordinal((text as NSString).substring(with: digit.range)),
+                      value > 0, seen.insert(value).inserted else { continue }
                 pages.append(value)
-                if pages.count == 2 { return pages }
             }
         }
         return pages
@@ -133,21 +132,21 @@ extension TutorCatalog {
     }
 
     var canSearch: Bool {
-        searches.count < 2 && reads.count < min(limit, 2) && items.contains(where: searchable)
+        !searchExhausted && reads.count < limit && items.contains(where: searchable)
     }
 
-    var searchContext: String { searches.map { $0.message }.joined(separator: "\n").tutorLimit(900) }
+    var searchContext: String { searches.suffix(2).map { $0.message }.joined(separator: "\n").tutorLimit(900) }
 
     /// Resolve unambiguous page requests on the device so the first round already has the right page.
     @MainActor
     mutating func prefetch(question: String, current: [BoardBlock]) async throws {
         let pages = TutorSources.requestedPages(question)
-        guard !pages.isEmpty, reads.count < min(limit, 2),
+        guard !pages.isEmpty, reads.count < limit,
               !["不要", "不看", "别看", "別看", "不用", "除外", "跳过", "跳過", "exclude", "except", "do not", "don't", "skip"]
                 .contains(where: { question.localizedStandardContains($0) }),
               let file = TutorSources.target(in: items, question: question, selected: selectedID),
               let index = items.firstIndex(where: { $0.id == file.id }) else { return }
-        for page in pages where reads.count < min(limit, 2) {
+        for page in pages where reads.count < limit {
             guard page <= Documents.pageCount(file) else {
                 throw TutorError("指定的页码超出范围，请检查页码。")
             }
@@ -168,6 +167,7 @@ extension TutorCatalog {
         let key = BoardSearchIndex.fold(query)
         let prefix = "ref=\(ref) "
         if searches.contains(where: { $0.ref == ref && $0.key == key }) {
+            searchExhausted = true
             searches.append((ref, key, prefix + "Duplicate query. Use existing page candidates."))
             return
         }

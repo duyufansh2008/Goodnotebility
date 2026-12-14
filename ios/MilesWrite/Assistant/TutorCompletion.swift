@@ -14,11 +14,12 @@ struct TutorCompletion {
         .compactMap { contract[$0] as? String }.joined(separator: "\n")
 
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
-        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 7 else { throw TutorError() }
+        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 8 else { throw TutorError() }
         let board = body["board"] as? TutorJSON
         let items = board?["items"] as? [TutorJSON] ?? []
         let reads = board?["reads"] as? [TutorJSON] ?? []
-        let remaining = 2 - ((body["pages"] as? [String])?.count ?? 0) - reads.count
+        let adaptive = board == nil || board?["adaptive"] as? Bool == true
+        let remaining = (adaptive ? Int.max : 2) - ((body["pages"] as? [String])?.count ?? 0) - reads.count
         guard remaining >= 0 else { throw TutorError() }
         var inspect = false, edit = false
         for item in items where !["excerpt", "audio_locked"].contains(item["kind"] as? String ?? "") {
@@ -29,6 +30,7 @@ struct TutorCompletion {
         }
         return definitions.filter { definition in
             switch (definition["function"] as? TutorJSON)?["name"] as? String {
+            case "read_pages": return adaptive && inspect && items.contains { ["pdf", "word", "presentation", "epub", "recording"].contains($0["kind"] as? String ?? "") }
             case "search": return inspect && board?["canSearch"] as? Bool == true
             case "inspect": return inspect
             case "edit": return edit

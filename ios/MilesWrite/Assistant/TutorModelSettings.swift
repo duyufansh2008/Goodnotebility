@@ -8,6 +8,8 @@ struct TutorModelSettings: View {
     @State private var secret = ""
     @State private var selectedAssistant = ""
     @State private var selectedNaming = ""
+    @State private var brief = ""
+    @State private var diagnostics = ""
     @State private var models: [String] = []
     @State private var errorText = ""
     @State private var removing = false
@@ -34,6 +36,17 @@ struct TutorModelSettings: View {
                         Section("选择模型") {
                             modelPicker("助教模型", id: "assistant-model", selection: $selectedAssistant)
                             modelPicker("命名模型", id: "naming-model", selection: $selectedNaming)
+                            Picker("简短纯文字提问", selection: $brief) {
+                                Text("使用助教模型").tag("")
+                                ForEach(models, id: \.self) { model in Text(verbatim: model).tag(model) }
+                            }.pickerStyle(.navigationLink)
+                        }
+                        Section {
+                            Button("检查助教模型能力") { probe() }
+                                .disabled(discovery != nil || selectedAssistant.isEmpty)
+                            if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
+                        } footer: {
+                            Text("只发三个测试样例，不发送笔记。接口可能计费。仅无历史的简短纯文字问题使用可选模型。")
                         }
                     }
                     if !errorText.isEmpty {
@@ -74,7 +87,8 @@ struct TutorModelSettings: View {
                     endpoint = profile.base.absoluteString
                     originalAddress = endpoint
                     saved = true
-                    models = Array(Set([profile.assistant, profile.naming])).sorted()
+                    brief = profile.briefModel ?? ""
+                    models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
                     selectedAssistant = profile.assistant
                     selectedNaming = profile.naming
                 }
@@ -134,6 +148,8 @@ struct TutorModelSettings: View {
         models.removeAll()
         selectedAssistant = ""
         selectedNaming = ""
+        brief = ""
+        diagnostics = ""
         errorText = ""
     }
 
@@ -157,8 +173,62 @@ struct TutorModelSettings: View {
                 models = fetched
                 if !models.contains(selectedAssistant) { selectedAssistant = "" }
                 if !models.contains(selectedNaming) { selectedNaming = "" }
+                if !models.contains(brief) { brief = "" }
             } catch is CancellationError {}
             catch { errorText = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。") }
+        }
+    }
+
+    private func probe() {
+        guard discovery == nil, !selectedAssistant.isEmpty else { return }
+        errorText = ""
+        diagnostics = ""
+        let model = selectedAssistant
+        discovery = Task { @MainActor in
+            defer { discovery = nil }
+            do {
+                let url = try TutorProvider.endpoint(endpoint), token = try key()
+                let size = CGSize(width: 48, height: 48)
+                let red = Bool.random()
+                let sample = UIGraphicsImageRenderer(size: size).image { ctx in
+                    (red ? UIColor.red : UIColor.blue).setFill()
+                    ctx.fill(CGRect(origin: .zero, size: size))
+                }
+                let jpeg = try Tutor.image(sample)
+                let examples: [TutorJSON] = [
+                    ["stream": true, "messages": [["role": "user", "content": "Reply with OK."]]],
+                    ["stream": false, "messages": [["role": "user", "content": [
+                        ["type":"text","text":"Reply with just the color, red or blue."],
+                        ["type":"image_url","image_url":["url":jpeg]]
+                    ] as [TutorJSON]] as TutorJSON]],
+                    ["stream": false, "messages": [["role": "user", "content": "Call ping once."]],
+                     "tools": [["type":"function","function":["name":"ping","parameters":["type":"object","properties":TutorJSON()]] as TutorJSON] as TutorJSON]]
+                ]
+                let labels = [String(localized: "流式回答"), String(localized: "看图"), String(localized: "工具调用")]
+                for (index, sample) in examples.enumerated() {
+                    try Task.checkCancellation()
+                    guard scope == currentScope, model == selectedAssistant, !admin,
+                          try key() == token, try TutorProvider.endpoint(endpoint) == url else { return }
+                    var payload = sample
+                    payload["model"] = model
+                    var ok = false
+                    do {
+                        let req = try TutorProvider.request(base: url, key: token, body: payload)
+                        var incremental = false
+                        let response = try await TutorProvider.exchange(req, limit: 65536, stream: index == 0) { _ in incremental = true }
+                        let obj = try JSONSerialization.jsonObject(with: response) as? TutorJSON
+                        let msg = (obj?["choices"] as? [TutorJSON])?.first?["message"] as? TutorJSON
+                        let call = (msg?["tool_calls"] as? [TutorJSON])?.first?["function"] as? TutorJSON
+                        switch index {
+                        case 0: ok = incremental
+                        case 1: ok = (msg?["content"] as? String)?.tutorTrim.lowercased().hasPrefix(red ? "red" : "blue") == true
+                        default: ok = call?["name"] as? String == "ping"
+                        }
+                    } catch { try Task.checkCancellation() }
+                    guard scope == currentScope, model == selectedAssistant else { return }
+                    diagnostics += (diagnostics.isEmpty ? "" : "   ") + labels[index] + (ok ? " ✓" : " —")
+                }
+            } catch is CancellationError {} catch { errorText = error.localizedDescription }
         }
     }
 
@@ -168,9 +238,10 @@ struct TutorModelSettings: View {
             let token = try key()
             let previous = try TutorVault.read(scope)
             let id = previous?.base.absoluteString == endpoint && previous?.token == token &&
-                previous?.assistant == selectedAssistant ? previous?.id : nil
-            let profile = try TutorProfile(endpoint: endpoint, key: token, assistant: selectedAssistant,
+                previous?.assistant == selectedAssistant && (previous?.briefModel ?? "") == brief ? previous?.id : nil
+            var profile = try TutorProfile(endpoint: endpoint, key: token, assistant: selectedAssistant,
                                            naming: selectedNaming, id: id ?? UUID())
+            if !brief.isEmpty && models.contains(brief) { profile.briefModel = brief }
             try TutorVault.save(profile, scope: scope)
             secret = ""
             dismiss()

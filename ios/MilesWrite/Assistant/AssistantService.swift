@@ -161,10 +161,8 @@ struct TutorThread: Identifiable, Codable {
 
     static func load(_ boardID: String) throws -> [TutorThread] {
         let url = location(boardID)
-        do {
-            guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-            return try TutorArchive.load(url)
-        } catch { throw error }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try TutorArchive.load(url)
     }
 
     static func persist(_ threads: [TutorThread], boardID: String) throws {
@@ -285,6 +283,17 @@ enum Tutor {
     }
 
     @MainActor
+    static func previews(_ item: BoardBlock, pages: [Int]) throws -> [String] {
+        var size = 0
+        return try pages.map { page in
+            let value = try autoreleasepool { try preview(item, page: page) }
+            size += value.utf8.count
+            guard size <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+            return value
+        }
+    }
+
+    @MainActor
     static func previews(_ item: BoardBlock) throws -> [String] {
         let count = min(2, Documents.pageCount(item))
         guard count > 0 else { throw TutorError() }
@@ -348,6 +357,7 @@ struct TutorProfile: Codable, Equatable {
     let token: String
     let assistant: String
     let naming: String
+    var briefModel: String? = nil
 
     init(endpoint: String, key: String, assistant: String, naming: String, id: UUID = UUID()) throws {
         base = try TutorProvider.endpoint(endpoint)
@@ -361,7 +371,9 @@ struct TutorProfile: Codable, Equatable {
     }
 
     func checked() throws -> TutorProfile {
-        try TutorProfile(endpoint: base.absoluteString, key: token, assistant: assistant, naming: naming, id: id)
+        var copy = try TutorProfile(endpoint: base.absoluteString, key: token, assistant: assistant, naming: naming, id: id)
+        if let briefModel, TutorProvider.validModel(briefModel) { copy.briefModel = briefModel }
+        return copy
     }
 }
 
@@ -588,7 +600,7 @@ extension TutorProvider {
             If explicitly requested you may respond with one JSON object instead of Markdown:
             {"kind":"text","text":"..."} or {"kind":"sheet","title":"...","rows":[["..."],[1]]}.
             Only when a board catalog is present, request one source page with {"kind":"inspect","ref":1,"page":1}.
-            If there is enough evidence, answer directly. For a missing page use search with ref and short query when canSearch, then inspect the best candidate. Use explicit page numbers directly. Cite the actual source name and page with each claim. Never access audio_locked. For recording, page is the transcript cue index. Only request a page if remaining > 0. Never inspect a page twice. A video page is the elapsed second plus one.
+            If there is enough evidence, answer directly. For a missing page use search with ref and short query when canSearch, then inspect the best candidate. Use explicit page numbers directly. Cite the actual source name and page with each claim. Never access audio_locked. For recording, page is the transcript cue index. When comparing multiple pages or cues, request read_pages once with ref and pages. Only use necessary sources. No page budget unless remaining is explicitly provided. Never inspect a page twice. A video page is the elapsed second plus one.
             When the user asks to change an inspected object propose a change with
             {"kind":"edit","ref":1,"change":{"action":"rewrite","text":"..."}}, or action cells with cells:[{row,column,value}],
             rename with name, or transform with scale and degrees. Never claim edits were applied.
@@ -611,12 +623,13 @@ extension TutorProvider {
         if text.isEmpty { text = naming ? "Name this board." : "Explain the attached image." }
         var images: [String] = []
         if !naming, let image = body["image"] as? String { images.append(image) }
-        if let pages = body["pages"] as? [String] { images += pages.prefix(naming ? 1 : 2) }
+        if body["omitCapture"] as? Bool == true { text += "\nNo visible canvas screenshot. Images are attachments and document previews only." }
+        if let pages = body["pages"] as? [String] { images += naming ? Array(pages.prefix(1)) : pages }
         if !naming, let board = body["board"] as? TutorJSON {
             let entries = board["items"] as? [TutorJSON] ?? []
             let reads = board["reads"] as? [TutorJSON] ?? []
             var data = [TutorJSON]()
-            for record in reads.prefix(2) {
+            for record in reads {
                 var entry = record
                 if let image = entry.removeValue(forKey: "image") as? String {
                     images.append(image)
@@ -624,8 +637,9 @@ extension TutorProvider {
                 }
                 data.append(entry)
             }
-            let remaining = 2 - ((body["pages"] as? [String])?.count ?? 0) - reads.count
-            var catalog: TutorJSON = ["items": entries, "reads": data, "remaining": remaining]
+            let remaining = board["adaptive"] as? Bool == true ? -1 : 2 - ((body["pages"] as? [String])?.count ?? 0) - reads.count
+            var catalog: TutorJSON = ["items": entries, "reads": data]
+            if remaining >= 0 { catalog["remaining"] = remaining }
             if let hints = board["searchContext"] as? String { catalog["searchContext"] = hints.tutorLimit(900) }
             catalog["canSearch"] = board["canSearch"] as? Bool == true
             text += "\nBoard material:\n" + String(decoding: try JSONSerialization.data(withJSONObject: catalog), as: UTF8.self)
@@ -644,6 +658,11 @@ extension TutorProvider {
         if body["recordingSummary"] as? Bool == true {
             return ["model": profile.assistant, "stream": true, "messages": messages]
         }
+        if body["textOnly"] as? Bool == true, let brief = profile.briefModel,
+           (body["history"] as? [[String:String]])?.isEmpty == true, images.isEmpty,
+           body["board"] == nil, text.utf16.count <= 1200 {
+            return ["model": brief, "stream": true, "messages": messages]
+        }
         let tools = try TutorCompletion.tools(for: body)
         return ["model": profile.assistant, "stream": true, "messages": messages, "tools": tools]
     }
@@ -659,8 +678,8 @@ extension TutorProvider {
 
     static func parse(_ bytes: Data, naming: Bool, catalogEnabled: Bool) throws -> TutorStream {
         func operation(_ kind: String, _ value: TutorJSON) throws -> TutorStream {
-            guard !naming, ["previous", "text", "sheet", "diagram", "inspect", "search", "edit"].contains(kind),
-                  catalogEnabled || (kind != "inspect" && kind != "search" && kind != "edit") else { throw TutorError() }
+            guard !naming, ["previous", "text", "sheet", "diagram", "inspect", "search", "read_pages", "edit"].contains(kind),
+                  catalogEnabled || (kind != "inspect" && kind != "search" && kind != "read_pages" && kind != "edit") else { throw TutorError() }
             var proposal = value
             if kind == "diagram" {
                 guard let spec = value["diagram"] as? TutorJSON else { throw TutorError() }
@@ -692,7 +711,7 @@ extension TutorProvider {
         }
         if candidate.hasPrefix("{"), let object = try? JSONSerialization.jsonObject(with: Data(candidate.utf8)) as? TutorJSON,
            let kind = object["kind"] as? String,
-           ["inspect", "search", "edit", "text", "sheet", "diagram", "previous"].contains(kind) {
+           ["inspect", "search", "read_pages", "edit", "text", "sheet", "diagram", "previous"].contains(kind) {
             return try operation(kind, object)
         }
         return try TutorStream.external(text: text)

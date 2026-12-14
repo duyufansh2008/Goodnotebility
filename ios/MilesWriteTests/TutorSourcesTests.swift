@@ -7,8 +7,10 @@ final class TutorSourcesTests: XCTestCase {
         XCTAssertEqual(TutorSources.requestedPages("有 200 页的 PDF，请解释第五页"), [5])
         XCTAssertEqual(TutorSources.requestedPages("第 37 和 42 页"), [37, 42])
         XCTAssertEqual(TutorSources.requestedPages("第一百零三頁與第二百頁"), [103, 200])
-        XCTAssertEqual(TutorSources.requestedPages("Explain pages 11 and 12; also #18"), [11, 12])
+        XCTAssertEqual(TutorSources.requestedPages("Explain pages 11 and 12; also #18"), [11, 12, 18])
         XCTAssertEqual(TutorSources.requestedPages("PDF #5"), [5])
+        XCTAssertEqual(TutorSources.requestedPages("比较第5、17、83、190页"), [5, 17, 83, 190])
+        XCTAssertEqual(TutorSources.requestedPages("pages 5, 17 and 83"), [5, 17, 83])
         XCTAssertEqual(TutorSources.requestedPages("p. 4 and page 4"), [4])
         XCTAssertTrue(TutorSources.requestedPages("第 5 题，面积为 200 平方米").isEmpty)
         let a = BoardBlock(kind: .pdf, title: "Physics.pdf")
@@ -35,8 +37,8 @@ final class TutorSourcesTests: XCTestCase {
         let blocks = [file, image, voice, privateText]
         let entries = TutorSources.catalog(blocks, question: "Which chapter explains plant nutrition?",
                                            selected: nil, video: nil)
-        XCTAssertEqual(entries.count, 3)
-        var catalog = TutorCatalog(entries)
+        XCTAssertEqual(entries.count, 4)
+        var catalog = TutorCatalog(entries, adaptive: true)
         let directory = try XCTUnwrap(catalog.json["items"] as? [TutorJSON])
         let pdf = try XCTUnwrap(directory.first { $0["kind"] as? String == "pdf" })
         XCTAssertEqual(pdf["pages"] as? Int, 200)
@@ -58,7 +60,9 @@ final class TutorSourcesTests: XCTestCase {
         try await catalog.prefetch(question: "PDF 第五页", current: blocks)
         XCTAssertEqual(catalog.reads.count, 2)
         XCTAssertEqual(catalog.references.last?.page, 4)
-        XCTAssertThrowsError(try catalog.inspect(["ref": ref, "page": 3], current: blocks))
+        try await catalog.readPages(["ref": ref, "pages": [3, 8, 167]], current: blocks)
+        XCTAssertEqual(catalog.reads.count, 5)
+        XCTAssertEqual(catalog.references.map { $0.page }, [186, 4, 2, 7, 166])
         XCTAssertThrowsError(try catalog.check(current: [image, voice]))
     }
 
