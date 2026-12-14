@@ -47,8 +47,9 @@ struct InkGrid {
 final class InkTiles {
     private let layer = CALayer()
     private var grid = InkGrid()
-    private final class Bitmap: CALayer {
-        var image: CGImage? { didSet { contents = image } }
+    private final class Bitmap {
+        let layer = CALayer()
+        var image: CGImage? { didSet { layer.contents = image } }
     }
     private var cache = [InkGrid.Cell: Bitmap]()
     // A cached bitmap already contains the prefix in paint order. Only
@@ -90,7 +91,7 @@ final class InkTiles {
                 appends[key, default: []].append(index)
             } else {
                 appends[key] = nil
-                cache.removeValue(forKey: key)?.removeFromSuperlayer()
+                cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
             }
         }
     }
@@ -147,7 +148,7 @@ final class InkTiles {
         underPressure = true
         empty.removeAll()
         for key in Array(cache.keys) where !tile(key).intersects(viewport) {
-            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+            cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
             appends[key] = nil
         }
         viewport = .null
@@ -156,7 +157,7 @@ final class InkTiles {
     private func clearBitmaps() {
         viewport = .null
         empty.removeAll(keepingCapacity: true)
-        cache.values.forEach { $0.removeFromSuperlayer() }
+        cache.values.forEach { $0.layer.removeFromSuperlayer() }
         cache.removeAll(keepingCapacity: true)
         appends.removeAll(keepingCapacity: true)
     }
@@ -236,7 +237,7 @@ final class InkTiles {
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {
-            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+            cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
             appends[key] = nil
         }
         for y in Int(floor(refresh.minY / side))...Int(floor(refresh.maxY / side)) {
@@ -251,7 +252,7 @@ final class InkTiles {
                 guard !indices.isEmpty else { empty.insert(key); continue }
                 lastPaintCount += indices.count
                 let piece = existing ?? Bitmap()
-                piece.frame = frame
+                piece.layer.frame = frame
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = pixels / side
                 format.preferredRange = .standard
@@ -281,7 +282,7 @@ final class InkTiles {
                 }
                 if existing == nil {
                     cache[key] = piece
-                    layer.addSublayer(piece)
+                    layer.addSublayer(piece.layer)
                 }
             }
         }

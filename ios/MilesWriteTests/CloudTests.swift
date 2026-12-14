@@ -44,6 +44,7 @@ final class CloudTests: XCTestCase {
         try archive.apply(JSONSerialization.data(withJSONObject: pack))
         try archive.apply(packs[0])
         XCTAssertTrue(try archive.copies().isEmpty)
+        XCTAssertTrue(archive.affectedIDs.contains(copy.id))
     }
 
     func testCloudCopiesRejectDuplicateKeysAndUnknownVersions() throws {
@@ -759,16 +760,22 @@ extension CloudTests {
 }
 
 extension CloudTests {
+    @MainActor
     func testShelfSkipsOnlyUnchangedReceiptedFiles() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var book = Notebook(id: UUID(), name: "original", filename: "one", directory: root)
         let checkpointURL = root.appending(path: "checkpoint")
-        let base = try book.store.save(Board())
+        var scene = Board()
+        var ink = InkModel(zoom: 1, size: 3, angle: 0, instrument: .pen)
+        ink.update([InkSample(point: CGPoint(x: 12, y: 24), time: 1, force: 0.6,
+                              altitude: 1, azimuth: 0, roll: 0)], ending: true)
+        scene.drawing.strokes.append(try XCTUnwrap(ink.stroke(color: .black)))
+        let base = try book.store.save(scene)
         let version = try BoardFileVersion(book)
         let worker = DriveSnapshotWorker()
         let snapshot = try await worker.export(book, version: version)
-        let reference = try await MainActor.run { try WebBoard.export(book.store.load(), visible: .zero) }
+        let reference = try WebBoard.export(book.store.load(), visible: .zero)
         XCTAssertEqual(snapshot, reference)
         XCTAssertNil(try BoardFileVersion.File.optional(checkpointURL))
         var checkpoint = CloudCheckpoint()

@@ -1,9 +1,11 @@
+import Combine
 import SwiftUI
 
 /// A local dwell timer. No camera, screenshots, content analysis or persistent log.
 struct FocusOffer: View {
     @ObservedObject var board: CanvasController
     @Environment(\.scenePhase) private var phase
+    @State private var tracked: String?
     @State private var offered: String?
     @State private var declined: String?
 
@@ -16,6 +18,14 @@ struct FocusOffer: View {
         let visible = file.focusFrame.applying(file.worldToPDF.inverted()).intersection(viewport)
         guard visible.width * visible.height >= viewport.width * viewport.height * 0.12 else { return nil }
         return file
+    }
+
+    private func track() {
+        let next = phase == .active ? candidate()?.id : nil
+        guard tracked != next else { return }
+        tracked = next
+        offered = nil
+        declined = nil
     }
 
     var body: some View {
@@ -33,23 +43,13 @@ struct FocusOffer: View {
                 }.deskMaterial().padding(.top, 16)
             }
         }
-        .task(id: phase) {
-            offered = nil
-            guard phase == .active else { return }
-            var tracked: String?
-            var since = ContinuousClock.now
-            while !Task.isCancelled {
-                let id = candidate()?.id
-                if id != tracked {
-                    tracked = id
-                    offered = nil
-                    declined = nil
-                    since = .now
-                } else if let id, declined != id, offered == nil, since.duration(to: .now) >= .seconds(20) {
-                    offered = id
-                }
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            }
+        .onChange(of: phase, initial: true) { _, _ in track() }
+        .onReceive(board.viewportChanges.debounce(for: .milliseconds(120), scheduler: RunLoop.main)) { track() }
+        .task(id: tracked) {
+            guard let id = tracked, declined != id else { return }
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard phase == .active, tracked == id, declined != id, candidate()?.id == id else { return }
+            offered = id
         }
     }
 }

@@ -439,6 +439,16 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var preferenceTask: Task<Void, Never>?
     private var shelfCursor: String?
     private var inspections = ShelfInspection()
+    // A recent shared change feed can replace the two independent idle
+    // polls. After failure or foregrounding, fall back to direct checks.
+    private var feedGeneration: UInt64 = 0
+    private var lastFeed: ContinuousClock.Instant?
+    private var cleanActiveID: String?
+    private var cleanPreferences = false
+    private var feedIsFresh: Bool {
+        guard allBoards, let lastFeed else { return false }
+        return lastFeed.duration(to: .now) < .seconds(35)
+    }
     private let snapshots = DriveSnapshotWorker()
     private var backgroundBoard: UUID?
     @Published private(set) var shelfIssue = ""
@@ -613,6 +623,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         monitor?.cancel()
         task = nil
         monitor = nil
+        cleanActiveID = nil
         syncPaused = false
         dirty = false
         backupEnabled = false
@@ -650,7 +661,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 guard let self, self.backupEnabled else { return }
                 if UIApplication.shared.applicationState == .active, self.task == nil, !self.working, self.remoteBoard == nil {
-                    self.schedule(checkOnly: true)
+                    if self.feedIsFresh && self.cleanActiveID != nil && !self.dirty { continue }
+                    do { try await LocalWorkScheduler.shared.checkpoint(.shelf) } catch { return }
+                    if UIApplication.shared.applicationState == .active { self.schedule(checkOnly: true) }
                 }
             }
         }
@@ -660,6 +673,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         shelfTask?.cancel()
         shelfTask = nil
         shelfCursor = nil
+        lastFeed = nil
         inspections = ShelfInspection()
         backgroundBoard = nil
         shelfIssue = ""
@@ -692,7 +706,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         do {
             let (changes, cursor) = try await client.changes(after: previousCursor)
             try Task.checkCancellation()
-            inspections.advance(changed: changes.affectedIDs, current: library.current.id)
+            feedGeneration &+= 1
+            let affected = changes.affectedIDs
+            if previousCursor == nil || cleanActiveID.map(affected.contains) == true { cleanActiveID = nil }
+            if previousCursor == nil || changes.preferencesChanged { cleanPreferences = false }
+            lastFeed = .now
+            inspections.advance(changed: affected, current: library.current.id)
             feed = (changes, cursor)
             issue = try await discoverRemoteBoards(in: library, client: client, incremental: changes, cursor: cursor)
         } catch {
@@ -701,7 +720,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             // invalid remote board must not stall unrelated local sync.
             issue = error.localizedDescription
             // No successful feed means no proof that other boards are clean.
-            if feed == nil { inspections = ShelfInspection() }
+            if feed == nil { lastFeed = nil; inspections = ShelfInspection() }
         }
         try Task.checkCancellation()
         if !backupEnabled { restoreBackup() }
@@ -839,6 +858,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private func stopPreferences() {
         preferenceTask?.cancel()
         preferenceTask = nil
+        cleanPreferences = false
         preferenceIssue = ""
     }
 
@@ -868,6 +888,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let previous = UserDefaults.standard.data(forKey: key).flatMap {
             try? JSONDecoder().decode(DrivePreferences.self, from: $0)
         }
+        if feedIsFresh && cleanPreferences && local == previous { return }
+        cleanPreferences = false
+        let stamp = feedGeneration
         let client = try await driveClient(interactive: false)
         let remote = try await client.preferences()
         try Task.checkCancellation()
@@ -886,6 +909,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         try Task.checkCancellation()
         // A settings change made during upload remains different from the
         // confirmed snapshot and will be published on the next pass.
+        cleanPreferences = stamp == feedGeneration
         if confirmed != previous {
             UserDefaults.standard.set(try JSONEncoder().encode(confirmed), forKey: key)
         }
@@ -1105,6 +1129,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         firstEdit = .now
                     }
                     guard self.checkpointURL == url, self.backupEnabled else { return }
+                    self.cleanActiveID = nil
+                    if export && !immediate && source.savedView != nil {
+                        try await LocalWorkScheduler.shared.checkpoint(.shelf)
+                        try Task.checkCancellation()
+                    }
                     self.syncing = true
                     let stored = try Data(contentsOf: url)
                     var checkpoint = try Self.validated(stored)
@@ -1115,6 +1144,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     let client = try await self.driveClient(interactive: false)
                     try Task.checkCancellation()
                     self.backupMessage = String(localized: "正在检查 Drive 更改…")
+                    let stamp = self.feedGeneration
                     let changes = try await client.changesSince(checkpoint)
                     try Task.checkCancellation()
                     guard self.checkpointURL == url else { return }
@@ -1157,6 +1187,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                             guard let visible = savedView() else {
                                 // The next successful save wakes the exporter.
                                 if self.dirty { delay = 2; continue }
+                                // A pending viewport save need not trigger a content
+                                // notification. Keep this export for the next poll.
+                                self.dirty = true
+                                self.backupMessage = String(localized: "等待同步")
                                 return
                             }
                             let version = try BoardFileVersion(book)
@@ -1189,6 +1223,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     delay = 2
                     self.syncing = false
+                    if stamp == self.feedGeneration { self.cleanActiveID = checkpoint.board }
                     self.backupMessage = String(localized: "已同步到 Drive")
                 } catch {
                     if Task.isCancelled { return }

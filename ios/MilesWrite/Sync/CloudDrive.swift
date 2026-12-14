@@ -272,6 +272,7 @@ extension CloudDrive {
             let page = try JSONDecoder().decode(Page.self, from: data)
             for event in page.changes {
                 guard event.removed != true, let file = event.file else { throw CloudFailure.conflict }
+                if file.name == Self.preferencesName { archive.preferencesChanged = true; continue }
                 guard file.name.hasPrefix("miles-write-v1-") else { continue }
                 guard file.trashed != true else { throw CloudFailure.conflict }
                 guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,

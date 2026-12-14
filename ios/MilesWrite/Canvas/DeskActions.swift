@@ -15,13 +15,13 @@ extension WritingDesk {
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return board.canLeaveAfterLoad }
-        let dirty = board.status != .saved
+        let prior = board.savedContentRevision
         board.save()
         if board.status == .failed {
             board.issue = "画板还没有保存，已取消切换。请检查设备剩余空间。"
             return false
         }
-        if dirty { account.didSave() }
+        if prior != board.savedContentRevision { account.didSave() }
         return true
     }
 

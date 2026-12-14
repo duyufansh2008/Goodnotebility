@@ -145,6 +145,16 @@ struct BoardStore {
     // binds it to exactly one checkpoint even after a crash between two renames.
     private var journal: URL { url.appendingPathExtension("ink") }
 
+    // PencilKit may report edits after the gesture ends. Verify the complete
+    // stored prefix on the writer queue before journaling any native strokes.
+    static func verifiedAppend(_ drawing: PKDrawing, after prefix: PKDrawing) -> [PKStroke]? {
+        let count = prefix.strokes.count
+        let strokes = drawing.strokes
+        guard (1...128).contains(strokes.count - count),
+              PKDrawing(strokes: strokes.prefix(count)) == prefix else { return nil }
+        return Array(strokes.dropFirst(count))
+    }
+
     func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID) throws {
         guard strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }

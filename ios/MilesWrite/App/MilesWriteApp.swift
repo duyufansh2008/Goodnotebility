@@ -223,8 +223,8 @@ struct WritingDesk: View {
                       initial: true) { _, visible in
                 board.meter.setActive(visible)
             }
-            .onChange(of: board.status) { _, next in
-                if next == .saved && book.id == library.current.id {
+            .onChange(of: board.savedContentRevision) { _, _ in
+                if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
                     indexRevision += 1

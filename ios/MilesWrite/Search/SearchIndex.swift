@@ -171,8 +171,17 @@ actor BoardSearchIndex {
         do {
             try SearchModel.checkPower()
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            try await update(book, ink: false, background: true)
-            try await update(book, ink: true, background: true)
+            // Share one immutable decode across text and ink, but never
+            // stamp an older scene with a newer revision after an await.
+            guard !book.archived else { return }
+            let initial = try revision(book, ink: false)
+            if try store.center(key(book, ink: false), revision: initial) != nil {
+                try await update(book, ink: true, background: true)
+                return
+            }
+            let snapshot = (version: initial, board: try book.store.load())
+            try await update(book, ink: false, background: true, snapshot: snapshot)
+            try await update(book, ink: true, background: true, snapshot: snapshot)
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
@@ -239,7 +248,8 @@ actor BoardSearchIndex {
     }
 
     @discardableResult
-    func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false) async throws -> CGPoint {
+    func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false,
+                snapshot: (version: String, board: Board)? = nil) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
@@ -248,7 +258,8 @@ actor BoardSearchIndex {
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
-        let board = try book.store.load()
+        if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
+        let board = try snapshot?.board ?? book.store.load()
         var parts = Parts(previous: refresh ? [] : try store.fingerprints(id))
         if ink {
             try await recognizeBoard(board, into: &parts)

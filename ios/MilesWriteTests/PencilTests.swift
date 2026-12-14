@@ -474,3 +474,85 @@ extension PencilTests {
         XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, source)
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testLocalMetalRegionAndCrossingStroke() throws {
+        let bounds = CGRect(x: 3012, y: 1076, width: 1366, height: 1024)
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        let region = MetalInk.region(in: bounds, around: point, pad: true)
+        XCTAssertEqual(region.size, CGSize(width: 512, height: 512))
+        XCTAssertTrue(bounds.contains(region))
+        XCTAssertEqual(MetalInk.region(in: bounds, around: point, pad: false), bounds)
+        XCTAssertEqual(MetalInk.region(in: bounds, around: bounds.origin, pad: true).origin, bounds.origin)
+        var ink = InkModel(zoom: 2, size: 24, angle: 0, instrument: .marker)
+        ink.update([point.x, region.maxX - 1, region.maxX + 20].enumerated().map { i, x in
+            InkSample(point: CGPoint(x: x / 2, y: point.y / 2), time: Double(i), force: 1,
+                      altitude: 1, azimuth: 0, roll: 0)
+        })
+        for i in 0...2 {
+            let primitive = try XCTUnwrap(MetalInkPrimitive(ink, index: i))
+            XCTAssertEqual(MetalInk.contains(primitive, zoom: 2, frame: region, viewport: bounds), i == 0)
+        }
+    }
+
+    @MainActor
+    func testTileAppendPaintsOnlyNewInkAndMatchesRebuild() throws {
+        let canvas = PKCanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let surface = UIView(frame: canvas.bounds)
+        let tiles = InkTiles()
+        tiles.attach(surface)
+        func pixels() -> Data? {
+            UIGraphicsImageRenderer(size: surface.bounds.size).image { context in
+                surface.layer.render(in: context.cgContext)
+            }.pngData()
+        }
+        for i in 0..<16 {
+            let sample = InkSample(point: CGPoint(x: 100 + i * 4, y: 100), time: 1, force: 0.5,
+                                   altitude: 1, azimuth: 0, roll: 0)
+            var model = InkModel(zoom: 1, size: 15, angle: 0, instrument: i.isMultiple(of: 2) ? .marker : .pen)
+            model.update([sample], ending: true)
+            tiles.push(try XCTUnwrap(model.stroke(color: i.isMultiple(of: 2) ? .yellow : .black)))
+            tiles.position(canvas)
+            XCTAssertEqual(tiles.lastPaintCount, 1)
+        }
+        let appended = try XCTUnwrap(pixels())
+        tiles.darkPaper = true
+        tiles.position(canvas)
+        XCTAssertEqual(tiles.lastPaintCount, 16)
+        XCTAssertNotEqual(pixels(), appended)
+        tiles.darkPaper = false
+        tiles.position(canvas)
+        XCTAssertEqual(pixels(), appended)
+        _ = tiles.pop()
+        tiles.position(canvas)
+        XCTAssertEqual(tiles.lastPaintCount, 15)
+        XCTAssertNotEqual(pixels(), appended)
+    }
+
+    @MainActor
+    func testIdleMonitorAndNativeToolPredictionPolicy() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        for style in ["铅笔", "钢笔", "单线", "毛笔", "蜡笔", "芦苇笔", "水彩"] {
+            c.tools.style = style
+            XCTAssertEqual(c.trace.needsPredictions, style == "铅笔")
+        }
+        c.instrument = .marker
+        XCTAssertTrue(c.trace.needsPredictions)
+        c.instrument = .eraser
+        XCTAssertFalse(c.trace.needsPredictions)
+        c.meter.tick(lowPower: false)
+        XCTAssertTrue(c.meter.driving)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(c.meter.driving)
+        XCTAssertEqual(c.meter.fps, 0)
+        c.meter.setActive(false)
+        c.meter.tick(lowPower: false)
+        XCTAssertFalse(c.meter.driving)
+    }
+}

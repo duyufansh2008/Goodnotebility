@@ -640,3 +640,43 @@ extension BoardTests {
         XCTAssertTrue(loaded.drawing.strokes.last?.hasMilesFootprint == true)
     }
 }
+
+extension BoardTests {
+    func testNativeJournalRequiresUnchangedPrefix() throws {
+        let old = sample()
+        let addition = sample()
+        var current = old
+        current.strokes.append(contentsOf: addition.strokes)
+        let suffix = try XCTUnwrap(BoardStore.verifiedAppend(current, after: old))
+        XCTAssertEqual(suffix.count, 1)
+        let base = try store.save(Board(drawing: old))
+        try store.saveSuffix(suffix, zoom: 1, center: Board().center, base: base)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        current.strokes[0].transform = CGAffineTransform(translationX: 40, y: 0)
+        XCTAssertNil(BoardStore.verifiedAppend(current, after: old))
+        XCTAssertNil(BoardStore.verifiedAppend(old, after: current))
+        XCTAssertNil(BoardStore.verifiedAppend(old, after: old))
+    }
+
+    @MainActor
+    func testViewportSaveDoesNotHidePendingContentOrTriggerIndexing() async throws {
+        try store.save(Board())
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        for level in 1...20 { board.setZoom(1 + CGFloat(level) / 20) }
+        board.save()
+        XCTAssertEqual(board.savedContentRevision, 0)
+        XCTAssertEqual(try store.load().zoom, 2, accuracy: 0.01)
+        board.replaceInk(sample())
+        board.setZoom(1.5)
+        let start = ContinuousClock.now
+        while board.status == .pending && start.duration(to: .now) < .seconds(8) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertGreaterThan(board.savedContentRevision, 0)
+        let saved = try store.load()
+        XCTAssertEqual(saved.drawing.strokes.count, 1)
+        XCTAssertEqual(saved.zoom, 1.5, accuracy: 0.01)
+    }
+}

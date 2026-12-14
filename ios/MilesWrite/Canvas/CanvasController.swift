@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import SwiftUI
 import PDFKit
@@ -19,6 +20,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let trace = PencilTrace()
     let cursor = PencilCursor()
     let meter = FrameMonitor()
+    let viewportChanges = PassthroughSubject<Void, Never>()
     private let background = PaperView()
     private let objects = UIView()
     // Keep ink above PencilKit's lazily created drawing and scroll subviews.
@@ -37,6 +39,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var canLeaveAfterLoad: Bool { ready || status == .unreadable }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
+    private var saveDeadline = ContinuousClock.now
+    private var contentRevision = 0
+    @Published private(set) var savedContentRevision = 0
+    private var nativePrefix: PKDrawing?
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
     private var revision = 0
     private var baseline: UUID?
@@ -648,7 +654,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
         }
         zoomingBoard = false
-        changed(incremental: true)
+        changed(incremental: true, viewportOnly: true)
     }
 
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
@@ -945,6 +951,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         nativeContact = nil
+        if nativePrefix == nil, baseline != nil, additions.isEmpty, !isFocused,
+           !usesWebInk, tiles.strokes.isEmpty, instrument == .pen || instrument == .marker {
+            nativePrefix = nativeDrawing
+        }
         guard darkPaper, !usesWebInk, instrument == .pen || instrument == .marker,
               let pen = canvasView.tool as? PKInkingTool else { return }
         let source = tools.baseColor(instrument)
@@ -983,7 +993,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         inkSelection = nil
         if voice.capturing, !usesWebInk, let stroke = canvasView.drawing.strokes.last { voice.wrote(stroke) }
         canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
-        changed()
+        changed(incremental: nativePrefix != nil && !usesWebInk && tiles.strokes.isEmpty &&
+                (instrument == .pen || instrument == .marker))
         updateHistory()
     }
 
@@ -1022,7 +1033,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if followsViewport { objectWillChange.send() }
         positionObjects()
         measureViewportChange()
-        changed(incremental: true)
+        changed(incremental: true, viewportOnly: true)
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -1033,7 +1044,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
         positionObjects()
-        if !zoomingBoard { changed(incremental: true) }
+        if !zoomingBoard { changed(incremental: true, viewportOnly: true) }
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -1093,6 +1104,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             stopSurface()
         }
         background.position(canvas)
+        viewportChanges.send()
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
         let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
@@ -1468,25 +1480,39 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    private func changed(incremental: Bool = false) {
+    private func changed(incremental: Bool = false, viewportOnly: Bool = false) {
         guard ready else { return }
+        if !viewportOnly { contentRevision &+= 1 }
         if !incremental || isFocused {
+            nativePrefix = nil
             baseline = nil
             additions.removeAll(keepingCapacity: true)
         }
         retryAttempt = 0
         if status == .saved { status = .pending }
         revision &+= 1
-        pendingSave?.cancel()
         let now = ContinuousClock.now
-        let started = firstDirty ?? now
-        firstDirty = started
-        let deadline = min(now + .milliseconds(450), started + .seconds(2))
+        saveDeadline = min(now + .milliseconds(450), (firstDirty ?? now) + .seconds(2))
+        // One sleeper per burst, including a long pan. Keep the original
+        // upper bound on unsaved work even with 120 viewport updates per second.
+        guard firstDirty == nil else { return }
+        firstDirty = now
+        pendingSave?.cancel()
         pendingSave = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            self?.firstDirty = nil
-            self?.writeSnapshot()
+            while let deadline = self?.saveDeadline {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard !Task.isCancelled else { return }
+                guard self?.saveDeadline == deadline else { continue }
+                self?.firstDirty = nil
+                self?.writeSnapshot()
+                return
+            }
         }
+    }
+
+    private func saved() {
+        status = .saved
+        if savedContentRevision != contentRevision { savedContentRevision = contentRevision }
     }
 
     private func retry(_ error: Error) {
@@ -1507,12 +1533,29 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let destination = store
         if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
         let base = baseline
+        let prefix = nativePrefix
+        let native = prefix == nil || base == nil ? nil : nativeDrawing
         let snapshot = base == nil ? scene : nil
         let suffix = additions, zoom = canvas.zoomScale, center = boardCenter
         writes.async { [weak self] in
+            var append = suffix
+            if let prefix, let native {
+                guard let extra = BoardStore.verifiedAppend(native, after: prefix) else {
+                    // The prefix changed (lasso, undo, delayed correction or
+                    // replacement). A newer queued write must not use an old base.
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.revision == current else { return }
+                        self.baseline = nil
+                        self.nativePrefix = nil
+                        self.writeSnapshot()
+                    }
+                    return
+                }
+                append = extra
+            }
             let result = Result<UUID?, Error> {
                 if let base {
-                    try destination.saveSuffix(suffix, zoom: zoom, center: center, base: base)
+                    try destination.saveSuffix(append, zoom: zoom, center: center, base: base)
                     return nil
                 }
                 guard let snapshot else { throw CocoaError(.fileWriteUnknown) }
@@ -1526,10 +1569,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 case let .success(id):
                     if let id {
                         self.baseline = id
+                        self.nativePrefix = nil
                         self.additions.removeAll(keepingCapacity: true)
                         self.lastCheckpoint = .now
                     }
-                    self.status = .saved
+                    self.saved()
                 case let .failure(error): self.retry(error)
                 }
             }
@@ -1547,7 +1591,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             baseline = try writes.sync { try store.save(snapshot) }
             additions.removeAll(keepingCapacity: true)
             lastCheckpoint = .now
-            status = .saved
+            nativePrefix = nil
+            saved()
             let destination = store
             writes.async { try? destination.archiveAutosave() }
         } catch { retry(error) }
