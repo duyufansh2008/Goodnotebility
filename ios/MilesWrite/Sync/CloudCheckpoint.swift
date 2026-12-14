@@ -195,12 +195,17 @@ struct ShelfInspection {
 /// Serializes the two automatic exporters. No UIKit view or live drawing
 /// crosses the actor boundary, only an immutable saved notebook and its stamp.
 actor DriveSnapshotWorker {
-    func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) throws -> Data? {
+    func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) async throws -> Data? {
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
         let scene = try book.store.load()
         try Task.checkCancellation()
-        let result = try WebBoard.export(scene, visible: visible)
+        let result: Data
+        if scene.blocks.contains(where: { $0.kind == .sheet && $0.webPages?.first == nil }) {
+            result = try await WebBoard.export(scene, visible: visible)
+        } else {
+            result = try WebBoard.encode(scene, visible: visible) { _ in throw WebBoardError.unsupported }
+        }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
         return result

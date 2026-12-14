@@ -759,13 +759,17 @@ extension CloudTests {
 }
 
 extension CloudTests {
-    func testShelfSkipsOnlyUnchangedReceiptedFiles() throws {
+    func testShelfSkipsOnlyUnchangedReceiptedFiles() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var book = Notebook(id: UUID(), name: "original", filename: "one", directory: root)
         let checkpointURL = root.appending(path: "checkpoint")
         let base = try book.store.save(Board())
         let version = try BoardFileVersion(book)
+        let worker = DriveSnapshotWorker()
+        let snapshot = try await worker.export(book, version: version)
+        let reference = try await MainActor.run { try WebBoard.export(book.store.load(), visible: .zero) }
+        XCTAssertEqual(snapshot, reference)
         XCTAssertNil(try BoardFileVersion.File.optional(checkpointURL))
         var checkpoint = CloudCheckpoint()
         checkpoint.exportedVersion = version
@@ -778,6 +782,8 @@ extension CloudTests {
         cache.advance(changed: ["unrelated"], current: UUID())
         XCTAssertTrue(cache.canSkip(book, local: version, checkpoint: stamp))
         book.name = "new title"
+        let stale = try await worker.export(book, version: version)
+        XCTAssertNil(stale)
         XCTAssertFalse(cache.canSkip(book, local: try BoardFileVersion(book), checkpoint: stamp))
         book.name = "original"
         try book.store.saveSuffix([], zoom: 2, center: .zero, base: base)

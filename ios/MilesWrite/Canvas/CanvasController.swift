@@ -315,12 +315,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         view.addGestureRecognizer(turn)
         trace.delegate = self
+        meter.attach(to: inkSurface)
         trace.monitor = meter
         cursor.monitor = meter
         meter.onDisplay = { [weak self] interval in
             guard let self else { return }
             if self.erasePending {
                 self.erasePending = false
+                self.tiles.erase(self.trace.stroke, width: self.tools.eraser, whole: self.tools.byStroke)
                 self.tiles.position(self.canvas)
             }
             self.liveInk.displayPending(interval: interval, meter: self.meter)
@@ -331,9 +333,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready else { return }
             if !samples.samples.isEmpty {
-                self.alignInkSurface()
                 DeviceEvents.record(.writing)
-                self.meter.tick(lowPower: self.lowPower, action: .writing)
+                if self.usesWebInk || (self.instrument == .eraser && !self.tiles.strokes.isEmpty) {
+                    self.alignInkSurface()
+                    self.meter.tick(lowPower: self.lowPower)
+                } else if self.meter.enabled { self.meter.tick(lowPower: self.lowPower) }
             }
             if self.instrument == .eraser {
                 self.erase(samples, commit: false)
@@ -345,8 +349,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
-            self.alignInkSurface()
-            if !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
+            if self.usesWebInk || self.instrument == .eraser { self.alignInkSurface() }
+            if self.meter.enabled && !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
             if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
             guard self.usesWebInk else { return }
@@ -530,9 +534,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func erase(_ samples: StrokeTrace, commit: Bool) {
         guard !tiles.strokes.isEmpty else { return }
-        tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
-        erasePending = !commit && samples.samples.count > 1 && meter.driving && view.window != nil
+        // The trace is cumulative. Fold all intervening contacts into a single
+        // sweep, consuming corrections before PencilTrace clears dirtyIndex.
+        erasePending = !commit && samples.dirtyIndex == nil && samples.samples.count > 1 &&
+            meter.driving && view.window != nil
         if erasePending { return }
+        tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
         if commit, let strokes = tiles.erasedStrokes() {
             replaceInk(PKDrawing(strokes: nativeDrawing.strokes + strokes))
         } else {
@@ -584,6 +591,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
         else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
         trace.ownsContact = usesWebInk
+        trace.needsPredictions = usesWebInk
         if !editing, selected != nil { selected = nil }
         if swapMode { install(drawing) }
         setFingerDrawing(fingerDrawing)

@@ -280,7 +280,6 @@ enum WebBoard {
         return item
     }
 
-    @MainActor
     static func partitionPDFInk(_ scene: Board) throws -> Board {
         var copy = scene
         for i in copy.blocks.indices.reversed() where copy.blocks[i].kind == .pdf {
@@ -291,6 +290,18 @@ enum WebBoard {
 
     @MainActor
     static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false) throws -> Data {
+        try encode(scene, visible: visible, forceVersion5: forceVersion5) { item in
+            let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))
+            renderer.isOpaque = true
+            renderer.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
+            return renderer.uiImage
+        }
+    }
+
+    // SwiftUI sheet previews require MainActor. All other documents and ink
+    // are encoded directly on the saved-snapshot worker, with no live views.
+    static func encode(_ scene: Board, visible: CGRect, forceVersion5: Bool = false,
+                       sheetPreview: (BoardBlock) throws -> UIImage?) throws -> Data {
         guard !scene.blocks.contains(where: { $0.kind == .recording }) else { throw WebBoardError.recording }
         var writer = ArchiveWriter()
         var identifiers = Set(scene.blocks.map(\.id))
@@ -303,14 +314,15 @@ enum WebBoard {
             guard !block.needsNativeArchive else { throw WebBoardError.page }
             guard block.valid else { throw WebBoardError.invalid }
             try autoreleasepool {
-                try writer.append(encodeBlock(block), weight: block.kind == .text ? block.text.utf16.count : 0)
+                try writer.append(encodeBlock(block, sheetPreview: sheetPreview), weight: block.kind == .text ? block.text.utf16.count : 0)
             }
         }
         func appendInk(_ drawing: PKDrawing, book: Object? = nil) throws {
             // Lexical paint order on both clients. A timestamp normally stays
             // stable across deletions. Clamp ties and reordered/pasted paths.
             var lastOrder: UInt64 = 0
-            for stroke in drawing.strokes {
+            for (index, stroke) in drawing.strokes.enumerated() {
+                if index.isMultiple(of: 128) { try Task.checkCancellation() }
                 let marker = stroke.ink.inkType == .marker
                 guard !stroke.path.isEmpty else { throw WebBoardError.invalid }
                 let last = CGFloat(stroke.path.count - 1)
@@ -335,9 +347,9 @@ enum WebBoard {
                         if upper > lower { samples.append(stroke.path.interpolatedPoint(at: upper)) }
                     }
                     guard samples.count <= 1_500_000 else { throw WebBoardError.large }
+                    let rotation = atan2(stroke.transform.b, stroke.transform.a)
                     let points: [Object] = samples.map { p in
                         let point = p.location.applying(stroke.transform)
-                        let rotation = atan2(stroke.transform.b, stroke.transform.a)
                         let angle = p.azimuth + rotation - (marker ? samples[0].azimuth : 0)
                         let pose = (angle + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
                         return ["x": point.x, "y": point.y, "p": min(1, max(0, p.force)),
@@ -395,8 +407,7 @@ enum WebBoard {
         return try writer.finish(view: view, forceVersion5: forceVersion5)
     }
 
-    @MainActor
-    private static func encodeBlock(_ item: BoardBlock) throws -> Object {
+    private static func encodeBlock(_ item: BoardBlock, sheetPreview: (BoardBlock) throws -> UIImage?) throws -> Object {
         var obj: Object = ["id": item.id, "tool": "document", "x": item.frame.minX, "y": item.frame.minY]
         if item.rotation != 0 { obj["rotation"] = atan2(sin(item.rotation), cos(item.rotation)) }
         if item.kind == .text {
@@ -505,13 +516,8 @@ enum WebBoard {
             if item.kind == .epub {
                 obj["notes"] = item.notes.keys.sorted().map { ["page": $0, "text": item.notes[$0] ?? ""] as Object }
             }
-            var preview = Documents.preview(item, maxSize: CGSize(width: 1024, height: 1400))
-            if item.kind == .sheet {
-                let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))
-                renderer.isOpaque = true
-                renderer.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
-                preview = renderer.uiImage
-            }
+            let preview = item.kind == .sheet ? try sheetPreview(item)
+                : Documents.preview(item, maxSize: CGSize(width: 1024, height: 1400))
             guard let image = preview?.jpegData(compressionQuality: 0.9) else { throw WebBoardError.unsupported }
             obj["pages"] = [["width": item.frame.width, "height": item.frame.height,
                               "image": "data:image/jpeg;base64," + image.base64EncodedString()] as Object]

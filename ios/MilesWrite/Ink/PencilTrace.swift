@@ -23,6 +23,7 @@ final class PencilTrace: UIGestureRecognizer {
     var ownsContact = false
     private var recognizing: Bool { state == .began || state == .changed }
     var zoom: CGFloat = 1
+    var needsPredictions = true
     var observePredictions = true {
         didSet { if !observePredictions { stroke.finish() } }
     }
@@ -139,7 +140,7 @@ final class PencilTrace: UIGestureRecognizer {
             stroke.append(s, estimate: part.estimationUpdateIndex?.intValue)
         }
         if ending { return }
-        stroke.predict(observePredictions ? (event.predictedTouches(for: touch) ?? []).map(sample) : [])
+        stroke.predict(needsPredictions && observePredictions ? (event.predictedTouches(for: touch) ?? []).map(sample) : [])
         onUpdate?(stroke)
         stroke.acknowledged()
     }
@@ -199,7 +200,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
            abs(sample.altitude - last.altitude) < 0.02, abs((hoverHeight ?? 0) - event.zOffset) < 0.03 { return }
         lastHover = sample
         hoverHeight = event.zOffset
-        if let monitor { monitor.tick(lowPower: monitor.lowPower, action: .hover) }
+        if let monitor, monitor.enabled { monitor.tick(lowPower: monitor.lowPower, action: .hover) }
         var model = InkModel(zoom: zoom, settings: settings, instrument: tool)
         model.frameDuration = 1 / Double(canvas.window?.screen.maximumFramesPerSecond ?? 60)
         let pose = tracker.update(sample, model: model)

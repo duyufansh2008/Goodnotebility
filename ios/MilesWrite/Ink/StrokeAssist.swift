@@ -314,12 +314,18 @@ final class LiveInk {
         if !drawingOnMetal || metal?.hasVisibleFrame != true {
             renderLayers(model, dirty: dirty)
         }
-        expiry?.invalidate()
         if !model.predicted.isEmpty, model.predictionExpiry > ProcessInfo.processInfo.systemUptime,
            !(drawingOnMetal && model.instrument == .marker) {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
-            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
-        } else { forecast.path = nil }
+            if let expiry, expiry.isValid {
+                expiry.fireDate = Date(timeIntervalSinceNow: max(0, model.predictionExpiry - ProcessInfo.processInfo.systemUptime))
+            } else {
+                expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
+            }
+        } else {
+            expiry?.invalidate()
+            forecast.path = nil
+        }
     }
 
     private func renderLayers(_ model: InkModel, dirty: Int) {

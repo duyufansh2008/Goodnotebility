@@ -215,34 +215,54 @@ final class PaperView: UIView {
     func position(_ canvas: PKCanvasView) {
         guard paper.pattern != .blank, Board.magnification.contains(canvas.zoomScale),
               canvas.contentOffset.x.isFinite, canvas.contentOffset.y.isFinite else { return }
+        guard origin != canvas.contentOffset || zoom != canvas.zoomScale else { return }
         origin = canvas.contentOffset
         zoom = canvas.zoomScale
         setNeedsDisplay()
     }
 
+    // Index one period in screen space. Keep the fractional pitch during a
+    // pinch and anchor its centre in world coordinates, even left of zero.
+    private var patternTile: (paper: Paper, step: CGFloat, scale: CGFloat, style: UIUserInterfaceStyle, image: CGImage)?
     override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext(),
-              paper.pattern != .blank else { return }
+        guard let context = UIGraphicsGetCurrentContext(), paper.pattern != .blank else { return }
         var step = 24 * zoom
         while step < 12 { step *= 2 }
-        let offset = paper.pattern == .dots ? step / 2 : 0
-        let xs = stride(from: offset - origin.x.truncatingRemainder(dividingBy: step), through: bounds.width, by: step)
-        let ys = stride(from: offset - origin.y.truncatingRemainder(dividingBy: step), through: bounds.height, by: step)
-        let ink = paper.marks.resolvedColor(with: traitCollection)
-        context.setStrokeColor(ink.cgColor)
-        context.setFillColor(ink.cgColor)
-        context.setLineWidth(1.1)
-        if paper.pattern == .dots {
-            for x in xs {
-                for y in ys { context.fillEllipse(in: CGRect(x: x-1, y: y-1, width: 2, height: 2)) }
+        let scale = max(1, contentScaleFactor)
+        let style = traitCollection.userInterfaceStyle
+        let size = CGSize(width: step, height: step)
+        let half = step / 2
+        if patternTile?.paper != paper || patternTile?.step != step ||
+            patternTile?.scale != scale || patternTile?.style != style {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = ceil(step * scale) / step
+            format.preferredRange = .standard
+            let ink = paper.marks.resolvedColor(with: traitCollection)
+            let tile = UIGraphicsImageRenderer(size: size, format: format).image { output in
+                let g = output.cgContext
+                if paper.pattern == .dots {
+                    g.setFillColor(ink.cgColor)
+                    g.fillEllipse(in: CGRect(x: half - 1, y: half - 1, width: 2, height: 2))
+                } else {
+                    g.setLineWidth(1.1)
+                    g.setStrokeColor(ink.cgColor)
+                    if paper.pattern == .grid {
+                        g.move(to: CGPoint(x: half, y: 0))
+                        g.addLine(to: CGPoint(x: half, y: step))
+                    }
+                    g.move(to: CGPoint(x: 0, y: half))
+                    g.addLine(to: CGPoint(x: step, y: half))
+                    g.strokePath()
+                }
             }
-            return
+            guard let image = tile.cgImage else { return }
+            patternTile = (paper, step, scale, style, image)
         }
-        if paper.pattern == .grid {
-            for x in xs { context.move(to: CGPoint(x: x, y: 0)); context.addLine(to: CGPoint(x: x, y: bounds.height)) }
-        }
-        for y in ys { context.move(to: CGPoint(x: 0, y: y)); context.addLine(to: CGPoint(x: bounds.width, y: y)) }
-        context.strokePath()
+        guard let image = patternTile?.image else { return }
+        let shift = paper.pattern == .dots ? 0 : -half
+        let point = CGPoint(x: shift - origin.x.truncatingRemainder(dividingBy: step),
+                            y: shift - origin.y.truncatingRemainder(dividingBy: step))
+        context.draw(image, in: CGRect(origin: point, size: size), byTiling: true)
     }
 }
 
@@ -252,11 +272,41 @@ final class FrameMonitor: NSObject, ObservableObject {
         didSet { if oldValue !== screen { configureRate() } }
     }
     private var link: CADisplayLink?
+    private var updateLink: AnyObject?
+    private var idleTask: Task<Void, Never>?
+    private var idleDeadline = ContinuousClock.now
+    private var lastPresentation: TimeInterval?
+    private var isPad = false
+
+    func attach(to view: UIView) {
+        isPad = UIDevice.current.userInterfaceIdiom == .pad
+        guard isPad else { return }
+        for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(powerChanged), name: name, object: nil)
+        }
+        guard #available(iOS 18, *) else { return }
+        let updates = UIUpdateLink(view: view)
+        updates.requiresContinuousUpdates = false
+        updates.addAction { [weak self] _, info in
+            guard let self, self.idleTask != nil else { return }
+            let next = info.estimatedPresentationTime
+            let interval = self.lastPresentation.map { next - $0 } ?? 1 / Double(max(1, self.targetHz))
+            self.lastPresentation = next
+            self.frame(timestamp: info.modelTime, interval: interval)
+        }
+        updates.isEnabled = active
+        updateLink = updates
+    }
+
+    @objc nonisolated private func powerChanged() {
+        Task { @MainActor [weak self] in self?.configureRate() }
+    }
+
     private var window = FrameRateWindow()
     private var panSpeed = PanSpeed()
     private var slowPan = false
     var onDisplay: ((TimeInterval) -> Void)?
-    var driving: Bool { link != nil }
+    var driving: Bool { link != nil || idleTask != nil }
     private(set) var metalSubmissions = 0
     private var frameLog = TimingSeries()
     private var inputLog = TimingSeries()
@@ -333,7 +383,8 @@ final class FrameMonitor: NSObject, ObservableObject {
             let name = NSLocalizedString(mode.rawValue, tableName: "Settings", comment: "")
             return name + String(format: " · %d · P95 %.2f ms", series.count, p95 * 1000)
         }
-        return (["Goodnotebility · CADisplayLink"] + statistics + counts).joined(separator: "\n")
+        let driver = updateLink == nil ? "CADisplayLink" : "UIUpdateLink"
+        return (["Goodnotebility · " + driver] + statistics + counts).joined(separator: "\n")
     }
 
     func reset(clearArchive: Bool = false) {
@@ -378,6 +429,7 @@ final class FrameMonitor: NSObject, ObservableObject {
 
     func setActive(_ value: Bool) {
         active = value
+        if #available(iOS 18, *) { (updateLink as? UIUpdateLink)?.isEnabled = value }
         if !value { stop(); persistIfNeeded(force: true) }
     }
 
@@ -402,12 +454,28 @@ final class FrameMonitor: NSObject, ObservableObject {
         weak var owner: FrameMonitor?
         @objc func step(_ link: CADisplayLink) {
             guard let owner else { link.invalidate(); return }
-            owner.frame(link)
+            owner.frame(timestamp: link.timestamp, interval: link.targetTimestamp - link.timestamp)
         }
     }
 
     private func start() {
         guard active, link == nil else { return }
+        if updateLink != nil {
+            // Passive links receive no callback on an idle screen. Clear the
+            // diagnostic window without driving the display for another 200 ms.
+            idleDeadline = .now + .milliseconds(200)
+            guard idleTask == nil else { return }
+            idleTask = Task { [weak self] in
+                while let deadline = self?.idleDeadline {
+                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                    guard self?.idleDeadline == deadline else { continue }
+                    self?.stop()
+                    return
+                }
+            }
+            configureRate()
+            return
+        }
         let target = Target()
         target.owner = self
         let driver = CADisplayLink(target: target, selector: #selector(Target.step(_:)))
@@ -417,26 +485,26 @@ final class FrameMonitor: NSObject, ObservableObject {
     }
 
     private func configureRate() {
-        guard let link else { return }
+        guard driving else { return }
         displayHz = screen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
         let system = ProcessInfo.processInfo
         let thermal = system.thermalState
         let range = FrameRateWindow.rates(maximum: displayHz,
             limited: lowPower || system.isLowPowerModeEnabled || thermal == .critical,
-            hot: thermal == .serious || thermal == .critical, writing: action == .writing, slow: slowPan)
+            hot: thermal == .serious || thermal == .critical, writing: action == .writing,
+            slow: slowPan || (isPad && (action == .hover || thermal == .fair)), pad: isPad)
         targetHz = range.preferred
-        let prior = link.preferredFrameRateRange
-        if prior.minimum != Float(range.min) || prior.maximum != Float(range.max) || prior.preferred != Float(range.preferred) {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: Float(range.min), maximum: Float(range.max),
-                                                          preferred: Float(range.preferred))
-        }
+        let desired = CAFrameRateRange(minimum: Float(range.min), maximum: Float(range.max),
+                                       preferred: Float(range.preferred))
+        if let link, link.preferredFrameRateRange != desired { link.preferredFrameRateRange = desired }
+        if #available(iOS 18, *), let updates = updateLink as? UIUpdateLink,
+           updates.preferredFrameRateRange != desired { updates.preferredFrameRateRange = desired }
     }
 
-    private func frame(_ driver: CADisplayLink) {
+    private func frame(timestamp: TimeInterval, interval: TimeInterval) {
         let updated = window.pending
-        let timestamp = driver.timestamp
         let rate = window.record(timestamp)
-        if updated { onDisplay?(driver.targetTimestamp - timestamp) }
+        if updated { onDisplay?(interval) }
         // A delayed callback can both present pending changes and time out
         // the link. Keep the last long interval before resetting the driver.
         if enabled {
@@ -467,6 +535,10 @@ final class FrameMonitor: NSObject, ObservableObject {
 
     func stop() {
         persistIfNeeded(force: false)
+        idleTask?.cancel()
+        idleTask = nil
+        lastPresentation = nil
+        if #available(iOS 18, *) { (updateLink as? UIUpdateLink)?.preferredFrameRateRange = .default }
         link?.invalidate()
         link = nil
         previous = 0

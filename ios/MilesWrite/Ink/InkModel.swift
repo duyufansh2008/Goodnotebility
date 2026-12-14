@@ -374,8 +374,8 @@ struct FrameRateWindow {
     }
 
     static func rates(maximum: Int, limited: Bool, hot: Bool, writing: Bool,
-                      slow: Bool = false) -> (min: Int, max: Int, preferred: Int) {
-        let ceiling = target(maximum: maximum, limited: limited || (slow && !writing))
+                      slow: Bool = false, pad: Bool = true) -> (min: Int, max: Int, preferred: Int) {
+        let ceiling = target(maximum: maximum, limited: limited || (slow && !writing) || (pad && hot))
         let preferred = hot && !writing ? min(60, ceiling) : ceiling
         return (min(writing ? 60 : 30, preferred), ceiling, preferred)
     }
