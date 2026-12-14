@@ -287,6 +287,14 @@ extension PencilTests {
         c.apply(item)
         let decoded = try PropertyListDecoder().decode(BoardBlock.self, from: PropertyListEncoder().encode(item))
         XCTAssertEqual(decoded.diagram, diagram)
+        for chunked in [false, true] {
+            let data = try WebBoard.export(c.scene, visible: c.visible, forceVersion5: chunked)
+            let restored = try WebBoard.read(data, viewport: c.canvas.bounds.size)
+            let synced = try XCTUnwrap(restored.blocks.first)
+            XCTAssertEqual(synced.diagram, diagram)
+            XCTAssertEqual(synced.rotation, item.rotation, accuracy: 0.0001)
+            XCTAssertEqual(synced.data, item.data)
+        }
         XCTAssertEqual(c.hit(CGPoint(x: center.x, y: center.y + 140))?.id, item.id)
         XCTAssertNil(c.hit(CGPoint(x: center.x + 140, y: center.y)))
         c.undoManager?.removeAllActions()
@@ -298,6 +306,17 @@ extension PencilTests {
         c.undo()
         XCTAssertEqual(c.blocks, [item])
         XCTAssertTrue(c.drawing.strokes.isEmpty)
+        item.frame.size = CGSize(width: 128, height: 80)
+        item.center(at: center)
+        c.apply(item)
+        try c.splitDiagram(item)
+        let caption = try XCTUnwrap(c.blocks.first)
+        XCTAssertGreaterThan(caption.frame.height, 12 + caption.size)
+        let inset = CGPoint(x: 6 - caption.frame.width / 2, y: 6 - caption.frame.height / 2)
+            .applying(CGAffineTransform(rotationAngle: caption.rotation))
+        let label = try XCTUnwrap(diagram.labels.first)
+        XCTAssertEqual(caption.frame.midX + inset.x, center.x - (label.y - 10 - 200) * 0.2, accuracy: 0.01)
+        XCTAssertEqual(caption.frame.midY + inset.y, center.y + (label.x - 320) * 0.2, accuracy: 0.01)
     }
 
     func testDeviceReportKeepsOnlyAppRelativeFrames() throws {

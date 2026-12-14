@@ -248,6 +248,13 @@ enum WebBoard {
             }
             item.numberCells = numbers.isEmpty ? nil : numbers
         case .image:
+            if let payload = obj["milesDiagram"] {
+                guard let encoded = payload as? String, encoded.utf8.count <= 1_500_000,
+                      let bytes = Data(base64Encoded: encoded),
+                      let diagram = try? JSONDecoder().decode(TutorDiagram.self, from: bytes),
+                      diagram.valid else { throw WebBoardError.invalid }
+                item.diagram = diagram
+            }
             item.data = item.data ?? item.thumbnail
             guard let data = item.data, Documents.thumbnail(data, maxPixel: 16) != nil else { throw WebBoardError.invalid }
         case .text:
@@ -397,6 +404,13 @@ enum WebBoard {
         var name = String(item.title.prefix(255))
         while name.utf16.count > 255 { name.removeLast() }
         obj["name"] = name.isEmpty ? "Goodnotebility" : name
+        // Native peers restore editable paths. Older clients still receive
+        // the ordinary image fields and need no new document kind.
+        if let diagram = item.diagram {
+            let encoded = try JSONEncoder().encode(diagram).base64EncodedString()
+            guard encoded.utf8.count <= 1_500_000 else { throw WebBoardError.large }
+            obj["milesDiagram"] = encoded
+        }
         if let data = item.data, item.kind != .sheet {
             let mime = item.kind == .pdf ? "application/pdf" : "application/octet-stream"
             obj["original"] = "data:" + mime + ";base64," + data.base64EncodedString()

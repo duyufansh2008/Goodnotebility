@@ -283,7 +283,8 @@ struct TutorDiagram: Codable, Equatable {
             var item = try Tutor.textBlock(label.text)
             item.size = 15
             let width = (label.text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 15)]).width
-            item.frame = CGRect(x: origin.x + label.x - 6, y: origin.y + label.y - 16,
+            let x = max(3, min(637 - width, label.x)), y = max(0, min(380, label.y - 10))
+            item.frame = CGRect(x: origin.x + x - 6, y: origin.y + y - 6,
                                 width: min(640, max(44, width + 28)), height: width > 610 ? 72 : 36)
             guard item.valid else { throw TutorError() }
             return item
@@ -348,11 +349,20 @@ extension CanvasController {
         let ink = PKDrawing(strokes: parts.ink).transformed(using: transform)
         let labels = try parts.captions.map { label in
             var copy = label
-            let center = CGPoint(x: label.frame.midX, y: label.frame.midY).applying(transform)
-            copy.frame.size = CGSize(width: label.frame.width * scale, height: label.frame.height * scale)
+            // BlockContent always insets a label by six points, even for a
+            // tiny diagram. Transform the text origin, then restore that inset.
+            let origin = CGPoint(x: label.frame.minX + 6, y: label.frame.minY + 6).applying(transform)
             copy.size = min(512, max(1, label.size * scale))
+            let width = max(32, (label.frame.width - 12) * scale + 12)
+            let text = TutorTextRenderer(source: copy.text, size: copy.size, color: .black).attributedText()
+            let bounds = text.boundingRect(with: CGSize(width: width - 12, height: 32768),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            let height = max((label.frame.height - 12) * scale, ceil(bounds.height) + 2) + 12
+            copy.frame.size = CGSize(width: width, height: height)
             copy.rotation = item.rotation
-            copy.center(at: center)
+            let delta = CGPoint(x: width / 2 - 6, y: height / 2 - 6)
+                .applying(CGAffineTransform(rotationAngle: item.rotation))
+            copy.center(at: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
             guard copy.valid else { throw TutorError() }
             return copy
         }
