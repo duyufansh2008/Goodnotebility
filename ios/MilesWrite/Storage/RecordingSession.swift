@@ -356,10 +356,9 @@ final class RecordingSession: ObservableObject {
         if liveID == nil { busy = String(localized: "正在本机转写…"); tab = 0 }
         speech = Task(priority: liveID == nil ? .utility : .userInitiated) { [weak self] in
             let scheduler = LocalWorkScheduler.shared
-            scheduler.beginSpeech()
-            defer { scheduler.endSpeech() }
             do {
-                try Task.checkCancellation()
+                try await scheduler.beginSpeech(live: liveID != nil)
+                defer { scheduler.endSpeech() }
                 if liveID == nil { try await scheduler.checkpoint(.recordedSpeech) }
                 let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { [weak self] value in
                     Task { @MainActor in self?.caption = value }

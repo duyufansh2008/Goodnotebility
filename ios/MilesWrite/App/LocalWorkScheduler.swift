@@ -42,7 +42,13 @@ final class LocalWorkScheduler: ObservableObject {
         }
     }
 
-    func beginSpeech() { speechCount += 1 }
+    func beginSpeech(live: Bool) async throws {
+        // Independent windows can recover different recordings. Admit one
+        // offline decoder at a time and always let live audio enter immediately.
+        while !live && speechCount > 0 { try await Task.sleep(for: .milliseconds(200)) }
+        try Task.checkCancellation()
+        speechCount += 1
+    }
     func endSpeech() { speechCount = max(0, speechCount - 1) }
 
     func memoryWarning() {
@@ -57,7 +63,7 @@ final class LocalWorkScheduler: ObservableObject {
 
     private var load: Load {
         let system = ProcessInfo.processInfo
-        return Load(writing: writers.anyObject != nil || ContinuousClock.now < settleUntil,
+        return Load(writing: writers.allObjects.contains { $0.trackingInput } || ContinuousClock.now < settleUntil,
                     speech: speechCount > 0, capturing: voices.allObjects.contains { $0.capturing },
                     lowPower: system.isLowPowerModeEnabled || UserDefaults.standard.bool(forKey: "lowPower"),
                     hot: system.thermalState == .serious || system.thermalState == .critical,
@@ -73,7 +79,7 @@ final class LocalWorkScheduler: ObservableObject {
             if (job == .recognition || job == .indexing) && current.suspendOCR {
                 throw CancellationError()
             }
-            if !current.shouldWait(job) {
+            if !current.shouldWait(job) && !(job == .recordedSpeech && speechCount > 1) {
                 if current.hot || current.lowPower || current.capturing {
                     try await Task.sleep(for: .milliseconds(current.hot ? 200 : 50))
                 }

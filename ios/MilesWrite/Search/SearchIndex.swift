@@ -147,7 +147,7 @@ actor BoardSearchIndex {
             await recognizer.updateDrawing(selected)
             if let text = await recognizer.recognizedText(), !text.isEmpty { return text }
         }
-        return try Self.recognizeInk(selected).map(\.text).joined(separator: "\n")
+        return try await recognizeInk(selected).map(\.text).joined(separator: "\n")
     }
 
     // Keep the old per-workspace deletion action for upgrades. Never sample new strokes.
@@ -262,9 +262,11 @@ actor BoardSearchIndex {
                 if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
         }
+        if background { try await LocalWorkScheduler.shared.checkpoint(.indexing) }
         try Task.checkCancellation()
         guard generation == epoch, !ink || modelGeneration == preparation else { throw CancellationError() }
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
+        if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
         return board.center
     }
@@ -392,9 +394,10 @@ actor BoardSearchIndex {
         var last: TimeInterval
     }
 
-    static func lines(_ drawing: PKDrawing) throws -> [Line] {
+    private func lines(_ drawing: PKDrawing) async throws -> [Line] {
         var rows = [Line]()
-        for stroke in drawing.strokes {
+        for (index, stroke) in drawing.strokes.enumerated() {
+            if index.isMultiple(of: 64) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try SearchModel.checkPower()
             let b = stroke.renderBounds
             guard b.midX.isFinite, b.midY.isFinite, b.width > 0, b.height > 0 else { continue }
@@ -452,7 +455,7 @@ actor BoardSearchIndex {
     private func handwriting(_ drawing: PKDrawing, block: BoardBlock? = nil, page: Int? = nil,
                              into parts: inout Parts) async throws {
         let version = inkVersion + Locale.preferredLanguages.joined(separator: ",")
-        for row in try Self.lines(drawing) {
+        for row in try await lines(drawing) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()
             let line = PKDrawing(strokes: row.strokes)
@@ -471,7 +474,7 @@ actor BoardSearchIndex {
                                      alternatives: variants.map { [$0] } ?? [], bounds: row.bounds)]
                 }
             }
-            if results.isEmpty { results = try Self.recognizeInk(line) }
+            if results.isEmpty { results = try await recognizeInk(line) }
             if let block {
                 results = results.map { Entry(text: $0.text, label: searchText("手写批注"), point: point,
                                              block: block.id, page: page, alternatives: $0.alternatives) }
@@ -537,10 +540,10 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    private static func recognizeInk(_ drawing: PKDrawing) throws -> [Entry] {
+    private func recognizeInk(_ drawing: PKDrawing) async throws -> [Entry] {
         var entries: [Entry] = []
-        for cell in inkTiles(drawing) {
-            try Task.checkCancellation()
+        for cell in Self.inkTiles(drawing) {
+            try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try autoreleasepool {
                 let tile = cell.insetBy(dx: -50, dy: -40)
                 let format = UIGraphicsImageRendererFormat()
@@ -558,7 +561,7 @@ actor BoardSearchIndex {
                     context.cgContext.endTransparencyLayer()
                 }
                 if let bitmap = image.cgImage {
-                    entries += try recognize(bitmap, frame: tile).filter { cell.contains($0.point) }
+                    entries += try Self.recognize(bitmap, frame: tile).filter { cell.contains($0.point) }
                 }
             }
         }

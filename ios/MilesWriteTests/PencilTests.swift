@@ -184,3 +184,22 @@ extension PencilTests {
         XCTAssertEqual(c.drawing.strokes.count, 1)
     }
 }
+
+extension PencilTests {
+    func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
+        var boxes = [CGRect]()
+        for n in 0..<10_000 {
+            boxes.append(CGRect(x: (n % 100) * 75 - 4000, y: (n / 100) * 54 - 2000,
+                                width: n % 149 + 1, height: n % 107 + 1))
+        }
+        boxes.append(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+        let index = CanvasSpatialIndex(boxes)
+        for query in [CGRect(x: -1200, y: 86, width: 768, height: 1060),
+                      CGRect(x: -38, y: -54, width: 1, height: 1),
+                      CGRect(x: 95000, y: 9200, width: 5000, height: 5000),
+                      CGRect(x: -1e5, y: -1e5, width: 2e5, height: 2e5)] {
+            XCTAssertEqual(index.candidates(in: query), boxes.indices.filter { boxes[$0].intersects(query) })
+        }
+        XCTAssertTrue(CanvasSpatialIndex([]).candidates(in: .zero).isEmpty)
+    }
+}
