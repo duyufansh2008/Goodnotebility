@@ -362,6 +362,10 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var performanceSettings: some View {
+        card("设备日志") {
+            note("遇到闪退或卡顿时，可主动发送诊断包。不会自动上传。")
+            DeviceReportButton(board: board)
+        }
         card("性能") {
             toggle("省电模式", $lowPower)
             note("开启后暂停额外的笔尖预测、悬停和本机识别，保留系统书写。")

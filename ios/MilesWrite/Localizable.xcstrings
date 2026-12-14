@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "单线笔": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monoline pen"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "單線筆"
+          }
+        }
+      }
+    },
+    "拆分为笔迹和文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate strokes and text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拆分為筆跡和文字"
+          }
+        }
+      }
+    },
+    "连同圈内文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include enclosed text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連同圈內文字"
+          }
+        }
+      }
+    },
+    "缩放与旋转": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resize and rotate"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮放與旋轉"
+          }
+        }
+      }
+    },
     "没有可恢复的完整音频片段。": {
       "extractionState": "manual",
       "localizations": {

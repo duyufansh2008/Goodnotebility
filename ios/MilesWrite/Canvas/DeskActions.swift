@@ -126,6 +126,11 @@ extension WritingDesk {
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
                 }
+                if item.diagram != nil {
+                    Button("拆分为笔迹和文字", systemImage: "square.on.square.dashed") {
+                        perform { try board.splitDiagram(item) }
+                    }
+                }
                 Button("复制") {
                     var copy = item
                     copy.id = UUID().uuidString

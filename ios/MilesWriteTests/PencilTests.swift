@@ -207,3 +207,122 @@ extension PencilTests {
         XCTAssertTrue(CanvasSpatialIndex([]).candidates(in: .zero).isEmpty)
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testPinchKeepsLastTwoTouchViewportOnLift() {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.go(to: CGPoint(x: -1350, y: 370), animated: false)
+        for scale: CGFloat in [1.8, 0.45, 14, 0.01, 8] {
+            let focus = CGPoint(x: 223, y: 164)
+            let end = CGPoint(x: 301, y: 211)
+            let before = c.canvas.contentOffset
+            let world = CGPoint(x: (before.x + focus.x) / c.canvas.zoomScale,
+                                y: (before.y + focus.y) / c.canvas.zoomScale)
+            c.beginBoardZoom(at: focus)
+            c.updateBoardZoom(scale: scale, at: end, touches: 2)
+            let offset = c.canvas.contentOffset
+            let zoom = c.canvas.zoomScale
+            XCTAssertEqual(world.x * zoom - offset.x, end.x, accuracy: 1)
+            XCTAssertEqual(world.y * zoom - offset.y, end.y, accuracy: 1)
+            c.updateBoardZoom(scale: .nan, at: focus, touches: 2)
+            c.updateBoardZoom(scale: 0.1, at: .zero, touches: 1)
+            c.endBoardZoom()
+            XCTAssertEqual(c.canvas.contentOffset, offset)
+            XCTAssertEqual(c.canvas.zoomScale, zoom)
+            XCTAssertTrue(c.canvas.panGestureRecognizer.isEnabled)
+            c.view.layoutIfNeeded()
+            XCTAssertEqual(c.canvas.contentOffset, offset)
+        }
+    }
+
+    @MainActor
+    func testUndoDuringEraserPreviewAndTileBudget() throws {
+        let tiles = InkTiles()
+        let sample = InkSample(point: CGPoint(x: 100, y: 100), time: 1, force: 0.5,
+                               altitude: .pi / 2, azimuth: 0, roll: 0)
+        var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        model.update([sample], ending: true)
+        let stroke = try XCTUnwrap(model.stroke(color: .black))
+        tiles.push(stroke)
+        var trace = StrokeTrace()
+        trace.append(sample)
+        tiles.erase(trace, width: 10, whole: true)
+        XCTAssertNotNil(tiles.erasedStrokes())
+        XCTAssertNotNil(tiles.pop())
+        tiles.cancelErase()
+        tiles.push(stroke)
+        XCTAssertNil(tiles.erasedStrokes())
+        let viewport = CGSize(width: 1366 * 2.2, height: 1024 * 2.2)
+        let pixels = InkTiles.tilePixels(for: viewport, side: 384, scale: 2, pressure: true)
+        let maxCount = (ceil(viewport.width / 384) + 3) * (ceil(viewport.height / 384) + 3)
+        XCTAssertLessThanOrEqual(pixels * pixels * 4 * maxCount, 24 * 1024 * 1024)
+    }
+
+    @MainActor
+    func testDiagramIsOneSelectableBlockAndSplitsAfterRotation() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        let diagram = try TutorDiagram.template(["layout": "geometry", "shape": "triangle", "label": "ABC"])
+        let spec = try JSONSerialization.jsonObject(with: JSONEncoder().encode(diagram))
+        let output = try Tutor.output(["kind": "diagram", "title": "ABC", "place": true, "diagram": spec], previous: nil)
+        let turn = TutorTurn(question: "", answer: "", sources: [], output: output, diagram: diagram)
+        c.addLesson(try turn.boardItem(), beside: nil)
+        XCTAssertEqual(c.blocks.count, 1)
+        XCTAssertEqual(c.hit(c.boardCenter)?.id, c.selected)
+        var item = try XCTUnwrap(c.activeBlock)
+        let center = c.boardCenter
+        item.frame.size = CGSize(width: 320, height: 200)
+        item.center(at: center)
+        item.rotation = .pi / 2
+        c.apply(item)
+        let decoded = try PropertyListDecoder().decode(BoardBlock.self, from: PropertyListEncoder().encode(item))
+        XCTAssertEqual(decoded.diagram, diagram)
+        for chunked in [false, true] {
+            let data = try WebBoard.export(c.scene, visible: c.visible, forceVersion5: chunked)
+            let restored = try WebBoard.read(data, viewport: c.canvas.bounds.size)
+            let synced = try XCTUnwrap(restored.blocks.first)
+            XCTAssertEqual(synced.diagram, diagram)
+            XCTAssertEqual(synced.rotation, item.rotation, accuracy: 0.0001)
+            XCTAssertEqual(synced.data, item.data)
+        }
+        XCTAssertEqual(c.hit(CGPoint(x: center.x, y: center.y + 140))?.id, item.id)
+        XCTAssertNil(c.hit(CGPoint(x: center.x + 140, y: center.y)))
+        c.undoManager?.removeAllActions()
+        try c.splitDiagram(item)
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertEqual(c.blocks.first?.text, "ABC")
+        XCTAssertEqual(c.blocks.first?.size, 7.5)
+        XCTAssertEqual(c.blocks.first?.rotation, item.rotation)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        item.frame.size = CGSize(width: 128, height: 80)
+        item.center(at: center)
+        c.apply(item)
+        try c.splitDiagram(item)
+        let caption = try XCTUnwrap(c.blocks.first)
+        XCTAssertGreaterThan(caption.frame.height, 12 + caption.size)
+        let inset = CGPoint(x: 6 - caption.frame.width / 2, y: 6 - caption.frame.height / 2)
+            .applying(CGAffineTransform(rotationAngle: caption.rotation))
+        let label = try XCTUnwrap(diagram.labels.first)
+        XCTAssertEqual(caption.frame.midX + inset.x, center.x - (label.y - 10 - 200) * 0.2, accuracy: 0.01)
+        XCTAssertEqual(caption.frame.midY + inset.y, center.y + (label.x - 320) * 0.2, accuracy: 0.01)
+    }
+
+    func testDeviceReportKeepsOnlyAppRelativeFrames() throws {
+        let frame = #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"UIKitCore","address":1234,"subFrames":[{"binaryName":"MilesWrite","offsetIntoBinaryTextSegment":42,"address":9999}]}]}]}"#
+        let result = CrashSummaries.appFrames(Data(frame.utf8))
+        XCTAssertNil(result.0)
+        XCTAssertEqual(result.1, [42])
+    }
+}

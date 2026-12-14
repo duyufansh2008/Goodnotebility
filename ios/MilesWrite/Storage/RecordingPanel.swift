@@ -462,10 +462,11 @@ struct RecordButton: View {
             if voice.capturing { voice.finish() }
             else { voice.begin() }
         } label: {
-            Image(systemName: voice.capturing ? "stop.circle.fill" : "mic.fill")
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(voice.capturing ? Color.red : Color.primary)
-                .frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
+            Group {
+                if voice.capturing {
+                    Image(systemName: "stop.circle.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(.red)
+                } else { ToolbarGlyph(name: "mic") }
+            }.frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio")

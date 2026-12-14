@@ -61,6 +61,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var transformSource: BoardBlock?
     private var transformFocus = CGPoint.zero
     private var zoomingBoard = false
+    private var applyingViewport = false
     private var pinchStart: CGFloat = 1
     private var worldAnchor = CGPoint.zero
     private let drag = UIPanGestureRecognizer()
@@ -97,7 +98,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var openSelected = false
     var summonCenter: CGPoint?
     @Published var ask = false
-    @Published var inkSelection: PKDrawing?
+    @Published var inkSelection: PKDrawing? {
+        didSet { if inkSelection == nil { lassoLabels.removeAll() } }
+    }
+    private var lassoLabels = Set<String>()
+    var hasLassoLabels: Bool { !lassoLabels.isEmpty }
     @Published var textPoint: CGPoint?
     @Published var issue: String?
     @Published var paper = Paper.plain {
@@ -258,7 +263,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         turn.addTarget(self, action: #selector(turnObject(_:)))
         turn.delegate = self
         turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        canvas.addGestureRecognizer(turn)
+        view.addGestureRecognizer(turn)
         trace.delegate = self
         trace.monitor = meter
         tiles.attach(canvas)
@@ -266,6 +271,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready else { return }
             if !samples.samples.isEmpty {
+                DeviceEvents.record(.writing)
                 self.meter.tick(lowPower: self.lowPower, action: .writing)
             }
             if self.instrument == .eraser {
@@ -394,7 +400,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // Respect the same signed coordinate range as .mileswrite. Increasing
         // contentInset does not allocate a full-size drawing or background.
         let edge: CGFloat = 98_000_000 * canvas.zoomScale
-        canvas.contentInset = UIEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
+        if canvas.contentInset.top != edge {
+            canvas.contentInset = UIEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
+        }
     }
 
     func setFingerDrawing(_ enabled: Bool) {
@@ -453,12 +461,57 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func setZoom(_ scale: CGFloat) {
-        guard ready else { return }
-        let old = boardCenter
-        canvas.setZoomScale(scale, animated: false)
-        updateMargins()
+        guard ready, !zoomingBoard else { return }
+        let focus = CGPoint(x: canvas.bounds.width / 2, y: canvas.bounds.height / 2)
+        applyZoom(scale, anchor: boardCenter, at: focus)
+    }
+
+    // UIScrollView may report intermediate offsets during both the scale and
+    // inset writes. Publish just the final anchored viewport to all renderers.
+    private func applyZoom(_ scale: CGFloat, anchor: CGPoint, at focus: CGPoint) {
+        guard scale.isFinite, scale > 0, anchor.x.isFinite, anchor.y.isFinite,
+              focus.x.isFinite, focus.y.isFinite else { return }
+        let range = Board.magnification
+        let z = min(range.upperBound, max(range.lowerBound, scale))
+        applyingViewport = true
+        UIView.performWithoutAnimation {
+            if canvas.zoomScale != z { canvas.setZoomScale(z, animated: false) }
+            updateMargins()
+            let actual = canvas.zoomScale
+            canvas.setContentOffset(CGPoint(x: anchor.x * actual - focus.x,
+                                            y: anchor.y * actual - focus.y), animated: false)
+        }
+        applyingViewport = false
         scrollViewDidZoom(canvas)
-        go(to: old, animated: false)
+    }
+
+    func beginBoardZoom(at focus: CGPoint) {
+        guard ready, !zoomingBoard, focus.x.isFinite, focus.y.isFinite,
+              Board.magnification.contains(canvas.zoomScale) else { return }
+        DeviceEvents.record(.zoom)
+        zoomingBoard = true
+        pinchStart = canvas.zoomScale
+        let offset = canvas.contentOffset
+        worldAnchor = CGPoint(x: (offset.x + focus.x) / pinchStart, y: (offset.y + focus.y) / pinchStart)
+        canvas.panGestureRecognizer.isEnabled = false
+        canvas.setContentOffset(offset, animated: false)
+    }
+
+    func updateBoardZoom(scale: CGFloat, at focus: CGPoint, touches: Int) {
+        // On lift the centroid can briefly be the remaining finger.
+        guard zoomingBoard, touches == 2 else { return }
+        applyZoom(pinchStart * scale, anchor: worldAnchor, at: focus)
+    }
+
+    func endBoardZoom() {
+        guard zoomingBoard else { return }
+        let offset = canvas.contentOffset
+        UIView.performWithoutAnimation {
+            canvas.panGestureRecognizer.isEnabled = true
+            if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
+        }
+        zoomingBoard = false
+        changed(incremental: true)
     }
 
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
@@ -467,7 +520,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
         }
-        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF, targets[0].recording?.locked != true else { return nil }
+        // A selected diagram may be smaller than the distance between fingers.
+        // A pinch centred on it should still move the object, not the paper.
+        if instrument == .move, let selected, let center = hit(point(gesture)), center.id == selected,
+           [.image, .text, .sheet].contains(center.kind) { return center }
+        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF,
+              targets[0].recording?.locked != true else { return nil }
         return targets[0]
     }
 
@@ -475,7 +533,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func transformObject(_ gesture: UIGestureRecognizer) {
         if gesture.state == .began, transformSource == nil {
-            guard let block = target(for: gesture) else { return }
+            guard !zoomingBoard, let block = target(for: gesture) else { return }
+            DeviceEvents.record(.object)
             transformSource = block
             transformFocus = point(gesture)
             selected = block.id
@@ -487,16 +546,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard let source = transformSource else { return }
         switch gesture.state {
         case .changed:
+            guard gesture.numberOfTouches == 2, pinch.scale.isFinite, pinch.scale > 0, turn.rotation.isFinite else { return }
             let minimum = max(0.01, 32 / max(1, min(source.frame.width, source.frame.height)))
             let zoom = min(32768 / max(source.frame.width, source.frame.height), max(minimum, pinch.scale))
             let delta = CGPoint(x: source.frame.midX-transformFocus.x, y: source.frame.midY-transformFocus.y)
                 .applying(CGAffineTransform(rotationAngle: turn.rotation))
             var item = source
-            item.rotation += turn.rotation
+            item.rotation = atan2(sin(source.rotation + turn.rotation), cos(source.rotation + turn.rotation))
             item.frame.size = CGSize(width: source.frame.width * zoom, height: source.frame.height * zoom)
             if item.kind == .text { item.size = min(96, max(8, source.size * zoom)) }
             let p = point(gesture)
             item.center(at: CGPoint(x: p.x + zoom*delta.x, y: p.y + zoom*delta.y))
+            guard item.valid else { return }
             moving = item
             positionObjects()
         case .ended, .failed, .cancelled:
@@ -515,30 +576,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             transformObject(gesture)
             return
         }
-        if gesture.state != .began && !zoomingBoard { return }
-        let focus = gesture.location(in: view)
         switch gesture.state {
         case .began:
-            zoomingBoard = true
-            pinchStart = canvas.zoomScale
-            worldAnchor = CGPoint(x: (canvas.contentOffset.x + focus.x) / pinchStart,
-                                  y: (canvas.contentOffset.y + focus.y) / pinchStart)
-            canvas.panGestureRecognizer.isEnabled = false
+            if gesture.numberOfTouches == 2 { beginBoardZoom(at: gesture.location(in: view)) }
         case .changed:
-            let range = Board.magnification
-            let z = min(range.upperBound, max(range.lowerBound, pinchStart * gesture.scale))
-            canvas.setZoomScale(z, animated: false)
-            let actual = canvas.zoomScale
-            canvas.contentOffset = CGPoint(x: worldAnchor.x * actual - focus.x, y: worldAnchor.y * actual - focus.y)
-            scrollViewDidZoom(canvas)
+            updateBoardZoom(scale: gesture.scale, at: gesture.location(in: view), touches: gesture.numberOfTouches)
         case .ended, .cancelled, .failed:
             if isFocused && zoomingBoard && gesture.state == .ended && gesture.scale < 0.62 {
                 confirmFocusExit = true
             }
-            zoomingBoard = false
-            canvas.panGestureRecognizer.isEnabled = true
-            updateMargins()
-            scrollViewDidZoom(canvas)
+            endBoardZoom()
         default: break
         }
     }
@@ -573,12 +620,21 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         for point in samples.dropFirst() { path.addLine(to: point.point) }
         path.closeSubpath()
         let bounds = path.boundingBoxOfPath
+        // Pre-1.5.1 diagrams stored labels separately. Only include enclosed
+        // plain text when explicitly requested from the lasso menu.
+        lassoLabels = Set(self.candidates(in: bounds).compactMap { _, item in
+            guard item.kind == .text, item.exerciseCode == nil,
+                  path.contains(CGPoint(x: item.frame.midX, y: item.frame.midY), using: .evenOdd)
+            else { return nil }
+            return item.id
+        })
         let strokes = drawing.strokes
         if strokeIndex == nil, strokes.count >= 256 {
             strokeIndex = CanvasSpatialIndex(strokes.map(\.renderBounds))
         }
         let candidates = strokeIndex?.candidates(in: bounds) ?? Array(strokes.indices)
         let selected = candidates.compactMap { index -> PKStroke? in
+            guard strokes.indices.contains(index) else { return nil }
             let stroke = strokes[index]
             guard bounds.intersects(stroke.renderBounds),
                   stroke.path.contains(where: { path.contains($0.location.applying(stroke.transform), using: .evenOdd) })
@@ -632,6 +688,36 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         inkSelection = nil
         replaceInk(PKDrawing(strokes: all))
+    }
+
+    func transformLasso(scale: CGFloat = 1, angle: CGFloat = 0, includeLabels: Bool) {
+        guard let selection = inkSelection, !selection.bounds.isEmpty, scale.isFinite, scale > 0,
+              angle.isFinite, max(selection.bounds.width, selection.bounds.height) * scale <= 32768 else { return }
+        let labels = includeLabels ? blocks.filter { lassoLabels.contains($0.id) } : []
+        let bounds = labels.reduce(selection.bounds) { $0.union($1.canvasBounds) }
+        let transform = CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
+            .rotated(by: angle).scaledBy(x: scale, y: scale).translatedBy(x: -bounds.midX, y: -bounds.midY)
+        let edits = labels.map { original in
+            var item = original
+            let center = CGPoint(x: item.frame.midX, y: item.frame.midY).applying(transform)
+            item.frame.size = CGSize(width: item.frame.width * scale, height: item.frame.height * scale)
+            item.center(at: center)
+            item.size *= scale
+            item.rotation += angle
+            return item
+        }
+        guard edits.allSatisfy(\.valid) else { issue = "内容超过画板支持的范围"; return }
+        let keys = Set(selection.strokes.map(\.groupKey))
+        let savedLabels = lassoLabels
+        history.beginUndoGrouping()
+        defer { history.endUndoGrouping() }
+        transformSelection(by: transform)
+        for item in edits { change(item.id, to: item) }
+        let updated = drawing.strokes.filter { keys.contains($0.groupKey) }
+        if !updated.isEmpty {
+            inkSelection = PKDrawing(strokes: updated)
+            lassoLabels = savedLabels
+        }
     }
 
     func transformSelection(by transform: CGAffineTransform?) {
@@ -717,8 +803,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
-    func undo() { history.undo(); updateHistory() }
-    func redo() { history.redo(); updateHistory() }
+    func undo() { inkSelection = nil; history.undo(); updateHistory() }
+    func redo() { inkSelection = nil; history.redo(); updateHistory() }
 
     @objc private func historyEvent() { updateHistory() }
 
@@ -735,6 +821,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var followsViewport = false
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !applyingViewport else { return }
         if followsViewport { objectWillChange.send() }
         positionObjects()
         meter.tick(lowPower: lowPower, action: zoomingBoard ? .zoom : .pan)
@@ -742,16 +829,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard !applyingViewport, Board.magnification.contains(scrollView.zoomScale) else { return }
+        if followsViewport { objectWillChange.send() }
         meter.tick(lowPower: lowPower, action: .zoom)
         trace.zoom = canvas.zoomScale
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
         positionObjects()
-        changed(incremental: true)
-    }
-
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        updateMargins()
+        if !zoomingBoard { changed(incremental: true) }
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -779,6 +864,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        DeviceEvents.record(.memoryWarning)
         strokeIndex = nil
         blockIndex = nil
         tiles.trim()
@@ -801,6 +887,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func positionObjects() {
+        guard !applyingViewport, Board.magnification.contains(canvas.zoomScale),
+              canvas.bounds.midX.isFinite, canvas.bounds.midY.isFinite else { return }
         tiles.position(canvas)
         if let surface = activeSurface,
            surface.id != selected || instrument != .move || (activeBlock?.kind != .video && activeBlock?.exerciseCode == nil) {
@@ -820,7 +908,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                                   moving: moving, selected: selected)
                 continue
             }
-            let current = item.id == moving?.id ? moving! : item
+            let current = moving.flatMap { $0.id == item.id ? $0 : nil } ?? item
             let rect = current.frame
             guard viewport.intersects(current.canvasBounds) else {
                 unload(item.id)
@@ -830,10 +918,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let layer = hosts[item.id]?.view else { continue }
             layer.isHidden = false
             layer.layer.zPosition = CGFloat(depth)
-            layer.bounds = CGRect(origin: .zero, size: rect.size)
+            // The SwiftUI root still describes the committed block during a
+            // gesture. Scale that view without clipping it to a new layout.
+            layer.bounds = CGRect(origin: .zero, size: item.frame.size)
             layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
-            let angle = item.id == moving?.id ? moving!.rotation : item.rotation
-            layer.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: z, y: z)
+            layer.transform = CGAffineTransform(rotationAngle: current.rotation)
+                .scaledBy(x: z * rect.width / item.frame.width, y: z * rect.height / item.frame.height)
             if (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
                 if activeSurface == nil {
                     let host: UIViewController
@@ -847,7 +937,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 }
                 if let surface = activeSurface?.host.view {
                     if item.exerciseCode != nil { layer.isHidden = true }
-                    surface.bounds = CGRect(origin: .zero, size: CGSize(width: max(1, rect.width - 24), height: max(1, rect.height - 24)))
+                    surface.bounds = CGRect(origin: .zero, size: CGSize(width: max(1, item.frame.width - 24), height: max(1, item.frame.height - 24)))
                     surface.center = layer.center
                     surface.transform = layer.transform
                 }
@@ -913,6 +1003,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if (gestureRecognizer === pinch || gestureRecognizer === turn) && trace.pencilInContact { return false }
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
         if gestureRecognizer === drag {
             guard transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
@@ -1186,6 +1277,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func retry(_ error: Error) {
+        DeviceEvents.record(.saveFailed)
         status = .failed
         guard retryAttempt < 4, (error as? CocoaError)?.code != .fileWriteOutOfSpace,
               (error as? CocoaError)?.code != .fileWriteNoPermission else { return }

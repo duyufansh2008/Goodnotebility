@@ -1,3 +1,4 @@
+import MetricKit
 import PencilKit
 import SwiftUI
 import PhotosUI
@@ -10,6 +11,11 @@ struct MilesWriteApp: App {
     @StateObject private var account = CloudAccount()
     @State private var target: Destination?
     @State private var showLibrary = true
+
+    init() {
+        DeviceEvents.record(.launch)
+        MXMetricManager.shared.add(CrashSummaries.shared)
+    }
 
     var body: some Scene {
         WindowGroup {
