@@ -20,7 +20,7 @@ enum BoardSignposts {
 @MainActor
 final class LocalWorkScheduler: ObservableObject {
     static let shared = LocalWorkScheduler()
-    enum Job: Sendable { case indexing, recognition, recordedSpeech, summary, thumbnail, shelf }
+    enum Job: Sendable { case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice }
     struct Load {
         var writing = false
         var speech = false
@@ -35,6 +35,7 @@ final class LocalWorkScheduler: ObservableObject {
             switch job {
             case .shelf: return writing || hot || recovering || capturing || speech
             case .thumbnail: return writing || recovering || hot
+            case .practice: return writing || capturing || speech || recovering || hot
             case .indexing: return writing || capturing || warm || suspendOCR
             case .recognition: return writing || suspendOCR
             case .recordedSpeech: return writing || recovering || hot

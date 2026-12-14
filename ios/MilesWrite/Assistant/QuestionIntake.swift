@@ -67,6 +67,7 @@ enum QuestionIntake {
             problem(candidate) || text.contains("题") || text.contains("題") || !turn.sources.isEmpty else { return [] }
         let originals = split(text)
         let questions = originals.count > 1 ? originals : split(candidate)
+        let success = checking && reason.isEmpty && answer.range(of: #"(?i)(?:你的(?:答案|解法|作答)(?:是|完全)?(?:正确|正確)|your (?:answer|solution) is correct\b)"#, options: .regularExpression) != nil
         return questions.enumerated().compactMap { index, value in
             guard !value.isEmpty, !privateText(value) else { return nil }
             let verified = questions.count == 1 && checking && !reason.isEmpty && fix != nil &&
@@ -77,11 +78,15 @@ enum QuestionIntake {
             var card = TutorMistake(id: id, book: book, bounds: turn.anchor, prompt: value.tutorLimit(1800),
                                     reason: verified ? reason.tutorLimit(800) : "", solution: verified ? (fix ?? answer).tutorLimit(6000) : answer)
             card.topic = topic.tutorLimit(80)
-            card.source = QuestionSource(book: book, block: reference?.blockID, page: reference.map { max(0, $0.page - 1) },
+            card.source = QuestionSource(book: book, block: reference?.blockID, page: reference?.page,
                                          bounds: turn.anchor, turn: turn.id)
             card.provider = memory ? turn.providerID : nil
             card.created = .now
             card.outcome = verified ? .wrong : answer.isEmpty ? .unanswered : .studying
+            if success && questions.count == 1 {
+                card.attempt = text.tutorLimit(1200)
+                card.record(.correct, response: text, feedback: answer)
+            }
             if verified {
                 card.attempt = text.tutorLimit(1200)
                 card.record(.wrong, response: text, feedback: reason)
@@ -111,6 +116,16 @@ enum QuestionIntake {
 }
 
 extension TutorMistakeStore {
+    func pending(_ turn: TutorTurn, in scope: String, book: UUID, prior: UUID?) throws {
+        guard QuestionIntake.enabled(scope), QuestionIntake.problem(turn.question) else { return }
+        let candidates = QuestionIntake.events(turn, book: book, prior: prior, memory: false)
+        // Defer follow-ups to the completed reply to prevent double-counting them.
+        let drafts = candidates.filter { $0.follows == nil }.map { event in
+            QuestionEvent(key: "pending-" + event.key, card: event.card, canMatch: event.canMatch)
+        }
+        try collect(drafts, scope: scope)
+    }
+
     func intake(_ turn: TutorTurn, in scope: String, book: UUID, prior: UUID?, useMemory: Bool) throws {
         guard QuestionIntake.enabled(scope) else { return }
         try collect(QuestionIntake.events(turn, book: book, prior: prior, memory: useMemory), scope: scope)
@@ -121,7 +136,7 @@ extension TutorMistakeStore {
         try await scan(book, scope: workspace, recognize: recognize)
         try Task.checkCancellation()
         for thread in try TutorThread.load(owner + ":" + book.id.uuidString) {
-            try await LocalWorkScheduler.shared.checkpoint(.indexing)
+            try await LocalWorkScheduler.shared.checkpoint(.practice)
             try importThread(thread, book: book.id, scope: workspace)
         }
     }
@@ -130,46 +145,58 @@ extension TutorMistakeStore {
         var prior: TutorTurn?
         for turn in thread.turns {
             try Task.checkCancellation()
-            try intake(turn, in: scope, book: book,
-                       prior: prior?.providerID == turn.providerID ? prior?.id : nil, useMemory: false)
+            let previous = prior?.providerID == turn.providerID ? prior?.id : nil
+            try collect(QuestionIntake.events(turn, book: book, prior: previous, memory: false), scope: scope)
             prior = turn
         }
     }
 
     func scan(_ book: Notebook, scope: String, recognize: Bool) async throws {
-        guard QuestionIntake.enabled(scope), !book.archived else { return }
-        try await LocalWorkScheduler.shared.checkpoint(.indexing)
+        guard !book.archived else { return }
+        try await LocalWorkScheduler.shared.checkpoint(.practice)
         guard let version = try? BoardFileVersion(book) else { return }
         let token = "scan-" + book.id.uuidString + (recognize ? "-ocr" : "")
         let stamp = SearchStore.hash(try PropertyListEncoder().encode(version))
         if try ledger(scope).seen(token + stamp) != nil { return }
         let scene = try book.store.load()
-        try await scanBlocks(scene.blocks, book: book.id, scope: scope, recognize: recognize)
+        try await scanBlocks(scene.blocks, book: book.id, scope: scope, recognize: recognize, requested: true)
         try await scanInk(scene.drawing, book: book.id, scope: scope, recognize: recognize)
         guard try BoardFileVersion(book) == version else { throw SearchModelError.changed }
         try ledger(scope).mark(token + stamp, id: nil)
     }
 
-    func scanBlocks(_ blocks: [BoardBlock], book: UUID, scope: String, recognize: Bool) async throws {
+    func scanBlocks(_ blocks: [BoardBlock], book: UUID, scope: String, recognize: Bool, requested: Bool = false) async throws {
         for block in blocks where block.kind != .recording && block.kind != .video {
-            try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            guard QuestionIntake.enabled(scope) else { return }
+            try await LocalWorkScheduler.shared.checkpoint(.practice)
+            guard requested || QuestionIntake.enabled(scope) else { return }
+            var content = block
+            content.frame = .zero
+            content.page = 0
+            content.pageInk = nil
+            content.documentInk = nil
+            content.pdfSizes = nil
+            content.rotation = 0
             let key = "object-" + book.uuidString + block.id + (recognize ? "-ocr-" : "-text-") +
-                SearchStore.hash(try PropertyListEncoder().encode(block))
+                SearchStore.hash(try PropertyListEncoder().encode(content))
             if try ledger(scope).seen(key) != nil { continue }
             func collectText(_ text: String, _ page: Int?, uncertain: Bool = false) throws {
                 let source = QuestionSource(book: book, block: block.id, page: page, bounds: block.frame)
                 let events = QuestionIntake.fromText(text, source: source, uncertain: uncertain)
                 try collect(events, scope: scope)
             }
+            for (page, note) in block.notes { try collectText(note, page) }
             if block.kind == .pdf, let pdf = try? Documents.document(block.data) {
                 for page in 0..<min(pdf.pageCount, 1000) {
-                    try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                    try await LocalWorkScheduler.shared.checkpoint(.practice)
+                    guard requested || QuestionIntake.enabled(scope) else { return }
+                    let pageKey = key + "-page-" + String(page)
+                    if try ledger(scope).seen(pageKey) != nil { continue }
                     guard let leaf = pdf.page(at: page) else { continue }
                     if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page) }
                     else if recognize, let image = leaf.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage {
                         try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true)
                     }
+                    try ledger(scope).mark(pageKey, id: nil)
                 }
             } else if block.kind == .image, recognize, let data = block.data,
                       let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage {
@@ -193,7 +220,7 @@ extension TutorMistakeStore {
                 guard let digest = row.digest else { continue }
                 let key = "ink-" + book.uuidString + digest
                 if try ledger(scope).seen(key) != nil { continue }
-                try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                try await LocalWorkScheduler.shared.checkpoint(.practice)
                 let ink = PKDrawing(strokes: row.strokes)
                 let text = try await worker.transcribe(ink, rect: row.bounds)
                 let source = QuestionSource(book: book, bounds: row.bounds)

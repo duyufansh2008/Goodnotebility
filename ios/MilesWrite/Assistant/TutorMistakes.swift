@@ -41,6 +41,7 @@ struct TutorMistake: Codable, Equatable, Identifiable {
     var provider: String?
     var locked: Bool?
     var created: Date?
+    var hasPicture: Bool?
 
     mutating func grade(_ rating: Grade, attempt: String, now: Date = Date()) {
         self.attempt = attempt.tutorTrim.tutorLimit(1200)
@@ -117,12 +118,18 @@ actor TutorMistakeStore {
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
+    func previews(_ scope: String) throws -> [TutorMistake] {
+        try ledger(scope).previews()
+    }
+    func detail(_ scope: String, id: UUID) throws -> TutorMistake? {
+        try ledger(scope).cards(id: id).first
+    }
     func read(_ scope: String) throws -> [TutorMistake] {
         try ledger(scope).cards().sorted { $0.due < $1.due }
     }
 
     @discardableResult
-    func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil) throws -> [TutorMistake] {
+    func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil, previews: Bool = false) throws -> [TutorMistake] {
         let db = try ledger(scope)
         let id = try db.transaction {
             guard let id = previous?.id ?? new?.id, try db.cards(id: id).first == previous, new == nil || new?.id == id
@@ -142,7 +149,7 @@ actor TutorMistakeStore {
         }
         let photo = imageURL(scope, id: id)
         if new == nil, FileManager.default.fileExists(atPath: photo.path) { try FileManager.default.removeItem(at: photo) }
-        return try read(scope)
+        return try previews ? db.previews() : read(scope)
     }
 }
 

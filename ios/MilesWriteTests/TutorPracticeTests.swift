@@ -101,6 +101,9 @@ final class TutorPracticeTests: XCTestCase {
         XCTAssertEqual(QuestionIntake.events(checked, book: book).first?.card.state, .wrong)
         let privateTurn = TutorTurn(question: "如何联系 user@example.org？", answer: "", sources: [], output: nil)
         XCTAssertTrue(QuestionIntake.events(privateTurn, book: book).isEmpty)
+        let ref = TutorReference(blockID: "file", page: 5, label: "PDF")
+        let cited = TutorTurn(question: "求导数", answer: "原题：求导数", sources: [], output: nil, references: [ref])
+        XCTAssertEqual(QuestionIntake.events(cited, book: book).first?.card.origin.page, 5)
         let unchanged = BoardBlock(kind: .text, text: "求导数")
         var moved = unchanged
         moved.frame.origin.x += 120
@@ -118,7 +121,12 @@ final class TutorPracticeTests: XCTestCase {
         let first = TutorTurn(question: "求导数 x^2", answer: "2x", sources: [], output: nil, providerID: "a")
         let follow = TutorTurn(question: "下一步呢？", answer: "代入", sources: [], output: nil, providerID: "a")
         let second = TutorTurn(question: "求导数 x^3", answer: "3x^2", sources: [], output: nil, providerID: "a")
+        let pending = TutorTurn(id: first.id, question: first.question, answer: "", sources: [], output: nil)
+        try await store.pending(pending, in: scope, book: book, prior: nil)
+        let awaiting = try await store.read(scope)
+        XCTAssertEqual(awaiting.first?.state, .unanswered)
         for _ in 0..<2 {
+            try await store.pending(pending, in: scope, book: book, prior: nil)
             try await store.intake(first, in: scope, book: book, prior: nil, useMemory: true)
             try await store.intake(follow, in: scope, book: book, prior: first.id, useMemory: true)
             try await store.intake(second, in: scope, book: book, prior: nil, useMemory: true)
@@ -127,6 +135,9 @@ final class TutorPracticeTests: XCTestCase {
         XCTAssertEqual(cards.count, 2)
         let firstCard = try XCTUnwrap(cards.first { $0.id == first.id })
         XCTAssertEqual(firstCard.followups, ["代入"])
+        let faces = try await store.previews(scope)
+        XCTAssertEqual(faces.count, 2)
+        XCTAssertTrue(faces.allSatisfy { $0.solution.isEmpty && $0.attempts == nil && $0.followups == nil })
         let summary = try await store.patterns(scope, provider: "a", since: nil)
         XCTAssertEqual(summary.first?.studied, 2)
         let other = try await store.patterns(scope, provider: "b", since: nil)

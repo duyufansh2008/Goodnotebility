@@ -789,11 +789,19 @@ struct AssistantPanel: View {
         let current = library.current
         let books = library.books
         let startTime = ProcessInfo.processInfo.systemUptime
+        let collect = includePractice && QuestionIntake.enabled(context)
+        let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         start("正在读取当前画面") {
             // Let the sent message render before encoding the reviewed capture.
             await Task.yield()
             try Task.checkCancellation()
             guard taskID != nil, delivery.pending?.id == outgoing.id else { throw CancellationError() }
+            if collect && selection == nil && outgoing.pages.isEmpty {
+                let draft = TutorTurn(id: outgoing.id, question: question, answer: "", sources: [], output: nil)
+                do { try await TutorMistakeStore.shared.pending(draft, in: context, book: current.id, prior: previousID) }
+                catch is CancellationError { throw CancellationError() }
+                catch { errorText = error.localizedDescription }
+            }
             var picture: String?
             if !textOnly {
                 if !pinScreenshot || preview == nil { refreshCapture() }
@@ -814,12 +822,11 @@ struct AssistantPanel: View {
             let memory = try TutorMemory.load(route.memoryKey)
             let early = useHistory && memory.recall ? thread.recall(question, provider: route.providerID) : ""
             let notes = includeMemory ? thread.study(provider: route.providerID, question: question, ink: "", recognized: "") : ""
-            let collect = includePractice && QuestionIntake.enabled(context)
             let remember = collect && includeMemory && memory.enabled && memory.automatic != false
             let practice = TutorMistakeStore.shared
             var summary = ""
             if remember {
-                let patterns = try? await practice.patterns(context, provider: route.providerID, since: memory.cleared)
+                let patterns = try? await practice.patterns(context, provider: route.providerID, since: memory.cleared, includeBoard: includeBoard && !textOnly)
                 summary = memory.guidance(patterns ?? [], question: question)
             }
             let contextNotes = [includeMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -936,7 +943,6 @@ struct AssistantPanel: View {
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),
                                      firstTextMS: first, requests: calls, inputBytes: sentBytes, excludeFromPractice: !collect)
                 // A proposal is always a preview. Only the local Add or Apply buttons commit changes.
-                let prior = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
                 delivery.complete(outgoing.id)
                 thread.turns.append(turn)
                 thread.updated = Date()
@@ -946,7 +952,7 @@ struct AssistantPanel: View {
                 partial = ""
                 if collect {
                     do {
-                        try await practice.intake(turn, in: context, book: current.id, prior: prior, useMemory: remember)
+                        try await practice.intake(turn, in: context, book: current.id, prior: previousID, useMemory: remember)
                         if remember && route.isCurrent(account) && context == library.workspace {
                             var latest = try TutorMemory.load(route.memoryKey)
                             let before = latest

@@ -77,6 +77,20 @@ final class HomeTests: XCTestCase {
         let next = app.buttons["questions-待作答"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
+        let finger = app.buttons["questions-finger"].firstMatch
+        XCTAssertTrue(finger.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        finger.tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.69))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.72))
+        start.press(forDuration: 0.08, thenDragTo: end)
+        let undo = app.buttons["questions-undo"].firstMatch
+        let redo = app.buttons["questions-redo"].firstMatch
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        undo.tap()
+        XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        redo.tap()
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        finger.tap()
         capture(app, "Question board")
         close.tap()
         XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))

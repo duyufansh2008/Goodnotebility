@@ -30,6 +30,10 @@ struct Board {
 struct BoardStore {
     let url: URL
     var bookID: UUID?
+    // Only the local practice document has many lightweight, geometry-only faces.
+    // Keep imported files and ordinary documents on their original validation path.
+    var practiceLayout = false
+    private var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     private struct File: Codable {
         let version: Int
@@ -84,14 +88,14 @@ struct BoardStore {
     fileprivate func decodeLocal(_ data: Data) throws -> Board {
         let decoder = PropertyListDecoder()
         decoder.userInfo[Recording.Clip.folderKey] = audioFolder
-        return try Self.decode(data, decoder: decoder)
+        return try Self.decode(data, decoder: decoder, blockLimit: blockLimit)
     }
 
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
 
-    private static func decode(_ data: Data, decoder: PropertyListDecoder) throws -> Board {
+    private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000) throws -> Board {
         let file = try decoder.decode(File.self, from: data)
         guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
@@ -99,7 +103,7 @@ struct BoardStore {
         var blocks = file.blocks ?? []
         let groups = file.inkGroups ?? [:]
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
-              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
+              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= blockLimit,
               blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
         var drawing = try PKDrawing(data: file.strokes)
         if let indices = file.solidIndices {
@@ -181,7 +185,7 @@ struct BoardStore {
     @discardableResult
     func save(_ board: Board) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
-              abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
+              abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base)

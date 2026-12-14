@@ -97,10 +97,10 @@ struct TutorMemoryEditor: View {
                     Toggle("自动总结学习记忆", isOn: Binding(get: { memory.automatic != false }, set: { memory.automatic = $0 }))
                     if memory.automatic != false {
                         ForEach(memory.learned ?? [], id: \.self) { label in
-                            memoryRow(label, key: label)
+                            memoryRow(NSLocalizedString(label, comment: ""), key: label)
                         }
                         ForEach(patterns.filter { !(memory.ignored ?? []).contains($0.topic) }) { item in
-                            memoryRow(item.summary, key: item.topic)
+                            memoryRow(item.display, key: item.topic)
                         }
                     }
                 } footer: {
@@ -120,7 +120,7 @@ struct TutorMemoryEditor: View {
                     memory = try TutorMemory.load(key)
                     ready = true
                     if let provider = key.split(separator: "|").last {
-                        patterns = try await TutorMistakeStore.shared.patterns(workspace, provider: String(provider), since: memory.cleared)
+                        patterns = try await TutorMistakeStore.shared.patterns(workspace, provider: String(provider), since: memory.cleared, includeBoard: true)
                     }
                 }
                 catch { self.error = error.localizedDescription }

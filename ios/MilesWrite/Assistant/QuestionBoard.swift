@@ -18,6 +18,8 @@ enum QuestionFilter: String, CaseIterable {
 
 struct QuestionTile: View {
     let card: TutorMistake
+    let scope: String?
+    @State private var picture: UIImage?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -28,7 +30,10 @@ struct QuestionTile: View {
                 if card.locked == true { Image(systemName: "lock") }
                 Text(verbatim: card.topic).lineLimit(1).foregroundStyle(.secondary)
             }.font(.subheadline.weight(.medium))
-            Text(verbatim: card.prompt).font(.body.weight(.medium)).lineSpacing(3).lineLimit(5)
+            Text(verbatim: card.prompt).font(.body.weight(.medium)).lineSpacing(3).lineLimit(picture == nil ? 5 : 2)
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 88).accessibilityLabel("圈选笔迹")
+            }
             Spacer(minLength: 0)
             HStack {
                 Text(verbatim: [card.subject, card.tag].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -42,6 +47,12 @@ struct QuestionTile: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .overlay(Rectangle().stroke(Color(uiColor: .separator), lineWidth: 1))
         .accessibilityElement(children: .combine)
+        .task(id: card.hasPicture) {
+            guard let scope, card.hasPicture == true else { picture = nil; return }
+            if let bytes = try? await TutorMistakeStore.shared.picture(scope, id: card.id), !Task.isCancelled {
+                picture = Documents.thumbnail(bytes, maxPixel: 700)
+            }
+        }
     }
 }
 
@@ -78,6 +89,7 @@ struct QuestionBoard: View {
     @AppStorage("shapeAssist") private var shapes = true
     @AppStorage("practiceFinger") private var finger = false
     @State private var cards = [TutorMistake]()
+    @State private var lookup = [String: TutorMistake]()
     @State private var matches = [TutorMistake]()
     @State private var filter = QuestionFilter.all
     @State private var sheet: QuestionSheet?
@@ -104,7 +116,7 @@ struct QuestionBoard: View {
         self.compose = compose
         _automatic = State(initialValue: QuestionIntake.enabled(library.workspace))
         let url = TutorMistakeStore.shared.folder(library.workspace).appending(path: "Whiteboard.mwpk")
-        _board = StateObject(wrappedValue: CanvasController(store: BoardStore(url: url)))
+        _board = StateObject(wrappedValue: CanvasController(store: BoardStore(url: url, practiceLayout: true)))
     }
 
     var body: some View {
@@ -165,7 +177,7 @@ struct QuestionBoard: View {
                 } else if cards.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty {
                     VStack(spacing: 6) {
                         Text("在这里写下解法").font(.title3.weight(.semibold))
-                        Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(.secondary)
+                        if automatic { Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(.secondary) }
                     }.multilineTextAlignment(.center).padding().allowsHitTesting(false)
                 } else if matches.isEmpty && filter != .all {
                     Text("暂无符合条件的题目").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
@@ -179,6 +191,7 @@ struct QuestionBoard: View {
         }
         .task(id: board.ready) {
             guard board.ready, !loaded else { return }
+            board.practiceScope = scope
             await reload()
             if loaded, let seed {
                 initialImage = seed.image
@@ -191,7 +204,7 @@ struct QuestionBoard: View {
         .onChange(of: board.openSelected) { _, open in
             if open {
                 board.openSelected = false
-                if let selected { sheet = .review(selected) }
+                if let selected { open(selected) }
             }
         }
         .onChange(of: board.textPoint) { _, point in
@@ -246,15 +259,15 @@ struct QuestionBoard: View {
 
     private var selected: TutorMistake? {
         guard let id = board.selected else { return nil }
-        return cards.first { $0.faceID == id }
+        return lookup[id]
     }
 
     private var tools: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if let selected {
-                    Button("复习") { sheet = .review(selected) }.frame(minHeight: 44)
-                    Button("编辑") { sheet = .edit(selected, false) }.frame(minHeight: 44)
+                    Button("复习") { open(selected) }.frame(minHeight: 44)
+                    Button("编辑") { open(selected, edit: true) }.frame(minHeight: 44)
                     Divider()
                 } else if let note = board.activeBlock {
                     Button("编辑") { sheet = .note(note) }.frame(minHeight: 44)
@@ -367,7 +380,7 @@ struct QuestionBoard: View {
                     ProgressView(value: Double(completed), total: Double(max(1, total)))
                     Button("停止整理", role: .cancel) { processing?.cancel() }
                 } else {
-                    Button("整理历史") { organize() }.disabled(!automatic)
+                    Button("整理历史") { organize() }
                 }
                 if total > 0 { Text("已整理 \(completed) / \(total) 个画板") }
             } footer: {
@@ -389,7 +402,7 @@ struct QuestionBoard: View {
             var failure: String?
             for book in books {
                 guard !Task.isCancelled, library.workspace == scope, !account.workspaceLocked,
-                      generation == account.generation, phase == .active, automatic else { break }
+                      generation == account.generation, phase == .active else { break }
                 do {
                     try await store.importHistory(book, workspace: scope, owner: owner, recognize: localOCR && !lowPower)
                     completed += 1
@@ -412,6 +425,16 @@ struct QuestionBoard: View {
         sheet = .edit(value, true)
     }
 
+    private func open(_ item: TutorMistake, edit: Bool = false) {
+        Task {
+            do {
+                guard let full = try await store.detail(scope, id: item.id) else { await reload(); return }
+                guard leased, scope == library.workspace, board.selected == item.faceID else { return }
+                sheet = edit ? .edit(full, false) : .review(full)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func save(previous: TutorMistake?, next: TutorMistake?) {
         guard !saving, scope == library.workspace, !account.workspaceLocked else { return }
         saving = true
@@ -424,7 +447,7 @@ struct QuestionBoard: View {
                     card?.provider = route.providerID
                 }
                 let list = try await store.change(scope, previous: previous, new: card,
-                                                   image: initialImage?.jpegData(compressionQuality: 0.72))
+                                                   image: initialImage?.jpegData(compressionQuality: 0.72), previews: true)
                 guard leased, scope == library.workspace else { return }
                 sheet = nil
                 let nextFilter: QuestionFilter = previous == nil ? .all : filter
@@ -437,7 +460,7 @@ struct QuestionBoard: View {
 
     private func reload() async {
         do {
-            let list = try await store.read(scope)
+            let list = try await store.previews(scope)
             guard leased && library.workspace == scope else { return }
             update(list, filter: filter)
             loaded = true
@@ -446,10 +469,15 @@ struct QuestionBoard: View {
 
     private func update(_ list: [TutorMistake], filter: QuestionFilter, jump: Bool = false) {
         let now = Date()
-        cards = list
+        if !jump || filter == .all {
+            cards = list
+            lookup = Dictionary(uniqueKeysWithValues: list.map { ($0.faceID, $0) })
+        }
         let filtered = list.filter { filter.includes($0, at: now) }
         matches = filtered
-        board.displayQuestions(list, matching: filter == .all ? nil : Set(filtered.map(\.faceID)))
+        let ids = filter == .all ? nil : Set(filtered.map(\.faceID))
+        if jump { board.filterQuestions(ids) }
+        else { board.displayQuestions(list, matching: ids) }
         if jump {
             if let first = filtered.first { focus(first) }
             else { board.selected = nil }

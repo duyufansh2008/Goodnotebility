@@ -33,6 +33,12 @@ struct LearningPattern: Identifiable, Equatable {
     let topic: String
     var id: String { topic }
     var studied = 0, wrong = 0, corrected = 0
+    var display: String {
+        let label = NSLocalizedString(topic, comment: "")
+        if wrong >= 2 { return String(localized: "\(label) · \(wrong) 道待订正") }
+        if corrected > 0 && wrong == 0 { return String(localized: "\(label) · 已订正 \(corrected) 道") }
+        return String(localized: "\(label) · 练习 \(studied) 道")
+    }
     var summary: String {
         if wrong >= 2 { return "\(topic) · \(wrong) 道待订正" }
         if corrected > 0 && wrong == 0 { return "\(topic) · 已订正 \(corrected) 道" }
@@ -69,7 +75,7 @@ extension TutorMemory {
 }
 
 extension TutorMistakeStore {
-    func patterns(_ scope: String, provider: String, since: Date?) throws -> [LearningPattern] {
-        try ledger(scope).patterns(provider, since: since)
+    func patterns(_ scope: String, provider: String, since: Date?, includeBoard: Bool = false) throws -> [LearningPattern] {
+        try ledger(scope).patterns(provider, since: since, includeBoard: includeBoard)
     }
 }

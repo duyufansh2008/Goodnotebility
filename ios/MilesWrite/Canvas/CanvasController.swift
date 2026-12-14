@@ -36,6 +36,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let voice = RecordingSession()
     private let store: BoardStore
     @Published private(set) var ready = false
+    var practiceScope: String?
     private var questionCards = [String: TutorMistake]()
     private var questionMatches: Set<String>?
     var onSavedBlocks: (([BoardBlock]) -> Void)?
@@ -1178,6 +1179,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     // Question faces are resolved from the scoped ledger. The editable
     // document only contains the geometry and the user's own ink / notes.
+    func filterQuestions(_ matching: Set<String>?) {
+        questionMatches = matching
+        for id in Array(hosts.keys) where questionCards[id] != nil { refresh(id) }
+    }
+
     func displayQuestions(_ cards: [TutorMistake], matching: Set<String>?) {
         guard ready else { return }
         questionMatches = matching
@@ -1214,7 +1220,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             exercise.rootView = BlockContent(block: item)
         }
         let layer = BlockLayer(item: item, selected: selected == id, voice: voice,
-                               question: questionCards[id], dimmed: questionMatches?.contains(id) == false)
+                               question: questionCards[id], scope: practiceScope, dimmed: questionMatches?.contains(id) == false)
         if let host = hosts[id] { host.rootView = layer; return }
         let host = UIHostingController(rootView: layer)
         host.view.backgroundColor = .clear

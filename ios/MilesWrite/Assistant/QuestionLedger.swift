@@ -55,10 +55,12 @@ extension TutorMistake {
 /// transaction commits. Incremental inserts never rewrite the entire collection.
 final class QuestionLedger {
     private let db: OpaquePointer
+    private let directory: URL
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private var failure: TutorError { TutorError("题目本未能读写，请检查可用空间后重试。") }
 
     init(folder: URL) throws {
+        directory = folder
         var folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
@@ -75,6 +77,7 @@ final class QuestionLedger {
         sqlite3_busy_timeout(handle, 2500)
         try run("CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload BLOB NOT NULL)")
         try run("CREATE INDEX IF NOT EXISTS by_prompt ON cards(fingerprint)")
+        try run("CREATE TABLE IF NOT EXISTS faces(id TEXT PRIMARY KEY, payload BLOB NOT NULL)")
         try run("CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY, card TEXT NOT NULL)")
         try run("CREATE TABLE IF NOT EXISTS insights(id TEXT PRIMARY KEY, provider TEXT, topic TEXT, status TEXT, stamp REAL)")
         try run("CREATE INDEX IF NOT EXISTS by_provider ON insights(provider,topic)")
@@ -151,14 +154,25 @@ final class QuestionLedger {
         }
         return result
     }
-    func patterns(_ provider: String, since: Date?) throws -> [LearningPattern] {
+    func previews() throws -> [TutorMistake] {
+        var result = [TutorMistake]()
+        let decoder = PropertyListDecoder()
+        try run("SELECT payload FROM faces ORDER BY rowid") { row in
+            guard let bytes = sqlite3_column_blob(row, 0) else { throw failure }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+            result.append(try decoder.decode(TutorMistake.self, from: data))
+        }
+        return result
+    }
+
+    func patterns(_ provider: String, since: Date?, includeBoard: Bool) throws -> [LearningPattern] {
         var result = [LearningPattern]()
         let sql = """
         SELECT topic,count(*),sum(status='wrong'),sum(status='corrected') FROM insights
-        WHERE provider=? AND stamp>=? GROUP BY topic HAVING count(*)>=2
+        WHERE (provider=? OR provider=?) AND stamp>=? GROUP BY topic HAVING count(*)>=2
         ORDER BY sum(status='wrong') DESC, count(*) DESC, topic
         """
-        try run(sql, [provider, String(since?.timeIntervalSince1970 ?? 0)]) { row in
+        try run(sql, [provider, includeBoard ? "local.board" : provider, String(since?.timeIntervalSince1970 ?? 0)]) { row in
             guard let ptr = sqlite3_column_text(row, 0) else { return }
             let topic = String(cString: ptr)
             guard StudyConcept(rawValue: topic) != nil else { return }
@@ -168,7 +182,18 @@ final class QuestionLedger {
         return result
     }
     func put(_ card: TutorMistake) throws {
-        if let provider = card.provider, let date = card.created, card.state != .check,
+        // Keep review ink, follow-ups and worked solutions off the scrolling path.
+        var face = card
+        face.attempts = nil
+        face.followups = nil
+        face.attempt = ""
+        face.otherSources = nil
+        face.solution = ""
+        face.hasPicture = FileManager.default.fileExists(atPath: directory.appending(path: card.id.uuidString + ".jpg").path)
+        try run("INSERT INTO faces(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                [card.id.uuidString], data: PropertyListEncoder().encode(face))
+        let source = card.provider ?? (card.source != nil && card.source?.turn == nil ? "local.board" : nil)
+        if let provider = source, let date = card.created, card.state != .check,
            let concept = StudyConcept.find(card.topic) ?? StudyConcept.find(card.reason) ?? StudyConcept.find(card.prompt) {
             let status = card.state == .wrong ? "wrong" : card.wasWrong && [.corrected,.correct,.mastered].contains(card.state) ? "corrected" : "practice"
             try run("INSERT OR REPLACE INTO insights(id,provider,topic,status,stamp) VALUES(?,?,?,?,?)",
@@ -180,6 +205,7 @@ final class QuestionLedger {
     func remove(_ id: UUID) throws {
         // Keep the source receipt so a subsequent history scan respects deletion.
         try run("DELETE FROM insights WHERE id=?", [id.uuidString])
+        try run("DELETE FROM faces WHERE id=?", [id.uuidString])
         try run("DELETE FROM cards WHERE id=?", [id.uuidString])
     }
 }
@@ -201,6 +227,13 @@ extension TutorMistakeStore {
                 guard try ledger.seen(event.key) == nil else { continue }
                 let incoming = event.card
                 var previous: TutorMistake?
+                if let pending = try ledger.seen("pending-" + event.key).flatMap(UUID.init(uuidString:)) {
+                    guard let draft = try ledger.cards(id: pending).first else {
+                        try ledger.mark(event.key, id: pending)
+                        continue
+                    }
+                    previous = draft
+                }
                 if let id = event.follows, let target = try ledger.seen("turn-" + id.uuidString).flatMap(UUID.init(uuidString:)) {
                     previous = try ledger.cards(id: target).first
                 }
@@ -216,6 +249,11 @@ extension TutorMistakeStore {
                         next.provider = incoming.provider
                         next.created = incoming.created
                     }
+                    if next.state == .unanswered, next.origin.turn == incoming.origin.turn,
+                       incoming.origin.turn != nil && !incoming.solution.isEmpty {
+                        next.source = incoming.source
+                        next.prompt = incoming.prompt
+                    }
                     if next.topic.isEmpty { next.topic = incoming.topic }
                     if next.solution.isEmpty { next.solution = incoming.solution }
                     if incoming.state == .wrong {
@@ -224,7 +262,8 @@ extension TutorMistakeStore {
                         next.step = 0
                     }
                     if incoming.state == .wrong || incoming.state == .correct || incoming.state == .corrected {
-                        next.record(incoming.state, response: incoming.attempt, feedback: incoming.solution)
+                        let result: QuestionState = next.state == .wrong && incoming.state == .correct ? .corrected : incoming.state
+                        next.record(result, response: incoming.attempt, feedback: incoming.solution)
                     } else if next.state == .unanswered && !incoming.solution.isEmpty { next.state = .studying }
                     if next.origin != incoming.origin && !(next.otherSources ?? []).contains(incoming.origin) {
                         next.otherSources = (next.otherSources ?? []) + [incoming.origin]

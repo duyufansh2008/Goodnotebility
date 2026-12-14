@@ -176,6 +176,7 @@ extension SettingsTests {
         XCTAssertTrue(state.shouldWait(.thumbnail))
         XCTAssertTrue(state.shouldWait(.recordedSpeech))
         XCTAssertTrue(state.shouldWait(.indexing))
+        XCTAssertTrue(state.shouldWait(.practice))
         XCTAssertTrue(state.shouldWait(.summary))
         XCTAssertTrue(state.shouldWait(.recognition))
         state.writing = false
