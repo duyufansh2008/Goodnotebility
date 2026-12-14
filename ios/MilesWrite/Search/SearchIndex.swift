@@ -306,8 +306,8 @@ actor BoardSearchIndex {
         return hits
     }
 
-    // Only called by the foreground search sheet, never by the assistant or automatic indexing.
-    func related(_ book: Notebook, query: String, ink: Bool) async throws -> [SearchHit] {
+    // Foreground search includes recordings. Tutor search excludes them before ranking.
+    func related(_ book: Notebook, query: String, ink: Bool, includeRecordings: Bool = true) async throws -> [SearchHit] {
         guard !book.archived, query.count >= 2 else { return [] }
         let generation = epoch
         let indexKey = key(book, ink: ink)
@@ -317,7 +317,9 @@ actor BoardSearchIndex {
         guard generation == epoch else { throw CancellationError() }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
-        let passages = try store.passages(indexKey, excluding: Self.fold(query))
+        let passages = try store.passages(indexKey, excluding: Self.fold(query)).filter {
+            includeRecordings || ($0.localRecording != true && $0.recording == nil)
+        }
         let found = try await engine.ranked(passages, query: query)
         guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
             throw CancellationError()
@@ -598,6 +600,11 @@ actor BoardSearchIndex {
             }
         }
         return entries
+    }
+
+    static func tutorText(_ image: CGImage) throws -> String {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        return try recognize(image, frame: bounds).map(\.text).joined(separator: " ")
     }
 
     private static func recognize(_ image: CGImage, frame: CGRect) throws -> [Entry] {

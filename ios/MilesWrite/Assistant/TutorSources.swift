@@ -1,0 +1,284 @@
+import Foundation
+import PDFKit
+import UIKit
+
+/// The user approves files first. Discovery uses only the approved copies for this turn.
+/// The model sees transient references and page hints, never a storage key or an index.
+enum TutorSources {
+    static func displayName(_ item: BoardBlock) -> String {
+        if !item.title.tutorTrim.isEmpty { return item.title.tutorLimit(255) }
+        if item.kind == .text && TutorWorkspace.safe(item.text) { return item.text.tutorLimit(48) }
+        return item.kind.rawValue
+    }
+
+    static func catalog(_ blocks: [BoardBlock], question: String, selected: String?, video: BoardBlock?,
+                        visible: CGRect? = nil) -> [BoardBlock] {
+        guard !blocks.isEmpty, TutorWorkspace.safe(question) else { return [] }
+        let explicit = Set(TutorWorkspace.eligible(blocks, question: question, selected: selected, video: video).map(\.id))
+        let terms = TutorWorkspace.terms(question)
+        let wanted = format(in: question)
+        var ranked = [(index: Int, score: Int)]()
+        for (index, item) in blocks.enumerated() {
+            guard TutorWorkspace.safe(item.title) else { continue }
+            if item.kind == .video && item != video { continue }
+            // Never manufacture a directory listing from the first lines of unrelated text.
+            if item.kind == .text && !explicit.contains(item.id) { continue }
+            if item.kind == .sheet && !item.rows.allSatisfy({ TutorWorkspace.safe($0.joined(separator: " ")) }) {
+                continue
+            }
+            let name = BoardSearchIndex.fold(item.title.tutorLimit(255))
+            var score = item.id == selected ? 100 : 0
+            if TutorWorkspace.mentions(item.title, in: question) { score += 80 }
+            if explicit.contains(item.id) { score += 40 }
+            if item.kind == wanted { score += 20 }
+            if item.isVisible(in: visible) { score += 2 }
+            for term in terms where name.contains(term) { score += 4 }
+            ranked.append((index, score))
+        }
+        ranked.sort { a, b in a.score == b.score ? a.index > b.index : a.score > b.score }
+        // TutorCatalog keeps its public initializer's newest-first convention.
+        return ranked.prefix(64).reversed().map { blocks[$0.index] }
+    }
+
+    private static func format(in request: String) -> BlockKind? {
+        let formats: [(BlockKind, [String])] = [
+            (.pdf, ["PDF"]), (.word, ["Word", "docx"]),
+            (.epub, ["epub", "电子书", "電子書"]),
+            (.presentation, ["PPT", "课件", "課件", "幻灯片", "投影片", "slide"])
+        ]
+        let matches = formats.filter { entry in entry.1.contains { request.localizedStandardContains($0) } }
+        return matches.count == 1 ? matches.first?.0 : nil
+    }
+
+    private static func ordinal(_ s: String) -> Int? {
+        if let n = Int(s) { return n }
+        let units: [Character: Int] = ["十": 10, "百": 100, "千": 1000]
+        var value = 0, preceding: Int?, lastUnit = 10000
+        for ch in s {
+            if let unit = units[ch] {
+                guard unit < lastUnit else { return nil }
+                value += (preceding ?? 1) * unit
+                preceding = nil
+                lastUnit = unit
+            } else if let number = ch == "两" || ch == "兩" ? 2 : ch.wholeNumberValue {
+                preceding = (preceding ?? 0) * 10 + number
+            } else { return nil }
+        }
+        return value + (preceding ?? 0)
+    }
+
+    // Positive page references only. A number in a question, year or equation is not a page.
+    static func requestedPages(_ question: String) -> [Int] {
+        let text = question.folding(options: [.widthInsensitive, .caseInsensitive], locale: nil)
+        let number = #"([0-9]{1,6}|[一二两兩三四五六七八九十百千零〇]{1,10})"#
+        let separator = #"\s*(?:和|及|、|,|，|与|與|and|[-–~到至])\s*"#
+        let chinese = #"第\s*"# + number + "(?:" + separator + #"(?:第\s*)?"# + number + #")?\s*[页頁]"#
+        let english = #"(?:(?<![a-z])(?:pages?|pp?\.?)\s*#?|#)\s*"# + number + "(?:" + separator + "#?" + number + ")?"
+        guard let regex = try? NSRegularExpression(pattern: chinese + "|" + english, options: [.caseInsensitive]) else { return [] }
+        var pages = [Int]()
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)) {
+            for i in 1..<match.numberOfRanges {
+                let range = match.range(at: i)
+                guard range.location != NSNotFound, let value = ordinal((text as NSString).substring(with: range)),
+                      value > 0, !pages.contains(value) else { continue }
+                pages.append(value)
+                if pages.count == 2 { return pages }
+            }
+        }
+        return pages
+    }
+
+    /// A single page, including only its own annotations. Rendering and JPEG encoding
+    /// stay on the cooperative executor in the live asynchronous inspection path.
+    static func pageDetail(_ item: BoardBlock, page: Int) throws -> (text: String?, image: String) {
+        try Task.checkCancellation()
+        var copy = item
+        copy.mode = "single"
+        copy.page = page - 1
+        var pdf: PDFDocument?
+        var text: String?
+        if item.kind == .pdf {
+            let document = try Documents.document(item.data)
+            guard let selected = document.page(at: copy.page) else { throw DocumentError.pdf }
+            if let content = selected.string?.tutorTrim, !content.isEmpty {
+                guard TutorWorkspace.safe(content) else { throw TutorError("资料已改变，请重新提问") }
+                text = content.tutorLimit(6000)
+            }
+            pdf = document
+        }
+        guard let image = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf)
+        else { throw TutorError("这页没有可用预览") }
+        try Task.checkCancellation()
+        return (text, try Tutor.image(image))
+    }
+
+    static func preparedPage(_ item: BoardBlock, page: Int) async throws -> (text: String?, image: String) {
+        try autoreleasepool { try pageDetail(item, page: page) }
+    }
+
+    static func target(in files: [BoardBlock], question: String, selected: String?) -> BoardBlock? {
+        var documents = files.filter { $0.supportsMarkup }
+        if let kind = format(in: question) { documents.removeAll { $0.kind != kind } }
+        let named = documents.filter { TutorWorkspace.mentions($0.title, in: question) }
+        if !named.isEmpty { documents = named }
+        if documents.count == 1 { return documents.first }
+        return documents.first { $0.id == selected }
+    }
+}
+
+extension TutorCatalog {
+    private func searchable(_ file: BoardBlock) -> Bool {
+        file.supportsMarkup || (file.kind == .recording && allowedRecordings.contains(file.id)
+                                  && file.recording?.transcript.isEmpty == false)
+    }
+
+    var canSearch: Bool {
+        searches.count < 2 && reads.count < min(limit, 2) && items.contains(where: searchable)
+    }
+
+    var searchContext: String { searches.map { $0.message }.joined(separator: "\n").tutorLimit(900) }
+
+    /// Resolve unambiguous page requests on the device so the first round already has the right page.
+    @MainActor
+    mutating func prefetch(question: String, current: [BoardBlock]) async throws {
+        let pages = TutorSources.requestedPages(question)
+        guard !pages.isEmpty, reads.count < min(limit, 2),
+              !["不要", "不看", "别看", "別看", "不用", "除外", "跳过", "跳過", "exclude", "except", "do not", "don't", "skip"]
+                .contains(where: { question.localizedStandardContains($0) }),
+              let file = TutorSources.target(in: items, question: question, selected: selectedID),
+              let index = items.firstIndex(where: { $0.id == file.id }) else { return }
+        for page in pages where reads.count < min(limit, 2) {
+            guard page <= Documents.pageCount(file) else {
+                throw TutorError("指定的页码超出范围，请检查页码。")
+            }
+            try Task.checkCancellation()
+            try await inspectRequested(["ref": index + 1, "page": page], current: current, allowedVideo: nil)
+        }
+    }
+
+    /// Searching is limited separately from reading. One query returns references to at most
+    /// four candidates, never a dump of pages or a full transcript.
+    @MainActor
+    mutating func searchRequested(_ value: TutorJSON, current: [BoardBlock]) async throws {
+        let (ref, file) = try target(value, current: current)
+        guard canSearch, searchable(file), let query = (value["query"] as? String)?.tutorTrim,
+              !query.isEmpty, query.utf16.count <= 96, query.rangeOfCharacter(from: .controlCharacters) == nil, TutorWorkspace.safe(query) else {
+            throw TutorError("无法检索这份资料，请检查授权或指定页码。")
+        }
+        let key = BoardSearchIndex.fold(query)
+        let prefix = "ref=\(ref) "
+        if searches.contains(where: { $0.ref == ref && $0.key == key }) {
+            searches.append((ref, key, prefix + "Duplicate query. Use existing page candidates."))
+            return
+        }
+        let results = try await TutorPageSearch.shared.run(file, query: query, recognize: recognize, semantic: semantic)
+        try Task.checkCancellation()
+        searches.append((ref, key, prefix + results))
+    }
+}
+
+private actor TutorPageSearch {
+    static let shared = TutorPageSearch()
+    private struct Hit {
+        let score: Int
+        let page: Int
+        let text: String
+    }
+
+    // Manual, text-only lookups must still work on battery saver and while recording.
+    private func yieldToInput() async throws {
+        try Task.checkCancellation()
+        do { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
+        catch {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    func run(_ file: BoardBlock, query: String, recognize: Bool, semantic: Bool) async throws -> String {
+        let phrase = BoardSearchIndex.fold(query)
+        let terms = TutorWorkspace.terms(query) + SemanticSearch.terms(query)
+        let words = Set(terms.filter { $0 != phrase && $0.count >= 2 })
+        var matches = [Hit]()
+        var passages = [BoardSearchIndex.Entry]()
+        var scanned = false
+        func consider(_ original: String, page: Int, time: Double? = nil) {
+            let text = original.tutorLimit(32_000)
+            guard !text.isEmpty, TutorWorkspace.safe(text) else { return }
+            let folded = BoardSearchIndex.fold(text)
+            let exact = folded.contains(phrase)
+            let found = words.filter { folded.contains($0) }
+            guard exact || !found.isEmpty else {
+                if semantic && time == nil && passages.count < 512 {
+                    passages.append(.init(text: text.tutorLimit(180), label: "", point: .zero, page: page))
+                }
+                return
+            }
+            let score = (exact ? 100 : 0) + found.count
+            guard matches.count < 4 || score > (matches.last?.score ?? 0) else { return }
+            let term = exact ? phrase : (found.max { $0.count < $1.count } ?? phrase)
+            let context = BoardSearchIndex.excerpt(text, matching: term) ?? text
+            let clock = time.map { " @" + Recording.clock($0) } ?? ""
+            matches.append(Hit(score: score, page: page, text: clock + " " + context.tutorLimit(56)))
+            matches.sort { $0.score == $1.score ? $0.page < $1.page : $0.score > $1.score }
+            if matches.count > 4 { matches.removeLast() }
+        }
+        switch file.kind {
+        case .pdf:
+            let pdf = try Documents.document(file.data)
+            var blanks = [Int]()
+            for i in 0..<pdf.pageCount {
+                if i.isMultiple(of: 16) { try await yieldToInput() }
+                try Task.checkCancellation()
+                autoreleasepool {
+                    let text = pdf.page(at: i)?.string?.tutorTrim ?? ""
+                    if text.isEmpty { blanks.append(i) }
+                    else { consider(text, page: i + 1) }
+                }
+            }
+            // Native scanned pages have no text layer. Use installed Vision only with explicit
+            // recognition permission, and stop early once there are enough matching pages.
+            scanned = !blanks.isEmpty
+            if recognize && !matches.contains(where: { $0.score >= 100 }) {
+                for i in blanks {
+                    do { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
+                    catch { try Task.checkCancellation(); break }
+                    guard (try? SearchModel.checkPower()) != nil else { break }
+                    let text = autoreleasepool { () -> String? in
+                        guard let page = pdf.page(at: i),
+                              let image = page.thumbnail(of: CGSize(width: 1000, height: 1320), for: .cropBox).cgImage else { return nil }
+                        return try? BoardSearchIndex.tutorText(image)
+                    }
+                    if let text { consider(text, page: i + 1) }
+                    if matches.filter({ $0.score >= 100 }).count >= 2 { break }
+                }
+            }
+        case .recording:
+            for (i, cue) in (file.recording?.transcript ?? []).enumerated() {
+                if i.isMultiple(of: 128) { try await yieldToInput() }
+                consider(cue.display, page: i + 1, time: cue.time)
+            }
+        case .word, .presentation, .epub:
+            let count = Documents.pageCount(file)
+            for (i, text) in file.text.components(separatedBy: "\u{c}").prefix(count).enumerated() {
+                try Task.checkCancellation()
+                guard !text.hasPrefix("\u{2}") else { continue }
+                consider(text + "\n" + (file.notes[i] ?? ""), page: i + 1)
+            }
+        default: break
+        }
+        if matches.isEmpty && !passages.isEmpty && (try? SearchModel.checkPower()) != nil {
+            let ranked = try? await SemanticSearch().ranked(passages, query: query)
+            for (entry, _) in (ranked ?? []).prefix(4) {
+                if let page = entry.page {
+                    matches.append(Hit(score: 1, page: page, text: " ~ " + entry.text.tutorLimit(56)))
+                }
+            }
+        }
+        try Task.checkCancellation()
+        guard !matches.isEmpty else {
+            return scanned ? "No matches in searchable text. Some pages are scans. Ask for a page number." : "No matches."
+        }
+        return matches.map { "page=\($0.page)\($0.text)" }.joined(separator: " | ").tutorLimit(396)
+    }
+}

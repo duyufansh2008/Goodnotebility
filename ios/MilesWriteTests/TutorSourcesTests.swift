@@ -1,0 +1,112 @@
+import UIKit
+import XCTest
+@testable import MilesWrite
+
+final class TutorSourcesTests: XCTestCase {
+    func testExplicitPagesAndAmbiguity() {
+        XCTAssertEqual(TutorSources.requestedPages("有 200 页的 PDF，请解释第五页"), [5])
+        XCTAssertEqual(TutorSources.requestedPages("第 37 和 42 页"), [37, 42])
+        XCTAssertEqual(TutorSources.requestedPages("第一百零三頁與第二百頁"), [103, 200])
+        XCTAssertEqual(TutorSources.requestedPages("Explain pages 11 and 12; also #18"), [11, 12])
+        XCTAssertEqual(TutorSources.requestedPages("PDF #5"), [5])
+        XCTAssertEqual(TutorSources.requestedPages("p. 4 and page 4"), [4])
+        XCTAssertTrue(TutorSources.requestedPages("第 5 题，面积为 200 平方米").isEmpty)
+        let a = BoardBlock(kind: .pdf, title: "Physics.pdf")
+        let b = BoardBlock(kind: .pdf, title: "Chemistry.pdf")
+        XCTAssertNil(TutorSources.target(in: [a, b], question: "PDF 第5页", selected: nil))
+        XCTAssertEqual(TutorSources.target(in: [a, b], question: "PDF 第5页", selected: b.id), b)
+        XCTAssertEqual(TutorSources.target(in: [a, b], question: "Physics page 5", selected: b.id), a)
+    }
+
+    @MainActor
+    func testTwoHundredPagesStayLocalUntilRead() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 320, height: 360)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for number in 1...200 {
+                context.beginPage()
+                let line = number == 187 ? "Photosynthesis" : "Section \(number)"
+                (line as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
+        }
+        let file = BoardBlock(kind: .pdf, title: "Biology.pdf", data: data)
+        let image = BoardBlock(kind: .image, title: "Leaf.png")
+        let voice = BoardBlock(kind: .recording, title: "Lesson")
+        let privateText = BoardBlock(kind: .text, title: "Private", text: "Unrelated notes")
+        let blocks = [file, image, voice, privateText]
+        let entries = TutorSources.catalog(blocks, question: "Which chapter explains plant nutrition?",
+                                           selected: nil, video: nil)
+        XCTAssertEqual(entries.count, 3)
+        var catalog = TutorCatalog(entries)
+        let directory = try XCTUnwrap(catalog.json["items"] as? [TutorJSON])
+        let pdf = try XCTUnwrap(directory.first { $0["kind"] as? String == "pdf" })
+        XCTAssertEqual(pdf["pages"] as? Int, 200)
+        XCTAssertTrue(directory.contains { $0["kind"] as? String == "audio_locked" })
+        XCTAssertFalse(catalog.json.description.contains("Photosynthesis"))
+        XCTAssertFalse(catalog.json.description.contains("Unrelated"))
+        XCTAssertFalse(catalog.json.description.contains(file.id))
+        let ref = try XCTUnwrap(pdf["ref"] as? Int)
+        let search: TutorJSON = ["ref": ref, "query": "photosynthesis"]
+        try await catalog.searchRequested(search, current: blocks)
+        XCTAssertTrue(catalog.searchContext.contains("page=187"))
+        XCTAssertFalse(catalog.searchContext.contains("Section 1"))
+        XCTAssertTrue(catalog.reads.isEmpty)
+        try await catalog.searchRequested(search, current: blocks)
+        XCTAssertFalse(catalog.canSearch)
+        try await catalog.inspectRequested(["ref": ref, "page": 187], current: blocks, allowedVideo: nil)
+        XCTAssertTrue((catalog.reads.first?["text"] as? String)?.contains("Photosynthesis") == true)
+        XCTAssertEqual(catalog.references.first?.page, 186)
+        try await catalog.prefetch(question: "PDF 第五页", current: blocks)
+        XCTAssertEqual(catalog.reads.count, 2)
+        XCTAssertEqual(catalog.references.last?.page, 4)
+        XCTAssertThrowsError(try catalog.inspect(["ref": ref, "page": 3], current: blocks))
+        XCTAssertThrowsError(try catalog.check(current: [image, voice]))
+    }
+
+    @MainActor
+    func testReadBudgetPrecedenceAndUnavailablePage() async throws {
+        let file = BoardBlock(kind: .presentation, title: "Lesson.pptx", text: "a\u{c}b\u{c}c")
+        var catalog = TutorCatalog([file])
+        catalog.limit = 1
+        try await catalog.prefetch(question: "跳过第2页", current: [file])
+        XCTAssertTrue(catalog.reads.isEmpty)
+        do {
+            try await catalog.prefetch(question: "第4页", current: [file])
+            XCTFail("An invalid page must not be silently replaced by the first page")
+        } catch { XCTAssertTrue(error is TutorError) }
+        try await catalog.prefetch(question: "第2和3页", current: [file])
+        catalog.include([TutorExcerpt(bookID: UUID(), blockID: nil, page: nil, point: .zero, label: "Other", text: "another result")])
+        XCTAssertEqual(catalog.reads.count, 1)
+        XCTAssertEqual(catalog.reads.first?["text"] as? String, "b")
+        XCTAssertTrue(catalog.excerpts.isEmpty)
+        XCTAssertFalse(catalog.canSearch)
+    }
+
+    @MainActor
+    func testRecordingRequiresIndividualOptInAndReferencesExactTime() async throws {
+        var note = Recording()
+        note.transcript = [.init(time: 0, text: "opening"), .init(time: 42.75, text: "old line", edited: "Newton")]
+        let file = BoardBlock(kind: .recording, title: "Physics", recording: note)
+        var catalog = TutorCatalog([file])
+        let read: TutorJSON = ["ref": 1, "page": 2]
+        XCTAssertFalse(catalog.canSearch)
+        do {
+            try await catalog.inspectRequested(read, current: [file], allowedVideo: nil)
+            XCTFail("Unapproved recording")
+        } catch { XCTAssertTrue(error is TutorError) }
+        catalog.allowedRecordings.insert(file.id)
+        XCTAssertTrue(catalog.canSearch)
+        try await catalog.searchRequested(["ref": 1, "query": "Newton"], current: [file])
+        XCTAssertTrue(catalog.searchContext.contains("page=2"))
+        try await catalog.inspectRequested(read, current: [file], allowedVideo: nil)
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: catalog.json), as: UTF8.self)
+        XCTAssertTrue(json.contains("Newton"))
+        XCTAssertFalse(json.contains("opening"))
+        XCTAssertFalse(json.contains("old line"))
+        XCTAssertFalse(json.contains("audio_locked"))
+        XCTAssertEqual(catalog.references.last?.seconds, 42.75)
+        XCTAssertThrowsError(try catalog.edit(["ref": 1, "change": ["action": "rename", "name": "Other"]], current: [file]))
+        var changed = file
+        changed.recording?.transcript[1].edited = "another edit"
+        XCTAssertThrowsError(try catalog.check(current: [changed]))
+    }
+}
