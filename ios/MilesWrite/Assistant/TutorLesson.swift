@@ -70,7 +70,7 @@ extension TutorThread {
             let folded = BoardSearchIndex.fold(note.text)
             return (terms.filter { folded.contains($0) }.count, note)
         }.sorted { $0.0 > $1.0 }
-        let memory = ranked.prefix(6).map { "学习笔记 · " + $0.1.text }
+        let memory = ranked.filter { $0.0 > 0 }.prefix(6).map { "学习笔记 · " + $0.1.text }
         return ([ink, recognized] + memory).filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
     }
 }
@@ -125,12 +125,15 @@ struct TutorReview: Identifiable {
     let excerpts: [TutorExcerpt]
     let items: [BoardBlock]
     let resume: CheckedContinuation<Set<String>?, Never>
+    var memory: String = ""
+    var attachments: Int = 0
 }
 
 struct TutorReviewView: View {
     let review: TutorReview
     let finish: (Set<String>?) -> Void
     @State private var excluded = Set<String>()
+    @State private var allowedAudio = Set<String>()
 
     var body: some View {
         NavigationStack {
@@ -138,7 +141,13 @@ struct TutorReviewView: View {
                 Section {
                     Text(verbatim: review.destination)
                 } header: { Text("本次发送到") } footer: {
-                    Text("取消勾选可排除资料。画面、提问、附件和本对话上下文仍会一起发送。")
+                    Text("只发送勾选的目录和需要的资料。录音默认只显示名称，另行允许才能读取转写，音频始终留在本机。")
+                    Text("本次还可读取 \(max(0, 2 - review.attachments)) 项资料")
+                }
+                if !review.memory.isEmpty {
+                    Section("个人记忆与学习笔记") {
+                        row("@context", title: String(localized: "附带以下内容"), detail: review.memory)
+                    }
                 }
                 if !review.excerpts.isEmpty {
                     Section("检索摘录") {
@@ -151,7 +160,12 @@ struct TutorReviewView: View {
                     Section("允许模型按需查看") {
                         ForEach(review.items) { item in
                             row(item.id, title: item.title.isEmpty ? String(item.text.prefix(48)) : item.title,
-                                detail: item.kind.rawValue)
+                                detail: item.kind.rawValue + (item.supportsMarkup ? " · " + String(Documents.pageCount(item)) : ""))
+                            if item.kind == .recording, !excluded.contains(item.id), item.recording?.transcript.isEmpty == false {
+                                Toggle("允许查阅这段转写", isOn: Binding(get: { allowedAudio.contains(item.id) }, set: { enabled in
+                                    if enabled { allowedAudio.insert(item.id) } else { allowedAudio.remove(item.id) }
+                                }))
+                            }
                         }
                     }
                 }
@@ -159,7 +173,10 @@ struct TutorReviewView: View {
             .navigationTitle("核对资料").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { finish(nil) } }
-                ToolbarItem(placement: .confirmationAction) { Button("发送") { finish(excluded) } }
+                ToolbarItem(placement: .confirmationAction) { Button("发送") {
+                        let locked = review.items.filter { $0.kind == .recording && !allowedAudio.contains($0.id) }
+                        finish(excluded.union(locked.map { "@audio." + $0.id }))
+                    } }
             }
         }
     }

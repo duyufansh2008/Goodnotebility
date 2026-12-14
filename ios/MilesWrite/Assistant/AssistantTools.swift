@@ -6,6 +6,7 @@ struct TutorEdit {
     let original: BoardBlock
     let result: BoardBlock
     let summary: String
+    var overwritesFormula: Bool = false
 }
 
 extension Tutor {
@@ -23,6 +24,7 @@ extension Tutor {
     static func edit(_ original: BoardBlock, change: TutorJSON) throws -> TutorEdit {
         var result = original
         var summary = ""
+        var overwritesFormula = false
         switch change["action"] as? String {
         case "rewrite":
             guard original.kind == .text, let text = change["text"] as? String,
@@ -46,6 +48,10 @@ extension Tutor {
                 summary += "\(UnicodeScalar(64 + c)!)\(r)  \(result.rows[r-1][c-1]) → \(text)\n"
                 result.rows[r-1][c-1] = text
                 let index = (r - 1) * 12 + c - 1
+                if let formula = original.formulaCells?[index] {
+                    overwritesFormula = true
+                    summary += String(localized: "将替换公式") + " " + formula + "\n"
+                }
                 result.formulaCells?[index] = nil
                 if let number = value["value"] as? NSNumber {
                     if result.numberCells == nil { result.numberCells = [:] }
@@ -53,6 +59,12 @@ extension Tutor {
                 } else { result.numberCells?[index] = nil }
             }
             SheetFormula.recalculate(&result)
+            for index in (result.formulaCells ?? [:]).keys.sorted() {
+                let r = index / 12, c = index % 12
+                guard result.rows.indices.contains(r), result.rows[r].indices.contains(c),
+                      result.rows[r][c] != original.rows[r][c] else { continue }
+                summary += "\(UnicodeScalar(65 + c)!)\(r + 1)  \(original.rows[r][c]) → \(result.rows[r][c])\n"
+            }
         case "transform":
             guard let scale = change["scale"] as? Double, (0.1...10).contains(scale),
                   let degrees = change["degrees"] as? Double, abs(degrees) <= 360 else { throw TutorError() }
@@ -64,7 +76,7 @@ extension Tutor {
             summary = "\(original.title) ×\(scale) · \(degrees)°"
         default: throw TutorError()
         }
-        return TutorEdit(original: original, result: result, summary: summary)
+        return TutorEdit(original: original, result: result, summary: summary, overwritesFormula: overwritesFormula)
     }
 
     static func textBlock(_ text: String) throws -> BoardBlock {

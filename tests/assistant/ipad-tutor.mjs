@@ -4,7 +4,7 @@ import {boardContext, tutorTools, interactivePrompt, studyInstructions} from '..
 
 const bundled = JSON.parse(readFileSync(new URL('../../ios/MilesWrite/TutorTools.json',import.meta.url)));
 assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions});
-assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,6);
+assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,7);
 const item = (kind,ref=1,pages=1)=>({kind,ref,name:'示例',pages,page:1,selected:false,visible:false});
 const read = (ref=1,page=1)=>({ref,page,text:'资料'});
 function query(items,reads,attached=0){

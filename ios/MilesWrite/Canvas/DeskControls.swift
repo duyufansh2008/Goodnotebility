@@ -272,16 +272,18 @@ extension WritingDesk {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
                    placement: tutorPlacement) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.blocks.filter { $0.kind != .recording } }, apply: { board.apply($0) },
+                              snapshot: { board.snapshot() }, blocks: { board.blocks }, apply: { board.apply($0) },
                               focus: $tutorFocus, inkContext: { TutorFocus.describe(board.drawing, within: board.visible) },
                               insert: { item, box in board.addLesson(item, beside: box) },
                               annotate: { item, box in try board.annotateLesson(item, around: box) },
+                              drawing: { board.drawing }, viewport: { board.visible },
+                              insertHandout: { items, anchor in try board.addHandout(items, beside: anchor) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
-                              locate: { id, page in
+                              locate: { id, page, seconds in
                                   guard let block = board.blocks.first(where: { $0.id == id }) else { return }
                                   navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
-                                                       block: id, page: page))
+                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) }))
                                   tutorVisible = false
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
                                   tutorVisible = false
