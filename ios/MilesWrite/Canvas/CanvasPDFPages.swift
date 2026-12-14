@@ -6,6 +6,8 @@ final class CanvasPDFPages {
     private var pdfStrips = [String: PDFPageStrip]()
     private var pdfViews = [String: [Int: PDFPageTile]]()
 
+    var mountedIDs: Dictionary<String, [Int: PDFPageTile]>.Keys { pdfViews.keys }
+
     func invalidateLayout(_ id: String) {
         pdfStrips.removeValue(forKey: id)
     }

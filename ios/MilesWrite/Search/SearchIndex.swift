@@ -56,6 +56,11 @@ actor BoardSearchIndex {
     }
     private var engine: PaddleSearch?
     private var preparation = 0
+    func retireEngine() {
+        preparation += 1
+        engine = nil
+    }
+
     func closeWorkspace() {
         epoch += 1
         index = nil
@@ -68,17 +73,20 @@ actor BoardSearchIndex {
             return
         }
         if engine?.model == model { return }
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let attempt = preparation
         engine = nil
         try await SearchAsset.download(model, progress: progress)
         try SearchModel.checkPower()
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
         guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
     }
 
     /// Chat can reuse locally installed image recognition, but never downloads it.
-    func prepareForTutor() throws {
+    func prepareForTutor() async throws {
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let model = SearchModel.initial
         try SearchModel.checkPower()
         if engine?.model == model { return }
@@ -131,6 +139,7 @@ actor BoardSearchIndex {
 
     func transcribe(_ drawing: PKDrawing, rect: CGRect) async throws -> String {
         try SearchModel.checkPower()
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let selected = Self.selection(drawing, rect: rect)
         guard !selected.strokes.isEmpty else { return "" }
         if #available(iOS 27.0, *) {
@@ -138,7 +147,7 @@ actor BoardSearchIndex {
             await recognizer.updateDrawing(selected)
             if let text = await recognizer.recognizedText(), !text.isEmpty { return text }
         }
-        return try Self.recognizeInk(selected).map(\.text).joined(separator: "\n")
+        return try await recognizeInk(selected).map(\.text).joined(separator: "\n")
     }
 
     // Keep the old per-workspace deletion action for upgrades. Never sample new strokes.
@@ -154,8 +163,9 @@ actor BoardSearchIndex {
     func warm(_ book: Notebook) async {
         do {
             try SearchModel.checkPower()
-            try await update(book, ink: false)
-            try await update(book, ink: true)
+            try await LocalWorkScheduler.shared.checkpoint(.indexing)
+            try await update(book, ink: false, background: true)
+            try await update(book, ink: true, background: true)
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
@@ -220,10 +230,12 @@ actor BoardSearchIndex {
     }
 
     @discardableResult
-    func update(_ book: Notebook, ink: Bool, refresh: Bool = false) async throws -> CGPoint {
+    func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
+        let modelGeneration = preparation
+        if ink { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
@@ -232,8 +244,11 @@ actor BoardSearchIndex {
         if ink {
             try await recognizeBoard(board, into: &parts)
         } else {
-            for item in board.blocks {
+            for (index, item) in board.blocks.enumerated() {
                 try Task.checkCancellation()
+                if background && (index.isMultiple(of: 16) || item.data != nil) {
+                    try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                }
                 // Avoid parsing untouched PDF and Office files on a handwriting save.
                 var content = item
                 content.recording?.clips = []
@@ -247,9 +262,11 @@ actor BoardSearchIndex {
                 if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
         }
+        if background { try await LocalWorkScheduler.shared.checkpoint(.indexing) }
         try Task.checkCancellation()
-        guard generation == epoch else { throw CancellationError() }
+        guard generation == epoch, !ink || modelGeneration == preparation else { throw CancellationError() }
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
+        if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
         return board.center
     }
@@ -377,9 +394,10 @@ actor BoardSearchIndex {
         var last: TimeInterval
     }
 
-    static func lines(_ drawing: PKDrawing) throws -> [Line] {
+    private func lines(_ drawing: PKDrawing) async throws -> [Line] {
         var rows = [Line]()
-        for stroke in drawing.strokes {
+        for (index, stroke) in drawing.strokes.enumerated() {
+            if index.isMultiple(of: 64) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try SearchModel.checkPower()
             let b = stroke.renderBounds
             guard b.midX.isFinite, b.midY.isFinite, b.width > 0, b.height > 0 else { continue }
@@ -437,7 +455,8 @@ actor BoardSearchIndex {
     private func handwriting(_ drawing: PKDrawing, block: BoardBlock? = nil, page: Int? = nil,
                              into parts: inout Parts) async throws {
         let version = inkVersion + Locale.preferredLanguages.joined(separator: ",")
-        for row in try Self.lines(drawing) {
+        for row in try await lines(drawing) {
+            try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()
             let line = PKDrawing(strokes: row.strokes)
             let id = "\(version):\(block?.id ?? ""):\(page ?? -1):\(String(describing: block?.frame)):" +
@@ -455,7 +474,7 @@ actor BoardSearchIndex {
                                      alternatives: variants.map { [$0] } ?? [], bounds: row.bounds)]
                 }
             }
-            if results.isEmpty { results = try Self.recognizeInk(line) }
+            if results.isEmpty { results = try await recognizeInk(line) }
             if let block {
                 results = results.map { Entry(text: $0.text, label: searchText("手写批注"), point: point,
                                              block: block.id, page: page, alternatives: $0.alternatives) }
@@ -468,6 +487,7 @@ actor BoardSearchIndex {
     private func recognizeBoard(_ board: Board, into parts: inout Parts) async throws {
         try await handwriting(board.drawing, into: &parts)
         for item in board.blocks {
+            try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()
             if let annotations = item.markupInk {
                 for (page, bytes) in annotations where (0..<1000).contains(page) {
@@ -480,20 +500,22 @@ actor BoardSearchIndex {
             if parts.reuse(key) { continue }
             var rows = [Entry]()
             if item.kind == .image {
-                try autoreleasepool {
-                    guard let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage else { return }
-                    rows = try engine.scan(image, frame: item.frame).map {
+                if let image = autoreleasepool(invoking: { Documents.thumbnail(data, maxPixel: 1800)?.cgImage }) {
+                    rows = try await engine.scan(image, frame: item.frame).map {
                         Entry(text: $0.text, label: searchText("图片"), point: $0.point, block: item.id, alternatives: $0.alternatives)
                     }
                 }
             } else if let pdf = try? Documents.document(data) {
                 for pageIndex in 0..<pdf.pageCount {
+                    try await LocalWorkScheduler.shared.checkpoint(.recognition)
                     try SearchModel.checkPower()
-                    try autoreleasepool {
+                    let image: CGImage? = autoreleasepool {
                         guard let page = pdf.page(at: pageIndex),
-                              page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
-                              let image = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage else { return }
-                        for result in try engine.scan(image, frame: item.frame) {
+                              page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false else { return nil }
+                        return page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage
+                    }
+                    if let image {
+                        for result in try await engine.scan(image, frame: item.frame) {
                             rows.append(Entry(text: result.text, label: searchText("扫描件"),
                                               point: CGPoint(x: item.frame.midX, y: item.frame.midY), block: item.id,
                                               page: pageIndex, alternatives: result.alternatives))
@@ -518,10 +540,10 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    private static func recognizeInk(_ drawing: PKDrawing) throws -> [Entry] {
+    private func recognizeInk(_ drawing: PKDrawing) async throws -> [Entry] {
         var entries: [Entry] = []
-        for cell in inkTiles(drawing) {
-            try Task.checkCancellation()
+        for cell in Self.inkTiles(drawing) {
+            try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try autoreleasepool {
                 let tile = cell.insetBy(dx: -50, dy: -40)
                 let format = UIGraphicsImageRendererFormat()
@@ -539,7 +561,7 @@ actor BoardSearchIndex {
                     context.cgContext.endTransparencyLayer()
                 }
                 if let bitmap = image.cgImage {
-                    entries += try recognize(bitmap, frame: tile).filter { cell.contains($0.point) }
+                    entries += try Self.recognize(bitmap, frame: tile).filter { cell.contains($0.point) }
                 }
             }
         }

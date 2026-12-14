@@ -208,6 +208,7 @@ final class PaperView: UIView {
 
 @MainActor
 final class FrameMonitor: NSObject {
+    weak var screen: UIScreen?
     private var link: CADisplayLink?
     private var start: TimeInterval = 0
     private var frames = 0
@@ -215,6 +216,30 @@ final class FrameMonitor: NSObject {
     private(set) var worst: TimeInterval = 0
     // Fixed-size ring of real display callback intervals during canvas activity.
     private(set) var intervals: [TimeInterval] = []
+    private(set) var inputSamples = [TimeInterval]()
+    private var inputSlot = 0
+    private(set) var displayHz = 0
+    private(set) var targetHz = 0
+
+    func recordInput(_ elapsed: TimeInterval) {
+        guard enabled, elapsed.isFinite, elapsed > 0 else { return }
+        if inputSamples.count < 1200 { inputSamples.append(elapsed) }
+        else {
+            inputSamples[inputSlot] = elapsed
+            inputSlot = (inputSlot + 1) % inputSamples.count
+        }
+    }
+
+    var recentIntervals: [TimeInterval] {
+        Self.tail(intervals, next: slot)
+    }
+
+    static func tail(_ values: [TimeInterval], next: Int) -> [TimeInterval] {
+        let n = min(60, values.count)
+        guard n > 0 else { return [] }
+        return (0..<n).map { values[(next + values.count - n + $0) % values.count] }
+    }
+
     enum Activity: String, CaseIterable { case writing = "书写", pan = "平移", zoom = "缩放" }
     private var actions = [Activity]()
     private var action = Activity.writing
@@ -246,6 +271,9 @@ final class FrameMonitor: NSObject {
         stop()
         intervals.removeAll(keepingCapacity: true)
         slot = 0
+        inputSlot = 0
+        inputSamples.removeAll(keepingCapacity: true)
+        targetHz = 0
         actions.removeAll(keepingCapacity: true)
         fps = 0
         worst = 0
@@ -261,7 +289,9 @@ final class FrameMonitor: NSObject {
         activity = CACurrentMediaTime()
         guard link == nil else { return }
         let driver = CADisplayLink(target: self, selector: #selector(frame))
-        let maxHz = Float(min(lowPower ? 60 : 120, UIScreen.main.maximumFramesPerSecond))
+        displayHz = screen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+        targetHz = min(lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 120, displayHz)
+        let maxHz = Float(targetHz)
         driver.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maxHz), maximum: maxHz, preferred: maxHz)
         driver.add(to: .main, forMode: .common)
         link = driver

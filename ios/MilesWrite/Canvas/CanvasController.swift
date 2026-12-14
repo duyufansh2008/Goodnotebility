@@ -24,12 +24,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
+    private var blockIndex: CanvasSpatialIndex?
+    private var strokeIndex: CanvasSpatialIndex?
     let voice = RecordingSession()
     private let store: BoardStore
     private(set) var ready = false
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
-    private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .utility)
+    private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
     private var revision = 0
     private var previous = Instrument.eraser
     private var fingerDrawing = false
@@ -211,6 +213,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // Keep unchanged tiles mounted so the current document never flashes blank.
         let retained = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for item in blocks where retained[item.id] != item { unload(item.id) }
+        blockIndex = nil
         blocks = items
         install(drawing)
         positionObjects()
@@ -252,17 +255,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         turn.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         canvas.addGestureRecognizer(turn)
         trace.delegate = self
+        trace.monitor = meter
         tiles.attach(canvas)
         liveInk.attach(to: canvas)
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready else { return }
+            if !samples.samples.isEmpty {
+                self.meter.tick(lowPower: self.lowPower, action: .writing)
+            }
             if self.instrument == .eraser {
                 self.erase(samples, commit: false)
                 return
             }
             guard self.usesWebInk else { return }
             self.cursor.hideTip()
-            self.meter.tick(lowPower: self.lowPower, action: .writing)
             self.liveInk.update(samples, in: self)
         }
         trace.onEnd = { [weak self] samples, _ in
@@ -322,6 +328,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let screen = view.window?.screen { meter.screen = screen }
         guard !ready, status != .unreadable, !canvas.bounds.isEmpty else { return }
         for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
                      .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
@@ -344,6 +351,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             tools = board.tools
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
             inkGroups = board.inkGroups
+            blockIndex = nil
             blocks = board.blocks
             install(board.drawing)
             canvas.accessibilityValue = String(board.drawing.strokes.count)
@@ -556,13 +564,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         for point in samples.dropFirst() { path.addLine(to: point.point) }
         path.closeSubpath()
         let bounds = path.boundingBoxOfPath
-        let selected = drawing.strokes.filter { stroke in
-            guard bounds.intersects(stroke.renderBounds) else { return false }
-            return stroke.path.contains { path.contains($0.location.applying(stroke.transform), using: .evenOdd) }
+        let strokes = drawing.strokes
+        if strokeIndex == nil, strokes.count >= 256 {
+            strokeIndex = CanvasSpatialIndex(strokes.map(\.renderBounds))
+        }
+        let candidates = strokeIndex?.candidates(in: bounds) ?? Array(strokes.indices)
+        let selected = candidates.compactMap { index -> PKStroke? in
+            let stroke = strokes[index]
+            guard bounds.intersects(stroke.renderBounds),
+                  stroke.path.contains(where: { path.contains($0.location.applying(stroke.transform), using: .evenOdd) })
+            else { return nil }
+            return stroke
         }
         let groups = Set(selected.compactMap { inkGroups[$0.groupKey] })
+        guard !groups.isEmpty else {
+            inkSelection = selected.isEmpty ? nil : PKDrawing(strokes: selected)
+            return
+        }
         let members = Set(selected.map(\.groupKey))
-        let all = drawing.strokes.filter { stroke in
+        let all = strokes.filter { stroke in
             members.contains(stroke.groupKey) || (inkGroups[stroke.groupKey].map(groups.contains) ?? false)
         }
         inkSelection = all.isEmpty ? nil : PKDrawing(strokes: all)
@@ -602,6 +622,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func install(_ drawing: PKDrawing) {
+        strokeIndex = nil
         tiles.reset()
         let strokes = drawing.strokes
         var split = strokes.endIndex
@@ -642,6 +663,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func committedInkChanged() {
+        strokeIndex = nil
         tiles.position(canvas)
         canvas.accessibilityValue = String(canvas.drawing.strokes.count + tiles.strokes.count)
         changed()
@@ -657,6 +679,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        strokeIndex = nil
         inkSelection = nil
         if voice.capturing, !usesWebInk, let stroke = canvasView.drawing.strokes.last { voice.wrote(stroke) }
         canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
@@ -724,6 +747,29 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         activeSurface = nil
     }
 
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        strokeIndex = nil
+        blockIndex = nil
+        tiles.trim()
+    }
+
+    private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {
+        // Keep a linear fast path for the typical small board. A drag changes
+        // only its preview, never the index of committed world coordinates.
+        if blockIndex == nil, blocks.count >= 32 {
+            blockIndex = CanvasSpatialIndex(blocks.map(\.canvasBounds))
+        }
+        var indices = blockIndex?.candidates(in: rect) ?? Array(blocks.indices)
+        if includeMoving, let moving, moving.id != recordingDraft?.id,
+           let index = blocks.firstIndex(where: { $0.id == moving.id }), !indices.contains(index) {
+            indices.append(index)
+        }
+        var result = indices.map { ($0, blocks[$0]) }
+        if let recordingDraft { result.append((blocks.count, recordingDraft)) }
+        return result
+    }
+
     private func positionObjects() {
         tiles.position(canvas)
         if let surface = activeSurface,
@@ -734,20 +780,23 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
         let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
-        for (depth, item) in displayedBlocks.enumerated() {
+        let visibleItems = candidates(in: viewport, includeMoving: true)
+        let ids = Set(visibleItems.map { $0.1.id })
+        for id in Set(hosts.keys).union(pdfPages.mountedIDs) where !ids.contains(id) { unload(id) }
+        for (depth, item) in visibleItems {
             if item.pdfSizes != nil {
                 pdfPages.position(item, in: viewport, depth: CGFloat(depth),
                                   canvas: canvas, objects: objects, view: view,
                                   moving: moving, selected: selected)
                 continue
             }
-            let rect = item.id == moving?.id ? moving!.frame : item.frame
-            let buffer = item.rotation == 0 ? 0 : max(rect.width, rect.height) / 2
-            guard viewport.intersects(rect.insetBy(dx: -buffer, dy: -buffer)) else {
+            let current = item.id == moving?.id ? moving! : item
+            let rect = current.frame
+            guard viewport.intersects(current.canvasBounds) else {
                 unload(item.id)
                 continue
             }
-            if hosts[item.id] == nil { refresh(item.id) }
+            if hosts[item.id] == nil { mount(item) }
             guard let layer = hosts[item.id]?.view else { continue }
             layer.isHidden = false
             layer.layer.zPosition = CGFloat(depth)
@@ -786,8 +835,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
     private func refresh(_ id: String?) {
-        guard let id, let item = displayedBlocks.first(where: { $0.id == id }) else { return }
-        guard item.pdfSizes == nil else { return }
+        guard let id, hosts[id] != nil, let item = displayedBlocks.first(where: { $0.id == id }),
+              item.pdfSizes == nil else { return }
+        mount(item)
+    }
+
+    private func mount(_ item: BoardBlock) {
+        let id = item.id
         if let activeSurface, activeSurface.id == id,
            let exercise = activeSurface.host as? UIHostingController<BlockContent> {
             exercise.rootView = BlockContent(block: item)
@@ -807,7 +861,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return CGPoint(x: location.x / canvas.zoomScale, y: location.y / canvas.zoomScale)
     }
     func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
-        for var item in displayedBlocks.reversed() {
+        let contact = CGRect(origin: p, size: .zero).insetBy(dx: -0.001, dy: -0.001)
+        for (_, candidate) in candidates(in: contact).reversed() {
+            var item = candidate
             if item.pdfSizes != nil {
                 let layout = pdfPages.strip(for: item)
                 let local = p.applying(item.worldToPDF)
@@ -1034,6 +1090,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
+        blockIndex = nil
         if old?.pdfSizes != nil || block?.pdfSizes != nil {
             pdfPages.invalidateLayout(id)
             if old?.data != block?.data || block?.pdfSizes == nil { unload(id) }

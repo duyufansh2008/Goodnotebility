@@ -592,3 +592,31 @@ extension DocsTests {
         XCTAssertEqual(try store.load().drawing.strokes.count, 1)
     }
 }
+
+extension DocsTests {
+    func testRotatedContinuousPDFIncludesLastWidePageInSpatialIndex() throws {
+        var file = BoardBlock(kind: .pdf, frame: CGRect(x: -400, y: 0, width: 200, height: 280), rotation: .pi / 3)
+        file.pdfSizes = [CGSize(width: 200, height: 280), CGSize(width: 900, height: 1500)]
+        let last = try XCTUnwrap(PDFPageStrip(file).pages.last)
+        let point = CGPoint(x: last.rect.maxX - 1, y: last.rect.maxY - 1).applying(file.worldToPDF.inverted())
+        XCTAssertFalse(file.frame.contains(point))
+        let window = CGRect(origin: point, size: CGSize(width: 1, height: 1))
+        XCTAssertEqual(CanvasSpatialIndex([file.canvasBounds]).candidates(in: window), [0])
+    }
+
+    func testPDFPageRasterLRUIncludesInkScaleAndCost() throws {
+        let small = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
+        let cg = try XCTUnwrap(small.cgImage)
+        let cost = cg.height * cg.bytesPerRow
+        var cache = PDFRasterCache(limit: cost * 2)
+        cache.insert(small, page: 0, edge: 256, ink: nil)
+        cache.insert(small, page: 1, edge: 256, ink: nil)
+        XCTAssertNil(cache.image(page: 0, edge: 512, ink: nil))
+        XCTAssertNil(cache.image(page: 0, edge: 256, ink: Data([1])))
+        XCTAssertNotNil(cache.image(page: 0, edge: 256, ink: nil))
+        cache.insert(small, page: 2, edge: 256, ink: nil)
+        XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil))
+        XCTAssertNotNil(cache.image(page: 0, edge: 256, ink: nil))
+        XCTAssertEqual(cache.cost, cost * 2)
+    }
+}

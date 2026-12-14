@@ -73,6 +73,7 @@ final class RecordingSession: ObservableObject {
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
+        LocalWorkScheduler.shared.register(self)
         anchor = store.url.appendingPathExtension("voice")
         transcriptionURL = store.url.appendingPathExtension("audio").appending(path: "transcription.plist")
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
@@ -353,8 +354,12 @@ final class RecordingSession: ObservableObject {
         let id = itemID
         let take = liveID ?? note?.take
         if liveID == nil { busy = String(localized: "正在本机转写…"); tab = 0 }
-        speech = Task { [weak self] in
+        speech = Task(priority: liveID == nil ? .utility : .userInitiated) { [weak self] in
+            let scheduler = LocalWorkScheduler.shared
             do {
+                try await scheduler.beginSpeech(live: liveID != nil)
+                defer { scheduler.endSpeech() }
+                if liveID == nil { try await scheduler.checkpoint(.recordedSpeech) }
                 let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { [weak self] value in
                     Task { @MainActor in self?.caption = value }
                 }
@@ -391,7 +396,7 @@ final class RecordingSession: ObservableObject {
         let id = itemID
         error = ""
         expanded = true; tab = 1; busy = String(localized: "AI 助手正在提取重点…")
-        speech = Task { [weak self] in
+        speech = Task(priority: .background) { [weak self] in
             do {
                 let rows = try await SpeechNotes.summarize(data.transcript, account: account)
                 try Task.checkCancellation()

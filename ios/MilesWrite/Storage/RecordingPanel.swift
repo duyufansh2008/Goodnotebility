@@ -453,6 +453,7 @@ struct VoiceShare: UIViewControllerRepresentable {
 struct RecordButton: View {
     @ObservedObject var voice: RecordingSession
     let step: CGFloat
+    let horizontal: Bool
     let closePopups: () -> Void
 
     var body: some View {
@@ -464,7 +465,7 @@ struct RecordButton: View {
             Image(systemName: voice.capturing ? "stop.circle.fill" : "mic.fill")
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(voice.capturing ? Color.red : Color.primary)
-                .frame(width: 48, height: step).contentShape(Rectangle())
+                .frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio")

@@ -36,32 +36,81 @@ extension View {
     }
 }
 
-/// Geometry is shared by the dock and its flyouts, including split-screen windows.
+enum ToolbarEdge: String, CaseIterable {
+    case top, right, bottom, left
+    var horizontal: Bool { self == .top || self == .bottom }
+    var name: LocalizedStringKey {
+        switch self {
+        case .top: "顶部"
+        case .bottom: "底部"
+        case .left: "左侧"
+        case .right: "右侧"
+        }
+    }
+}
+
+/// All controls and flyouts use the same unobscured rectangle in window coordinates.
 struct DeskLayout {
     let safe: CGRect
+    let work: CGRect
     let dock: CGRect
+    let edge: ToolbarEdge
     let step: CGFloat
     let scrolls: Bool
 
-    init(size: CGSize, insets: EdgeInsets) {
+    init(size: CGSize, insets: EdgeInsets, edge: ToolbarEdge = .right) {
         let left = max(14, insets.leading), top = max(12, insets.top)
         let width = max(1, size.width - left - max(14, insets.trailing))
         let height = max(1, size.height - top - max(12, insets.bottom))
-        safe = CGRect(x: left, y: top, width: width, height: height)
-        // File, recording, assistant and settings sit alongside the drawing tools.
-        let slots = CGFloat(Instrument.allCases.count + 4)
-        step = min(48, max(44, (height - 8) / slots))
-        let full = slots * step + 8
-        scrolls = full > height + 0.01
-        let visible = min(full, height)
-        dock = CGRect(x: safe.maxX - 56, y: safe.midY - visible / 2, width: 56, height: visible)
+        self.init(safe: CGRect(x: left, y: top, width: width, height: height), edge: edge)
     }
 
-    var workWidth: CGFloat { max(1, dock.minX - 10 - safe.minX) }
-    var workCenter: CGFloat { safe.minX + workWidth / 2 }
-    var panelWidth: CGFloat { min(256, workWidth) }
-    var footerWidth: CGFloat { min(288, max(1, workWidth - 100)) }
-    var footerCenter: CGFloat { max(safe.midX, safe.minX + 100 + footerWidth / 2) }
+    init(safe: CGRect, edge: ToolbarEdge) {
+        self.safe = safe
+        self.edge = edge
+        let slots = CGFloat(Instrument.allCases.count + 4)
+        let length = edge.horizontal ? safe.width : safe.height
+        // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
+        step = min(48, max(44, (length - 52) / slots))
+        let full = slots * step + 52
+        scrolls = full > length + 0.01
+        let visible = min(full, length)
+        if edge.horizontal {
+            dock = CGRect(x: safe.midX - visible / 2, y: edge == .top ? safe.minY : safe.maxY - 56,
+                          width: visible, height: 56)
+        } else {
+            dock = CGRect(x: edge == .left ? safe.minX : safe.maxX - 56, y: safe.midY - visible / 2,
+                          width: 56, height: visible)
+        }
+        work = CGRect(x: safe.minX + (edge == .left ? 66 : 0), y: safe.minY + (edge == .top ? 66 : 0),
+                      width: max(1, safe.width - (edge.horizontal ? 0 : 66)),
+                      height: max(1, safe.height - (edge.horizontal ? 66 : 0)))
+    }
+
+    func nearest(to p: CGPoint) -> ToolbarEdge {
+        let distances: [(ToolbarEdge, CGFloat)] = [
+            (.left, p.x - safe.minX), (.right, safe.maxX - p.x),
+            (.top, p.y - safe.minY), (.bottom, safe.maxY - p.y)
+        ]
+        return distances.min { $0.1 < $1.1 }?.0 ?? edge
+    }
+
+    var workWidth: CGFloat { work.width }
+    var workCenter: CGFloat { work.midX }
+    var panelWidth: CGFloat { min(256, work.width) }
+    var footerWidth: CGFloat { min(288, max(1, work.width - 100)) }
+    var footerCenter: CGFloat {
+        min(work.maxX - footerWidth / 2, max(safe.midX, work.minX + 100 + footerWidth / 2))
+    }
+    func panelOrigin(width: CGFloat, slot: Int) -> CGPoint {
+        let offset = 48 + CGFloat(slot) * step
+        if edge.horizontal {
+            let x = min(work.maxX - width, max(work.minX, dock.minX + offset + (step - width) / 2))
+            return CGPoint(x: x, y: edge == .top ? work.minY : work.maxY)
+        }
+        let y = min(dock.minY + min(145, max(0, offset - 18)), max(work.minY, work.maxY - 280))
+        return CGPoint(x: edge == .left ? work.minX : work.maxX - width, y: y)
+    }
 
     func pickerWidth(focused: Bool) -> CGFloat {
         let reserved: CGFloat = 52 + (focused ? (workWidth >= 470 ? 150 : 52) : 0)
@@ -82,7 +131,7 @@ extension WritingDesk {
                                         leading: region.minX - window.minX + edges.leading,
                                         bottom: window.maxY - region.maxY + edges.bottom,
                                         trailing: window.maxX - region.maxX + edges.trailing)
-                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets))
+                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge))
             }
             .ignoresSafeArea(.container)
         }
@@ -107,7 +156,7 @@ extension WritingDesk {
             if meter && !filesOpen && !board.palette {
                 Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
                     .font(.caption.monospacedDigit()).padding(8).deskMaterial()
-                    .position(x: layout.workCenter, y: layout.safe.minY + (layout.workWidth < 780 ? 76 : 24))
+                    .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
             }
             if tutorVisible { tutor(in: size) }
@@ -127,6 +176,7 @@ extension WritingDesk {
                 }.id(block.id)
             }
         }
+        .coordinateSpace(name: "writing-desk")
         .buttonStyle(.plain)
     }
 
@@ -141,30 +191,31 @@ extension WritingDesk {
             boardPicker(width: layout.pickerWidth(focused: board.isFocused))
             if board.isFocused { exitFocusButton(width: layout.workWidth) }
         }
-        .foregroundStyle(Color.primary).offset(x: layout.safe.minX, y: layout.safe.minY)
-        history.offset(x: layout.safe.minX, y: layout.safe.maxY - 48)
+        .foregroundStyle(Color.primary).offset(x: layout.work.minX, y: layout.work.minY)
+        history.offset(x: layout.work.minX, y: layout.work.maxY - 48)
         statusBar(width: layout.footerWidth)
-            .position(x: layout.footerCenter, y: layout.safe.maxY - 24)
+            .position(x: layout.footerCenter, y: layout.work.maxY - 24)
         toolbar(layout)
-            .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.2), value: board.instrument)
-            .position(x: layout.dock.midX, y: layout.dock.midY)
     }
 
     @ViewBuilder private func toolPanels(_ layout: DeskLayout) -> some View {
         if board.palette {
             let width = min(228, layout.panelWidth)
             let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
-            let y = layout.dock.minY + min(145, max(0, CGFloat(slot) * layout.step - 18))
-            let top = min(y, max(layout.safe.minY, layout.safe.maxY - 280))
+            let origin = layout.panelOrigin(width: width, slot: slot)
+            let bottom = layout.edge == .bottom
             BrushPalette(board: board, finger: $fingerDrawing, width: width)
-                .frame(maxHeight: max(1, layout.safe.maxY - top), alignment: .top)
-                .offset(x: layout.dock.minX - 10 - width, y: top)
+                .frame(height: bottom ? layout.work.height : max(1, layout.work.maxY - origin.y),
+                       alignment: bottom ? .bottom : .top)
+                .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
         if filesOpen {
+            let slot = Instrument.allCases.firstIndex(of: .move) ?? 0
+            let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
             webFiles(width: layout.panelWidth)
-                .frame(maxHeight: layout.safe.height)
-                .position(x: layout.dock.minX - 10 - layout.panelWidth / 2, y: layout.safe.midY)
-                .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96, anchor: .trailing).combined(with: .opacity))
+                .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
+                .offset(x: origin.x, y: layout.work.minY)
+                .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96).combined(with: .opacity))
         }
     }
 
@@ -173,7 +224,7 @@ extension WritingDesk {
             (board.status == .unreadable || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
             if board.status == .unreadable {
                 contextualBar.frame(width: layout.workWidth)
-                    .position(x: layout.workCenter, y: layout.safe.midY)
+                    .position(x: layout.workCenter, y: layout.work.midY)
             } else {
                 ViewThatFits(in: .horizontal) {
                     contextualBar.fixedSize(horizontal: true, vertical: false)
@@ -181,7 +232,7 @@ extension WritingDesk {
                         .scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(width: layout.workWidth, height: 54)
-                .position(x: layout.workCenter, y: layout.safe.maxY - 86)
+                .position(x: layout.workCenter, y: layout.work.maxY - 86)
             }
         }
     }
@@ -359,20 +410,71 @@ extension WritingDesk {
         filesOpen = false
     }
 
-    @ViewBuilder private func toolbar(_ layout: DeskLayout) -> some View {
-        if layout.scrolls {
-            ScrollView(.vertical) { toolButtons(step: layout.step) }
-                .frame(width: layout.dock.width, height: layout.dock.height)
-                .scrollIndicatorsFlash(onAppear: true)
-                .clipShape(Capsule())
-                .deskMaterial()
-        } else {
-            toolButtons(step: layout.step).deskMaterial()
+    private func moveToolbar(to edge: ToolbarEdge) {
+        closePopups()
+        withAnimation(reduceMotion || lowPower ? nil : .snappy(duration: 0.32)) {
+            toolbarEdge = edge
         }
     }
 
+    private func dockHandle(_ layout: DeskLayout) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+            .rotationEffect(.degrees(layout.edge.horizontal ? 90 : 0))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("writing-desk"))
+                .updating($toolbarDrag) { value, state, _ in state = value }
+                .onEnded { moveToolbar(to: layout.nearest(to: $0.location)) })
+            .onChange(of: toolbarDrag != nil) { _, active in if active { closePopups() } }
+            .accessibilityElement()
+            .accessibilityLabel("移动工具栏")
+            .accessibilityValue(Text(layout.edge.name))
+            .accessibilityHint("拖到屏幕边缘，或选择停靠方向")
+            .accessibilityIdentifier("toolbar-handle")
+            .accessibilityActions {
+                ForEach(ToolbarEdge.allCases, id: \.self) { edge in
+                    Button { moveToolbar(to: edge) } label: { Text(edge.name) }
+                }
+            }
+    }
+
+    @ViewBuilder private func toolbar(_ layout: DeskLayout) -> some View {
+        if let drag = toolbarDrag {
+            let target = DeskLayout(safe: layout.safe, edge: layout.nearest(to: drag.location))
+            Capsule().fill(Color.accentColor.opacity(0.12))
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                .frame(width: target.dock.width, height: target.dock.height)
+                .position(x: target.dock.midX, y: target.dock.midY)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        let horizontal = layout.edge.horizontal
+        let stack = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let translation = toolbarDrag?.translation ?? .zero
+        let frame = layout.dock
+        let x = min(layout.safe.maxX - frame.width / 2, max(layout.safe.minX + frame.width / 2, frame.midX + translation.width))
+        let y = min(layout.safe.maxY - frame.height / 2, max(layout.safe.minY + frame.height / 2, frame.midY + translation.height))
+        stack {
+            dockHandle(layout)
+            if layout.scrolls {
+                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step) }
+                    .scrollIndicatorsFlash(onAppear: true)
+            } else {
+                toolButtons(step: layout.step)
+            }
+        }
+        .padding(4)
+        .frame(width: frame.width, height: frame.height)
+        .clipShape(Capsule())
+        .deskMaterial()
+        .shadow(color: .black.opacity(toolbarDrag == nil ? 0 : 0.14), radius: 10, y: 4)
+        .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.2), value: board.instrument)
+        .position(x: x, y: y)
+        .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.28), value: toolbarDrag == nil)
+    }
+
     private func toolButtons(step: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return stack {
             ForEach(Instrument.allCases, id: \.self) { tool in
                 if tool == .move {
                     dockButton("file", "文件", step, filesOpen) {
@@ -387,19 +489,19 @@ extension WritingDesk {
                     } else { board.instrument = tool }
                 }
             }
-            RecordButton(voice: board.voice, step: step, closePopups: closePopups)
+            RecordButton(voice: board.voice, step: step, horizontal: toolbarEdge.horizontal, closePopups: closePopups)
             dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
                 showTutor(auto: false)
             }
             dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
-        }.padding(4)
+        }
     }
 
     private func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            DeskIcon(name).frame(width: 48, height: step).contentShape(Rectangle())
+            DeskIcon(name).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
                 .foregroundStyle(active ? Color(uiColor: .link) : Color.primary.opacity(0.84))
                 .background {
                     if active && name == "search" { Lens() }

@@ -108,12 +108,99 @@ extension SettingsTests {
             XCTAssertTrue(layout.safe.contains(layout.dock))
             XCTAssertGreaterThanOrEqual(layout.step, 44)
             XCTAssertLessThanOrEqual(layout.step, 48)
-            XCTAssertEqual(layout.scrolls, layout.safe.height < 448)
+            XCTAssertEqual(layout.scrolls, layout.safe.height < 492)
             XCTAssertGreaterThanOrEqual(layout.dock.minX - 10 - layout.panelWidth, layout.safe.minX)
             XCTAssertLessThanOrEqual(layout.pickerWidth(focused: false) + 52, layout.workWidth)
             let focusExtra: CGFloat = layout.workWidth >= 470 ? 150 : 52
             XCTAssertLessThanOrEqual(layout.pickerWidth(focused: true) + 52 + focusExtra, layout.workWidth)
             XCTAssertGreaterThanOrEqual(layout.footerWidth, 44)
         }
+    }
+}
+
+extension SettingsTests {
+    func testToolbarEdgesPreserveSpaceForControlsAndFlyouts() {
+        let windows: [(CGSize, EdgeInsets)] = [
+            (CGSize(width: 320, height: 568), EdgeInsets()),
+            (CGSize(width: 568, height: 320), EdgeInsets()),
+            (CGSize(width: 844, height: 390), EdgeInsets(top: 0, leading: 47, bottom: 21, trailing: 47)),
+            (CGSize(width: 320, height: 380), EdgeInsets(top: 20, leading: 0, bottom: 20, trailing: 0)),
+            (CGSize(width: 1024, height: 1366), EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0))
+        ]
+        for (size, insets) in windows {
+            for edge in ToolbarEdge.allCases {
+                let layout = DeskLayout(size: size, insets: insets, edge: edge)
+                let frame = layout.dock, work = layout.work
+                XCTAssertTrue(layout.safe.contains(frame))
+                XCTAssertTrue(layout.safe.contains(work))
+                XCTAssertFalse(work.intersects(frame))
+                XCTAssertEqual(layout.nearest(to: CGPoint(x: frame.midX, y: frame.midY)), edge)
+                XCTAssertGreaterThanOrEqual(layout.step, 44)
+                XCTAssertGreaterThanOrEqual(layout.footerCenter - layout.footerWidth / 2, work.minX + 100)
+                XCTAssertLessThanOrEqual(layout.footerCenter + layout.footerWidth / 2, work.maxX)
+                for slot in Instrument.allCases.indices {
+                    let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
+                    XCTAssertGreaterThanOrEqual(origin.x, work.minX)
+                    XCTAssertLessThanOrEqual(origin.x + layout.panelWidth, work.maxX)
+                    XCTAssertTrue((work.minY...work.maxY).contains(origin.y))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testFrameHistoryWrapsInTimeOrderAndInputSamplingIsOptIn() {
+        XCTAssertTrue(FrameMonitor.tail([], next: 0).isEmpty)
+        XCTAssertEqual(FrameMonitor.tail([1, 2, 3], next: 0), [1, 2, 3])
+        let ring = (0..<1200).map { Double($0) }
+        XCTAssertEqual(FrameMonitor.tail(ring, next: 10), Array(ring.suffix(50)) + Array(ring.prefix(10)))
+        let monitor = FrameMonitor()
+        monitor.recordInput(0.005)
+        XCTAssertTrue(monitor.inputSamples.isEmpty)
+        monitor.enabled = true
+        for _ in 0..<1250 { monitor.recordInput(0.001) }
+        monitor.recordInput(.infinity)
+        XCTAssertEqual(monitor.inputSamples.count, 1200)
+        XCTAssertEqual(SettingsSample(monitor.inputSamples).p95, 0.001, accuracy: 0.00001)
+        monitor.reset()
+        XCTAssertTrue(monitor.inputSamples.isEmpty)
+    }
+
+    @MainActor
+    func testCooperativeWorkPriorities() async throws {
+        var state = LocalWorkScheduler.Load()
+        XCTAssertFalse(state.shouldWait(.recognition))
+        state.writing = true
+        XCTAssertTrue(state.shouldWait(.recordedSpeech))
+        XCTAssertTrue(state.shouldWait(.indexing))
+        XCTAssertTrue(state.shouldWait(.summary))
+        XCTAssertTrue(state.shouldWait(.recognition))
+        state.writing = false
+        state.speech = true
+        XCTAssertTrue(state.suspendOCR)
+        XCTAssertFalse(state.shouldWait(.recordedSpeech))
+        state.speech = false
+        state.capturing = true
+        XCTAssertTrue(state.shouldWait(.indexing))
+        state.capturing = false
+        state.lowPower = true
+        XCTAssertTrue(state.suspendOCR)
+        state.lowPower = false
+        state.hot = true
+        XCTAssertTrue(state.suspendOCR)
+        state.hot = false
+        state.recovering = true
+        XCTAssertTrue(state.shouldWait(.recordedSpeech))
+        let scheduler = LocalWorkScheduler()
+        try await scheduler.beginSpeech(live: true)
+        defer { scheduler.endSpeech() }
+        do {
+            try await scheduler.checkpoint(.recognition)
+            XCTFail("Recognition must release the model during speech")
+        } catch is CancellationError {}
+        let waiting = Task { try await scheduler.checkpoint(.summary) }
+        waiting.cancel()
+        do { try await waiting.value; XCTFail("A cancelled summary must not start") }
+        catch is CancellationError {}
     }
 }

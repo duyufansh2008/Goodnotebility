@@ -174,7 +174,8 @@ final class PaddleSearch {
         return boxes
     }
 
-    func scan(_ image: CGImage, frame: CGRect) throws -> [BoardSearchIndex.Entry] {
+    func scan(_ image: CGImage, frame: CGRect, isolation: isolated (any Actor)? = #isolation) async throws -> [BoardSearchIndex.Entry] {
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
         try SearchModel.checkPower()
         if detector == nil {
             detector = try NoteOCRSession(path: detectorPath)
@@ -190,6 +191,7 @@ final class PaddleSearch {
         }
         var output = [BoardSearchIndex.Entry]()
         for box in regions {
+            try await LocalWorkScheduler.shared.checkpoint(.recognition)
             let crop = box.applying(CGAffineTransform(scaleX: area.width, y: area.height))
             let line = try autoreleasepool { try read(image, region: crop) }
             guard !line.text.isEmpty else { continue }
