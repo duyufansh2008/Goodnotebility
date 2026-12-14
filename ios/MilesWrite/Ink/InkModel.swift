@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 struct InkSample: Codable, Equatable {
     let point: CGPoint
@@ -333,18 +334,40 @@ extension InkModel {
     }
 }
 
+// A display callback can show at most one changed canvas, even if UIKit
+// delivered multiple coalesced contacts. A static canvas has no updated frames.
 struct FrameRateWindow {
     private var start: TimeInterval?
+    private var lastChange: TimeInterval?
+    private var pending = false
     private var frames = 0
+    private var primed = false
 
+    mutating func changed(at time: TimeInterval) {
+        guard time.isFinite else { return }
+        if let lastChange, time - lastChange >= 0.2 { self = FrameRateWindow() }
+        lastChange = time
+        pending = true
+    }
+
+    // Zero stops the link. Seed the badge after the first two distinct
+    // refreshes so that a short flick is visible, then publish once per second.
     mutating func record(_ time: TimeInterval) -> Int? {
         guard time.isFinite else { return nil }
-        guard let start else { self.start = time; return nil }
+        guard let lastChange, time - lastChange < 0.2 else {
+            self = FrameRateWindow()
+            return 0
+        }
+        guard let start else { self.start = time; pending = false; return nil }
         let elapsed = time - start
         guard elapsed > 0 else { return nil }
-        frames += 1
+        if pending { frames += 1; pending = false }
+        if !primed && frames > 0 {
+            primed = true
+            return max(1, Int((Double(frames) / max(elapsed, 0.001)).rounded()))
+        }
         guard elapsed >= 1 - 1e-6 else { return nil }
-        let value = Int((Double(frames) / elapsed).rounded())
+        let value = max(1, Int((Double(frames) / elapsed).rounded()))
         self.start = time
         frames = 0
         return value
@@ -352,5 +375,27 @@ struct FrameRateWindow {
 
     static func target(maximum: Int, limited: Bool) -> Int {
         max(1, min(maximum, limited ? 60 : 120))
+    }
+}
+
+// The display surface and the scroll view have the same bounds origin. Give
+// every ink container real bounds before its first display transaction.
+@MainActor
+enum InkLayout {
+    static func position(_ layer: CALayer, in viewport: CGRect, zoom: CGFloat) {
+        guard !viewport.isEmpty, zoom > 0, zoom.isFinite else { return }
+        layer.anchorPoint = .zero
+        layer.bounds = viewport.applying(CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom))
+        layer.position = viewport.origin
+        layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+    }
+
+    static func draw(_ path: CGPath, in layer: CAShapeLayer) {
+        let rect = path.boundingBoxOfPath.insetBy(dx: -1, dy: -1)
+        guard !rect.isEmpty, !rect.isInfinite else { layer.path = nil; return }
+        layer.anchorPoint = .zero
+        layer.bounds = rect
+        layer.position = rect.origin
+        layer.path = path
     }
 }

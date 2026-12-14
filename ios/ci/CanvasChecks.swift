@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 // The macOS job exercises the production model without UIKit or a simulator.
 enum Instrument { case pen, marker, eraser }
@@ -10,18 +11,36 @@ struct ToolSettings {
 
 @main
 enum CanvasChecks {
-    static func main() {
+    @MainActor static func main() {
         var window = FrameRateWindow()
+        precondition(window.record(0) == 0)
+        window.changed(at: 0)
         precondition(window.record(0) == nil)
         var seconds = 0
         for hz in [120, 60, 30, 120] {
             for tick in 1...hz {
-                let value = window.record(Double(seconds) + Double(tick) / Double(hz))
-                if tick == hz { precondition(value == hz) }
+                let time = Double(seconds) + Double(tick) / Double(hz)
+                window.changed(at: time)
+                window.changed(at: time)
+                let value = window.record(time)
+                if tick == hz || (seconds == 0 && tick == 1) { precondition(value == hz) }
                 else { precondition(value == nil) }
             }
             seconds += 1
         }
+        precondition(window.record(4.21) == 0)
+        // A 120 Hz screen with 60 distinct updates must count only 60.
+        for tick in 0...120 {
+            let time = 10 + Double(tick) / 120
+            if tick.isMultiple(of: 2) { window.changed(at: time) }
+            let value = window.record(time)
+            if tick == 2 || tick == 120 { precondition(value == 60) }
+            else { precondition(value == nil) }
+        }
+        precondition(window.record(11.21) == 0)
+        window.changed(at: 12)
+        precondition(window.record(12) == nil)
+        precondition(window.record(12.22) == 0)
         precondition(FrameRateWindow.target(maximum: 120, limited: false) == 120)
         precondition(FrameRateWindow.target(maximum: 120, limited: true) == 60)
         precondition(FrameRateWindow.target(maximum: 60, limited: false) == 60)
@@ -33,6 +52,7 @@ enum CanvasChecks {
         }
         var count = 0
         for zoom: CGFloat in [0.22, 0.27, 1, 2] {
+            checkFirstFrame(zoom)
             for instrument in [Instrument.pen, .marker] {
                 for length in [1, 2, 3, 63, 64, 65, 129] {
                     for _ in 0..<10 {
@@ -59,6 +79,29 @@ enum CanvasChecks {
                 }
             }
         }
-        print("Canvas checks passed for \(count) strokes, 9 colors and 4 consecutive FPS windows")
+        print("Canvas checks passed for \(count) strokes, 9 colors, 4 cold first frames, idle, restart and partial FPS")
+    }
+
+    // Run the production Core Animation layout immediately, before committing
+    // a transaction or getting any GPU callbacks. Check a restored, scrolled board.
+    @MainActor private static func checkFirstFrame(_ zoom: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let surface = CALayer(), group = CALayer(), ink = CAShapeLayer()
+        let center = CGPoint(x: 4096, y: 8192)
+        let viewport = CGRect(x: center.x * zoom - 320, y: center.y * zoom - 240, width: 640, height: 480)
+        surface.bounds = viewport
+        surface.addSublayer(group)
+        group.addSublayer(ink)
+        var model = InkModel(zoom: zoom, settings: ToolSettings(), instrument: .pen)
+        let contact = InkSample(point: center, time: 0, force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+        model.update([contact])
+        InkLayout.position(group, in: viewport, zoom: zoom)
+        InkLayout.draw(model.path(model.points), in: ink)
+        let point = surface.convert(center, from: ink)
+        precondition(abs(point.x - viewport.midX) < 0.01 && abs(point.y - viewport.midY) < 0.01)
+        precondition(ink.bounds.contains(center) && group.bounds.contains(center))
+        precondition(ink.path?.contains(center) == true)
     }
 }

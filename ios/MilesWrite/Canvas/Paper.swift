@@ -300,34 +300,25 @@ final class FrameMonitor: NSObject, ObservableObject {
         actions.removeAll(keepingCapacity: true)
         fps = 0
         worst = 0
-        if showing { start() }
     }
 
     private var previous: TimeInterval = 0
-    private var activity: TimeInterval = 0
     var enabled = false
     var lowPower = false {
         didSet { if oldValue != lowPower { configureRate() } }
     }
-    private var showing = false
     private var active = true
-
-    func showBadge(_ visible: Bool) {
-        showing = visible
-        if visible { start() }
-        else if CACurrentMediaTime() - activity > 0.2 { stop() }
-    }
 
     func setActive(_ value: Bool) {
         active = value
         if !value { stop() }
-        else if showing { start() }
     }
 
     func tick(lowPower: Bool, action: Activity = .writing) {
+        guard active else { return }
         self.lowPower = lowPower
         self.action = action
-        activity = CACurrentMediaTime()
+        window.changed(at: CACurrentMediaTime())
         start()
     }
 
@@ -361,14 +352,14 @@ final class FrameMonitor: NSObject, ObservableObject {
     }
 
     private func frame(_ driver: CADisplayLink) {
-        let idle = driver.timestamp - activity > 0.2
-        if idle && !showing { stop(); return }
         if let rate = window.record(driver.timestamp) {
+            if rate == 0 { stop(); return }
             configureRate()
-            if showing { fps = rate }
+            if enabled { fps = min(rate, targetHz) }
         }
-        // Keep idle callbacks out of the handwriting and scrolling diagnostics.
-        guard enabled, !idle else { previous = 0; return }
+        // Diagnostic intervals still measure display link pacing, independent
+        // of the number of changed frames shown on the canvas badge.
+        guard enabled else { previous = 0; return }
         if previous > 0 {
             let interval = driver.timestamp - previous
             if intervals.count < 1200 {
@@ -389,5 +380,6 @@ final class FrameMonitor: NSObject, ObservableObject {
         link = nil
         previous = 0
         window = FrameRateWindow()
+        if fps != 0 { fps = 0 }
     }
 }

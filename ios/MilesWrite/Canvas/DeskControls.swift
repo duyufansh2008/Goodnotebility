@@ -834,7 +834,5 @@ private struct CanvasFrameBadge: View {
 
     var body: some View {
         Text("画面 \(meter.fps) FPS · \(zoom)%")
-            .onAppear { meter.showBadge(true) }
-            .onDisappear { meter.showBadge(false) }
     }
 }

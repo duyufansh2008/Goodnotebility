@@ -19,6 +19,9 @@ final class PencilTrace: UIGestureRecognizer {
     var onUpdate: ((StrokeTrace) -> Void)?
     var onEnd: ((StrokeTrace, Bool) -> Void)?
     var includeFinger = false
+    weak var boardCanvas: UIView?
+    var ownsContact = false
+    private var recognizing: Bool { state == .began || state == .changed }
     var zoom: CGFloat = 1
     var observePredictions = true {
         didSet { if !observePredictions { stroke.finish() } }
@@ -63,10 +66,14 @@ final class PencilTrace: UIGestureRecognizer {
         trackingPencil = tracked.type == .pencil
         stroke = StrokeTrace()
         anchor = nil
+        if ownsContact, state == .possible { state = .began }
         capture(tracked, event)
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let tracked, touches.contains(tracked) { capture(tracked, event) }
+        if let tracked, touches.contains(tracked) {
+            capture(tracked, event)
+            if recognizing { state = .changed }
+        }
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
@@ -76,7 +83,7 @@ final class PencilTrace: UIGestureRecognizer {
         let held = tracked.timestamp - anchorTime >= 0.45
         self.tracked = nil
         onEnd?(last, held)
-        state = .failed
+        state = recognizing ? .ended : .failed
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         if let tracked, touches.contains(tracked) { cancel() }
@@ -91,23 +98,24 @@ final class PencilTrace: UIGestureRecognizer {
             last.revise(value, estimate: i, final: final)
             updateCount += 1
         }
-        if tracked != nil { onUpdate?(stroke); stroke.acknowledged() }
+        if tracked != nil && stroke.dirtyIndex != nil { onUpdate?(stroke); stroke.acknowledged() }
     }
 
     private func cancel() {
         stroke.finish()
         tracked = nil
         onUpdate?(StrokeTrace())
-        state = .failed
+        state = recognizing ? .cancelled : .failed
     }
     private func sample(_ touch: UITouch) -> InkSample {
-        let point = touch.preciseLocation(in: view)
+        let coordinateView: UIView? = boardCanvas ?? view
+        let point = touch.preciseLocation(in: coordinateView)
         var roll: CGFloat = 0
         if #available(iOS 17.5, *), trackingPencil { roll = touch.rollAngle }
         let pressure = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0.5
         return InkSample(point: CGPoint(x: point.x / zoom, y: point.y / zoom),
                          time: touch.timestamp, force: trackingPencil ? pressureCurve.convert(pressure) : 0.5,
-                         altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: view), roll: roll)
+                         altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: coordinateView), roll: roll)
     }
     private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
         let start = !ending && monitor?.enabled == true ? CACurrentMediaTime() : nil

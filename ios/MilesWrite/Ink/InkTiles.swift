@@ -57,7 +57,7 @@ final class InkTiles {
     private var renderedDark: Bool?
     private(set) var strokes: [PKStroke] = []
 
-    func attach(_ canvas: PKCanvasView) {
+    func attach(_ canvas: UIView) {
         layer.anchorPoint = .zero
         canvas.layer.addSublayer(layer)
     }
@@ -193,7 +193,7 @@ final class InkTiles {
             bucket = level
             renderedDark = darkPaper
         }
-        layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
+        InkLayout.position(layer, in: canvas.bounds, zoom: z)
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {

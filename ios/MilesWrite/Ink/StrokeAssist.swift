@@ -48,7 +48,7 @@ final class LiveInk {
     private var chunks = [CAShapeLayer]()
     private var metal: MetalInk?
     private var drawingOnMetal = false
-    private weak var canvas: PKCanvasView?
+    private weak var canvas: UIView?
     var preferMetal = false {
         didSet {
             guard preferMetal != oldValue else { return }
@@ -94,7 +94,9 @@ final class LiveInk {
     var metalAttached: Bool { metal != nil && canvas != nil }
     var isActive: Bool { model != nil }
 
-    func attach(to canvas: PKCanvasView) {
+    func prepareForDisplay() { metal?.prepare() }
+
+    func attach(to canvas: UIView) {
         self.canvas = canvas
         if preferMetal { metal = MetalInk(); metal?.attach(to: canvas) }
         canvas.layer.addSublayer(group)
@@ -137,8 +139,8 @@ final class LiveInk {
         prompt.center = CGPoint(x: max(bounds.minX + margin, min(bounds.maxX - margin, center.x)),
                                 y: center.y > bounds.maxY - 90 ? center.y - 50 : center.y + 50)
         prompt.isHidden = false
-        canvas.bringSubviewToFront(orb)
-        canvas.bringSubviewToFront(prompt)
+        orb.superview?.bringSubviewToFront(orb)
+        prompt.superview?.bringSubviewToFront(prompt)
         UIAccessibility.post(notification: .announcement, argument: prompt.text)
         guard !UIAccessibility.isReduceMotionEnabled else { group.isHidden = true; return }
         let scale = CAKeyframeAnimation(keyPath: "transform.scale")
@@ -197,12 +199,13 @@ final class LiveInk {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if model == nil {
-            drawingOnMetal = preferMetal && metal != nil && !board.lowPower
+            // Keep the first stroke on Core Animation if the GPU is still warming.
+            drawingOnMetal = preferMetal && !board.lowPower && metal?.canStartStroke() == true
             let zoom = board.canvas.zoomScale
             model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
             let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
             model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
-            group.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            InkLayout.position(group, in: board.canvas.bounds, zoom: zoom)
             sourceColor = board.tools.baseColor(board.instrument)
             color = Paper.displayInk(sourceColor, dark: board.darkPaper)
             group.opacity = board.instrument == .marker ? 0.46 : 1
@@ -289,7 +292,7 @@ final class LiveInk {
             }
             let lower = max(0, index * stride - 1)
             let upper = min((index + 1) * stride, model.points.count)
-            chunks[index].path = model.path(model.points[lower..<upper])
+            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index])
         }
     }
 
