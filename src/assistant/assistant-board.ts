@@ -89,7 +89,8 @@ async function details(scene:Scene,item:Target,page:number,signal:AbortSignal){
 
 // A tool can only refer to objects captured for this question, on the current board.
 // The browser resolves the reference. Neither local IDs nor original files leave it.
-export function boardSession(view:BoardView,question:string){
+export function boardSession(view:BoardView,question:string,attachmentPages=0){
+  if(!Number.isInteger(attachmentPages) || attachmentPages<0 || attachmentPages>=readLimit)return;
   const entries=catalog(view,question);
   if(!entries.length)return;
   const input:BoardInput={items:entries.slice(0,catalogSize).map(e=>e.info),total:entries.length,reads:[]};
@@ -111,7 +112,7 @@ export function boardSession(view:BoardView,question:string){
   return {
     input,sources,check,
     async inspect({ref,page}:Inspect,signal:AbortSignal){
-      if(input.reads.length>=readLimit || input.reads.some(r=>r.ref===ref && r.page===page))throw unavailable();
+      if(input.reads.length+attachmentPages>=readLimit || input.reads.some(r=>r.ref===ref && r.page===page))throw unavailable();
       const {target,info}=get(ref);
       const detail=await details(view.scene,target,page,signal);
       signal.throwIfAborted();check();
@@ -124,7 +125,7 @@ export function boardSession(view:BoardView,question:string){
       if(!input.reads.some(r=>r.ref===ref))throw invalid();
       let after:Target,summary:string;
       if(change.action==='rewrite' && before.tool==='text'){
-        after={...before,text:change.text};summary=change.text;
+        after={...before,text:change.text};delete after.milesExercise;summary=change.text;
       }else if(change.action==='rename' && before.tool==='document'){
         after={...before,name:change.name.trim()};summary=before.name+' → '+after.name;
       }else if(change.action==='cells' && isSheet(before)){

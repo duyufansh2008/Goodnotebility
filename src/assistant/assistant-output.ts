@@ -1,3 +1,5 @@
+import {tr} from '../locales/i18n';
+import {splitAnswer,storedExercise} from './intelligent-answer';
 import {renderedPage,sheetPages} from '../text/sheet';
 import {newId,overlap,type Box,type Camera} from '../ink/ink';
 import {pageFrames,type DocumentItem} from '../documents/documents';
@@ -37,8 +39,10 @@ export function placeOutput(scene:Scene,camera:Camera,w:number,h:number,size:num
   for(const doc of scene.documents.values())occupied.push(...pageFrames(doc).map(f=>f.box));
   const x=view.x+24/camera.zoom,y=view.y+60/camera.zoom,gap=24/camera.zoom;
   const id=newId();
+  const parts=typeof output==='string'?splitAnswer(output):undefined;
+  const code=parts && parts.text.length<=16000?storedExercise(parts.program):undefined;
   const item:TextItem|DocumentItem=typeof output==='string'?
-    {id,tool:'text',x,y,text:output,width:Math.max(96,Math.min(680,(w-100)/camera.zoom)),size:nearest?.size??size,color:nearest?.color??color}:
+    {id,tool:'text',x,y,text:parts?.text || tr('互动练习'),...(code && {milesExercise:code}),width:Math.max(96,Math.min(680,(w-100)/camera.zoom)),size:nearest?.size??size,color:nearest?.color??color}:
     {...output,id,x,y};
   const {right,bottom}=outputBounds(item),width=right-x,height=bottom-y;
   const visible=occupied.filter(box=>overlap(view,box));

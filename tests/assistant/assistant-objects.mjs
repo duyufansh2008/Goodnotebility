@@ -54,13 +54,16 @@ async function exercise(engine){
     await page.getByLabel('编辑画布文字').fill('采购任务');await page.keyboard.press('Control+Enter');
     await btn('文字').click();await page.getByRole('slider',{name:'文字字号'}).focus();await page.keyboard.press('Home');await page.keyboard.press('Escape');
     await open();
+    await page.locator('.scope input').check();
     await page.getByLabel('选择助教附件').setInputFiles({name:'讲义.pdf',mimeType:'application/pdf',buffer:await makePdf(121)});
     await page.getByText('讲义.pdf · 2 页预览').waitFor();
     await send('总结附件');
     await btn('加入画板').click();await btn('已加入画板').waitFor();
+    assert.equal(asks[0].board,undefined);
+    await page.locator('.scope input').uncheck();
     assert.equal(asks[0].pages.length,2);assert(asks[0].canvasActions);assert(!JSON.stringify(asks[0]).includes('application/pdf'));
     const notes=(await all()).filter(i=>i.tool==='text');assert.equal(notes.length,2);assert.equal(notes[1].size,32);assert(notes[1].y>notes[0].y+32);
-    await btn('移除附件').click();proposal=sheet;await send('生成采购 Excel');await btn('下载 Excel').waitFor();assert(!(await all()).some(i=>i.kind==='sheet'));
+    assert.equal(await btn('移除附件').count(),0);proposal=sheet;await send('生成采购 Excel');await btn('下载 Excel').waitFor();assert.equal(asks.at(-1).pages,undefined);assert(!(await all()).some(i=>i.kind==='sheet'));
     const download=page.waitForEvent('download');await btn('下载 Excel').click();const file=await download;
     assert.equal(file.suggestedFilename(),'采购清单.xlsx');
     const zip=await JSZip.loadAsync(await readFile(await file.path()));

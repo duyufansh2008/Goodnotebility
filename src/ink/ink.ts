@@ -1,6 +1,7 @@
 import {tr} from '../locales/i18n.ts';
 import { raster, rasterContext, type RasterContext } from '../render/raster.ts';
 import { validDocument, type DocumentItem } from '../documents/documents.ts';
+import {exerciseSource} from '../assistant/intelligent-answer.ts';
 import { validColor } from '../text/text.ts';
 import type { TextItem } from '../text/text.ts';
 import { shapeBox, shapePath, validShape } from './shapes.ts';
@@ -206,6 +207,7 @@ export function validateBackup(value: unknown): Item[] {
     if(s.tool==='text'){
       if(!within(s.x,-1e10,1e10) || !within(s.y,-1e10,1e10) || !within(s.size,8,96) || !within(s.width,32,4096) ||
          (s.rotation!==undefined && !within(s.rotation,-Math.PI,Math.PI)) ||
+         (s.milesExercise!==undefined && (!exerciseSource(s.milesExercise) || (count+=s.milesExercise.length)>1500000)) ||
          !validColor(s.color) || typeof s.text!=='string' || s.text.length>16000 || (count+=s.text.length)>1500000)throw Error(tr("文本数据无效"));
       continue;
     }

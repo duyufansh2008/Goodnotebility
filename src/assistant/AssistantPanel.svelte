@@ -9,7 +9,8 @@
   import Icon from '../components/Icon.svelte';
   import MathText from '../text/MathText.svelte';
   import IntelligentAnswer from './IntelligentAnswer.svelte';
-  import {splitAnswer} from './intelligent-answer';
+  import {validProposal} from '../../shared/assistant-artifacts';
+  import {requestedPlacement} from './intelligent-answer';
   import {boardSession,type BoardView,type PendingEdit} from './assistant-board';
   import {scoped} from '../app/access';
   import {readReply} from './assistant-stream';
@@ -43,7 +44,7 @@
     catch{fileError=tr("Excel 下载失败，请重试");}
   }
   const directoryKey=scoped('miles-write-tutor-directory');
-  let includeFiles=$state(true);
+  let includeFiles=$state(false);
   function rememberDirectory(){
     try{localStorage.setItem(directoryKey,String(includeFiles));}catch{}
   }
@@ -137,7 +138,7 @@
       }
       const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
       // Automatic explanations stay scoped to the visible area. Only typed questions may inspect files.
-      const session=includeFiles && text.trim()?boardSession(assistantView(focusId),current):undefined;
+      const session=includeFiles && text.trim()?boardSession(assistantView(focusId),current,attachment?.pages.length):undefined;
       let proposal,edit:PendingEdit|undefined;
       for(;;){
         session?.check();
@@ -148,8 +149,8 @@
           phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
         });
         controller.signal.throwIfAborted();session?.check();
-        if(result?.kind!=='inspect' && result?.kind!=='edit'){proposal=result;break;}
-        if(!session)throw Error(tr('生成的画板内容无效'));
+        if(!result || validProposal(result)){proposal=result;break;}
+        if(!session || result.kind!=='inspect' && result.kind!=='edit')throw Error(tr('生成的画板内容无效'));
         cancelAnimationFrame(frame);frame=0;partial=answer='';
         if(result.kind==='edit'){
           edit=session.edit(result);answer=edit.summary;break;
@@ -163,13 +164,13 @@
       if(controller.signal.aborted || closing)return;
       const prior=turns.at(-1);
       if(proposal?.kind==='previous' && (!prior || prior.edit))throw Error(tr("没有可加入画板的上一条回答"));
-      const output=!proposal?(splitAnswer(answer).text || tr("互动练习")):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
+      const output=!proposal?answer:proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
       const turn:Turn={id:crypto.randomUUID(),sources:session?.sources,edit:!!edit,question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
       cancelAnimationFrame(frame);frame=0;
       if(edit)suggestion={turn:turn.id,change:edit};
-      turns=[...turns,turn];current='';partial='';
+      turns=[...turns,turn];current='';partial='';attachment=undefined;
       try{await saveTurn(chatId,turn);}catch{fileError=tr("当前回答未能保存到对话记录");}
-      if(proposal?.place && text.trim() && !controller.signal.aborted && !closing){
+      if(proposal?.place && requestedPlacement(text) && !controller.signal.aborted && !closing){
         if(proposal.kind==='previous' && prior){
           if(!added.has(prior.id))await addTurn(prior);
           if(added.has(prior.id))added=new Set([...added,turn.id]);
@@ -187,7 +188,7 @@
   }
   onMount(()=>{
     let alive=true;
-    try{includeFiles=localStorage.getItem(directoryKey)!=='false';}catch{}
+    try{includeFiles=localStorage.getItem(directoryKey)==='true';}catch{}
     if(restore){
       restoring=true;
       void loadConversation(chatId).then(chat=>{if(alive && chat)turns=chat.turns;})
