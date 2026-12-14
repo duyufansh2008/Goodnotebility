@@ -111,6 +111,7 @@ struct WritingDesk: View {
     @State var panel: DeskPanel?
     @State var searchSelection: (book: Notebook, destination: Destination)?
     @State var pending = BoardBlock(kind: .text)
+    @State var confirmLessonExport = false
     @State var sharing: URL?
     @State var reading = false
     @State var pickingPhoto = false
@@ -187,6 +188,12 @@ struct WritingDesk: View {
                     showLibrary = false
                     load(url)
                 }
+            }
+            .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
+                Button("导出 HTML 文件") { exportLesson() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。")
             }
             .alert("重命名画板", isPresented: $rename) {
                 TextField("名称", text: $title)

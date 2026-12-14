@@ -152,7 +152,7 @@ extension WritingDesk {
             }
             .userActivity(StudyAccess.handoff, isActive: useHandoff && !showLibrary && !account.workspaceLocked && account.inAccountWorkspace && board.ready && board.status == .saved) { activity in
                 guard let key = account.handoffKey(book.id) else { activity.isEligibleForHandoff = false; return }
-                let center = board.scene.center
+                let center = board.boardCenter
                 activity.isEligibleForSearch = false
                 activity.isEligibleForHandoff = true
                 activity.userInfo = ["board": key, "x": Double(center.x), "y": Double(center.y)]

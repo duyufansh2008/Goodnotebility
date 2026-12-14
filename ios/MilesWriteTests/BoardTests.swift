@@ -525,3 +525,19 @@ extension BoardTests {
         XCTAssertTrue(InkMath.curve("x+alert(1)").isEmpty)
     }
 }
+
+extension BoardTests {
+    func testOfflineLessonKeepsPrivateTextOutOfMarkup() throws {
+        let text = "</script><img src=x onerror=alert(1)>"
+        let cue = Recording.Cue(time: 0.25, text: text)
+        let clip = Recording.Clip(duration: 1, audio: Data(repeating: 123, count: 200_000))
+        let recording = Recording(clips: [clip], transcript: [cue])
+        let board = Board(drawing: sample(), blocks: [.init(kind: .recording, title: text, recording: recording)])
+        let file = store.url.appendingPathExtension("html")
+        try ClassroomExport.write(board, name: text, to: file)
+        let html = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(html.contains(text))
+        XCTAssertTrue(html.contains(clip.audio.base64EncodedString()))
+        XCTAssertTrue(html.contains("default-src 'none'"))
+    }
+}
