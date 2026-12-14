@@ -266,11 +266,11 @@ struct QuestionBoard: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if let selected {
-                    Button("复习") { presentCard(selected) }.frame(minHeight: 44)
-                    Button("编辑") { presentCard(selected, edit: true) }.frame(minHeight: 44)
-                    Divider()
+                    Button("复习") { presentCard(selected) }.frame(minWidth: 48, minHeight: 44)
+                    Button("编辑") { presentCard(selected, edit: true) }.frame(minWidth: 48, minHeight: 44)
+                    Divider().frame(height: 24).padding(.horizontal, 4)
                 } else if let note = board.activeBlock {
-                    Button("编辑") { sheet = .note(note) }.frame(minHeight: 44)
+                    Button("编辑") { sheet = .note(note) }.frame(minWidth: 48, minHeight: 44)
                 }
                 ForEach([Instrument.pen, .marker, .eraser, .move], id: \.self) { item in
                     Button {
@@ -284,22 +284,29 @@ struct QuestionBoard: View {
                             .background(board.instrument == item ? Color.accentColor.opacity(0.12) : Color.clear, in: Circle())
                     }.accessibilityLabel(LocalizedStringKey(item.rawValue))
                 }
-                Button("手指书写", systemImage: finger ? "hand.draw.fill" : "hand.draw") { finger.toggle() }
-                    .foregroundStyle(finger ? Color.accentColor : Color.secondary).accessibilityIdentifier("questions-finger")
-                Divider()
-                Button("撤销", systemImage: "arrow.uturn.backward") { board.undo() }
-                    .accessibilityIdentifier("questions-undo").disabled(!board.canUndo)
-                Button("重做", systemImage: "arrow.uturn.forward") { board.redo() }
-                    .accessibilityIdentifier("questions-redo").disabled(!board.canRedo)
+                Button { finger.toggle() } label: {
+                    Image(systemName: finger ? "hand.draw.fill" : "hand.draw")
+                        .foregroundStyle(finger ? Color.accentColor : Color.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("手指书写").accessibilityIdentifier("questions-finger")
+                .accessibilityAddTraits(finger ? .isSelected : [])
+                Divider().frame(height: 24).padding(.horizontal, 4)
+                Button { board.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44) }
+                    .accessibilityLabel("撤销").accessibilityIdentifier("questions-undo").disabled(!board.canUndo)
+                Button { board.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44) }
+                    .accessibilityLabel("重做").accessibilityIdentifier("questions-redo").disabled(!board.canRedo)
                 if let first = matches.first {
-                    Divider()
-                    Button("下一题", systemImage: "arrow.right.to.line") {
+                    Divider().frame(height: 24).padding(.horizontal, 4)
+                    Button {
                         let index = matches.firstIndex(where: { $0.faceID == board.selected })
                         focus(index.map { matches[($0 + 1) % matches.count] } ?? first)
-                    }
+                    } label: { Image(systemName: "arrow.right.to.line").frame(width: 44, height: 44) }
+                    .accessibilityLabel("下一题")
                 }
             }.controlSize(.large).buttonStyle(.borderless).padding(.horizontal, 14).padding(.vertical, 6)
         }
+        .frame(height: 56)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .defaultScrollAnchor(.center)
         .popover(isPresented: $board.palette) { BrushPalette(board: board, finger: $finger, width: 310).padding() }

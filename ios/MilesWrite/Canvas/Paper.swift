@@ -205,8 +205,15 @@ final class PaperView: UIView {
 
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
+    // An explicit override is effective even before a view joins a window.
+    // Apply one consistent style to the page, the pattern and the ink.
+    var paperTraits: UITraitCollection {
+        guard overrideUserInterfaceStyle != .unspecified else { return traitCollection }
+        return UITraitCollection(userInterfaceStyle: overrideUserInterfaceStyle)
+    }
+
     func refreshPaper() {
-        backgroundColor = paper.background.resolvedColor(with: traitCollection)
+        backgroundColor = paper.background.resolvedColor(with: paperTraits)
         setNeedsDisplay()
     }
 
@@ -229,7 +236,7 @@ final class PaperView: UIView {
         var step = 24 * zoom
         while step < 12 { step *= 2 }
         let scale = max(1, contentScaleFactor)
-        let style = traitCollection.userInterfaceStyle
+        let style = paperTraits.userInterfaceStyle
         let size = CGSize(width: step, height: step)
         let half = step / 2
         if patternTile?.paper != paper || patternTile?.step != step ||
@@ -237,7 +244,7 @@ final class PaperView: UIView {
             let format = UIGraphicsImageRendererFormat()
             format.scale = ceil(step * scale) / step
             format.preferredRange = .standard
-            let ink = paper.marks.resolvedColor(with: traitCollection)
+            let ink = paper.marks.resolvedColor(with: paperTraits)
             let tile = UIGraphicsImageRenderer(size: size, format: format).image { output in
                 let g = output.cgContext
                 if paper.pattern == .dots {

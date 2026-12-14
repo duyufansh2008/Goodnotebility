@@ -562,11 +562,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func synchronizeAppearance() {
         guard isViewLoaded else { return }
-        if paper.isDark(in: background.traitCollection) != darkPaper { refreshAppearance() }
+        if paper.isDark(in: background.paperTraits) != darkPaper { refreshAppearance() }
     }
 
     private func refreshAppearance() {
-        let next = paper.isDark(in: background.traitCollection)
+        let next = paper.isDark(in: background.paperTraits)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }

@@ -78,6 +78,8 @@ final class HomeTests: XCTestCase {
         next.tap()
         let finger = app.buttons["questions-finger"].firstMatch
         XCTAssertTrue(finger.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertGreaterThan(finger.frame.midY, app.frame.height * 0.85)
+        capture(app, "Question selected")
         finger.tap()
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.69))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.72))

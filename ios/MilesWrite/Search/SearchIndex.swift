@@ -467,6 +467,43 @@ actor BoardSearchIndex {
     }
     private var grouping: Grouping?
 
+    // A PKDrawing archive contains document identity and is not a stable
+    // fingerprint for the same line. Hash geometry and the visible ink.
+    private static func lineDigest(_ strokes: [PKStroke]) -> String {
+        var buffer = Data()
+        func add(_ value: Double) {
+            var bits = value.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { buffer.append(contentsOf: $0) }
+        }
+        for stroke in strokes {
+            buffer.append(contentsOf: String(describing: stroke.ink.inkType).utf8)
+            buffer.append(0)
+            let t = stroke.transform
+            for n in [t.a, t.b, t.c, t.d, t.tx, t.ty] { add(Double(n)) }
+            add(Double(stroke.randomSeed))
+            add(stroke.path.creationDate.timeIntervalSinceReferenceDate)
+            add(Double(stroke.path.count))
+            for point in stroke.path {
+                add(Double(point.location.x))
+                add(Double(point.location.y))
+                add(Double(point.size.width))
+                add(Double(point.size.height))
+                add(Double(point.opacity))
+                add(Double(point.force))
+                add(Double(point.azimuth))
+                add(Double(point.altitude))
+                add(point.timeOffset)
+            }
+            let spans = stroke.mask == nil ? [] : stroke.maskedPathRanges
+            add(Double(spans.count))
+            for span in spans {
+                add(Double(span.lowerBound))
+                add(Double(span.upperBound))
+            }
+        }
+        return SearchStore.hash(buffer)
+    }
+
     func lines(_ drawing: PKDrawing, key: String?) async throws -> [Line] {
         let generation = epoch, model = preparation
         let strokes = drawing.strokes
@@ -514,8 +551,7 @@ actor BoardSearchIndex {
         for index in rows.indices where rows[index].digest == nil {
             if index.isMultiple(of: 32) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try Task.checkCancellation()
-            let line = PKDrawing(strokes: rows[index].strokes)
-            rows[index].digest = SearchStore.hash(line.dataRepresentation())
+            rows[index].digest = Self.lineDigest(rows[index].strokes)
         }
         if let key, generation == epoch, model == preparation {
             grouping = strokes.count <= 8192 && points <= 120_000

@@ -149,13 +149,34 @@ struct BoardStore {
     // binds it to exactly one checkpoint even after a crash between two renames.
     private var journal: URL { url.appendingPathExtension("ink") }
 
-    // Identity can reject a different prefix cheaply, but the same stroke
-    // can be moved, masked or recoloured without changing its ID.
+    // PencilKit gives a reconstructed PKDrawing its own identity. Compare
+    // actual stroke contents, taking the cheap path for shared immutable
+    // PencilKit storage. Changed transforms, masks or corrections reject append.
     static func hasPrefix(_ strokes: [PKStroke], _ prefix: PKDrawing) -> Bool {
         let prior = prefix.strokes
         guard prior.count <= strokes.count else { return false }
-        if #available(iOS 27, *), let last = prior.last, last.id != strokes[prior.count - 1].id { return false }
-        return PKDrawing(strokes: Array(strokes.prefix(prior.count))) == prefix
+        for i in prior.indices.reversed() {
+            let a = prior[i], b = strokes[i]
+            if (a as AnyObject) === (b as AnyObject) { continue }
+            guard a.transform == b.transform, a.randomSeed == b.randomSeed,
+                  a.ink.inkType == b.ink.inkType, a.ink.color.isEqual(b.ink.color),
+                  a.mask?.cgPath == b.mask?.cgPath,
+                  a.mask?.usesEvenOddFillRule == b.mask?.usesEvenOddFillRule else { return false }
+            if #available(iOS 27, *), a.renderState != b.renderState || a.renderGroupID != b.renderGroupID { return false }
+            let first = a.path, second = b.path
+            if (first as AnyObject) === (second as AnyObject) { continue }
+            guard first.creationDate == second.creationDate, first.count == second.count else { return false }
+            for j in first.indices {
+                let x = first[j], y = second[j]
+                guard x.location == y.location, x.timeOffset == y.timeOffset,
+                      x.size == y.size, x.opacity == y.opacity, x.force == y.force,
+                      x.azimuth == y.azimuth, x.altitude == y.altitude,
+                      x.secondaryScale == y.secondaryScale else { return false }
+                if #available(iOS 26, *), x.threshold != y.threshold { return false }
+                if #available(iOS 27, *), x.lateralJitter != y.lateralJitter { return false }
+            }
+        }
+        return true
     }
 
     // PencilKit may report edits after the gesture ends. Verify the complete
