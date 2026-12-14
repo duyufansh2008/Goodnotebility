@@ -1,3 +1,4 @@
+import {openDiagnostics} from "./ios-diagnostics.mjs";
 import {openRenderPerformance} from './render-performance.mjs';
 import {reportPath} from '../shared/report-shape.mjs';
 import {googleAuth} from './google.mjs';
@@ -34,6 +35,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY,value TEXT,rev INTEGER NOT NULL,edited INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS journal_rev ON journal(rev);`);
   const renderPerformance=openRenderPerformance(db,origin);
+  const diagnostics=openDiagnostics(db);
   const revision=db.prepare('SELECT coalesce(max(rev),0) AS rev FROM journal');
   const seed=db.prepare('INSERT OR IGNORE INTO journal VALUES(?,?,?,0)');
   db.exec('BEGIN IMMEDIATE');
@@ -94,6 +96,11 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(path===reportPath)return renderPerformance.handle(req,res,url,requireSession);
     if(req.method!=='GET' && req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
     const reply=value=>res.end(JSON.stringify(value));
+    if(path==="/write/api/ios/diagnostics"){
+      const receipt=await diagnostics.submit(req,body);
+      res.statusCode=201;
+      return reply(receipt);
+    }
     if(path==='/write/api/auth/google/callback' && req.method==='GET' && auth)return auth.finish(req,res,url);
     if(path==='/write/api/auth/google/ios' && req.method==='GET' && auth)return auth.beginNative(req,res,url);
     if(path==='/write/api/auth/google/ios' && req.method==='POST' && auth)
@@ -167,5 +174,5 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
       db.exec('COMMIT');return reply({versions});
     }catch(err){db.exec('ROLLBACK');throw err;}
   }
-  return {route,requireSession,close:()=>{renderPerformance.close();db.close();}};
+  return {route,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
 }

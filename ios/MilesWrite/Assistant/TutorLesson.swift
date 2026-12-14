@@ -181,18 +181,28 @@ struct TutorReviewView: View {
 
 /// Managed replies already contain paths. Direct providers can only choose
 /// data for the same three fixed layouts. Never accept arbitrary drawing code.
-struct TutorDiagram: Codable {
-    struct Line: Codable {
+struct TutorDiagram: Codable, Equatable {
+    struct Line: Codable, Equatable {
         var color: String
         var points: [[Double]]
     }
-    struct Label: Codable {
+    struct Label: Codable, Equatable {
         var x: Double
         var y: Double
         var text: String
     }
     var lines: [Line] = []
     var labels: [Label] = []
+
+    var valid: Bool {
+        (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
+            line.color.tutorColor != nil && (2...160).contains(line.points.count) && line.points.allSatisfy {
+                $0.count == 2 && (0...640).contains($0[0]) && (0...400).contains($0[1])
+            }
+        } && labels.allSatisfy {
+            (0...640).contains($0.x) && (0...400).contains($0.y) && $0.text.utf16.count <= 100
+        }
+    }
 
     static func template(_ data: TutorJSON) throws -> TutorDiagram {
         var result = TutorDiagram()
@@ -328,14 +338,39 @@ extension CanvasController {
         addLesson(item, beside: frame)
     }
 
-    func insertDiagram(_ diagram: TutorDiagram, beside anchor: CGRect?) throws {
-        let frame = lessonFrame(CGSize(width: 640, height: 400), beside: anchor)
-        let elements = try diagram.elements(at: frame.origin)
-        let next = PKDrawing(strokes: drawing.strokes + elements.ink)
+    func splitDiagram(_ item: BoardBlock) throws {
+        guard let diagram = item.diagram, item.valid, blocks.contains(item) else { throw TutorError() }
+        let parts = try diagram.elements(at: .zero)
+        let scale = item.frame.width / 640
+        let transform = CGAffineTransform(translationX: item.frame.midX, y: item.frame.midY)
+            .rotated(by: item.rotation).scaledBy(x: scale, y: item.frame.height / 400)
+            .translatedBy(x: -320, y: -200)
+        let ink = PKDrawing(strokes: parts.ink).transformed(using: transform)
+        let labels = try parts.captions.map { label in
+            var copy = label
+            let center = CGPoint(x: label.frame.midX, y: label.frame.midY).applying(transform)
+            copy.frame.size = CGSize(width: label.frame.width * scale, height: label.frame.height * scale)
+            copy.size = min(512, max(1, label.size * scale))
+            copy.rotation = item.rotation
+            copy.center(at: center)
+            guard copy.valid else { throw TutorError() }
+            return copy
+        }
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
-        replaceInk(next)
-        for caption in elements.captions { apply(caption, centerNew: false) }
-        if !visible.intersects(frame) { go(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        change(item.id, to: nil, drawing: PKDrawing(strokes: drawing.strokes + ink.strokes))
+        for label in labels { change(label.id, to: label) }
+    }
+}
+
+extension TutorTurn {
+    @MainActor func boardItem() throws -> BoardBlock {
+        var item = try output ?? Tutor.lessonBlock(answer)
+        item.id = UUID().uuidString
+        if let diagram {
+            item.diagram = diagram
+            guard item.valid else { throw TutorError() }
+        }
+        return item
     }
 }

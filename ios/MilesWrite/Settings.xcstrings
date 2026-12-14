@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "设备日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裝置記錄"
+          }
+        }
+      }
+    },
+    "遇到闪退或卡顿时，可主动发送诊断包。不会自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a diagnostic report after a crash or a slowdown. Reports are never uploaded automatically."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遇到閃退或卡頓時，可手動傳送診斷資料。不會自動上傳。"
+          }
+        }
+      }
+    },
+    "发送设备日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send device logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送裝置記錄"
+          }
+        }
+      }
+    },
+    "发送设备日志到 miles.bar？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send device logs to miles.bar?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送裝置記錄到 miles.bar？"
+          }
+        }
+      }
+    },
+    "发送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送"
+          }
+        }
+      }
+    },
+    "仅发送本次诊断包，包含设备类型、系统与应用版本、内存与性能数据、最近操作类型及可用的崩溃摘要。服务器保留 14 天。不含笔记、截图、录音或账号信息。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one-time report includes the device type, OS and app versions, memory and performance data, recent action types and available crash summaries. The server keeps it for 14 days. It excludes notes, screenshots, recordings and account information."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅傳送本次診斷資料，包括裝置類型、系統與應用程式版本、記憶體與效能資料、近期操作類型及可用的當機摘要。伺服器保留 14 天。不含筆記、截圖、錄音或帳號資料。"
+          }
+        }
+      }
+    },
+    "已发送，报告编号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent. Report ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已傳送，報告編號"
+          }
+        }
+      }
+    },
+    "未收到回执，请检查网络后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No receipt received. Check your connection and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未收到回執，請檢查網路後再試。"
+          }
+        }
+      }
+    },
     "显示性能诊断": {
       "extractionState": "manual",
       "localizations": {

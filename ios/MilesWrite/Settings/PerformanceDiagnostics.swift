@@ -14,7 +14,7 @@ struct PerformanceDiagnostics: View {
     private var maxHz: Int { board.meter.screen?.maximumFramesPerSecond ?? board.meter.displayHz }
     private var targetHz: Int { board.meter.targetHz > 0 ? board.meter.targetHz : min(maxHz, limited ? 60 : 120) }
 
-    private static func memoryMB() -> Double? {
+    static func memoryMB() -> Double? {
         var info = task_vm_info_data_t()
         let length = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
         var count = mach_msg_type_number_t(length)

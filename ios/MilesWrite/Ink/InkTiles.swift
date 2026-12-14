@@ -51,6 +51,8 @@ final class InkTiles {
     private var empty = Set<InkGrid.Cell>()
     private var viewport = CGRect.null
     private var bucket: CGFloat = 0
+    private var pixels: CGFloat = 0
+    private var underPressure = false
     private var style: UIUserInterfaceStyle?
     private(set) var strokes: [PKStroke] = []
 
@@ -77,7 +79,9 @@ final class InkTiles {
     private var processed = 0
 
     func cancelErase() {
-        for i in preview.keys { invalidate(strokes[i].mask!.bounds.applying(strokes[i].transform)) }
+        for i in preview.keys where strokes.indices.contains(i) {
+            if let mask = strokes[i].mask { invalidate(mask.bounds.applying(strokes[i].transform)) }
+        }
         preview.removeAll()
         processed = 0
     }
@@ -99,7 +103,7 @@ final class InkTiles {
         for i in grid.visible(sweep.boundingBoxOfPath) {
             let stroke = strokes[i]
             var inverse = stroke.transform.inverted()
-            let mask = preview[i] ?? stroke.mask!.cgPath
+            guard let mask = preview[i] ?? stroke.mask?.cgPath else { continue }
             guard !mask.isEmpty, let cut = sweep.copy(using: &inverse), mask.intersects(cut) else { continue }
             preview[i] = whole ? CGMutablePath() : mask.subtracting(cut)
             invalidate(whole ? mask.boundingBoxOfPath.applying(stroke.transform) : sweep.boundingBoxOfPath)
@@ -118,6 +122,7 @@ final class InkTiles {
     }
 
     func trim() {
+        underPressure = true
         empty.removeAll()
         for key in Array(cache.keys) where !tile(key).intersects(viewport) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
@@ -143,17 +148,30 @@ final class InkTiles {
     }
 
     func pop() -> PKStroke? {
+        // Undo can run while the eraser still has a preview. Its indices
+        // belong to the old stack and must never follow a reused slot.
+        cancelErase()
         guard let stroke = strokes.popLast() else { return nil }
         grid.pop()
         invalidate(stroke.mask!.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5))
         return stroke
     }
 
+    // Include the one-tile retention halo and partially visible edges. A
+    // power-of-two tier can have over four times as many tiles at its low end.
+    static func tilePixels(for size: CGSize, side: CGFloat, scale: CGFloat, pressure: Bool) -> CGFloat {
+        let count = (ceil(size.width / side) + 3) * (ceil(size.height / side) + 3)
+        let budget: CGFloat = (pressure ? 24 : 72) * 1024 * 1024
+        let limit = floor(sqrt(budget / (4 * count)) / 32) * 32
+        return max(32, min(384 * min(2, scale), limit))
+    }
+
     func position(_ canvas: PKCanvasView) {
         guard !strokes.isEmpty, !canvas.bounds.isEmpty else { return }
         let z = canvas.zoomScale
+        guard Board.magnification.contains(z), canvas.bounds.width <= 16384, canvas.bounds.height <= 16384 else { return }
         let rect = canvas.bounds.applying(.init(scaleX: 1 / z, y: 1 / z))
-        guard z > 0, z.isFinite, abs(rect.midX) < 1e9, abs(rect.midY) < 1e9 else { return }
+        guard abs(rect.midX) < 1e9, abs(rect.midY) < 1e9 else { return }
         viewport = rect
         // Hysteresis on zoom-out avoids rebuilding every tile when a pinch
         // oscillates across a power of two. Zoom-in never shows a coarser tier.
@@ -161,7 +179,13 @@ final class InkTiles {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if bucket != level || style != canvas.traitCollection.userInterfaceStyle {
+        let side = 384 / level
+        let limit = Self.tilePixels(for: rect.size, side: side, scale: canvas.window?.screen.scale ?? 2,
+                                    pressure: underPressure)
+        // Only increase resolution at a tier change to avoid oscillating
+        // between two full tile sets near the budget threshold.
+        if bucket != level || pixels > limit || style != canvas.traitCollection.userInterfaceStyle {
+            pixels = limit
             cache.values.forEach { $0.removeFromSuperlayer() }
             cache.removeAll(keepingCapacity: true)
             empty.removeAll(keepingCapacity: true)
@@ -169,7 +193,6 @@ final class InkTiles {
             style = canvas.traitCollection.userInterfaceStyle
         }
         layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
-        let side = 384 / bucket
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {
@@ -185,24 +208,26 @@ final class InkTiles {
                 let piece = CALayer()
                 piece.frame = frame
                 let format = UIGraphicsImageRendererFormat()
-                format.scale = bucket * min(2, canvas.window?.screen.scale ?? 2)
+                format.scale = pixels / side
                 format.preferredRange = .standard
-                piece.contents = UIGraphicsImageRenderer(size: frame.size, format: format).image { output in
-                    let g = output.cgContext
-                    g.translateBy(x: -frame.minX, y: -frame.minY)
-                    for i in indices {
-                        let stroke = strokes[i]
-                        guard let mask = stroke.mask else { continue }
-                        g.saveGState()
-                        g.concatenate(stroke.transform)
-                        let color = stroke.ink.color.resolvedColor(with: canvas.traitCollection)
-                        g.setFillColor(color.cgColor)
-                        if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
-                        g.addPath(preview[i] ?? mask.cgPath)
-                        g.fillPath(using: mask.usesEvenOddFillRule ? .evenOdd : .winding)
-                        g.restoreGState()
-                    }
-                }.cgImage
+                autoreleasepool {
+                    piece.contents = UIGraphicsImageRenderer(size: frame.size, format: format).image { output in
+                        let g = output.cgContext
+                        g.translateBy(x: -frame.minX, y: -frame.minY)
+                        for i in indices {
+                            let stroke = strokes[i]
+                            guard let mask = stroke.mask else { continue }
+                            g.saveGState()
+                            g.concatenate(stroke.transform)
+                            let color = stroke.ink.color.resolvedColor(with: canvas.traitCollection)
+                            g.setFillColor(color.cgColor)
+                            if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
+                            g.addPath(preview[i] ?? mask.cgPath)
+                            g.fillPath(using: mask.usesEvenOddFillRule ? .evenOdd : .winding)
+                            g.restoreGState()
+                        }
+                    }.cgImage
+                }
                 cache[key] = piece
                 layer.addSublayer(piece)
             }

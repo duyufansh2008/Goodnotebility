@@ -14,7 +14,6 @@ struct AssistantPanel: View {
     @Binding var focus: TutorFocus?
     let inkContext: () -> String
     let insert: (BoardBlock, CGRect?) -> Void
-    let addInk: (TutorDiagram, CGRect?) throws -> Void
     let annotate: (BoardBlock, CGRect) throws -> Void
     var summoned = false
     var close: (() -> Void)?
@@ -408,13 +407,7 @@ struct AssistantPanel: View {
             if turn.isEdit != true {
                 Button(LocalizedStringKey(added.contains(turn.id) ? "已加入" : "加入画板"), systemImage: "plus.square.on.square") {
                     do {
-                        if let diagram = turn.diagram {
-                            try addInk(diagram, turn.anchor)
-                            added.insert(turn.id)
-                            return
-                        }
-                        var item = try turn.output ?? Tutor.lessonBlock(turn.answer)
-                        item.id = UUID().uuidString
+                        let item = try turn.boardItem()
                         insert(item, turn.anchor)
                         added.insert(turn.id)
                     } catch { errorText = error.localizedDescription }
@@ -735,11 +728,10 @@ struct AssistantPanel: View {
                                      sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + catalog.sources, output: output,
                                      references: catalog.references, isEdit: edit != nil, providerID: route.providerID,
                                      snippets: catalog.excerpts, anchor: selection?.ink.bounds, diagram: diagram)
-                if let output, reply.proposal?["place"] as? Bool == true, !outgoing.text.tutorTrim.isEmpty {
+                if output != nil, reply.proposal?["place"] as? Bool == true, !outgoing.text.tutorTrim.isEmpty {
                     let prior = reply.proposal?["kind"] as? String == "previous" ? thread.turns.last : nil
                     if prior.map({ !added.contains($0.id) }) ?? true {
-                        if let diagram { try addInk(diagram, turn.anchor) }
-                        else { insert(output, turn.anchor) }
+                        insert(try turn.boardItem(), turn.anchor)
                         if let prior { added.insert(prior.id) }
                     }
                     added.insert(turn.id)
