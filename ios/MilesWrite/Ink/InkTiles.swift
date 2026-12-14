@@ -50,12 +50,19 @@ final class InkTiles {
     private var cache = [InkGrid.Cell: CALayer]()
     private var empty = Set<InkGrid.Cell>()
     private var viewport = CGRect.null
+    var needsLayout: Bool { viewport.isNull && !strokes.isEmpty }
     private var dirty = CGRect.null
     private var bucket: CGFloat = 0
     private var pixels: CGFloat = 0
     private var underPressure = false
-    var darkPaper = false
-    private var renderedDark: Bool?
+    var darkPaper = false {
+        didSet {
+            guard oldValue != darkPaper else { return }
+            // Invalidate even while the view has empty bounds or is off-screen.
+            // Preserve the editable strokes, grid and any active eraser preview.
+            clearBitmaps()
+        }
+    }
     private(set) var strokes: [PKStroke] = []
 
     func attach(_ canvas: UIView) {
@@ -133,14 +140,18 @@ final class InkTiles {
         viewport = .null
     }
 
-    func reset() {
+    private func clearBitmaps() {
         viewport = .null
+        empty.removeAll(keepingCapacity: true)
+        cache.values.forEach { $0.removeFromSuperlayer() }
+        cache.removeAll(keepingCapacity: true)
+    }
+
+    func reset() {
+        clearBitmaps()
         dirty = .null
-        empty.removeAll()
         preview.removeAll()
         processed = 0
-        cache.values.forEach { $0.removeFromSuperlayer() }
-        cache.removeAll()
         grid = InkGrid()
         strokes.removeAll()
     }
@@ -192,13 +203,11 @@ final class InkTiles {
         // Only increase resolution at a tier change to avoid oscillating
         // between two full tile sets near the budget threshold.
         var refresh = rect
-        if bucket != level || pixels > limit || renderedDark != darkPaper {
+        if bucket != level || pixels > limit {
+            clearBitmaps()
+            viewport = rect
             pixels = limit
-            cache.values.forEach { $0.removeFromSuperlayer() }
-            cache.removeAll(keepingCapacity: true)
-            empty.removeAll(keepingCapacity: true)
             bucket = level
-            renderedDark = darkPaper
         } else if stationary {
             // The viewport did not move. Only visit cells intersecting the
             // changed ink; do not walk every visible tile after each short mark.

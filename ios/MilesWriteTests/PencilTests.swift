@@ -405,3 +405,72 @@ extension PencilTests {
         XCTAssertEqual(Paper.displayInk(.white, dark: true), .white)
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testAutomaticPaperRecolorsLiveAndCommittedInkWithoutChangingTheArchive() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        c.paper = .dots
+        c.liveInk.preferMetal = false
+        let paper = try XCTUnwrap(c.view.subviews.compactMap { $0 as? PaperView }.first)
+        @MainActor func switchPaper(_ style: UIUserInterfaceStyle) {
+            paper.overrideUserInterfaceStyle = style
+            paper.layoutIfNeeded()
+            c.synchronizeAppearance()
+        }
+        switchPaper(.dark)
+        XCTAssertTrue(c.darkPaper)
+        var trace = StrokeTrace()
+        trace.append(InkSample(point: c.boardCenter, time: 1, force: 0.5, altitude: 1, azimuth: 0, roll: 0))
+        c.trace.onUpdate?(trace)
+        let shapes = (c.inkSurface.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
+        let tip = try XCTUnwrap(shapes.first { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
+        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#FFFFFF")
+        switchPaper(.light)
+        XCTAssertTrue(c.liveInk.isActive)
+        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#000000")
+        switchPaper(.dark)
+        c.trace.onEnd?(trace, false)
+        XCTAssertEqual(c.drawing.strokes.first?.ink.color.inkHex, "#000000")
+        let tileGroup = try XCTUnwrap(c.inkSurface.layer.sublayers?.first)
+        let oldTile = try XCTUnwrap(tileGroup.sublayers?.first)
+        switchPaper(.light)
+        XCTAssertNil(oldTile.superlayer)
+        XCTAssertFalse(tileGroup.sublayers?.isEmpty ?? true)
+        c.instrument = .lasso
+        for style in [UIUserInterfaceStyle.dark, .light, .dark, .light] {
+            switchPaper(style)
+            XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, style == .dark ? "#FFFFFF" : "#000000")
+            let saved = try PKDrawing(data: c.drawing.dataRepresentation())
+            XCTAssertEqual(saved.strokes.first?.ink.color.inkHex, "#000000")
+        }
+        c.meter.stop()
+    }
+
+    @MainActor
+    func testOnlyBlackIsAdaptedAndEqualDatesDoNotMixOriginalColors() throws {
+        let point = PKStrokePoint(location: CGPoint(x: 12, y: 12), timeOffset: 0,
+                                  size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        let path = PKStrokePath(controlPoints: [point], creationDate: Date())
+        let colors: [UIColor] = [.black, .white, UIColor(inkHex: "#265EBB")]
+        let strokes = colors.enumerated().map { index, color in
+            PKStroke(ink: PKInk(.pen, color: color), path: path, mask: nil, randomSeed: UInt32(index + 1))
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = CanvasController(store: BoardStore(url: url))
+        c.view.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        c.view.layoutIfNeeded()
+        c.paper = .dark
+        c.replaceInk(PKDrawing(strokes: strokes))
+        XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, ["#FFFFFF", "#FFFFFF", "#265EBB"])
+        let source = ["#000000", "#FFFFFF", "#265EBB"]
+        XCTAssertEqual(c.drawing.strokes.map { $0.ink.color.inkHex }, source)
+        c.paper = .plain
+        XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, source)
+    }
+}

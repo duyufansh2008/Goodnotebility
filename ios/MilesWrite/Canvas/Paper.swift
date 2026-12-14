@@ -79,14 +79,14 @@ struct Paper: Codable, Hashable, CaseIterable {
     }
 
     static func displayDrawing(_ source: PKDrawing, dark: Bool,
-                               original: (Date, PKInk) -> Void = { _, _ in }) -> PKDrawing {
+                               original: (PKStroke) -> Void = { _ in }) -> PKDrawing {
         guard dark else { return source }
         var strokes = source.strokes
         for i in strokes.indices {
             let ink = strokes[i].ink
             let color = Paper.displayInk(ink.color, dark: true)
             guard !color.isEqual(ink.color) else { continue }
-            original(strokes[i].path.creationDate, ink)
+            original(strokes[i])
             strokes[i].ink = PKInk(ink.inkType, color: color)
         }
         return PKDrawing(strokes: strokes)
@@ -189,13 +189,17 @@ extension UIColor {
 }
 
 final class PaperView: UIView {
+    // Let the desk update the paper and ink together from these same traits.
+    // The settings preview is a standalone paper view.
+    var onStyleChange: (() -> Void)?
     var paper = Paper.plain {
         didSet { refreshPaper() }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PaperView, _: UITraitCollection) in
-            view.refreshPaper()
+            if let update = view.onStyleChange { update() }
+            else { view.refreshPaper() }
         }
     }
 

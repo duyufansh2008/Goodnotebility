@@ -205,6 +205,21 @@ final class LiveInk {
         model = nil
     }
 
+    // A trait transition is not an input cancellation. Retire any in-flight
+    // drawable with the old color, keeping every sample of the current stroke.
+    func recolor(dark: Bool) {
+        guard let model, !consumed else { return }
+        let next = Paper.displayInk(sourceColor, dark: dark)
+        guard !next.isEqual(color) else { return }
+        color = next
+        metal?.hide()
+        drawingOnMetal = false
+        forecast.fillColor = next.cgColor
+        outline.strokeColor = next.cgColor
+        for chunk in chunks { chunk.fillColor = next.cgColor }
+        if snapped == nil { renderLayers(model, dirty: 0) }
+    }
+
     func update(_ trace: StrokeTrace, in board: CanvasController) {
         guard let sample = trace.samples.last else { cancel(); return }
         guard !consumed else { return }

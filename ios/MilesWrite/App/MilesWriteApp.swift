@@ -216,7 +216,8 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
+                if next == .active { board.synchronizeAppearance() }
+                else { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
             }
             .onChange(of: phase == .active && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
                       initial: true) { _, visible in
