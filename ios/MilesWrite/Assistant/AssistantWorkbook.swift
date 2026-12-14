@@ -264,6 +264,12 @@ enum SheetFormula {
         }
     }
 
+    static func curveValue(_ expression: String) -> Double? {
+        guard expression.utf8.count <= 238 else { return nil }
+        var parser = try? Parser("=" + expression, evaluator: Evaluation(BoardBlock(kind: .sheet)))
+        return try? parser?.read()
+    }
+
     static func arithmetic(_ source: String) -> Double? {
         guard source.utf8.count <= 238,
               source.utf8.allSatisfy({ (48...57).contains($0) || [32, 37, 40, 41, 42, 43, 45, 46, 47, 94].contains($0) })

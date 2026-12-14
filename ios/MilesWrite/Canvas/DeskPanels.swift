@@ -6,6 +6,23 @@ extension WritingDesk {
     func sheet(_ target: DeskPanel) -> some View {
         switch target {
         case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .tidy:
+            if let ink = board.inkSelection {
+                TidySelection(layout: board.layoutForSelection(ink)) { result in
+                    board.arrangeSelection(ink, result: result)
+                }
+            }
+        case .equation:
+            if let ink = board.inkSelection {
+                EquationSheet(ink: ink, explain: {
+                    if let focus = TutorFocus(ink) { showTutor(auto: false, focus: focus) }
+                }, insert: { source in
+                    let box = ink.bounds
+                    let frame = CGRect(x: box.minX, y: box.maxY + 16, width: max(330, min(box.width, 680)), height: 138)
+                    board.apply(BoardBlock(kind: .text, title: String(source.prefix(36)), frame: frame,
+                                           text: "$$" + source + "$$", size: 24), centerNew: false)
+                })
+            }
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds

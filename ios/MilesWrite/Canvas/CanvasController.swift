@@ -612,6 +612,24 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
+    func layoutForSelection(_ selection: PKDrawing) -> InkArrangement {
+        InkArrangement(selection, groups: inkGroups)
+    }
+
+    func arrangeSelection(_ input: PKDrawing, result: PKDrawing) {
+        guard inkSelection == input, result.strokes.count == input.strokes.count else { return }
+        let keys = Set(input.strokes.map(\.groupKey))
+        var all = drawing.strokes
+        let indices = all.indices.filter { keys.contains(all[$0].groupKey) }
+        guard indices.count == result.strokes.count else { return }
+        for (index, replacement) in zip(indices, result.strokes) {
+            guard all[index].groupKey == replacement.groupKey else { return }
+            all[index] = replacement
+        }
+        inkSelection = nil
+        replaceInk(PKDrawing(strokes: all))
+    }
+
     func transformSelection(by transform: CGAffineTransform?) {
         guard let selected = inkSelection else { return }
         let keys = Set(selected.strokes.map(\.groupKey))

@@ -396,6 +396,9 @@ extension WritingDesk {
                 Button { panel = .recognition } label: {
                     Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
                 }.accessibilityIdentifier("ink-recognize")
+                Button { panel = .tidy } label: { icon("text.alignleft") }
+                    .accessibilityLabel("智能整理").disabled(selectedInk.strokes.count > 2500)
+                Button { panel = .equation } label: { icon("function") }.accessibilityLabel("识别公式")
                 Button { board.groupInk(true) } label: { icon("square.stack.3d.up") }.accessibilityLabel("组合笔迹")
                 if board.groupedSelection {
                     Button { board.groupInk(false) } label: { icon("rectangle.on.rectangle.slash") }.accessibilityLabel("取消组合")

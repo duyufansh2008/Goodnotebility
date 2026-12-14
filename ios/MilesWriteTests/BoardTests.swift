@@ -506,3 +506,22 @@ extension BoardTests {
         XCTAssertThrowsError(try library.restore(entry))
     }
 }
+
+extension BoardTests {
+    func testInkLayoutAndMathPreserveInput() throws {
+        let original = sample()
+        var second = sample().strokes[0]
+        second.transform = CGAffineTransform(translationX: 25, y: 60)
+        let ink = PKDrawing(strokes: original.strokes + [second])
+        let output = InkArrangement(ink, groups: [:]).arranged(.lines, factor: 1)
+        XCTAssertEqual(output.strokes[0].renderBounds.minX, output.strokes[1].renderBounds.minX, accuracy: 0.01)
+        XCTAssertEqual(output.strokes.map(\.groupKey), ink.strokes.map(\.groupKey))
+        XCTAssertEqual(ink.strokes[1].transform.tx, 25)
+        XCTAssertEqual(InkMath.latex("√(x−1)"), "\\sqrt{x-1}")
+        XCTAssertEqual(InkMath.latex("a/b"), "\\frac{a}{b}")
+        let points = InkMath.curve("f(x)=\\sqrt{x+1}")
+        XCTAssertEqual(points.count, 241)
+        XCTAssertEqual(points.dropFirst(120).first ?? nil, 1)
+        XCTAssertTrue(InkMath.curve("x+alert(1)").isEmpty)
+    }
+}
