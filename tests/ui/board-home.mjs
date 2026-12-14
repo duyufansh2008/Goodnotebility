@@ -113,7 +113,7 @@ try{
       await motion.locator('.home-feature-list article').first().scrollIntoViewIfNeeded();
       await motion.waitForFunction(()=>document.querySelectorAll('.home-feature-list [data-reveal=visible]').length===3);
       await motion.close();
-      const reader=await browser.newPage({javaScriptEnabled:false});
+      const reader=await browser.newPage({javaScriptEnabled:false,viewport:{width:320,height:744}});
       const response=await reader.goto(url);
       const markup=await response.text();
       assert.equal(response.status(),200);
@@ -122,6 +122,7 @@ try{
       assert.match(markup,/non-consensual intimate imagery/);
       await reader.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       assert.equal(await reader.locator('script').count(),0);
+      assert.equal(await reader.evaluate(()=>document.documentElement.scrollWidth),320);
       assert.equal(await reader.getByRole('link',{name:'Privacy Policy',exact:true}).getAttribute('href'),'/write/Privacy');
       assert.equal(await reader.getByRole('link',{name:'Terms of Service',exact:true}).getAttribute('href'),'/write/Privacy/public');
       assert.equal(await reader.getByRole('link',{name:'Open the web app',exact:true}).getAttribute('href'),'/write/open.html');
