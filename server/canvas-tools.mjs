@@ -21,9 +21,6 @@ export const tools=[
 export function finalizeProposal(data){
   if(!data || typeof data!=='object')throw Error('生成内容格式错误');
   if(validBoardTool(data))return data;
-  if(data.kind==='read_pages' && Number.isSafeInteger(data.ref) && data.ref>=1 && data.ref<=catalogSize &&
-     Array.isArray(data.pages) && data.pages.length>0 && data.pages.every(p=>Number.isInteger(p) && p>=1 && p<=100000))
-    return {kind:'read_pages',ref:data.ref,pages:[...new Set(data.pages)]};
   const {kind,place,title}=data;
   let proposal;
   switch(kind){
