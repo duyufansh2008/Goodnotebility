@@ -24,6 +24,8 @@ if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
     -only-testing:MilesWriteTests/CloudTests
     -only-testing:MilesWriteTests/SettingsTests
     -only-testing:MilesWriteTests/SearchTests/testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex
+    -only-testing:MilesWriteTests/InteropTests
+    -only-testing:MilesWriteTests/SearchTests/testGroupingMatchesFreshAfterAppendMoveAndErase
     -only-testing:MilesWriteTests/WebInkTests
     -only-testing:MilesWriteTests/InkModelTests
     -only-testing:MilesWriteTests/AssistantTests/testDirectTutorStreamsAndRejectsTruncatedTools

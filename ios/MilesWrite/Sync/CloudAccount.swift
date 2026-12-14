@@ -698,6 +698,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func syncShelf() async throws {
+        let interval = BoardSignposts.begin("Drive changes")
+        defer { BoardSignposts.end("Drive changes", interval) }
         guard let library else { return }
         let client = try await driveClient(interactive: false)
         let previousCursor = shelfCursor

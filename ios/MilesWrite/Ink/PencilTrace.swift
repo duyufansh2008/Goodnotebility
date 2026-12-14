@@ -189,10 +189,15 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
             hoverHeight = nil
             return
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastHover, UIDevice.current.userInterfaceIdiom == .pad {
+            let interval = ProcessInfo.processInfo.thermalState == .nominal ? 1.0 / 60 : 1.0 / 30
+            if now - lastHover.time < interval * 0.95 { return }
+        }
         let p = event.location(in: canvas)
         let zoom = canvas.zoomScale
         let sample = InkSample(point: CGPoint(x: p.x / zoom, y: p.y / zoom),
-                               time: ProcessInfo.processInfo.systemUptime, force: 0.5,
+                               time: now, force: 0.5,
                                altitude: event.altitudeAngle, azimuth: event.azimuthAngle(in: canvas), roll: rollAngle)
         if let last = lastHover,
            hypot(sample.point.x - last.point.x, sample.point.y - last.point.y) * zoom < 0.5,
@@ -206,20 +211,21 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         let pose = tracker.update(sample, model: model)
         let location = CGPoint(x: pose.point.x * zoom, y: pose.point.y * zoom)
         let w = pose.width, h = pose.height, angle = pose.angle
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         tip.shadowOffset = CGSize(width: cos(pose.shadowAngle) * 2, height: sin(pose.shadowAngle) * 2)
         tip.shadowOpacity = Float(min(0.35, pose.shadowScale * 0.2))
         let path = UIBezierPath(ovalIn: CGRect(x: -w/2, y: -h/2, width: w, height: h))
         path.apply(CGAffineTransform(translationX: location.x, y: location.y).rotated(by: angle))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         tip.fillColor = color.withAlphaComponent(0.25).cgColor
         tip.strokeColor = color.cgColor
         tip.opacity = Float(1 - min(1, max(0, event.zOffset)) * 0.6)
+        tip.shadowPath = path.cgPath
         tip.path = path.cgPath
         CATransaction.commit()
     }
 
-    func hideTip() { tip.path = nil; lastHover = nil; tracker = InkModel.Cursor() }
+    func hideTip() { tip.path = nil; tip.shadowPath = nil; lastHover = nil; tracker = InkModel.Cursor() }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {

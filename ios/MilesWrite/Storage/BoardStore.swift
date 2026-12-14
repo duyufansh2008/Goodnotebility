@@ -145,13 +145,22 @@ struct BoardStore {
     // binds it to exactly one checkpoint even after a crash between two renames.
     private var journal: URL { url.appendingPathExtension("ink") }
 
+    // Identity can reject a different prefix cheaply, but the same stroke
+    // can be moved, masked or recoloured without changing its ID.
+    static func hasPrefix(_ strokes: [PKStroke], _ prefix: PKDrawing) -> Bool {
+        let prior = prefix.strokes
+        guard prior.count <= strokes.count else { return false }
+        if #available(iOS 27, *), let last = prior.last, last.id != strokes[prior.count - 1].id { return false }
+        return PKDrawing(strokes: Array(strokes.prefix(prior.count))) == prefix
+    }
+
     // PencilKit may report edits after the gesture ends. Verify the complete
     // stored prefix on the writer queue before journaling any native strokes.
     static func verifiedAppend(_ drawing: PKDrawing, after prefix: PKDrawing) -> [PKStroke]? {
         let count = prefix.strokes.count
         let strokes = drawing.strokes
         guard (1...128).contains(strokes.count - count),
-              PKDrawing(strokes: strokes.prefix(count)) == prefix else { return nil }
+              hasPrefix(strokes, prefix) else { return nil }
         return Array(strokes.dropFirst(count))
     }
 

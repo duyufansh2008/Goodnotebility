@@ -196,6 +196,8 @@ struct ShelfInspection {
 /// crosses the actor boundary, only an immutable saved notebook and its stamp.
 actor DriveSnapshotWorker {
     func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) async throws -> Data? {
+        let interval = BoardSignposts.begin("Drive snapshot")
+        defer { BoardSignposts.end("Drive snapshot", interval) }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
         let scene = try book.store.load()

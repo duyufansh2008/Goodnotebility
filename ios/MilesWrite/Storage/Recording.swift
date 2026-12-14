@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import CryptoKit
 import Foundation
 
@@ -188,12 +189,13 @@ final class AudioCapture: @unchecked Sendable {
             segmentStart = frames
         }
         try file?.write(from: output)
-        let samples = Array(UnsafeBufferPointer(start: floats[0], count: Int(output.frameLength)))
+        let samples = UnsafeBufferPointer(start: floats[0], count: Int(output.frameLength))
         frames += samples.count
         if frames - segmentStart >= (index == 1 ? 5 : 45) * 16000 { file = nil }
-        let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+        var peak: Float = 0
+        vDSP_maxmgv(floats[0], 1, &peak, vDSP_Length(samples.count))
         meter?(Double(frames) / Self.rate, UInt8(min(255, sqrt(peak) * 255)))
-        if let speech, case .dropped = speech.yield(samples) {
+        if let speech, case .dropped = speech.yield(Array(samples)) {
             speech.finish(throwing: RecordingError("实时转写暂时跟不上，录音仍在保存。结束后可重新转写。"))
             self.speech = nil
         }

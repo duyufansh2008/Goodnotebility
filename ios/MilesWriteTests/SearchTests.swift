@@ -303,3 +303,33 @@ extension SearchTests {
         XCTAssertEqual(SearchHit.ranked([related], adding: [direct], limit: 1).first?.id, direct.id)
     }
 }
+
+extension SearchTests {
+    func testGroupingMatchesFreshAfterAppendMoveAndErase() async throws {
+        let worker = BoardSearchIndex()
+        func stroke(_ x: CGFloat, _ y: CGFloat) -> PKStroke {
+            let points = [0, 1, 2].map { i in
+                PKStrokePoint(location: CGPoint(x: x + CGFloat(i) * 3, y: y + CGFloat(i) * 4),
+                              timeOffset: Double(i) * 0.01, size: CGSize(width: 4, height: 4),
+                              opacity: 1, force: 0.6, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .black),
+                            path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        }
+        var drawing = PKDrawing(strokes: [stroke(100, 100), stroke(100, 260)])
+        let initial = try await worker.lines(drawing, key: "notebook")
+        XCTAssertEqual(initial.count, 2)
+        drawing.strokes.append(stroke(110, 100))
+        let extended = try await worker.lines(drawing, key: "notebook")
+        XCTAssertEqual(initial.last?.digest, extended.last?.digest)
+        XCTAssertNotEqual(initial.first?.digest, extended.first?.digest)
+        for edit in 0..<3 {
+            if edit == 1 { drawing.strokes[0].transform = CGAffineTransform(translationX: 0, y: 80) }
+            if edit == 2 { drawing.strokes.removeFirst() }
+            let cached = try await worker.lines(drawing, key: "notebook")
+            let fresh = try await worker.lines(drawing, key: nil)
+            XCTAssertEqual(cached.map(\.bounds), fresh.map(\.bounds))
+            XCTAssertEqual(cached.map { $0.strokes.count }, fresh.map { $0.strokes.count })
+        }
+    }
+}

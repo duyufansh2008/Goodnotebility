@@ -1,5 +1,19 @@
 import SwiftUI
 import Combine
+import os
+
+/// Instruments intervals contain category names only. No notebook identifiers,
+/// paths, input coordinates or recognized content are attached.
+enum BoardSignposts {
+    static let work = OSSignposter(subsystem: "bar.miles.MilesWrite", category: "Canvas")
+    static func begin(_ name: StaticString) -> OSSignpostIntervalState? {
+        guard work.isEnabled else { return nil }
+        return work.beginInterval(name, id: work.makeSignpostID())
+    }
+    static func end(_ name: StaticString, _ state: OSSignpostIntervalState?) {
+        if let state { work.endInterval(name, state) }
+    }
+}
 
 /// Cooperative admission at batch boundaries only. Neither the input path nor
 /// the microphone queue ever waits for a worker, an actor or a semaphore here.
@@ -120,8 +134,10 @@ final class LocalWorkScheduler: ObservableObject {
                 throw CancellationError()
             }
             if !current.shouldWait(job) && !(job == .recordedSpeech && speechCount > 1) {
-                if current.hot || current.lowPower || current.capturing {
-                    try await Task.sleep(for: .milliseconds(current.hot ? 200 : 50))
+                if current.hot || current.lowPower || current.capturing || current.warm {
+                    try await Task.sleep(for: .milliseconds(current.hot ? 200 : current.warm ? 100 : 50))
+                    try Task.checkCancellation()
+                    if load.shouldWait(job) { continue }
                 }
                 return
             }

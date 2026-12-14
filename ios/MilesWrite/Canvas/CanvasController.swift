@@ -1539,6 +1539,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let suffix = additions, zoom = canvas.zoomScale, center = boardCenter
         writes.async { [weak self] in
             var append = suffix
+            let interval = BoardSignposts.begin("Autosave")
+            defer { BoardSignposts.end("Autosave", interval) }
             if let prefix, let native {
                 guard let extra = BoardStore.verifiedAppend(native, after: prefix) else {
                     // The prefix changed (lasso, undo, delayed correction or

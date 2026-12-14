@@ -63,12 +63,14 @@ actor BoardSearchIndex {
     private var engine: PaddleSearch?
     private var preparation = 0
     func retireEngine() {
+        grouping = nil
         preparation += 1
         engine = nil
     }
 
     func closeWorkspace() {
         epoch += 1
+        grouping = nil
         semantic = nil
         index = nil
     }
@@ -167,6 +169,7 @@ actor BoardSearchIndex {
         }
     }
 
+    private var warming = Set<String>()
     func warm(_ book: Notebook) async {
         do {
             try SearchModel.checkPower()
@@ -175,6 +178,9 @@ actor BoardSearchIndex {
             // stamp an older scene with a newer revision after an await.
             guard !book.archived else { return }
             let initial = try revision(book, ink: false)
+            let request = key(book, ink: true) + ":" + initial + ":" + String(preparation) + ":" + String(epoch)
+            guard warming.insert(request).inserted else { return }
+            defer { warming.remove(request) }
             if try store.center(key(book, ink: false), revision: initial) != nil {
                 try await update(book, ink: true, background: true)
                 return
@@ -195,6 +201,7 @@ actor BoardSearchIndex {
 
     func clearIndex() throws {
         epoch += 1
+        grouping = nil
         semantic = nil
         index = nil
         let folder = SearchStore.folder
@@ -260,9 +267,11 @@ actor BoardSearchIndex {
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
         let board = try snapshot?.board ?? book.store.load()
+        let interval = BoardSignposts.begin("Index update")
+        defer { BoardSignposts.end("Index update", interval) }
         var parts = Parts(previous: refresh ? [] : try store.fingerprints(id))
         if ink {
-            try await recognizeBoard(board, into: &parts)
+            try await recognizeBoard(board, key: refresh ? nil : id, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
                 try Task.checkCancellation()
@@ -437,11 +446,33 @@ actor BoardSearchIndex {
         var bounds: CGRect
         var strokes: [PKStroke]
         var last: TimeInterval
+        var digest: String?
     }
 
-    private func lines(_ drawing: PKDrawing) async throws -> [Line] {
+    // Keep at most one bounded, workspace-scoped grouping in insertion order.
+    // Only a verified append can extend it. New strokes may still join ANY
+    // previous line, invalidating its digest before the recognition lookup.
+    private struct Grouping {
+        let key: String
+        let drawing: PKDrawing
+        let rows: [Line]
+        let points: Int
+    }
+    private var grouping: Grouping?
+
+    func lines(_ drawing: PKDrawing, key: String?) async throws -> [Line] {
+        let generation = epoch, model = preparation
+        let strokes = drawing.strokes
         var rows = [Line]()
-        for (index, stroke) in drawing.strokes.enumerated() {
+        var offset = 0, points = 0
+        if let key, let prior = grouping, prior.key == key, BoardStore.hasPrefix(strokes, prior.drawing) {
+            rows = prior.rows
+            offset = prior.drawing.strokes.count
+            points = prior.points
+        }
+        for index in offset..<strokes.count {
+            let stroke = strokes[index]
+            points += stroke.path.count
             if index.isMultiple(of: 64) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try SearchModel.checkPower()
             let b = stroke.renderBounds
@@ -468,9 +499,20 @@ actor BoardSearchIndex {
                 rows[i].bounds = rows[i].bounds.union(b)
                 rows[i].strokes.append(stroke)
                 rows[i].last = last
+                rows[i].digest = nil
             } else {
                 rows.append(Line(bounds: b, strokes: [stroke], last: last))
             }
+        }
+        for index in rows.indices where rows[index].digest == nil {
+            if index.isMultiple(of: 32) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
+            try Task.checkCancellation()
+            let line = PKDrawing(strokes: rows[index].strokes)
+            rows[index].digest = SearchStore.hash(line.dataRepresentation())
+        }
+        if let key, generation == epoch, model == preparation {
+            grouping = strokes.count <= 8192 && points <= 120_000
+                ? Grouping(key: key, drawing: drawing, rows: rows, points: points) : nil
         }
         // Partition rows into horizontal bands before ordering expressions
         // inside a band from left to right (ascenders may differ).
@@ -497,16 +539,17 @@ actor BoardSearchIndex {
         }
     }
 
-    private func handwriting(_ drawing: PKDrawing, block: BoardBlock? = nil, page: Int? = nil,
+    private func handwriting(_ drawing: PKDrawing, key: String? = nil, block: BoardBlock? = nil, page: Int? = nil,
                              into parts: inout Parts) async throws {
         let version = inkVersion + Locale.preferredLanguages.joined(separator: ",")
-        for row in try await lines(drawing) {
+        for row in try await lines(drawing, key: key) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()
-            let line = PKDrawing(strokes: row.strokes)
+            guard let digest = row.digest else { throw SearchModelError.changed }
             let id = "\(version):\(block?.id ?? ""):\(page ?? -1):\(String(describing: block?.frame)):" +
-                SearchStore.hash(line.dataRepresentation())
+                digest
             if parts.reuse(id) { continue }
+            let line = PKDrawing(strokes: row.strokes)
             let frame = block?.frame ?? row.bounds
             let point = CGPoint(x: frame.midX, y: frame.midY)
             var results = [Entry]()
@@ -529,8 +572,8 @@ actor BoardSearchIndex {
         }
     }
 
-    private func recognizeBoard(_ board: Board, into parts: inout Parts) async throws {
-        try await handwriting(board.drawing, into: &parts)
+    private func recognizeBoard(_ board: Board, key: String?, into parts: inout Parts) async throws {
+        try await handwriting(board.drawing, key: key, into: &parts)
         for item in board.blocks {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()

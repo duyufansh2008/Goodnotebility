@@ -11,8 +11,15 @@ final class RecordingSession: ObservableObject {
     }
     @Published var paused = false
     @Published var playing = false
-    @Published var elapsed = 0.0
-    @Published var peaks = [UInt8]()
+    // Preserve every meter timestamp for marks and stroke anchors. Refresh
+    // the live wave at most five times per second, independent of input rate.
+    private(set) var elapsed = 0.0 {
+        willSet {
+            if !capturing || Int(newValue * 5) != Int(elapsed * 5) { objectWillChange.send() }
+        }
+    }
+    private var peaks = [UInt8]()
+    var livePeaks: [UInt8] { Array(peaks.suffix(240)) }
     @Published var marks = [Double]()
     @Published var rate: Float = 1
     @Published var caption = ""

@@ -233,6 +233,8 @@ final class InkTiles {
         }
         dirty = .null
         guard !refresh.isNull else { return }
+        let interval = BoardSignposts.begin("Ink tiles")
+        defer { BoardSignposts.end("Ink tiles", interval) }
         InkLayout.position(layer, in: canvas.bounds, zoom: z)
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
