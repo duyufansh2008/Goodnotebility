@@ -54,7 +54,6 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     func testQuestionBoardEntryAndPersistence() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -102,6 +101,7 @@ final class HomeTests: XCTestCase {
         capture(app, "Question index")
     }
 
+    @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = name
