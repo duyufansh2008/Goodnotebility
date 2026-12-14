@@ -56,12 +56,19 @@ struct BoardStore {
             if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
             return Board()
         }
+        return try replay(data, journal: journal)
+    }
+
+    fileprivate func replay(_ data: Data, journal tail: URL) throws -> Board {
         var board = try decodeLocal(data)
         if let base = board.baseline {
-            let tail = journal
             if FileManager.default.fileExists(atPath: tail.path) {
                 let raw = try Data(contentsOf: tail)
                 let header = Data(base.uuidString.utf8)
+                guard raw.count >= header.count,
+                      UUID(uuidString: String(decoding: raw.prefix(header.count), as: UTF8.self)) != nil else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
                 guard raw.starts(with: header) else { return board }
                 let extra = try Self.decode(Data(raw.dropFirst(header.count)))
                 board.drawing.strokes.append(contentsOf: extra.drawing.strokes)
@@ -174,6 +181,16 @@ struct BoardStore {
                 try manager.moveItem(at: staged, to: previousURL)
             }
         }
+        // Keep the previous suffix with the previous base. A stale log can never replay onto a new UUID.
+        let oldLog = previousURL.appendingPathExtension("ink")
+        if manager.fileExists(atPath: journal.path) {
+            let staged = oldLog.appendingPathExtension(UUID().uuidString)
+            defer { try? manager.removeItem(at: staged) }
+            try manager.linkItem(at: journal, to: staged)
+            if manager.fileExists(atPath: oldLog.path) {
+                _ = try manager.replaceItemAt(oldLog, withItemAt: staged)
+            } else { try manager.moveItem(at: staged, to: oldLog) }
+        } else { try? manager.removeItem(at: oldLog) }
         try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         try? manager.removeItem(at: journal)
         return base
@@ -452,7 +469,7 @@ final class Library: ObservableObject {
     func recoverPrevious(_ book: Notebook) throws {
         guard !locked, current == book, book.directory == directory else { throw CocoaError(.fileReadNoPermission) }
         let data = try Data(contentsOf: book.store.previousURL, options: .mappedIfSafe)
-        let restored = try book.store.decodeLocal(data)
+        let restored = try book.store.replay(data, journal: book.store.previousURL.appendingPathExtension("ink"))
         try create(restored, title: String(localized: "恢复副本") + " · " + book.name)
         problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
     }

@@ -153,7 +153,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         request.httpMethod = method
         request.setValue("https://miles.bar", forHTTPHeaderField: "Origin")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if !subject.isEmpty { request.setValue(subject, forHTTPHeaderField: "X-Write-Subject") }
+        if nativeLogin != nil {
+            request.httpShouldHandleCookies = false
+        } else if !subject.isEmpty { request.setValue(subject, forHTTPHeaderField: "X-Write-Subject") }
         if let body { request.httpBody = try JSONEncoder().encode(body) }
         if let payload { request.httpBody = payload }
         if request.httpBody != nil {
@@ -172,7 +174,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard generation == started else { throw CloudFailure.identity }
         guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
         guard http.statusCode == 200 else {
-            if http.statusCode == 401 { clear() }
+            if http.statusCode == 401 && nativeLogin == nil { clear() }
             if path == "drive-token" {
                 if http.statusCode == 401 || http.statusCode == 403 {
                     // An invalid refresh grant can coexist with a valid app
@@ -206,7 +208,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func accept(_ data: Data) throws {
-        let identity = try JSONDecoder().decode(Identity.self, from: data)
+        try accept(JSONDecoder().decode(Identity.self, from: data))
+    }
+
+    private func accept(_ identity: Identity) throws {
         let next = identity.subject ?? ""
         guard next.isEmpty || next.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
             throw CloudFailure.invalid
@@ -305,9 +310,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         actual.notes = receipt.notes && scopes.contains(NativeGoogle.readOnly)
         try actual.persist()
         nativeLogin = actual
-        let session: [String: Any] = ["subject": owner, "drive": actual.drive, "notability": actual.notes,
-                                      "role": "user", "expires": actual.session]
-        try accept(JSONSerialization.data(withJSONObject: session))
+        try accept(Identity(subject: owner, role: "user", drive: actual.drive, notability: actual.notes, expires: actual.session))
     }
 
     func google(notes: Bool = false) async throws {

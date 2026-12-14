@@ -541,3 +541,37 @@ extension BoardTests {
         XCTAssertTrue(html.contains("default-src 'none'"))
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testInterruptedRecordingIsNotDiscardedOrReused() throws {
+        let folder = store.url.appendingPathExtension("voice")
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audio = Data("incomplete".utf8)
+        try audio.write(to: folder.appending(path: "00000.m4a"))
+        XCTAssertTrue(try RecordingSession.retireDraft(folder, complete: 0))
+        XCTAssertFalse(manager.fileExists(atPath: folder.path))
+        let controller = CanvasController(store: store)
+        let preserved = try XCTUnwrap(controller.voice.interruptedFiles.first)
+        XCTAssertEqual(try Data(contentsOf: preserved), audio)
+        let other = CanvasController(store: BoardStore(url: store.url.appendingPathExtension("other")))
+        XCTAssertTrue(other.voice.interruptedFiles.isEmpty)
+    }
+
+    @MainActor
+    func testIncompleteJournalAndPreviousCopy() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let base = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 3, center: .zero, base: base)
+        let next = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix([], zoom: 4, center: .zero, base: next)
+        try Data([1,2]).write(to: book.store.url.appendingPathExtension("ink"), options: .atomic)
+        XCTAssertThrowsError(try book.store.load())
+        try library.recoverPrevious(book)
+        let restored = try library.current.store.load()
+        XCTAssertEqual(restored.zoom, 3)
+        XCTAssertEqual(restored.drawing.strokes.count, 2)
+    }
+}

@@ -1,6 +1,125 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "无法恢复 Google 登录，请检查网络或重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't restore Google sign-in. Check your connection or sign in again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法復原 Google 登入，請檢查網路或重新登入。"
+          }
+        }
+      }
+    },
+    "Google 登录未完成，请重试或使用网站授权登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google sign-in didn't finish. Try again or sign in through the website."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 登入未完成，請重試或使用網站授權登入。"
+          }
+        }
+      }
+    },
+    "使用 Google 网站授权登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in through the website with Google"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Google 網站授權登入"
+          }
+        }
+      }
+    },
+    "管理 Google 第三方授权": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Google connections"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理 Google 第三方授權"
+          }
+        }
+      }
+    },
+    "断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnecting stops access on this device. Revoke permissions in your Google Account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中斷連線會停止本機存取。若要撤銷 Google 授權，請前往 Google 帳戶。"
+          }
+        }
+      }
+    },
+    "中断的原始录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupted audio files"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中斷的原始錄音"
+          }
+        }
+      }
+    },
+    "这些片段可能无法播放，可导出原文件尝试恢复。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These files may not play. You can export the originals for recovery."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些片段可能無法播放，可匯出原始檔案嘗試復原。"
+          }
+        }
+      }
+    },
     "智能整理": {
       "extractionState": "manual",
       "localizations": {
