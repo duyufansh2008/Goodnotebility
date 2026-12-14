@@ -757,3 +757,36 @@ extension CloudTests {
         XCTAssertFalse(login.notes)
     }
 }
+
+extension CloudTests {
+    func testShelfSkipsOnlyUnchangedReceiptedFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = Notebook(id: UUID(), name: "original", filename: "one", directory: root)
+        let checkpointURL = root.appending(path: "checkpoint")
+        let base = try book.store.save(Board())
+        let version = try BoardFileVersion(book)
+        XCTAssertNil(try BoardFileVersion.File.optional(checkpointURL))
+        var checkpoint = CloudCheckpoint()
+        checkpoint.exportedVersion = version
+        try PropertyListEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
+        let stamp = try BoardFileVersion.File(checkpointURL)
+        var cache = ShelfInspection()
+        cache.remember(book, board: checkpoint.board, local: version, checkpoint: stamp)
+        let saved = try PropertyListDecoder().decode(CloudCheckpoint.self, from: Data(contentsOf: checkpointURL))
+        XCTAssertEqual(saved.exportedVersion, version)
+        cache.advance(changed: ["unrelated"], current: UUID())
+        XCTAssertTrue(cache.canSkip(book, local: version, checkpoint: stamp))
+        book.name = "new title"
+        XCTAssertFalse(cache.canSkip(book, local: try BoardFileVersion(book), checkpoint: stamp))
+        book.name = "original"
+        try book.store.saveSuffix([], zoom: 2, center: .zero, base: base)
+        XCTAssertFalse(cache.canSkip(book, local: try BoardFileVersion(book), checkpoint: stamp))
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: nil))
+        cache.advance(changed: [checkpoint.board], current: UUID())
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: stamp))
+        cache.remember(book, board: checkpoint.board, local: version, checkpoint: stamp)
+        cache.advance(changed: [], current: book.id)
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: stamp))
+    }
+}

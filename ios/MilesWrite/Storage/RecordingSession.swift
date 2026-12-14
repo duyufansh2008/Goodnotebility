@@ -6,7 +6,9 @@ import PencilKit
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
     @Published var itemID: String?
-    @Published var capturing = false
+    @Published var capturing = false {
+        didSet { if !capturing { LocalWorkScheduler.shared.loadChanged() } }
+    }
     @Published var paused = false
     @Published var playing = false
     @Published var elapsed = 0.0

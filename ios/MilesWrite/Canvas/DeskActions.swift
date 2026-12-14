@@ -31,7 +31,10 @@ extension WritingDesk {
             guard let board else { return false }
             if board.status != .saved { board.save() }
             return board.status == .saved || board.status == .unreadable
-        }, mayReload: { [weak board] in board?.mayReload == true }) { [weak board, weak library] in
+        }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
+            guard let board, board.ready, board.status == .saved else { return nil }
+            return board.visible
+        }) { [weak board, weak library] in
             guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene

@@ -290,6 +290,7 @@ struct CloudArchive {
     }
 
     var boardIDs: Set<String> { Set(values.keys) }
+    var affectedIDs: Set<String> { boardIDs.union(deleted) }
 
     func copies() throws -> [CloudCopy] {
         try values.keys.sorted().map { try copy(id: $0) }

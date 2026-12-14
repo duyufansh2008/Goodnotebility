@@ -20,6 +20,11 @@ checks=()
 if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
   checks=(
     -only-testing:MilesWriteTests/PencilTests
+    -only-testing:MilesWriteTests/CloudTests/testShelfSkipsOnlyUnchangedReceiptedFiles
+    -only-testing:MilesWriteTests/SettingsTests/testCooperativeWorkPriorities
+    -only-testing:MilesWriteTests/BoardTests/testJournalReplaysOnceAndCannotFollowANewerCheckpoint
+    -only-testing:MilesWriteTests/BoardTests/testSaveBeforeSwitchWinsAgainstQueuedSnapshot
+    -only-testing:MilesWriteTests/BoardTests/testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes
     -only-testing:MilesWriteTests/WebInkTests
     -only-testing:MilesWriteTests/CloudTests/testLinkedDrawingDoesNotReuploadConvertedInkAndKeepsRemoteKeys
     -only-testing:MilesWriteTests/InkModelTests
