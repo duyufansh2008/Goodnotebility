@@ -166,7 +166,7 @@ struct TutorReviewView: View {
                 if !review.items.isEmpty {
                     Section("允许模型按需查看") {
                         ForEach(review.items) { item in
-                            row(item.id, title: item.title.isEmpty ? String(item.text.prefix(48)) : item.title,
+                            row(item.id, title: TutorSources.displayName(item),
                                 detail: item.kind.rawValue + (item.supportsMarkup ? " · " + String(Documents.pageCount(item)) : ""))
                             if item.kind == .recording, !excluded.contains(item.id), item.recording?.transcript.isEmpty == false {
                                 Toggle("允许查阅这段转写", isOn: Binding(get: { allowedAudio.contains(item.id) }, set: { enabled in
