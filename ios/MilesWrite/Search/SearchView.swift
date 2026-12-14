@@ -6,6 +6,7 @@ struct BoardSearch: View {
     var ask: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @AppStorage("semanticSearch") private var semantic = false
     @AppStorage("localOCR") private var recognize = false
     @ObservedObject private var documents = DocumentOCR.shared
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
@@ -27,6 +28,7 @@ struct BoardSearch: View {
 
     private struct Request: Equatable {
         let text: String
+        let semantic: Bool
         let recognize: Bool
         let active: Bool
         let paused: Bool
@@ -34,7 +36,7 @@ struct BoardSearch: View {
         let ready: Bool
     }
     private var request: Request {
-        Request(text: query, recognize: recognize, active: phase == .active,
+        Request(text: query, semantic: semantic, recognize: recognize, active: phase == .active,
                 paused: restricted || lowPower || scheduler.busy, revision: revision, ready: recognize && documents.ready)
     }
     private var enabled: Bool { recognize && !restricted && !lowPower }
@@ -91,7 +93,7 @@ struct BoardSearch: View {
                 guard let opening, let row = hits.first(where: { $0.id == opening }) else { return }
                 let key = request
                 var bounds = row.bounds
-                if #available(iOS 27.0, *), bounds != nil {
+                if #available(iOS 27.0, *), row.relevance == nil, bounds != nil {
                     bounds = await BoardSearchIndex.refine(row, query: query) ?? bounds
                 }
                 guard !Task.isCancelled, self.opening == opening, key == request else { return }
@@ -119,6 +121,16 @@ struct BoardSearch: View {
 
     private var controls: some View {
         Section {
+            Toggle(isOn: $semantic) {
+                Label("本机语义搜索", systemImage: "text.magnifyingglass")
+            }
+            .onChange(of: semantic) { _, enabled in
+                if !enabled { Task { await BoardSearchIndex.shared.clearRelated() } }
+            }
+            if semantic {
+                Text("精确结果优先。相关内容只在本机匹配，系统缺少对应语言模型时使用关键词。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle(isOn: $recognize) {
                 Label("本机手写与图片识别", systemImage: "text.viewfinder")
             }
@@ -194,6 +206,20 @@ struct BoardSearch: View {
                 }
             }
         }
+        if key.semantic && !key.paused && text.count >= 2 && hits.count < BoardSearchIndex.resultLimit {
+            progress = String(localized: "正在查找相关内容")
+            for ink in modes {
+                for book in active {
+                    guard !Task.isCancelled, key == request else { return }
+                    guard let rows = try? await worker.related(book, query: text, ink: ink) else { continue }
+                    guard !Task.isCancelled, key == request else { return }
+                    let novel = rows.filter { row in
+                        !hits.contains { $0.book.id == row.book.id && $0.snippet == row.snippet && $0.point == row.point }
+                    }
+                    hits = SearchHit.ranked(hits, adding: novel, limit: BoardSearchIndex.resultLimit)
+                }
+            }
+        }
         if !Task.isCancelled { progress = "" }
     }
 }
@@ -223,7 +249,8 @@ private struct SearchResultRow: View {
     }
 
     @ViewBuilder private var details: some View {
-        if row.approximate { Text(searchText("近似")).fontWeight(.semibold) }
+        if row.relevance != nil { Text("相关").fontWeight(.semibold) }
+        else if row.approximate { Text(searchText("近似")).fontWeight(.semibold) }
         Text(row.label)
         if let cue = row.recording {
             Label(Recording.clock(cue.time), systemImage: "waveform").monospacedDigit()

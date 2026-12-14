@@ -19,13 +19,17 @@ struct SearchHit: Identifiable {
     let block: String?
     let page: Int?
     var approximate = false
+    var relevance: Double?
     var bounds: CGRect?
     var recording: RecordingLocation?
 
     /// Exact results from a later book can displace an earlier approximate hit.
     static func ranked(_ existing: [SearchHit], adding batch: [SearchHit], limit: Int) -> [SearchHit] {
         let all = existing + batch
-        return Array((all.filter { !$0.approximate } + all.filter(\.approximate)).prefix(limit))
+        let primary = all.filter { !$0.approximate }
+        let fuzzy = all.filter { $0.approximate && $0.relevance == nil }
+        let related = all.filter { $0.relevance != nil }.sorted { ($0.relevance ?? 0) > ($1.relevance ?? 0) }
+        return Array((primary + fuzzy + related).prefix(limit))
     }
 }
 
@@ -44,6 +48,8 @@ actor BoardSearchIndex {
         var alternatives: [String] = []
         var bounds: CGRect?
     }
+    private var semantic: SemanticSearch?
+    func clearRelated() { semantic = nil }
     private var index: SearchStore?
     private var epoch = 0
     private var store: SearchStore {
@@ -63,6 +69,7 @@ actor BoardSearchIndex {
 
     func closeWorkspace() {
         epoch += 1
+        semantic = nil
         index = nil
     }
 
@@ -179,6 +186,7 @@ actor BoardSearchIndex {
 
     func clearIndex() throws {
         epoch += 1
+        semantic = nil
         index = nil
         let folder = SearchStore.folder
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
@@ -296,6 +304,29 @@ actor BoardSearchIndex {
         }
         hits.append(contentsOf: similar.prefix(limit - hits.count))
         return hits
+    }
+
+    // Only called by the foreground search sheet, never by the assistant or automatic indexing.
+    func related(_ book: Notebook, query: String, ink: Bool) async throws -> [SearchHit] {
+        guard !book.archived, query.count >= 2 else { return [] }
+        let generation = epoch
+        let indexKey = key(book, ink: ink)
+        let stamp = try revision(book, ink: ink)
+        guard try store.center(indexKey, revision: stamp) != nil else { return [] }
+        try await LocalWorkScheduler.shared.checkpoint(.recognition)
+        guard generation == epoch else { throw CancellationError() }
+        let engine = semantic ?? SemanticSearch()
+        semantic = engine
+        let passages = try store.passages(indexKey, excluding: Self.fold(query))
+        let found = try await engine.ranked(passages, query: query)
+        guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
+            throw CancellationError()
+        }
+        return found.map { row, score in
+            SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
+                      point: row.point, block: row.block, page: row.page, approximate: true,
+                      relevance: score, bounds: row.bounds, recording: row.recording)
+        }
     }
 
     /// Refine a line hit only when opened. Keep the query path free of PencilKit calls.
