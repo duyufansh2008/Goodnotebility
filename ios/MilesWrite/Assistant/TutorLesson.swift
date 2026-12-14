@@ -5,18 +5,25 @@ import SwiftUI
 struct TutorFocus: Identifiable {
     let id = UUID()
     let ink: PKDrawing
-    let image: UIImage
+    let selectionImage: UIImage
+    let rows: [CGRect]
+    var paperImage: UIImage?
+    var paperRect: CGRect?
+    var formula = ""
+    var image: UIImage { paperImage ?? selectionImage }
+    var includesPaper: Bool { paperImage != nil }
 
     @MainActor init?(_ drawing: PKDrawing) {
         let box = drawing.bounds.insetBy(dx: -12, dy: -12)
         guard !drawing.strokes.isEmpty, !box.isEmpty, box.width.isFinite, box.height.isFinite else { return nil }
         ink = drawing
+        rows = drawing.strokes.count <= 2500 ? InkArrangement(drawing, groups: [:]).rows.map(\.box) : []
         let scale = min(4, 1200 / max(box.width, box.height))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let rect = CGRect(origin: .zero, size: CGSize(width: box.width * scale, height: box.height * scale))
-        image = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
+        selectionImage = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
             UIColor.white.setFill()
             renderer.fill(rect)
             UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
