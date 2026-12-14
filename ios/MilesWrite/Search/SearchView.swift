@@ -8,6 +8,7 @@ struct BoardSearch: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("localOCR") private var recognize = false
     @ObservedObject private var documents = DocumentOCR.shared
+    @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @AppStorage("lowPower") private var lowPower = false
     @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
@@ -34,7 +35,7 @@ struct BoardSearch: View {
     }
     private var request: Request {
         Request(text: query, recognize: recognize, active: phase == .active,
-                paused: restricted || lowPower, revision: revision, ready: recognize && documents.ready)
+                paused: restricted || lowPower || scheduler.busy, revision: revision, ready: recognize && documents.ready)
     }
     private var enabled: Bool { recognize && !restricted && !lowPower }
 
@@ -140,6 +141,8 @@ struct BoardSearch: View {
             if !recognize {
                 Text(searchText("当前只搜索已有文字。识别关闭时不会下载模型。"))
                 if let issue = documents.error { Text(issue) }
+            } else if scheduler.busy {
+                Text("录音转写或内存紧张时暂停识别。仍可搜索已有文字。")
             } else if !enabled {
                 Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
             } else {

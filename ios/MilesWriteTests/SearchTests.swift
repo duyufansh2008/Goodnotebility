@@ -223,7 +223,7 @@ final class SearchTests: XCTestCase {
                 .font: UIFont.systemFont(ofSize: 78, weight: .medium), .foregroundColor: UIColor.black
             ])
         }
-        let output = try engine.scan(XCTUnwrap(image.cgImage), frame: CGRect(origin: .zero, size: size))
+        let output = try await engine.scan(XCTUnwrap(image.cgImage), frame: CGRect(origin: .zero, size: size))
         return output.map(\.text).joined()
     }
 }

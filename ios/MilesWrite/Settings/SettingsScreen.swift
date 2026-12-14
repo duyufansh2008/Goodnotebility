@@ -93,6 +93,7 @@ private struct NativeSettings: View {
     @AppStorage("localOCR") private var ocr = false
     @ObservedObject private var documents = DocumentOCR.shared
     @AppStorage("meter") private var meter = false
+    @AppStorage("showPerformanceDiagnostics") private var showDiagnostics = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("summonAssistant") private var summon = true
     @AppStorage("metalInk") private var metal = false
@@ -372,20 +373,25 @@ private struct NativeSettings: View {
             toggle("Metal 实时笔迹", $metal).disabled(lowPower)
             note("设备不支持时自动使用系统图层。省电模式下暂停 Metal。")
             action("采样与笔迹追踪") { showTrace = true }
+            toggle("显示性能诊断", $showDiagnostics)
+                .accessibilityIdentifier("performance-toggle")
         }
         SettingsCard {
             VoicePreferences(voice: board.voice)
         }
-        card("屏幕刷新率采样") {
+        card(showDiagnostics ? "性能诊断" : "屏幕刷新率采样") {
             note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")
             HStack {
                 action(meter ? "停止采样" : "开始采样", primary: !meter) {
-                    if meter { meter = false; board.meter.stop() }
+                    if meter { meter = false; board.meter.enabled = false }
                     else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
                 }
-                if !board.meter.intervals.isEmpty {
+                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty {
                     action("清除记录") { board.meter.reset(); measuring.toggle() }
                 }
+            }
+            if showDiagnostics {
+                PerformanceDiagnostics(board: board, limited: lowPower).id(measuring)
             }
             let report = SettingsSample(board.meter.intervals)
             if report.frames > 0 {

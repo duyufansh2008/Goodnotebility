@@ -129,13 +129,14 @@ enum SpeechSamples {
             let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
             defer { try? FileManager.default.removeItem(at: url) }
             for clip in clips {
+                try await LocalWorkScheduler.shared.checkpoint(.recordedSpeech)
                 try clip.audio.write(to: url, options: [.atomic, .completeFileProtection])
                 let file = try AVAudioFile(forReading: url)
                 guard file.processingFormat.sampleRate == AudioCapture.rate,
                       let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8000)
                 else { throw RecordingError("不支持此录音格式") }
                 while file.framePosition < file.length {
-                    try Task.checkCancellation()
+                    try await LocalWorkScheduler.shared.checkpoint(.recordedSpeech)
                     try file.read(into: buffer, frameCount: 8000)
                     guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { break }
                     try await handle(Array(UnsafeBufferPointer(start: samples[0], count: Int(buffer.frameLength))))
@@ -237,6 +238,7 @@ enum SpeechNotes {
         // Keep the source timestamp for each chapter, including edited cues.
         func send() async throws {
             guard !text.tutorTrim.isEmpty else { return }
+            try await LocalWorkScheduler.shared.checkpoint(.summary)
             let body: TutorJSON = [
                 "protocol": "chatkit", "recordingSummary": true, "canvasActions": false,
                 "threadId": UUID().uuidString.lowercased(), "language": Tutor.language,
@@ -247,7 +249,11 @@ enum SpeechNotes {
             guard !reply.answer.tutorTrim.isEmpty else { throw TutorError() }
             result.append(.init(time: start, text: reply.answer.tutorTrim))
         }
-        for row in rows {
+        for (index, row) in rows.enumerated() {
+            if index.isMultiple(of: 32) {
+                await Task.yield()
+                try await LocalWorkScheduler.shared.checkpoint(.summary)
+            }
             var remaining = row.display[...]
             while !remaining.isEmpty {
                 let chunk = remaining.prefix(2800)

@@ -463,6 +463,39 @@ extension Documents {
     }
 }
 
+/// A small LRU scoped to the actor's current PDF bytes. A page with changed
+/// annotations must miss even if its document ID and resolution are unchanged.
+struct PDFRasterCache {
+    private struct Entry {
+        let page: Int
+        let edge: CGFloat
+        let ink: Data?
+        let image: UIImage
+        let cost: Int
+    }
+    private var entries = [Entry]()
+    private(set) var cost = 0
+    let limit: Int
+
+    init(limit: Int = 32 * 1024 * 1024) { self.limit = limit }
+
+    mutating func image(page: Int, edge: CGFloat, ink: Data?) -> UIImage? {
+        guard let index = entries.firstIndex(where: { $0.page == page && $0.edge == edge && $0.ink == ink }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.append(entry)
+        return entry.image
+    }
+
+    mutating func insert(_ image: UIImage, page: Int, edge: CGFloat, ink: Data?) {
+        guard let bitmap = image.cgImage else { return }
+        let size = bitmap.bytesPerRow * bitmap.height + (ink?.count ?? 0)
+        guard size <= limit else { return }
+        while entries.count >= 16 || cost + size > limit { cost -= entries.removeFirst().cost }
+        entries.append(Entry(page: page, edge: edge, ink: ink, image: image, cost: size))
+        cost += size
+    }
+}
+
 /// Avoid keeping a detached rasterization task alive for every off-screen file on a fast pan.
 /// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
 actor DocumentRasterizer {
@@ -470,7 +503,14 @@ actor DocumentRasterizer {
     private var cached: (id: String, bytes: Data, pdf: PDFDocument)?
     private var expiry: Task<Void, Never>?
 
-    private func releasePDF() { cached = nil }
+    private var pages = PDFRasterCache()
+
+    func releasePDF() {
+        cached = nil
+        pages = PDFRasterCache()
+        expiry?.cancel()
+        expiry = nil
+    }
 
     func image(_ block: BoardBlock, preferredEdge: CGFloat? = nil) -> UIImage? {
         guard !Task.isCancelled else { return nil }
@@ -481,18 +521,28 @@ actor DocumentRasterizer {
                 pdf = cached.pdf
             } else {
                 guard let loaded = try? Documents.document(bytes) else { return nil }
+                pages = PDFRasterCache()
                 cached = (block.id, bytes, loaded)
                 pdf = loaded
             }
             expiry?.cancel()
             expiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                guard !Task.isCancelled else { return }
                 await self?.releasePDF()
             }
         }
-        return autoreleasepool {
+        let eligible = pdf != nil && preferredEdge != nil && block.mode == "single"
+        let ink = block.pageInk?[block.page]
+        if eligible, let hit = pages.image(page: block.page, edge: edge, ink: ink) { return hit }
+        guard !Task.isCancelled else { return nil }
+        let image = autoreleasepool {
             Documents.preview(block, maxSize: CGSize(width: edge, height: edge), cachedPDF: pdf)
         }
+        if eligible, let image, !Task.isCancelled {
+            pages.insert(image, page: block.page, edge: edge, ink: ink)
+        }
+        return image
     }
 }
 
@@ -507,7 +557,8 @@ final class PDFPageTile: UIImageView {
     func cancel() { task?.cancel(); task = nil }
 
     func render(_ file: BoardBlock, page: Int, edge: CGFloat) {
-        let next = min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
+        let next = tier >= edge && tier < 2.2 * edge ? tier
+            : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
         guard tier != next || ink != file.pageInk?[page] else { return }
         cancel()
         tier = next
@@ -521,7 +572,9 @@ final class PDFPageTile: UIImageView {
         accessibilityLabel = file.title + " · " + String(page + 1)
         task = Task { [weak self] in
             let raster = await DocumentRasterizer.shared.image(leaf, preferredEdge: next)
-            if !Task.isCancelled { self?.image = raster }
+            guard !Task.isCancelled else { return }
+            if let raster { self?.image = raster }
+            else { self?.tier = 0 }
         }
     }
 }

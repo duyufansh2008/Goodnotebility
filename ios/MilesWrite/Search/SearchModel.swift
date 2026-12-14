@@ -406,16 +406,21 @@ struct LocalSearchMaintenance: ViewModifier {
     @AppStorage("localOCR") private var enabled = false
     @AppStorage("lowPower") private var lowPower = false
     @ObservedObject private var model = DocumentOCR.shared
+    @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @State private var restricted = (try? SearchModel.checkPower()) == nil
 
     private struct Request: Equatable {
-        let enabled, active: Bool
+        let enabled, active, suspended: Bool
         let retry: Int
     }
 
     func body(content: Content) -> some View {
-        let request = Request(enabled: enabled, active: phase == .active && !lowPower && !restricted && !locked, retry: model.retry)
+        let request = Request(enabled: enabled, active: phase == .active && !locked,
+                              suspended: lowPower || restricted || scheduler.busy, retry: model.retry)
         content
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                scheduler.memoryWarning()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                 restricted = (try? SearchModel.checkPower()) == nil
             }
@@ -432,6 +437,11 @@ struct LocalSearchMaintenance: ViewModifier {
                 }
             }
             .task(id: request, priority: .utility) {
+                if request.suspended {
+                    model.stop()
+                    await BoardSearchIndex.shared.retireEngine()
+                    return
+                }
                 guard request.active && request.enabled else { return }
                 await model.start()
             }
@@ -439,7 +449,7 @@ struct LocalSearchMaintenance: ViewModifier {
                 let worker = BoardSearchIndex.shared
                 guard request.active else { return }
                 try? await worker.prune(books, includeInk: enabled)
-                guard request.enabled && (model.ready || model.error != nil) else { return }
+                guard request.enabled && !request.suspended && (model.ready || model.error != nil) else { return }
                 for book in books where !book.archived {
                     guard !Task.isCancelled else { return }
                     await worker.warm(book)

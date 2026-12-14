@@ -34,7 +34,12 @@ final class PencilTrace: UIGestureRecognizer {
     private(set) var last = StrokeTrace()
     private(set) var updateCount = 0
     private weak var tracked: UITouch? {
-        didSet { updatePencilLatency() }
+        didSet {
+            updatePencilLatency()
+            if (tracked != nil) != (oldValue != nil) {
+                LocalWorkScheduler.shared.contact(self, active: tracked != nil)
+            }
+        }
     }
     private var anchor: CGPoint?
     private var anchorTime = TimeInterval.zero
@@ -70,6 +75,7 @@ final class PencilTrace: UIGestureRecognizer {
         endPencilUpdates = { link.isEnabled = false }
     }
 
+    weak var monitor: FrameMonitor?
     var trackingInput: Bool { tracked != nil }
     var pencilInContact: Bool { tracked?.type == .pencil }
     var pressureCurve = PencilPressure.standard
@@ -145,6 +151,10 @@ final class PencilTrace: UIGestureRecognizer {
                          altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: view), roll: roll)
     }
     private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
+        let start = !ending && monitor?.enabled == true ? CACurrentMediaTime() : nil
+        defer {
+            if let start { monitor?.recordInput(CACurrentMediaTime() - start) }
+        }
         for part in event.coalescedTouches(for: touch) ?? [touch] {
             let s = sample(part)
             if let last = stroke.samples.last, s.time <= last.time { continue }

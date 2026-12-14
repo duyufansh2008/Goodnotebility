@@ -48,6 +48,8 @@ final class InkTiles {
     private let layer = CALayer()
     private var grid = InkGrid()
     private var cache = [InkGrid.Cell: CALayer]()
+    private var empty = Set<InkGrid.Cell>()
+    private var viewport = CGRect.null
     private var bucket: CGFloat = 0
     private var style: UIUserInterfaceStyle?
     private(set) var strokes: [PKStroke] = []
@@ -63,6 +65,7 @@ final class InkTiles {
     }
 
     private func invalidate(_ region: CGRect) {
+        empty = empty.filter { !tile($0).intersects(region) }
         for key in Array(cache.keys) where tile(key).intersects(region) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
         }
@@ -114,7 +117,15 @@ final class InkTiles {
         }
     }
 
+    func trim() {
+        empty.removeAll()
+        for key in Array(cache.keys) where !tile(key).intersects(viewport) {
+            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+        }
+    }
+
     func reset() {
+        empty.removeAll()
         preview.removeAll()
         processed = 0
         cache.values.forEach { $0.removeFromSuperlayer() }
@@ -143,29 +154,34 @@ final class InkTiles {
         let z = canvas.zoomScale
         let rect = canvas.bounds.applying(.init(scaleX: 1 / z, y: 1 / z))
         guard z > 0, z.isFinite, abs(rect.midX) < 1e9, abs(rect.midY) < 1e9 else { return }
-        let level: CGFloat = pow(CGFloat(2), ceil(log2(z)))
+        viewport = rect
+        // Hysteresis on zoom-out avoids rebuilding every tile when a pinch
+        // oscillates across a power of two. Zoom-in never shows a coarser tier.
+        let level: CGFloat = bucket >= z && bucket < z * 2.2 ? bucket : pow(CGFloat(2), ceil(log2(z)))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if bucket != level || style != canvas.traitCollection.userInterfaceStyle {
             cache.values.forEach { $0.removeFromSuperlayer() }
             cache.removeAll(keepingCapacity: true)
+            empty.removeAll(keepingCapacity: true)
             bucket = level
             style = canvas.traitCollection.userInterfaceStyle
         }
         layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
         let side = 384 / bucket
         let retained = rect.insetBy(dx: -side, dy: -side)
+        empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {
             cache.removeValue(forKey: key)?.removeFromSuperlayer()
         }
         for y in Int(floor(rect.minY / side))...Int(floor(rect.maxY / side)) {
             for x in Int(floor(rect.minX / side))...Int(floor(rect.maxX / side)) {
                 let key = InkGrid.Cell(x: x, y: y)
-                guard cache[key] == nil else { continue }
+                guard cache[key] == nil, !empty.contains(key) else { continue }
                 let frame = tile(key)
                 let indices = grid.visible(frame)
-                guard !indices.isEmpty else { continue }
+                guard !indices.isEmpty else { empty.insert(key); continue }
                 let piece = CALayer()
                 piece.frame = frame
                 let format = UIGraphicsImageRendererFormat()

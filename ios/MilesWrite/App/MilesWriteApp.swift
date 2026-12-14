@@ -75,6 +75,8 @@ struct WritingDesk: View {
     @State var tutorFocus: TutorFocus?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace var lens
+    @AppStorage("toolbarEdge") var toolbarEdge: ToolbarEdge = .right
+    @GestureState var toolbarDrag: DragGesture.Value?
     @State var showSettings = false
     @State var accountSettings = false
     @State var tutorPlacement = 0
@@ -244,7 +246,7 @@ struct WritingDesk: View {
                 GeometryReader { frame in
                     FocusOffer(board: board)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, frame.size.width < 820 ? 60 : 0)
+                        .padding(.top, (frame.size.width < 820 ? 60 : 0) + (toolbarEdge == .top ? 66 : 0))
                 }
             }
         }
