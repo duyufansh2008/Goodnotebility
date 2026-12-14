@@ -20,6 +20,10 @@ export const tools=[
 ];
 export function finalizeProposal(data){
   if(!data || typeof data!=='object')throw Error('生成内容格式错误');
+  // Models sometimes repeat a page within one comparison. Normalize before
+  // validation so every client reads it once, preserving requested order.
+  if(data.kind==='read_pages' && Array.isArray(data.pages))
+    data={kind:data.kind,ref:data.ref,pages:[...new Set(data.pages)]};
   if(validBoardTool(data))return data;
   const {kind,place,title}=data;
   let proposal;

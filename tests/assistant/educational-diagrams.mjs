@@ -60,7 +60,9 @@ try{
     assert(result.includes(JSON.stringify(command)));
     assert.match(await ask('/'),/Output rejected/);
   }
-  for(const pages of [[0],[5,5],[1,1.2],[],[true],['5']]){
+  output={kind:'read_pages',ref:1,pages:[5,5,16,3,16]};
+  assert.match(await ask('/?materials'),/"pages":\[5,16,3\]/);
+  for(const pages of [[0],[1,1.2],[],[true],['5']]){
     output={kind:'read_pages',ref:1,pages};
     assert.match(await ask('/?materials'),/Output rejected/);
   }
