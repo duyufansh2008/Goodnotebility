@@ -456,7 +456,6 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     @Binding var redo: Bool
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
-        let inkEngine = EmbeddedInk()
         let parent: HomeDemoCanvas
         var current = -1
         var seeded = false
@@ -497,7 +496,6 @@ private struct HomeDemoCanvas: UIViewRepresentable {
         case 4: canvas.tool = PKLassoTool()
         default: canvas.tool = PKInkingTool(.pen, color: UIColor(inkHex: "#1853b8"), width: 3)
         }
-        context.coordinator.inkEngine.configure(canvas)
     }
 
     private static func seed(_ size: CGSize) -> PKDrawing {

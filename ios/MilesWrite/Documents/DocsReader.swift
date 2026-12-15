@@ -516,8 +516,15 @@ private struct MarkupCanvas: UIViewRepresentable {
     }
     func updateUIView(_ view: PKCanvasView, context: Context) {
         guard scale.isFinite, scale > 0 else { return }
-        if tool == 2 { view.tool = PKEraserTool(.vector) }
-        else { view.tool = PKInkingTool(tool == 1 ? .marker : .pen, color: color, width: tool == 1 ? 15 : 2.8) }
+        if tool == 2 {
+            if !(view.tool is PKEraserTool) { view.tool = PKEraserTool(.vector) }
+        } else {
+            let type: PKInkingTool.InkType = tool == 1 ? .marker : .pen
+            let previous = view.tool as? PKInkingTool
+            if previous?.inkType != type || previous?.color != color || previous?.width != (tool == 1 ? 15 : 2.8) {
+                view.tool = PKInkingTool(type, color: color, width: tool == 1 ? 15 : 2.8)
+            }
+        }
         if context.coordinator.scale == 0 {
             if let existing, let drawing = try? PKDrawing(data: existing) {
                 view.drawing = drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
@@ -528,11 +535,9 @@ private struct MarkupCanvas: UIViewRepresentable {
             view.drawing = view.drawing.transformed(using: CGAffineTransform(scaleX: ratio, y: ratio))
         }
         context.coordinator.scale = scale
-        context.coordinator.inkEngine.configure(view)
     }
     @MainActor final class Coordinator {
         var scale: CGFloat = 0
-        let inkEngine = EmbeddedInk()
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
 }

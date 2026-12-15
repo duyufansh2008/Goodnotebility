@@ -124,7 +124,6 @@
 		CEA5F576D6F5E0FE2B79A98E /* EquationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 961390615CDC1757C4918EB9 /* EquationSheet.swift */; };
 		D1CCE8FD40DA1AEA59685B05 /* JournalReleases.json in Resources */ = {isa = PBXBuildFile; fileRef = E88A8074E9D068E72EBEE1CC /* JournalReleases.json */; };
 		D1911A87189C50BCC70F19AD /* Classroom.html in Resources */ = {isa = PBXBuildFile; fileRef = 9B0EE7FD35EC7366F9BFCB3C /* Classroom.html */; };
-		DA7531CEA1A2D7E096444E36 /* MetalInk.metal in Sources */ = {isa = PBXBuildFile; fileRef = 037638D17F50376281FF9ABE /* MetalInk.metal */; };
 		DD962DD0364D7C5ECAF608B1 /* DeskPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33EF0FF9B36B8036D44DDDBB /* DeskPanels.swift */; };
 		E35932A58E909A38A6D8F983 /* SearchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E18F331C2AB2CD061F7C5349 /* SearchStore.swift */; };
 		E38B7477FDBE078B154D2D1E /* Instrument.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82EF51BB7B5E065D628EF0C /* Instrument.swift */; };
@@ -136,7 +135,6 @@
 		F207BF59BAE2ABF0E86EDD63 /* WebBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882E46EBA8F04C0F8BFD355C /* WebBoard.swift */; };
 		F486BFF4BB82ABE66FB8656D /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A267E50D73D1013D9D1F316A /* SearchView.swift */; };
 		F544D601AFF5FBE255C1406F /* Paper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ABF21343D5D8B22F86FCBE0 /* Paper.swift */; };
-		F7A03A7ADCE53B6852997123 /* MetalInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED5C75EC3FEC24A62890C18C /* MetalInk.swift */; };
 		F812D7003883747DB94D4B32 /* BoardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466C8D1F9979E274047AE412 /* BoardTests.swift */; };
 		F82E61E5C84FD5A1394FAFA2 /* SpeechNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E118876795F42FD8746459 /* SpeechNotes.swift */; };
 		F93641446A12CF76AB07F01C /* StudyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */; };
@@ -188,7 +186,6 @@
 		003E2F0368528A7F752A4113 /* AssistantService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantService.swift; sourceTree = "<group>"; };
 		00D58B46DAB14081705D24B2 /* InkTiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkTiles.swift; sourceTree = "<group>"; };
 		02A0B6BF8B1E3DE13188201D /* JournalView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalView.swift; sourceTree = "<group>"; };
-		037638D17F50376281FF9ABE /* MetalInk.metal */ = {isa = PBXFileReference; includeInIndex = 1; path = MetalInk.metal; sourceTree = "<group>"; };
 		06117150F29C7E2E063EFE69 /* CloudAccount.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudAccount.swift; sourceTree = "<group>"; };
 		FFACC8BCEC67F7EAC46D1C2C /* NativeGoogle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeGoogle.swift; sourceTree = "<group>"; };
 		065F3B943BF051C722E2C4C1 /* BoardBlock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardBlock.swift; sourceTree = "<group>"; };
@@ -303,7 +300,6 @@
 		E88A8074E9D068E72EBEE1CC /* JournalReleases.json */ = {isa = PBXFileReference; includeInIndex = 1; path = JournalReleases.json; sourceTree = "<group>"; };
 		9B0EE7FD35EC7366F9BFCB3C /* Classroom.html */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.html; path = Classroom.html; sourceTree = "<group>"; };
 		EC57A0AC9B047BA0A9882A59 /* JournalModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalModel.swift; sourceTree = "<group>"; };
-		ED5C75EC3FEC24A62890C18C /* MetalInk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetalInk.swift; sourceTree = "<group>"; };
 		EEFF35EF92366C0D0B90E9F7 /* PencilTrace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PencilTrace.swift; sourceTree = "<group>"; };
 		EF9131206935720780E97233 /* AssistantInteractive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantInteractive.swift; sourceTree = "<group>"; };
 		EFAD658C5D4EBD1D3A870436 /* InkArrangement.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkArrangement.swift; sourceTree = "<group>"; };
@@ -375,7 +371,6 @@
 				999AD141EF12B8FFE6C89C4D /* Search.xcstrings */,
 				2DF9F2B7554128AB383D6D29 /* TutorTools.json */,
 				D86FD07A0656386DC7CEA2A5 /* PrivacyInfo.xcprivacy */,
-				037638D17F50376281FF9ABE /* MetalInk.metal */,
 				A9C33DF5A4BCFC96B859C41B /* App */,
 				6FBDDE37E464DA485F34732B /* Assistant */,
 				8570C7F892EE299D765E8ED5 /* Canvas */,
@@ -643,7 +638,6 @@
 				EFAD658C5D4EBD1D3A870436 /* InkArrangement.swift */,
 				00D58B46DAB14081705D24B2 /* InkTiles.swift */,
 				E82EF51BB7B5E065D628EF0C /* Instrument.swift */,
-				ED5C75EC3FEC24A62890C18C /* MetalInk.swift */,
 				EEFF35EF92366C0D0B90E9F7 /* PencilTrace.swift */,
 				3110AB16DA54A40754A9C0FB /* StrokeAssist.swift */,
 				A0F50FC22EE2632B439EF3B2 /* WebInk.swift */,
@@ -935,8 +929,6 @@
 				18870FD0EAD1CDB368E5CB80 /* GraphTutor.swift in Sources */,
 				CEA5F576D6F5E0FE2B79A98E /* EquationSheet.swift in Sources */,
 				BF47F878ED8DAD3153077328 /* InkArrangement.swift in Sources */,
-				F7A03A7ADCE53B6852997123 /* MetalInk.swift in Sources */,
-				DA7531CEA1A2D7E096444E36 /* MetalInk.metal in Sources */,
 				542FE1B1946C565199EC087F /* InkTiles.swift in Sources */,
 				E35932A58E909A38A6D8F983 /* SearchStore.swift in Sources */,
 				BB97B91F0F0630476E53BE32 /* TutorFrame.swift in Sources */,

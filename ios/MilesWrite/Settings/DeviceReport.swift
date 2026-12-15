@@ -32,7 +32,7 @@ extension DeviceReport {
                   thermal: ProcessInfo.processInfo.thermalState.rawValue,
                   refreshHz: board.meter.screen?.maximumFramesPerSecond ?? board.meter.displayHz,
                   zoom: board.zoomPercent, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled || board.lowPower,
-                  metal: board.liveInk.metalAttached, events: DeviceEvents.recent.map(\.rawValue),
+                  metal: false, events: DeviceEvents.recent.map(\.rawValue),
                   frameMicros: board.meter.recentIntervals.map { Int(min($0, 10) * 1_000_000) },
                   crashes: saved.crashes)
     }

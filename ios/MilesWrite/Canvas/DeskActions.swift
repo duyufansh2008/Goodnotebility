@@ -15,6 +15,7 @@ extension WritingDesk {
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return board.canLeaveAfterLoad }
+        guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision
         board.save()
         if board.status == .failed {
@@ -29,10 +30,11 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            if board.status != .saved { board.save() }
+            guard !board.inkBusy else { return false }
+            board.save()
             return board.status == .saved || board.status == .unreadable
         }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
-            guard let board, board.ready, board.status == .saved else { return nil }
+            guard let board, board.ready, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
             return board.visible
         }) { [weak board, weak library] in
             guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }

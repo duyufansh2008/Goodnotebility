@@ -164,6 +164,15 @@ extension WritingDesk {
             if board.palette || filesOpen {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
+            if board.shapeProposal != nil {
+                Button(action: board.applyShape) {
+                    Label("停笔整形", systemImage: "wand.and.stars")
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                }
+                .buttonStyle(.plain).deskGlass(radius: 22)
+                .position(x: size.width / 2, y: max(64, size.height - 120))
+                .accessibilityIdentifier("apply-ink-shape")
+            }
             navigationControls(layout)
             toolPanels(layout)
             if let staged { placement(staged, size: size) }

@@ -99,8 +99,6 @@ struct QuestionBoard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("localOCR") private var localOCR = false
-    @AppStorage("metalInk") private var metal = false
-    @AppStorage("prediction") private var prediction = true
     @AppStorage("hover") private var hover = true
     @AppStorage("shapeAssist") private var shapes = true
     @AppStorage("practiceFinger") private var finger = false
@@ -184,8 +182,8 @@ struct QuestionBoard: View {
             filters
             Divider()
             ZStack {
-                DeskCanvas(controller: board, fingerDrawing: finger, prediction: prediction, hover: hover, lowPower: lowPower,
-                           meter: false, shapes: shapes, gesture: false, summon: false, metal: metal)
+                DeskCanvas(controller: board, fingerDrawing: finger, hover: hover, lowPower: lowPower,
+                           meter: false, shapes: shapes, gesture: false, summon: false)
                     .allowsHitTesting(loaded)
                 if board.status == .unreadable {
                     ContentUnavailableView("无法读取画板，原文件已保留", systemImage: "exclamationmark.triangle")

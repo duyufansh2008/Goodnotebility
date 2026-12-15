@@ -1,66 +1,40 @@
 import PencilKit
 import UIKit
 import XCTest
-import Metal
 @testable import MilesWrite
 
 final class PencilTests: XCTestCase {
-    func testMetalGeometryMatchesTiltedContactsAndSupportBridge() throws {
-        XCTAssertEqual(MemoryLayout<MetalInkPrimitive>.stride, 64)
-        let a = InkSample(point: CGPoint(x: 17, y: 23), time: 0, force: 0.23, altitude: 1.3, azimuth: 0.4, roll: 0.5)
-        let b = InkSample(point: CGPoint(x: 20, y: 27), time: 0.005, force: 0.95, altitude: 0.2, azimuth: 1.6, roll: 0.9)
-        for instrument in [Instrument.pen, .marker] {
-            var model = InkModel(zoom: 2, size: 10, angle: 0.37, instrument: instrument)
-            model.update([a, b])
-            let first = try XCTUnwrap(MetalInkPrimitive(model, index: 0))
-            XCTAssertEqual(first.pose.z, 0)
-            let next = try XCTUnwrap(MetalInkPrimitive(model, index: 1))
-            let nib = model.nib(b)
-            XCTAssertEqual(next.centerRadii, SIMD4<Float>(20, 27, Float(nib.rx), Float(nib.ry)))
-            XCTAssertEqual(next.pose, SIMD4<Float>(Float(cos(nib.angle)), Float(sin(nib.angle)), 1, 0))
-            let p = model.nib(a).support(nx: -0.8, ny: 0.6)
-            let q = nib.support(nx: -0.8, ny: 0.6)
-            XCTAssertEqual(next.ab, SIMD4<Float>(Float(17+p.x), Float(23+p.y), Float(17-p.x), Float(23-p.y)))
-            XCTAssertEqual(next.cd, SIMD4<Float>(Float(20-q.x), Float(27-q.y), Float(20+q.x), Float(27+q.y)))
-            XCTAssertNil(MetalInkPrimitive(model, index: 2))
-        }
+    @MainActor
+    private func makeBoard(_ url: URL) -> CanvasController {
+        let c = CanvasController(store: BoardStore(url: url))
+        c.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        return c
     }
 
-    func testMetalMarkerUnionAndViewportWhenMetalIsAvailable() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
-        let resources = try XCTUnwrap(MetalInkResources(device))
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
-        desc.usage = [.renderTarget]
-        desc.storageMode = .shared
-        let target = try XCTUnwrap(device.makeTexture(descriptor: desc))
-        var model = InkModel(zoom: 2, size: 8, angle: 0, instrument: .marker)
-        let samples = [12, 36, 12].enumerated().map { index, x in
-            InkSample(point: CGPoint(x: x, y: 26), time: Double(index) * 0.01,
-                      force: 1, altitude: .pi / 2, azimuth: 0, roll: 0)
+    private func mark(_ point: CGPoint, _ ink: PKInk, date: Date = Date(), seed: UInt32 = 7) -> PKStroke {
+        let controls = [point, CGPoint(x: point.x + 5, y: point.y)].enumerated().map { i, p in
+            PKStrokePoint(location: p, timeOffset: Double(i) * 0.01, size: CGSize(width: 4, height: 4),
+                          opacity: 1, force: 0.7, azimuth: 0, altitude: 1)
         }
-        model.update(samples)
-        let buffer = resources.buffers[0].contents().assumingMemoryBound(to: MetalInkPrimitive.self)
-        for i in model.points.indices { buffer[i] = try XCTUnwrap(MetalInkPrimitive(model, index: i)) }
-        let command = try XCTUnwrap(resources.queue.makeCommandBuffer())
-        let view = CGRect(x: 16, y: 20, width: 64, height: 64)
-        XCTAssertTrue(resources.encode(command, slot: 0, texture: target, view: view, scale: 1,
-                                       model: model, color: SIMD4<Float>(1, 0, 0, 1)))
-        command.commit()
-        command.waitUntilCompleted()
-        XCTAssertEqual(command.status, .completed)
-        var pixels = [UInt8](repeating: 0, count: 64 * 64 * 4)
-        pixels.withUnsafeMutableBytes {
-            target.getBytes($0.baseAddress!, bytesPerRow: 256, from: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0)
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: date),
+                        transform: .identity, mask: nil, randomSeed: seed)
+    }
+
+    @MainActor
+    private func write(_ c: CanvasController, at point: CGPoint, delayNotification: Bool = false) throws {
+        let pen = try XCTUnwrap(c.canvas.tool as? PKInkingTool)
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        let local = CGPoint(x: point.x + c.inkOrigin.x, y: point.y + c.inkOrigin.y)
+        var next = c.canvas.drawing
+        next.strokes.append(mark(local, PKInk(pen.inkType, color: pen.color)))
+        if delayNotification { c.canvasViewDidEndUsingTool(c.canvas) }
+        c.canvas.drawing = next
+        if !delayNotification {
+            c.canvasViewDrawingDidChange(c.canvas)
+            c.canvasViewDidEndUsingTool(c.canvas)
         }
-        // Both passes overlap at the middle. Check BGRA premultiplication and the clear area.
-        for x in [8, 32, 56] {
-            let i = (32 * 64 + x) * 4
-            XCTAssertEqual(pixels[i], 0)
-            XCTAssertEqual(pixels[i + 1], 0)
-            XCTAssertEqual(Int(pixels[i + 2]), 117, accuracy: 1)
-            XCTAssertEqual(Int(pixels[i + 3]), 117, accuracy: 1)
-        }
-        XCTAssertEqual(pixels[3], 0)
     }
 
     func testRealSamplesKeepCorrectionsButExcludePredictions() {
@@ -96,57 +70,31 @@ extension PencilTests {
     }
 
     @MainActor
-    func testEraserUsesVisibleInkDuringSwitchDragCancelUndoAndReload() throws {
-        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: path) }
-        let c = CanvasController(store: BoardStore(url: path))
-        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
-        c.view.layoutIfNeeded()
-        if !c.ready { c.restore() }
-        c.canvas.zoomScale = 2
-        let center = c.boardCenter
-        func sample(_ x: CGFloat, _ y: CGFloat, _ t: Double = 0) -> InkSample {
-            InkSample(point: CGPoint(x: center.x + x, y: center.y + y), time: t,
-                      force: 0.5, altitude: .pi/2, azimuth: 0, roll: 0)
-        }
-        var ink = InkModel(zoom: 2, size: 4, angle: 0, instrument: .pen)
-        ink.update((-40...40).map { sample(CGFloat($0), 0, Double($0 + 40) / 120) }, ending: true)
-        c.replaceInk(PKDrawing(strokes: [try XCTUnwrap(ink.stroke(color: .black))]))
+    func testEqualDateAndSeedCannotDeleteAnotherStroke() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        let now = Date()
+        let a = mark(CGPoint(x: 10, y: 10), PKInk(.pen, color: .black), date: now)
+        let b = mark(CGPoint(x: 190, y: 190), PKInk(.pen, color: .black), date: now)
+        c.replaceInk(PKDrawing(strokes: [a, b]))
         c.undoManager?.removeAllActions()
-        c.instrument = .eraser
-        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty)
-        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
-        var trace = StrokeTrace()
-        trace.append(sample(0, -24))
-        trace.predict([sample(-32, 0)])
-        c.trace.onUpdate?(trace)
-        c.trace.onUpdate?(StrokeTrace())
-        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
-        c.trace.onUpdate?(trace)
-        trace.append(sample(0, 24, 0.1))
-        c.trace.onEnd?(trace, false)
-        let cut = try XCTUnwrap(c.drawing.strokes.first?.mask)
-        XCTAssertFalse(cut.contains(center))
-        let corrected = InkArrangement(c.drawing, groups: [:]).arranged(.geometry, factor: 1)
-        let correctedMask = try XCTUnwrap(corrected.strokes.first?.mask)
-        XCTAssertFalse(correctedMask.contains(center))
-        XCTAssertTrue(correctedMask.contains(sample(-32, 0).point))
-        XCTAssertTrue(cut.contains(sample(-32, 0).point))
-        XCTAssertTrue(cut.contains(sample(32, 0).point))
-        c.undo()
-        XCTAssertTrue(try XCTUnwrap(c.drawing.strokes.first?.mask).contains(center))
-        c.redo()
-        c.save()
-        let saved = try BoardStore(url: path).load()
-        XCTAssertFalse(try XCTUnwrap(saved.drawing.strokes.first?.mask).contains(center))
-        c.tools.byStroke = true
-        var tap = StrokeTrace()
-        tap.append(sample(32, 0))
-        c.trace.onUpdate?(tap)
-        c.trace.onEnd?(tap, false)
-        XCTAssertTrue(c.drawing.strokes.isEmpty)
-        c.undo()
+        c.selectInk([CGPoint.zero, CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40), CGPoint(x: 0, y: 40)].map {
+            InkSample(point: $0, time: 0, force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+        })
+        XCTAssertEqual(c.inkSelection?.strokes.count, 1)
+        c.transformSelection(by: nil)
         XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertGreaterThan(c.drawing.bounds.minX, 100)
+        c.undo()
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        c.redo()
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        c.instrument = .eraser
+        c.tools.byStroke = true
+        XCTAssertTrue(c.canvas.tool is PKEraserTool)
+        c.save()
+        XCTAssertEqual(try BoardStore(url: url).load().drawing.strokes.count, 1)
     }
 
     @MainActor
@@ -163,8 +111,6 @@ extension PencilTests {
         c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
         c.view.layoutIfNeeded()
         if !c.ready { c.restore() }
-        c.liveInk.preferMetal = true
-        XCTAssertEqual(c.liveInk.metalAttached, MTLCreateSystemDefaultDevice() != nil)
         c.squeezeChoice = .quick
         c.cursor.onAction?(.switchPrevious, CGPoint(x: 120, y: 120), true)
         XCTAssertNotNil(c.pencilMenu)
@@ -174,12 +120,12 @@ extension PencilTests {
         let stroke = try XCTUnwrap(ink.stroke(color: .black))
         c.appendInk(stroke)
         XCTAssertEqual(c.drawing.strokes.count, 1)
-        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty)
+        XCTAssertEqual(c.canvas.drawing.strokes.count, 1)
         c.undo()
         XCTAssertTrue(c.drawing.strokes.isEmpty)
         c.redo()
         c.instrument = .eraser
-        XCTAssertTrue(c.canvas.drawing.strokes.isEmpty, "Do not hand visible ink to another renderer on tool switch")
+        XCTAssertEqual(c.canvas.drawing.strokes.count, 1)
         XCTAssertEqual(c.drawing.strokes.count, 1)
         c.instrument = .pen
         c.save()
@@ -240,29 +186,6 @@ extension PencilTests {
             c.view.layoutIfNeeded()
             XCTAssertEqual(c.canvas.contentOffset, offset)
         }
-    }
-
-    @MainActor
-    func testUndoDuringEraserPreviewAndTileBudget() throws {
-        let tiles = InkTiles()
-        let sample = InkSample(point: CGPoint(x: 100, y: 100), time: 1, force: 0.5,
-                               altitude: .pi / 2, azimuth: 0, roll: 0)
-        var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
-        model.update([sample], ending: true)
-        let stroke = try XCTUnwrap(model.stroke(color: .black))
-        tiles.push(stroke)
-        var trace = StrokeTrace()
-        trace.append(sample)
-        tiles.erase(trace, width: 10, whole: true)
-        XCTAssertNotNil(tiles.erasedStrokes())
-        XCTAssertNotNil(tiles.pop())
-        tiles.cancelErase()
-        tiles.push(stroke)
-        XCTAssertNil(tiles.erasedStrokes())
-        let viewport = CGSize(width: 1366 * 2.2, height: 1024 * 2.2)
-        let pixels = InkTiles.tilePixels(for: viewport, side: 384, scale: 2, pressure: true)
-        let maxCount = (ceil(viewport.width / 384) + 3) * (ceil(viewport.height / 384) + 3)
-        XCTAssertLessThanOrEqual(pixels * pixels * 4 * maxCount, 24 * 1024 * 1024)
     }
 
     @MainActor
@@ -330,52 +253,65 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
-    func testFirstContactBeforeMetalAndAfterRestoringViewport() throws {
+    func testAllBrushesStayNativeAtMinimumZoomAndAcrossRulerAutosave() async throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = BoardStore(url: url)
         var board = Board()
-        board.zoom = 0.22
-        _ = try store.save(board)
-        let c = CanvasController(store: store)
-        c.liveInk.preferMetal = true
-        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
-        c.view.layoutIfNeeded()
-        XCTAssertTrue(c.ready)
-        XCTAssertTrue(c.trace.view === c.view && c.trace.boardCanvas === c.canvas)
-        XCTAssertTrue(c.trace.ownsContact)
-        XCTAssertFalse(c.inkSurface.isUserInteractionEnabled)
-        XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
-        XCTAssertEqual(c.meter.fps, 0)
-        for finger in [false, true] {
-            c.setFingerDrawing(finger)
-            XCTAssertEqual(c.trace.includeFinger, finger)
-            XCTAssertEqual(c.canvas.panGestureRecognizer.minimumNumberOfTouches, finger ? 2 : 1)
-            var packet = StrokeTrace()
-            packet.append(InkSample(point: c.boardCenter, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0))
-            c.trace.onUpdate?(packet)
-            XCTAssertTrue(c.liveInk.isActive)
-            let layers = c.inkSurface.layer.sublayers ?? []
-            let live = layers.flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
-            XCTAssertTrue(live.contains { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
-            c.trace.onEnd?(packet, false)
-            XCTAssertFalse(c.liveInk.isActive)
-            c.setZoom(0.27)
-            XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
+        board.zoom = 0.125
+        try store.save(board)
+        let c = makeBoard(url)
+        XCTAssertEqual(c.zoomPercent, 13)
+        XCTAssertLessThan(c.visible.minX, 0)
+        XCTAssertGreaterThan(c.canvas.bounds.minX, 0)
+        XCTAssertGreaterThan(c.canvas.contentSize.width, c.canvas.bounds.maxX)
+        let types: [(String, PKInkingTool.InkType)] = [("毛笔", .fountainPen), ("单线", .monoline), ("铅笔", .pencil)]
+        for (style, type) in types {
+            c.tools.style = style
+            XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, type)
+            if #available(iOS 18.0, *) { XCTAssertTrue(c.canvas.isDrawingEnabled) }
+            else { XCTAssertTrue(c.canvas.drawingGestureRecognizer.isEnabled) }
         }
-        XCTAssertEqual(c.drawing.strokes.count, 2)
-        c.meter.stop()
+        c.save()
+        c.canvas.isRulerActive = true
+        c.configureTool()
+        try write(c, at: CGPoint(x: -512, y: 50))
+        XCTAssertFalse(c.mayReload)
+        await Task.yield()
+        c.canvas.isRulerActive = false
+        c.configureTool()
+        try write(c, at: CGPoint(x: 20, y: 100), delayNotification: true)
+        for _ in 0..<120 {
+            if c.status == .saved && !c.inkBusy { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(c.status, .saved)
+        let disk = try store.load()
+        XCTAssertEqual(disk.drawing.strokes.count, 2)
+        XCTAssertLessThan(disk.drawing.bounds.minX, -500)
+        XCTAssertGreaterThan(disk.drawing.bounds.maxX, 20)
+        c.instrument = .marker
+        XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, .marker)
+        try write(c, at: c.boardCenter, delayNotification: true)
+        c.save()
+        XCTAssertEqual(try store.load().drawing.strokes.count, 3)
+        let reopened = makeBoard(url)
+        for zoom: CGFloat in [1, 0.25, 0.125, 2, 1] {
+            reopened.setZoom(zoom)
+            XCTAssertEqual(reopened.canvas.drawing.strokes.count, 3)
+            XCTAssertLessThan(reopened.drawing.bounds.minX, -500)
+            XCTAssertEqual(reopened.boardCenter.x, board.center.x, accuracy: 4)
+        }
     }
 
     @MainActor
-    func testRepeatedShortStrokesAndDarkPaperRoundTrip() throws {
+    func testRepeatedShortStrokesAndDarkPaperRoundTrip() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
         c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
         c.view.layoutIfNeeded()
         if !c.ready { c.restore() }
-        c.liveInk.preferMetal = true
         c.paper = .dark
         XCTAssertTrue(c.darkPaper)
         XCTAssertTrue(Paper.dots.isDark(in: UITraitCollection(userInterfaceStyle: .dark)))
@@ -384,12 +320,10 @@ extension PencilTests {
         for zoom: CGFloat in [0.22, 0.27] {
             c.setZoom(zoom)
             for i in 0..<12 {
-                var trace = StrokeTrace()
-                let sample = InkSample(point: c.boardCenter, time: Double(i), force: 0.5, altitude: 1, azimuth: 0, roll: 0)
-                trace.append(sample)
-                if i % 2 == 0 { c.trace.onUpdate?(trace) }
-                c.trace.onEnd?(trace, false)
+                try write(c, at: c.boardCenter, delayNotification: i.isMultiple(of: 2))
+                c.canvasViewDrawingDidChange(c.canvas)
             }
+            try await Task.sleep(for: .milliseconds(15))
         }
         XCTAssertEqual(c.drawing.strokes.count, 24)
         c.instrument = .lasso
@@ -409,14 +343,13 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
-    func testAutomaticPaperRecolorsLiveAndCommittedInkWithoutChangingTheArchive() throws {
+    func testAutomaticPaperRecolorsCommittedInkWithoutChangingTheArchive() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
         c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
         c.view.layoutIfNeeded()
         c.paper = .dots
-        c.liveInk.preferMetal = false
         let paper = try XCTUnwrap(c.view.subviews.compactMap { $0 as? PaperView }.first)
         @MainActor func switchPaper(_ style: UIUserInterfaceStyle) {
             paper.overrideUserInterfaceStyle = style
@@ -425,23 +358,12 @@ extension PencilTests {
         }
         switchPaper(.dark)
         XCTAssertTrue(c.darkPaper)
-        var trace = StrokeTrace()
-        trace.append(InkSample(point: c.boardCenter, time: 1, force: 0.5, altitude: 1, azimuth: 0, roll: 0))
-        c.trace.onUpdate?(trace)
-        let shapes = (c.inkSurface.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
-        let tip = try XCTUnwrap(shapes.first { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
-        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#FFFFFF")
-        switchPaper(.light)
-        XCTAssertTrue(c.liveInk.isActive)
-        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#000000")
-        switchPaper(.dark)
-        c.trace.onEnd?(trace, false)
+        try write(c, at: c.boardCenter)
+        try await Task.sleep(for: .milliseconds(20))
         XCTAssertEqual(c.drawing.strokes.first?.ink.color.inkHex, "#000000")
-        let tileGroup = try XCTUnwrap(c.inkSurface.layer.sublayers?.first)
-        let oldTile = try XCTUnwrap(tileGroup.sublayers?.first)
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#FFFFFF")
         switchPaper(.light)
-        XCTAssertNil(oldTile.superlayer)
-        XCTAssertFalse(tileGroup.sublayers?.isEmpty ?? true)
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#000000")
         c.instrument = .lasso
         for style in [UIUserInterfaceStyle.dark, .light, .dark, .light] {
             switchPaper(style)
@@ -478,60 +400,6 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
-    func testLocalMetalRegionAndCrossingStroke() throws {
-        let bounds = CGRect(x: 3012, y: 1076, width: 1366, height: 1024)
-        let point = CGPoint(x: bounds.midX, y: bounds.midY)
-        let region = MetalInk.region(in: bounds, around: point, pad: true)
-        XCTAssertEqual(region.size, CGSize(width: 512, height: 512))
-        XCTAssertTrue(bounds.contains(region))
-        XCTAssertEqual(MetalInk.region(in: bounds, around: point, pad: false), bounds)
-        XCTAssertEqual(MetalInk.region(in: bounds, around: bounds.origin, pad: true).origin, bounds.origin)
-        var ink = InkModel(zoom: 2, size: 24, angle: 0, instrument: .marker)
-        ink.update([point.x, region.maxX - 1, region.maxX + 20].enumerated().map { i, x in
-            InkSample(point: CGPoint(x: x / 2, y: point.y / 2), time: Double(i), force: 1,
-                      altitude: 1, azimuth: 0, roll: 0)
-        })
-        for i in 0...2 {
-            let primitive = try XCTUnwrap(MetalInkPrimitive(ink, index: i))
-            XCTAssertEqual(MetalInk.contains(primitive, zoom: 2, frame: region, viewport: bounds), i == 0)
-        }
-    }
-
-    @MainActor
-    func testTileAppendPaintsOnlyNewInkAndMatchesRebuild() throws {
-        let canvas = PKCanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
-        let surface = UIView(frame: canvas.bounds)
-        let tiles = InkTiles()
-        tiles.attach(surface)
-        func pixels() -> Data? {
-            UIGraphicsImageRenderer(size: surface.bounds.size).image { context in
-                surface.layer.render(in: context.cgContext)
-            }.pngData()
-        }
-        for i in 0..<16 {
-            let sample = InkSample(point: CGPoint(x: 100 + i * 4, y: 100), time: 1, force: 0.5,
-                                   altitude: 1, azimuth: 0, roll: 0)
-            var model = InkModel(zoom: 1, size: 15, angle: 0, instrument: i.isMultiple(of: 2) ? .marker : .pen)
-            model.update([sample], ending: true)
-            tiles.push(try XCTUnwrap(model.stroke(color: i.isMultiple(of: 2) ? .yellow : .black)))
-            tiles.position(canvas)
-            XCTAssertEqual(tiles.lastPaintCount, 1)
-        }
-        let appended = try XCTUnwrap(pixels())
-        tiles.darkPaper = true
-        tiles.position(canvas)
-        XCTAssertEqual(tiles.lastPaintCount, 16)
-        XCTAssertNotEqual(pixels(), appended)
-        tiles.darkPaper = false
-        tiles.position(canvas)
-        XCTAssertEqual(pixels(), appended)
-        _ = tiles.pop()
-        tiles.position(canvas)
-        XCTAssertEqual(tiles.lastPaintCount, 15)
-        XCTAssertNotEqual(pixels(), appended)
-    }
-
-    @MainActor
     func testNativePenCanSummonWithoutChangingInkOrLeavingHover() throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
@@ -551,7 +419,6 @@ extension PencilTests {
         for style in ["单线", "毛笔"] {
             c.tools.style = style
             XCTAssertTrue(c.observesNativeKnot)
-            XCTAssertFalse(c.trace.ownsContact)
             XCTAssertFalse(c.trace.needsPredictions)
             c.trace.onContactChanged?(true)
             XCTAssertTrue(c.cursor.inContact)
@@ -596,10 +463,10 @@ extension PencilTests {
         if !c.ready { c.restore() }
         for style in ["铅笔", "钢笔", "单线", "毛笔", "蜡笔", "芦苇笔", "水彩"] {
             c.tools.style = style
-            XCTAssertEqual(c.trace.needsPredictions, style == "铅笔")
+            XCTAssertFalse(c.trace.needsPredictions)
         }
         c.instrument = .marker
-        XCTAssertTrue(c.trace.needsPredictions)
+        XCTAssertFalse(c.trace.needsPredictions)
         c.instrument = .eraser
         XCTAssertFalse(c.trace.needsPredictions)
         c.meter.tick(lowPower: false)
@@ -775,17 +642,6 @@ extension PencilTests {
 }
 
 extension PencilTests {
-    @MainActor func testPinchDefersOnlyOneTierAndSettles() {
-        XCTAssertEqual(InkTiles.tier(1.4, previous: 1, moving: true), 1)
-        XCTAssertEqual(InkTiles.tier(1.4, previous: 1, moving: false), 2)
-        XCTAssertEqual(InkTiles.tier(3, previous: 1, moving: true), 4)
-        let tiles = InkTiles()
-        tiles.trim()
-        XCTAssertTrue(tiles.underPressure)
-    }
-}
-
-extension PencilTests {
     func testOfflineGraphManualFallbackAndAmbiguity() async throws {
         let g = try await OfflineGraph.preview("y=x²\ny=2x",base:MathGraph())
         XCTAssertTrue(g.layers.allSatisfy { $0.color == GraphLayer.black })
@@ -798,8 +654,5 @@ extension PencilTests {
         } catch let failure as GraphError {
             XCTAssertEqual(failure.reason, "请补充直线的斜率或另一个点。")
         }
-        XCTAssertFalse(MetalInkResources.batch(3,enabled:true))
-        XCTAssertFalse(MetalInkResources.batch(64,enabled:false))
-        XCTAssertTrue(MetalInkResources.batch(64,enabled:true))
     }
 }

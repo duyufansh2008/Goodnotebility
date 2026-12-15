@@ -76,7 +76,7 @@ struct PerformanceDiagnostics: View {
             }
             Divider()
             VStack(spacing: 12) {
-                LabeledContent(settingText("笔迹预测"), value: board.trace.observePredictions ? "UIKit" : settingText("已关闭"))
+                LabeledContent(settingText("笔迹预测"), value: "PencilKit")
                 LabeledContent(settingText("屏幕最高刷新率"), value: maxHz > 0 ? "\(maxHz) Hz" : "—")
                 if callbacks.frames > 0 {
                     LabeledContent(settingText("活动时系统回调"), value: "\(callbacks.fps) Hz")
@@ -87,7 +87,6 @@ struct PerformanceDiagnostics: View {
                 if input.frames > 0 {
                     LabeledContent(settingText("输入处理 P99"), value: String(format: "%.2f ms", input.p99 * 1000))
                 }
-                LabeledContent(settingText("Metal 提交帧数"), value: String(monitor.metalSubmissions))
                 if !monitor.presentationSamples.isEmpty {
                     LabeledContent(settingText("Metal 提交至呈现 P95"),
                                    value: String(format: "%.1f ms", SettingsSample(monitor.presentationSamples).p95 * 1000))
