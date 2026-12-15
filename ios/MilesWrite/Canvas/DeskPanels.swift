@@ -34,6 +34,8 @@ extension WritingDesk {
                     let frame = CGRect(x: box.minX, y: box.maxY + 16, width: max(330, min(box.width, 680)), height: 138)
                     board.apply(BoardBlock(kind: .text, title: String(source.prefix(36)), frame: frame,
                                            text: "$$" + source + "$$", size: 24), centerNew: false)
+                }, graph: { source in
+                    graphLaunch = GraphLaunch(formula:source)
                 })
             }
         case .recognition:

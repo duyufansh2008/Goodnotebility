@@ -109,6 +109,7 @@ extension WritingDesk {
     func openBlock() {
         guard let item = board.activeBlock else { return }
         if item.kind == .recording { openRecording(item); return }
+        if item.mathGraph != nil { graphLaunch = GraphLaunch(target:item); return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
         else if item.kind == .text { editingInPlace = item }
@@ -137,6 +138,13 @@ extension WritingDesk {
                     Button("向左旋转 15°") { rotate(item, -.pi/12) }
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
+                }
+                if let graph = item.mathGraph {
+                    Button("编辑坐标系",systemImage:"chart.xyaxis.line") { graphLaunch = GraphLaunch(target:item) }
+                    Button("数学助教",systemImage:"sparkles") { graphLaunch = GraphLaunch(target:item,assistant:true) }
+                    Button("导出图形 PDF",systemImage:"doc") {
+                        share("pdf") { GraphDrawing(graph:graph,size:graph.outputSize(item.frame)).pdf() }
+                    }
                 }
                 if item.diagram?.plot != nil {
                     Button("编辑函数图", systemImage: "function") {

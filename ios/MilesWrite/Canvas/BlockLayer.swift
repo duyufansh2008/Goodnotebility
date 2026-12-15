@@ -13,6 +13,7 @@ struct BlockLayer: View {
                 QuestionTile(card: question, scope: scope).opacity(dimmed ? 0.28 : 1)
             } else if item.kind == .recording, let voice { RecordingBlock(item: item, voice: voice) }
             else if item.kind == .text || item.kind == .sheet { BlockContent(block: item) }
+            else if let graph = item.mathGraph { GraphPicture(graph:graph) }
             else if let diagram = item.diagram {
                 DiagramLayer(diagram: diagram).accessibilityLabel(item.title)
             } else { DocumentView(block: item) }

@@ -142,6 +142,11 @@ struct CloudMerge {
             let id = board.blocks[i].id
             guard let previous = existing[id] else { continue }
             var merged = board.blocks[i]
+            // A legacy peer moving the same preview may strip unknown fields.
+            if merged.mathArchive == nil, previous.mathArchive != nil,
+               merged.kind == .image, merged.diagram == nil, merged.data == previous.data {
+                merged.mathArchive = previous.mathArchive
+            }
             if !incoming.contains(id) {
                 let pages = merged.pageInk
                 merged = previous

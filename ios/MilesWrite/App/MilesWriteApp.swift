@@ -178,6 +178,7 @@ struct WritingDesk: View {
     @State var placementPoint: CGPoint?
     @State var tutorAnchor: CGPoint?
     @State var sheetInPlace: BoardBlock?
+    @State var graphLaunch: GraphLaunch?
 
     private func openReference(_ item: BoardBlock) {
         guard !account.workspaceLocked, library.current.id == book.id, item.kind == .pdf else { return }
@@ -198,7 +199,7 @@ struct WritingDesk: View {
 
     private var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        graphLaunch != nil || staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
@@ -214,6 +215,7 @@ struct WritingDesk: View {
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil
                     board.voice.leave()
@@ -345,7 +347,20 @@ struct WritingDesk: View {
         DeskCanvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
-        .overlay { deskControls }
+        .allowsHitTesting(graphLaunch == nil)
+        .overlay {
+            if let launch = graphLaunch {
+                GraphStudio(launch:launch,board:board,account:account) { item in
+                    guard !account.workspaceLocked, library.current.id == book.id else { graphLaunch = nil; return }
+                    if let item {
+                        let tool = board.instrument
+                        board.apply(item,centerNew:false)
+                        board.instrument = tool == .lasso ? .pen : tool
+                    }
+                    graphLaunch = nil
+                }.id(launch.id)
+            } else { deskControls }
+        }
         .background { RecordingPanel(voice: board.voice, account: account) }
         .onChange(of: showLibrary) { _, showing in
             if showing { board.voice.leave() }
@@ -369,7 +384,7 @@ struct WritingDesk: View {
             if !enabled { board.exitFocus() }
         }
         .background { if !showLibrary && panel == nil && !reading && !showSettings &&
-            editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
+            graphLaunch == nil && editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
         .statusBarHidden(true)

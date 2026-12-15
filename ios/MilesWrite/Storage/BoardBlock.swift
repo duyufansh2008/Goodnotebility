@@ -46,6 +46,8 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     var exerciseCode: String? = nil
     // Keep the PNG in data for older readers and portable image exports.
     var diagram: TutorDiagram? = nil
+    var mathArchive: GraphArchive? = nil
+    var mathGraph: MathGraph? { mathArchive?.graph }
 }
 
 extension BoardBlock {
@@ -71,6 +73,7 @@ extension BoardBlock {
 
     var valid: Bool {
         guard kind == .recording ? recording?.valid == true && data == nil : recording == nil else { return false }
+        if mathArchive != nil && (kind != .image || diagram != nil || data?.isEmpty != false) { return false }
         if let diagram, kind != .image || data?.isEmpty != false || !diagram.valid { return false }
         if let code = exerciseCode, kind != .text || code.utf8.count >= 16_000 { return false }
         if let sizes = pdfSizes {

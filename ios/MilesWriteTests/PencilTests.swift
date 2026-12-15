@@ -611,3 +611,26 @@ extension PencilTests {
         XCTAssertFalse(c.meter.driving)
     }
 }
+
+extension PencilTests {
+    @MainActor func testEditableMathGraphSurvivesBothBoardFormatsAndPDF() throws {
+        let graph = MathGraph.market
+        let frame = CGRect(x: 220, y: 230, width: 540, height: 360)
+        let item = try graph.block(BoardBlock(kind: .image, frame: frame))
+        XCTAssertTrue(item.valid)
+        XCTAssertNotNil(item.data.flatMap { UIImage(data: $0) })
+        let scene = Board(blocks: [item])
+        let copy = try BoardStore.decode(BoardStore.encode(scene))
+        XCTAssertEqual(copy.blocks.first?.mathGraph, graph)
+        for chunked in [false, true] {
+            let file = try WebBoard.export(copy, visible: .zero, forceVersion5: chunked)
+            let decoded = try WebBoard.read(file, viewport: frame.size)
+            XCTAssertEqual(decoded.blocks.first?.mathGraph, graph)
+        }
+        let pdf = GraphDrawing(graph: graph, size: frame.size).pdf()
+        XCTAssertTrue(pdf.starts(with: Data("%PDF".utf8)))
+        let newer = try GraphArchive(raw: Data(#"{"version":2,"future":true}"#.utf8))
+        XCTAssertNil(newer.graph)
+        XCTAssertThrowsError(try GraphArchive(raw: Data(#"{"version":1}"#.utf8)))
+    }
+}

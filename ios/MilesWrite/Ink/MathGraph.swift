@@ -1,0 +1,463 @@
+import Foundation
+
+func graphNumber(_ n: Double, precision: Int = 8) -> String {
+    String(format: "%.*g", locale: Locale(identifier: "en_US_POSIX"), precision, n == 0 ? 0 : n)
+}
+
+struct GraphPoint: Codable, Equatable {
+    var x: Double
+    var y: Double
+    var xInput: String?
+    var yInput: String?
+    init(_ x: Double, _ y: Double) { self.x = x; self.y = y }
+    var valid: Bool { abs(x) <= 1e9 && abs(y) <= 1e9 && (xInput?.utf8.count ?? 0) <= 64 && (yInput?.utf8.count ?? 0) <= 64 }
+    var label: String { "(\(xInput ?? graphNumber(x)), \(yInput ?? graphNumber(y)))" }
+    func distance(_ b: Self) -> Double { hypot(x-b.x, y-b.y) }
+}
+
+struct GraphViewport {
+    var size: CGSize
+    var center: GraphPoint
+    var scale: Double
+    init(_ graph: MathGraph, _ size: CGSize) {
+        self.size = size
+        center = graph.center
+        scale = max(1, Double(size.width)) / graph.width
+    }
+    var left: Double { center.x - size.width / (2 * scale) }
+    var right: Double { center.x + size.width / (2 * scale) }
+    var top: Double { center.y + size.height / (2 * scale) }
+    var bottom: Double { center.y - size.height / (2 * scale) }
+    func screen(_ p: GraphPoint) -> CGPoint {
+        CGPoint(x: size.width/2 + (p.x-center.x)*scale, y: size.height/2 - (p.y-center.y)*scale)
+    }
+    func math(_ point: CGPoint) -> GraphPoint {
+        GraphPoint(center.x + (point.x-size.width/2)/scale, center.y - (point.y-size.height/2)/scale)
+    }
+    func step(_ pi: Bool = false, _ custom: Double? = nil) -> Double {
+        if let custom, custom * scale >= 12, custom * scale < 500 { return custom }
+        let factor = pi ? Double.pi / 2 : 1
+        let target = 47 / (scale * factor)
+        let unit = pow(10, floor(log10(target)))
+        let k = target/unit
+        return (k <= 1 ? 1 : k <= 2 ? 2 : k <= 5 ? 5 : 10) * unit * factor
+    }
+    func snapped(_ p: GraphPoint, graph: MathGraph) -> GraphPoint {
+        func snap(_ x: Double, step: Double) -> Double {
+            let rounded = (x / step).rounded() * step
+            return abs(x - rounded) * scale <= 9 ? rounded : x
+        }
+        return GraphPoint(snap(p.x, step: step(graph.piTicks, graph.tickX)), snap(p.y, step: step(false, graph.tickY)))
+    }
+}
+
+struct GraphParameter: Codable, Equatable {
+    var value = 1.0
+    var min = -10.0
+    var max = 10.0
+    var step = 0.1
+    var valid: Bool {
+        min >= -1e8 && max <= 1e8 && min < max && value >= min && value <= max &&
+        step >= 1e-8 && step <= max-min && (max-min)/step <= 1e7
+    }
+}
+
+struct GraphLayer: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable, CaseIterable { case formula, point, line, segment, parabola, spline, sketch, note }
+    var id = UUID()
+    var kind: Kind
+    var text = ""
+    var label = ""
+    var points: [GraphPoint] = []
+    var color = 0
+    var hidden = false
+    var dashed = false
+    var lower: Double?
+    var upper: Double?
+    var openLeft = false
+    var openRight = false
+
+    var valid: Bool {
+        guard text.utf8.count <= 240, label.utf8.count <= 128, (0..<7).contains(color),
+              points.allSatisfy(\.valid), abs(lower ?? 0) <= 1e9, abs(upper ?? 0) <= 1e9,
+              (lower ?? -1e10) < (upper ?? 1e10) else { return false }
+        switch kind {
+        case .formula: return points.isEmpty && (try? GraphRule(text)) != nil
+        case .point, .note: return points.count == 1
+        case .line, .segment: return points.count == 2 && points[0].distance(points[1]) > 1e-10
+        case .parabola: return points.count == 2 && abs(points[0].x - points[1].x) > 1e-8 && points[0].y != points[1].y
+        case .spline: return (2...128).contains(points.count)
+        case .sketch: return (2...2048).contains(points.count)
+        }
+    }
+    var equation: String {
+        if kind == .formula { return text }
+        guard points.count == 2 else { return "" }
+        let a = points[0], b = points[1]
+        func n(_ v: Double) -> String { graphNumber(v, precision: 17) }
+        if kind == .line || kind == .segment {
+            if a.x == b.x { return "x=" + n(a.x) }
+            let m = (b.y-a.y)/(b.x-a.x)
+            return "y=\(n(m))*x+(\(n(a.y-m*a.x)))"
+        }
+        if kind == .parabola {
+            let c = (b.y-a.y)/pow(b.x-a.x,2)
+            return "y=\(n(c))*(x-(\(n(a.x))))^2+(\(n(a.y)))"
+        }
+        return ""
+    }
+    var title: String {
+        if !label.isEmpty { return label }
+        if kind == .point || kind == .note { return points.first?.label ?? "" }
+        if kind == .line || kind == .segment, points.count == 2 {
+            let a = points[0], b = points[1]
+            if a.x == b.x { return "x=" + graphNumber(a.x) }
+            let m = (b.y-a.y)/(b.x-a.x), k = a.y-m*a.x
+            if m == 0 { return "y=" + graphNumber(a.y) }
+            return "y=" + (m == 1 ? "" : m == -1 ? "−" : graphNumber(m)) + "x" + (k == 0 ? "" : (k > 0 ? "+" : "") + graphNumber(k))
+        }
+        if kind == .parabola, points.count == 2 {
+            let a = points[0], b = points[1], c = (b.y-a.y)/pow(b.x-a.x,2)
+            return "y=\(graphNumber(c))(x−\(graphNumber(a.x)))²+\(graphNumber(a.y))"
+        }
+        return equation
+    }
+    func includes(_ t: Double) -> Bool {
+        if let lower, t < lower || (openLeft && t == lower) { return false }
+        if let upper, t > upper || (openRight && t == upper) { return false }
+        if kind == .segment, points.count == 2 {
+            let vertical = points[0].x == points[1].x
+            let a = vertical ? points[0].y : points[0].x, b = vertical ? points[1].y : points[1].x
+            return t >= min(a,b) && t <= max(a,b)
+        }
+        return true
+    }
+}
+
+struct MathGraph: Codable, Equatable {
+    var version = 1
+    var center = GraphPoint(0,0)
+    var width = 12.0
+    var xLabel = "x"
+    var yLabel = "y"
+    var tickX: Double?
+    var tickY: Double?
+    var piTicks = false
+    var degrees = false
+    var grid = true
+    var intersections = false
+    var guides = false
+    var layers: [GraphLayer] = []
+    var parameters = [String: GraphParameter]()
+    var values: [String: Double] { parameters.mapValues { $0.value } }
+
+    var valid: Bool {
+        guard version == 1, center.valid, (0.0001...1e7).contains(width),
+              [xLabel,yLabel].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 60 }),
+              [tickX,tickY].compactMap({$0}).allSatisfy({ (1e-8...1e8).contains($0) }),
+              layers.count <= 64, Set(layers.map(\.id)).count == layers.count,
+              layers.reduce(0, { $0 + $1.points.count }) <= 12000,
+              layers.filter({ $0.kind == .formula }).count <= 16, layers.allSatisfy(\.valid),
+              parameters.count <= 8, parameters.values.allSatisfy(\.valid),
+              parameters.keys.allSatisfy({ $0.count == 1 && "abckmnh".contains($0) }) else { return false }
+        return names == Set(parameters.keys)
+    }
+    var names: Set<String> {
+        var keys = Set<String>()
+        for layer in layers where layer.kind == .formula {
+            if let rule = try? GraphRule(layer.text) { keys.formUnion(rule.parameters) }
+        }
+        return keys
+    }
+    mutating func reconcile() {
+        let used = names
+        parameters = parameters.filter { used.contains($0.key) }
+        for name in used where parameters[name] == nil { parameters[name] = GraphParameter(value: name == "k" || name == "b" ? 0 : 1) }
+    }
+    mutating func navigate(_ size: CGSize, anchor: CGPoint, to location: CGPoint, factor: Double) {
+        guard factor.isFinite, factor > 0 else { return }
+        let fixed = GraphViewport(self, size).math(anchor)
+        var next = self
+        next.width = max(0.0001, min(1e7, width/factor))
+        let shifted = GraphViewport(next, size).math(location)
+        next.center = GraphPoint(center.x + fixed.x - shifted.x, center.y + fixed.y - shifted.y)
+        if next.center.valid { self = next }
+    }
+    static var market: MathGraph {
+        var result = MathGraph(center: GraphPoint(5,4), width: 16, xLabel: "Q", yLabel: "P", grid: false,
+                               intersections: true, guides: true)
+        result.layers = [GraphLayer(kind: .formula, text: "P=8-0.6Q", label: "D"),
+                         GraphLayer(kind: .formula, text: "P=2+0.6Q", label: "S", color: 1)]
+        return result
+    }
+}
+
+struct GraphFunction {
+    let layer: GraphLayer
+    let rule: GraphRule
+    let values: [String:Double]
+    let degrees: Bool
+    init?(_ layer: GraphLayer, _ graph: MathGraph) {
+        guard !layer.hidden, let parsed = try? GraphRule(layer.equation) else { return nil }
+        self.layer = layer
+        rule = parsed
+        values = graph.values
+        degrees = graph.degrees
+    }
+    func eval(_ t: Double) -> Double {
+        guard layer.includes(t) else { return .nan }
+        return rule.axis == .vertical ? rule.tree.value(0,t,values,degrees) : rule.tree.value(t,0,values,degrees)
+    }
+    func at(_ t: Double) -> GraphPoint {
+        rule.axis == .vertical ? GraphPoint(eval(t),t) : GraphPoint(t,eval(t))
+    }
+    func derivative(_ t: Double) -> Double? {
+        guard rule.axis != .implicit else { return nil }
+        let h = 1e-5 * max(1, abs(t)), mid = eval(t)
+        let left = (mid-eval(t-h))/h, right = (eval(t+h)-mid)/h
+        guard left.isFinite, right.isFinite, abs(left-right) < 0.001 * max(1,abs(left),abs(right)) else { return nil }
+        return (left+right)/2
+    }
+    func tangent(_ t: Double) -> GraphLayer? {
+        guard let slope = derivative(t) else { return nil }
+        let p = at(t)
+        let end = rule.axis == .vertical ? GraphPoint(p.x+slope,p.y+1) : GraphPoint(p.x+1,p.y+slope)
+        let line = GraphLayer(kind: .line, points: [p,end], color: 4, dashed: true)
+        return line.valid ? line : nil
+    }
+
+    func paths(_ view: GraphViewport) -> [[GraphPoint]] {
+        let vertical = rule.axis == .vertical
+        let lo = max(vertical ? view.bottom : view.left, layer.lower ?? -1e10)
+        let hi = min(vertical ? view.top : view.right, layer.upper ?? 1e10)
+        guard lo < hi else { return [] }
+        let count = max(64, min(900, Int(min(3600, (hi-lo)*view.scale)/3)))
+        var budget = 6000
+        var paths: [[GraphPoint]] = [], path: [GraphPoint] = []
+        func flush() {
+            if path.count >= 2 { paths.append(path) }
+            path = []
+        }
+        func visit(_ a: Double, _ u: Double, _ b: Double, _ v: Double, _ depth: Int) {
+            guard budget > 0 else { flush(); return }
+            budget -= 1
+            let m = (a+b)/2, mid = eval(m)
+            if !u.isFinite && !v.isFinite && !mid.isFinite { flush(); return }
+            let continuous = u.isFinite && v.isFinite && mid.isFinite && abs(mid-(u+v)/2)*view.scale < 0.5
+            if !continuous {
+                if depth < 10 {
+                    let low = vertical ? view.left : view.bottom, high = vertical ? view.right : view.top
+                    if max(u,v,mid) < low || min(u,v,mid) > high { flush(); return }
+                    visit(a,u,m,mid,depth+1)
+                    visit(m,mid,b,v,depth+1)
+                } else { flush() }
+                return
+            }
+            if path.isEmpty { path.append(vertical ? GraphPoint(u,a) : GraphPoint(a,u)) }
+            path.append(vertical ? GraphPoint(v,b) : GraphPoint(b,v))
+        }
+        var a = lo, u = eval(a)
+        for i in 1...count {
+            let b = i == count ? hi : lo + (hi-lo)*Double(i)/Double(count)
+            let v = eval(b)
+            visit(a,u,b,v,0)
+            a = b
+            u = v
+        }
+        flush()
+        return paths
+    }
+}
+
+extension GraphFunction {
+    func crossings(_ other: GraphFunction, view: GraphViewport) -> [GraphPoint] {
+        guard !rule.shaded, !other.rule.shaded, rule.axis != .implicit, other.rule.axis != .implicit else { return [] }
+        if rule.axis == .vertical && other.rule.axis == .horizontal { return other.crossings(self,view:view) }
+        if rule.axis == .horizontal && other.rule.axis == .vertical && !other.rule.tree.names.contains("y") {
+            let x = other.rule.tree.value(0,0,other.values,other.degrees)
+            let p = at(x)
+            return p.valid && other.layer.includes(p.y) ? [p] : []
+        }
+        let vertical = rule.axis == .vertical
+        let lo = vertical ? view.bottom : view.left, hi = vertical ? view.top : view.right
+        func difference(_ t: Double) -> Double {
+            let a = eval(t)
+            if rule.axis == other.rule.axis { return a - other.eval(t) }
+            return t - other.eval(a)
+        }
+        var hits: [GraphPoint] = []
+        func check(_ x: Double) {
+            let point = at(x)
+            guard point.valid, abs(difference(x)) <= 1e-7,
+                  hits.allSatisfy({ $0.distance(point) > 1e-7 }) else { return }
+            hits.append(point)
+        }
+        if !vertical, other.rule.axis == .horizontal,
+           let u = rule.tree.polynomial(values,degrees), let v = other.rule.tree.polynomial(other.values,other.degrees) {
+            let a = u[2]-v[2], b = u[1]-v[1], c = u[0]-v[0]
+            if a == 0 {
+                if b != 0 { check(-c/b) }
+            } else {
+                let d = b*b - 4*a*c
+                if d == 0 { check(-b/(2*a)) }
+                if d > 0 {
+                    let q = -0.5 * (b + (b < 0 ? -sqrt(d) : sqrt(d)))
+                    check(q/a)
+                    check(c/q)
+                }
+            }
+        } else {
+            var a = lo, fa = difference(lo)
+            for i in 1...384 {
+                let b = lo + (hi-lo)*Double(i)/384, fb = difference(b)
+                if fa.isFinite && fb.isFinite && (fa != 0 || fb != 0) && fa*fb <= 0 {
+                    var l = a, r = b
+                    for _ in 0..<45 {
+                        let mid = (l+r)/2, n = difference(mid)
+                        if !n.isFinite { l = .nan; break }
+                        if n*fa > 0 { l = mid } else { r = mid }
+                    }
+                    check(fa == 0 ? a : (l+r)/2)
+                }
+                if hits.count >= 20 { break }
+                a = b
+                fa = fb
+            }
+        }
+        return hits.sorted { $0.x < $1.x }
+    }
+
+    // Split grid cells into triangles. Line and filled half-plane use the same
+    // zero crossing on a shared edge, including on saddle-shaped conics.
+    func contours(_ view: GraphViewport, emit: ([GraphPoint], Bool) -> Void) {
+        let cols = Int(min(150, max(36, view.size.width/4)))
+        let rows = Int(min(120, max(36, view.size.height/4)))
+        typealias Vertex = (p: GraphPoint, v: Double)
+        func row(_ j: Int) -> [Vertex] {
+            let y = view.bottom + (view.top-view.bottom)*Double(j)/Double(rows)
+            return (0...cols).map { i in
+                let x = view.left + (view.right-view.left)*Double(i)/Double(cols)
+                let n = rule.tree.value(x,y,values,degrees)
+                return (GraphPoint(x,y), rule.above ? n : -n)
+            }
+        }
+        func draw(_ a: Vertex, _ b: Vertex, _ c: Vertex) {
+            guard a.v.isFinite, b.v.isFinite, c.v.isFinite else { return }
+            if max(a.v,b.v,c.v) < 0 { return }
+            if min(a.v,b.v,c.v) >= 0 { if rule.shaded { emit([a.p,b.p,c.p],true) }; return }
+            var polygon = [GraphPoint](), boundary = [GraphPoint]()
+            for (u,v) in [(a,b),(b,c),(c,a)] {
+                if u.v >= 0 { polygon.append(u.p) }
+                if (u.v < 0) != (v.v < 0) {
+                    let k = u.v / (u.v-v.v)
+                    let point = GraphPoint(u.p.x+k*(v.p.x-u.p.x),u.p.y+k*(v.p.y-u.p.y))
+                    polygon.append(point)
+                    boundary.append(point)
+                }
+            }
+            if rule.shaded { emit(polygon,true) }
+            if boundary.count == 2 { emit(boundary,false) }
+        }
+        var previous = row(0)
+        for j in 1...rows {
+            let current = row(j)
+            for i in 0..<cols {
+                draw(previous[i],previous[i+1],current[i])
+                draw(current[i],previous[i+1],current[i+1])
+            }
+            previous = current
+        }
+    }
+}
+
+// A deliberately small interchange format for tutor suggestions. The response
+// describes a new preview, never a command, object identifier or file location.
+struct GraphProposal: Decodable {
+    struct Series: Decodable {
+        let equation: String?
+        let name: String?
+        let kind: String?
+        let points: [[Double]]?
+        let dashed: Bool?
+        let minX: Double?
+        let maxX: Double?
+    }
+    var axes: [String]?
+    var center: [Double]?
+    var width: Double?
+    var ticks: [Double]?
+    var series: [Series]
+    var values: [String:Double]?
+    var explanation: String?
+
+    static func read(_ text: String, base: MathGraph) throws -> (MathGraph,String) {
+        guard text.utf8.count <= 48000, let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+              let plan = try? JSONDecoder().decode(Self.self, from: Data(text[start...end].utf8)),
+              (1...24).contains(plan.series.count) else { throw GraphError("没有可用的图形建议，请补充轴名或公式后重试。") }
+        let invalid = GraphError("图形建议包含无效的坐标或公式，已保留原稿。")
+        var graph = base
+        graph.layers = []
+        if let axes = plan.axes {
+            guard axes.count == 2 else { throw invalid }
+            graph.xLabel = axes[0]
+            graph.yLabel = axes[1]
+        }
+        if let center = plan.center {
+            guard center.count == 2 else { throw invalid }
+            graph.center = GraphPoint(center[0],center[1])
+        }
+        if let width = plan.width { graph.width = width }
+        if let ticks = plan.ticks {
+            guard ticks.count == 2 else { throw invalid }
+            graph.tickX = ticks[0]
+            graph.tickY = ticks[1]
+        }
+        for series in plan.series {
+            let points = try (series.points ?? []).map { pair -> GraphPoint in
+                guard pair.count == 2 else { throw invalid }
+                return GraphPoint(pair[0],pair[1])
+            }
+            guard let kind = GraphLayer.Kind(rawValue: series.equation == nil ? (series.kind ?? "spline") : "formula") else { throw invalid }
+            let layer = GraphLayer(kind: kind, text: series.equation ?? "", label: series.name ?? "",
+                                   points: points, color: graph.layers.count % 7, dashed: series.dashed ?? false,
+                                   lower: series.minX, upper: series.maxX)
+            guard layer.valid else { throw invalid }
+            graph.layers.append(layer)
+        }
+        graph.reconcile()
+        for (key,n) in plan.values ?? [:] {
+            guard graph.parameters[key] != nil else { throw invalid }
+            graph.parameters[key] = GraphParameter(value: n, min: min(n,-10), max: max(n,10))
+        }
+        if graph.xLabel.lowercased() == "q" { graph.guides = true; graph.intersections = true }
+        guard graph.valid else { throw invalid }
+        return (graph,String((plan.explanation ?? "").prefix(800)))
+    }
+}
+
+// Preserve newer graph payloads byte for byte. Unknown versions are preview-only.
+struct GraphArchive: Codable, Equatable {
+    private struct Header: Decodable { let version: Int }
+    let raw: Data
+    let graph: MathGraph?
+    init(_ graph: MathGraph) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        try self.init(raw: encoder.encode(graph))
+    }
+    init(raw: Data) throws {
+        guard !raw.isEmpty, raw.count <= 1_048_576 else { throw GraphError("图形数据过大。") }
+        let version = try JSONDecoder().decode(Header.self,from:raw).version
+        guard version >= 1 else { throw GraphError("图形版本无效。") }
+        self.raw = raw
+        graph = version == 1 ? try JSONDecoder().decode(MathGraph.self,from:raw) : nil
+        if let graph, !graph.valid { throw GraphError("图形数据无效。") }
+    }
+    init(from decoder: Decoder) throws {
+        try self.init(raw:decoder.singleValueContainer().decode(Data.self))
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}

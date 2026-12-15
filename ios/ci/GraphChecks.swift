@@ -1,0 +1,62 @@
+import Foundation
+
+@main struct GraphChecks {
+    static func main() throws {
+        var graph = MathGraph()
+        let size = CGSize(width: 640, height: 480)
+        let view = GraphViewport(graph, size)
+        func formula(_ s: String) -> GraphFunction {
+            GraphFunction(GraphLayer(kind: .formula, text:s),graph)!
+        }
+        let exact: [(String,Double,Double)] = [("−x²",2,-4),("(-x)^2",2,4),("2^-2",1,0.25),("2^3^2",1,512),
+            ("sqrt(x+1)",3,2),("√(x+1)",3,2),("2x",2,4),("sin(π/2)",1,1),("cos(0)",1,1),("ln(e)",2,1),
+            ("log(100)",2,2),("exp(0)",0,1),("|x-1|",-1,2),("1/3",0,1/3),("y=\\frac{x^{2}}{2}",4,8)]
+        for (s,x,y) in exact {
+            guard let f = GraphFunction(GraphLayer(kind: .formula,text:s),graph), abs(f.eval(x)-y) < 1e-8 else { fatalError(s) }
+        }
+        for s in ["","x+alert(1)","1/0","y=2+","x=2=3",String(repeating:"(", count:100)+"1"+String(repeating:")", count:100)] {
+            precondition((try? GraphRule(s)) == nil,s)
+        }
+        let anchor = CGPoint(x:230,y:301)
+        for _ in 0..<20 {
+            graph.navigate(size,anchor:anchor,to:anchor,factor:1.7)
+            graph.navigate(size,anchor:anchor,to:anchor,factor:1/1.7)
+        }
+        precondition(graph.center.distance(.init(0,0)) < 1e-8)
+        let line = formula("2x")
+        let curve = GraphLayer(kind:.formula,text:"y=x²+k")
+        graph.layers = [line.layer,curve]
+        graph.reconcile()
+        for (k,count) in [(0.0,2),(0.99,2),(1.0,1),(2.0,0)] {
+            graph.parameters["k"]?.value = k
+            let roots = formula(curve.text).crossings(line,view:view)
+            precondition(roots.count == count)
+            for p in roots { precondition(abs(p.x*p.x+k-p.y)<1e-7 && abs(p.y-2*p.x)<1e-7) }
+        }
+        precondition(formula("x=2").crossings(line,view:view) == [.init(2,4)])
+        precondition(formula("1/x").crossings(formula("0"),view:view).isEmpty)
+        precondition(formula("(x²−1)/(x−1)").eval(1).isNaN)
+        let branches = formula("1/(x-0.13)").paths(view)
+        precondition(branches.count >= 2 && branches.allSatisfy { path in path.allSatisfy{$0.x < 0.13} || path.allSatisfy{$0.x > 0.13} })
+        precondition(formula("abs(x)").tangent(0) == nil)
+        precondition(abs((formula("x^2").derivative(2) ?? 0)-4)<1e-5)
+        precondition(formula("tan(pi/2+x)").eval(0).isNaN)
+        for source in ["x²+y²=4","x²/4+y²=1","x²/4-y²=1","x²+y²<=4"] {
+            var edges = 0
+            formula(source).contours(view) { pts, fill in if !fill { edges += 1 } }
+            precondition(edges > 5)
+        }
+        let market = MathGraph.market
+        let eq = GraphFunction(market.layers[0],market)!.crossings(GraphFunction(market.layers[1],market)!,view:view)
+        precondition(eq.count == 1 && eq[0].distance(.init(5,5)) < 1e-8)
+        let sample = #"{"axes":["Q","P"],"ticks":[1,2],"series":[{"equation":"P=8-Q","name":"D"},{"kind":"line","points":[[0,0],[1,1]],"name":"S"}]}"#
+        let (draft,_) = try GraphProposal.read(sample,base:graph)
+        precondition(draft.valid && draft.guides && draft.tickY == 2)
+        let restored = try JSONDecoder().decode(MathGraph.self, from: JSONEncoder().encode(graph))
+        precondition(restored == graph && restored.valid)
+        for s in [#"{"series":[{"equation":"eval(x)"}]}"#,#"{"series":[{"kind":"point","points":[[0]]}]}"#,sample.replacingOccurrences(of:"[1,2]",with:"[-1,0]")] {
+            precondition((try? GraphProposal.read(s,base:graph)) == nil)
+        }
+        print("Graph checks passed")
+    }
+}

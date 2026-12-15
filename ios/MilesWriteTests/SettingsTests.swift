@@ -109,7 +109,7 @@ extension SettingsTests {
             XCTAssertTrue(layout.safe.contains(layout.dock))
             XCTAssertGreaterThanOrEqual(layout.step, 44)
             XCTAssertLessThanOrEqual(layout.step, 48)
-            XCTAssertEqual(layout.scrolls, layout.safe.height < 580)
+            XCTAssertEqual(layout.scrolls, layout.safe.height < 624)
             XCTAssertGreaterThanOrEqual(layout.dock.minX - 10 - layout.panelWidth, layout.safe.minX)
             XCTAssertLessThanOrEqual(layout.pickerWidth(focused: false) + 52, layout.workWidth)
             let focusExtra: CGFloat = layout.workWidth >= 470 ? 150 : 52

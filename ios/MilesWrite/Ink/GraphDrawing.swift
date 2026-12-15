@@ -1,0 +1,260 @@
+import SwiftUI
+import UIKit
+
+struct GraphDrawing {
+    let graph: MathGraph
+    let size: CGSize
+    var dark = false
+    var selected: UUID?
+    var trace: GraphPoint?
+    var draft: GraphLayer?
+    var view: GraphViewport { GraphViewport(graph,size) }
+
+    static func ink(_ index: Int, dark: Bool) -> UIColor {
+        let hues: [UInt32] = dark ? [0x80baff,0xff996f,0x65e4b7,0xed91be,0xd0a5ff,0xffd869,0xf3f4f7] :
+                                    [0x155ab5,0xc64916,0x007967,0xaf3167,0x7443b0,0x956300,0x243244]
+        let n = hues.indices.contains(index) ? hues[index] : hues[0]
+        return UIColor(red: CGFloat(n >> 16)/255, green: CGFloat((n >> 8)&255)/255, blue: CGFloat(n&255)/255, alpha: 1)
+    }
+
+    private func path(_ pts: [CGPoint], spline: Bool = false) -> CGPath {
+        let p = CGMutablePath()
+        guard let start = pts.first else { return p }
+        p.move(to:start)
+        for i in 1..<pts.count {
+            if spline && pts.count > 2 {
+                let a = pts[max(0,i-2)], b = pts[i-1], c = pts[i], d = pts[min(i+1,pts.count-1)]
+                p.addCurve(to:c,control1:CGPoint(x:b.x+(c.x-a.x)/6,y:b.y+(c.y-a.y)/6),
+                           control2:CGPoint(x:c.x-(d.x-b.x)/6,y:c.y-(d.y-b.y)/6))
+            } else { p.addLine(to:pts[i]) }
+        }
+        return p
+    }
+
+    func draw(_ c: CGContext) {
+        guard size.width > 1, size.height > 1 else { return }
+        let v = view
+        let rect = CGRect(origin:.zero,size:size)
+        let paper = dark ? UIColor(white:0.104,alpha:1) : .white
+        let ink = Self.ink(6,dark:dark)
+        c.saveGState()
+        UIGraphicsPushContext(c)
+        defer { UIGraphicsPopContext(); c.restoreGState() }
+        c.clip(to:rect)
+        c.setFillColor(paper.cgColor)
+        c.fill(rect)
+        c.setLineJoin(.round)
+        c.setLineCap(.round)
+        func screen(_ point: GraphPoint) -> CGPoint {
+            let p = v.screen(point)
+            return CGPoint(x:min(1e6,max(-1e6,p.x)), y:min(1e6,max(-1e6,p.y)))
+        }
+        func line(_ path: CGPath,_ color: UIColor,_ thickness: CGFloat = 2.1,_ dashed: Bool = false) {
+            c.setLineWidth(thickness)
+            c.setLineDash(phase:0,lengths:dashed ? [6,5] : [])
+            c.setStrokeColor(color.cgColor)
+            c.addPath(path)
+            c.strokePath()
+        }
+        func mark(_ p: CGPoint,_ color: UIColor, open: Bool = false, radius: CGFloat = 4) {
+            guard rect.insetBy(dx:-10,dy:-10).contains(p) else { return }
+            let r = CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2)
+            c.setFillColor((open ? paper : color).cgColor)
+            c.fillEllipse(in:r)
+            c.setLineWidth(1.6)
+            c.setLineDash(phase:0,lengths:[])
+            c.setStrokeColor((open ? color : paper).cgColor)
+            c.strokeEllipse(in:r)
+        }
+        func text(_ s: String, at p: CGPoint, color: UIColor, bold: Bool = false, centered: Bool = false) {
+            let attributes: [NSAttributedString.Key:Any] = [
+                .font:UIFont.monospacedDigitSystemFont(ofSize:bold ? 13 : 11, weight:bold ? .semibold : .regular),
+                .foregroundColor:color,.backgroundColor:paper.withAlphaComponent(0.86)]
+            let value = String(s.prefix(48)) as NSString
+            let w = value.size(withAttributes:attributes).width
+            let origin = CGPoint(x:max(3,min(size.width-w-4,p.x-(centered ? w/2 : 0))),
+                                 y:max(2,min(size.height-18,p.y)))
+            value.draw(at:origin,withAttributes:attributes)
+        }
+        let zero = screen(GraphPoint(0,0))
+        let axisX = min(size.width-18,max(12,zero.x)), axisY = min(size.height-18,max(12,zero.y))
+        func ticks(_ horizontal: Bool) {
+            let pi = horizontal && graph.piTicks
+            let step = v.step(pi, horizontal ? graph.tickX : graph.tickY)
+            let low = horizontal ? v.left : v.bottom, high = horizontal ? v.right : v.top
+            let begin = ceil(low/step)
+            var prior = -Double.infinity
+            for j in 0..<220 {
+                let n = (begin+Double(j))*step
+                if n > high { break }
+                if abs(n) < step * 1e-6 { continue }
+                let p = screen(horizontal ? GraphPoint(n,0) : GraphPoint(0,n))
+                let gridPath = horizontal ? [CGPoint(x:p.x,y:0),CGPoint(x:p.x,y:size.height)] :
+                    [CGPoint(x:0,y:p.y),CGPoint(x:size.width,y:p.y)]
+                if graph.grid { line(path(gridPath),ink.withAlphaComponent(dark ? 0.20 : 0.105),0.75) }
+                let tick = horizontal ? [CGPoint(x:p.x,y:axisY-3),CGPoint(x:p.x,y:axisY+3)] :
+                    [CGPoint(x:axisX-3,y:p.y),CGPoint(x:axisX+3,y:p.y)]
+                line(path(tick),ink,0.9)
+                let pos = horizontal ? p.x : size.height-p.y
+                guard pos-prior >= (horizontal ? 32 : 20), pos > 9,
+                      pos < (horizontal ? size.width : size.height)-25 else { continue }
+                prior = pos
+                var title = graphNumber(n,precision:5)
+                if pi {
+                    let k = n/Double.pi
+                    if abs(k) == 0.5 { title = (k < 0 ? "−" : "") + "π/2" }
+                    else { title = (abs(k) == 1 ? (k < 0 ? "−" : "") : graphNumber(k,precision:4)) + "π" }
+                }
+                text(title,at:horizontal ? CGPoint(x:p.x,y:axisY+5) : CGPoint(x:axisX+6,y:p.y-7),
+                     color:ink.withAlphaComponent(0.82),centered:horizontal)
+            }
+        }
+        ticks(true)
+        ticks(false)
+        if (0...size.height).contains(zero.y) {
+            let w = size.width-4, y = zero.y
+            line(path([CGPoint(x:0,y:y),CGPoint(x:w,y:y)]),ink,1.25)
+            line(path([CGPoint(x:w-6,y:y-3),CGPoint(x:w,y:y),CGPoint(x:w-6,y:y+3)]),ink,1.4)
+        }
+        if (0...size.width).contains(zero.x) {
+            let x = zero.x
+            line(path([CGPoint(x:x,y:size.height),CGPoint(x:x,y:4)]),ink,1.25)
+            line(path([CGPoint(x:x-3,y:10),CGPoint(x:x,y:4),CGPoint(x:x+3,y:10)]),ink,1.4)
+        }
+        text(graph.xLabel,at:.init(x:size.width-20,y:axisY-22),color:ink,bold:true)
+        text(graph.yLabel,at:.init(x:axisX+8,y:3),color:ink,bold:true)
+        if rect.contains(zero) { text("0",at:.init(x:zero.x-14,y:zero.y+5),color:ink) }
+
+        var functions = [GraphFunction]()
+        var labels: [(String,CGPoint,UIColor)] = []
+        for layer in graph.layers + (draft.map { [$0] } ?? []) where !layer.hidden {
+            let color = Self.ink(layer.color,dark:dark)
+            let active = layer.id == selected
+            let dash = layer.dashed || layer.id == draft?.id
+            let thickness: CGFloat = active ? 2.8 : 2.1
+            var last: CGPoint?
+            if let f = GraphFunction(layer,graph) {
+                let stroke = CGMutablePath(), fill = CGMutablePath()
+                if f.rule.axis == .implicit {
+                    f.contours(v) { points, shaded in
+                        let shape = path(points.map(screen))
+                        if shaded { fill.addPath(shape); fill.closeSubpath() } else { stroke.addPath(shape) }
+                    }
+                } else {
+                    functions.append(f)
+                    for branch in f.paths(v) {
+                        let pts = branch.map(screen)
+                        guard let a = pts.first, let b = pts.last else { continue }
+                        stroke.addPath(path(pts))
+                        if let p = pts.last(where:{ rect.insetBy(dx:28,dy:22).contains($0) }) { last = p }
+                        if f.rule.shaded {
+                            fill.addPath(path(pts))
+                            if f.rule.axis == .vertical {
+                                let x = f.rule.above ? size.width : 0
+                                fill.addLine(to:.init(x:x,y:b.y))
+                                fill.addLine(to:.init(x:x,y:a.y))
+                            } else {
+                                let y = f.rule.above ? 0 : size.height
+                                fill.addLine(to:.init(x:b.x,y:y))
+                                fill.addLine(to:.init(x:a.x,y:y))
+                            }
+                            fill.closeSubpath()
+                        }
+                    }
+                }
+                if !fill.isEmpty { c.addPath(fill); c.setFillColor(color.withAlphaComponent(0.15).cgColor); c.fillPath() }
+                line(stroke,color,thickness,dash || f.rule.strict)
+                if f.rule.axis == .horizontal {
+                    for (bound,open) in [(layer.lower,layer.openLeft),(layer.upper,layer.openRight)] {
+                        if let bound {
+                            let y = f.rule.tree.value(bound,0,f.values,f.degrees)
+                            if y.isFinite { mark(screen(.init(bound,y)),color,open:open) }
+                        }
+                    }
+                }
+            } else if layer.kind == .sketch || layer.kind == .spline {
+                let pts = layer.points.map(screen)
+                line(path(pts,spline:layer.kind == .spline),color,thickness,dash)
+                last = pts.last
+            }
+            if layer.kind == .point || layer.kind == .note { last = layer.points.first.map(screen) }
+            if layer.kind == .point || (active && layer.kind != .sketch) || layer.kind == .segment {
+                for point in layer.points { mark(screen(point),color,radius:active ? 5.6 : 4) }
+            }
+            if let p = last, rect.contains(p), !layer.label.isEmpty || layer.kind == .point {
+                labels.append((layer.title,p,color))
+            }
+        }
+        if graph.intersections {
+            var seen = [GraphPoint]()
+            for (i,f) in functions.prefix(8).enumerated() {
+                for g in functions.prefix(8).dropFirst(i+1) {
+                    for p in f.crossings(g,view:v) where seen.count < 24 && rect.contains(v.screen(p)) {
+                        guard !seen.contains(where: { $0.distance(p) < 1e-7 }) else { continue }
+                        seen.append(p)
+                        let s = screen(p)
+                        if graph.guides {
+                            line(path([CGPoint(x:zero.x,y:s.y),s,CGPoint(x:s.x,y:zero.y)]),ink,1,true)
+                        }
+                        mark(s,ink,radius:5)
+                        labels.append(((graph.guides ? "E\(seen.count) " : "") + "≈" + p.label,s,ink))
+                    }
+                }
+            }
+        }
+        if let trace {
+            let p = screen(trace)
+            mark(p,ink,radius:5)
+            labels.append(("≈" + trace.label,p,ink))
+        }
+        for (label,p,color) in labels { text(label,at:CGPoint(x:p.x+7,y:p.y-21),color:color,bold:true) }
+    }
+
+    func preview() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = 1
+        return UIGraphicsImageRenderer(size:size,format:format).image { draw($0.cgContext) }
+    }
+    func pdf() -> Data {
+        UIGraphicsPDFRenderer(bounds:CGRect(origin:.zero,size:size)).pdfData { renderer in
+            renderer.beginPage()
+            draw(renderer.cgContext)
+        }
+    }
+}
+
+struct GraphPicture: View {
+    let graph: MathGraph
+    var selected: UUID?
+    var trace: GraphPoint?
+    var draft: GraphLayer?
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        SwiftUI.Canvas { context, size in
+            let drawing = GraphDrawing(graph:graph,size:size,dark:scheme == .dark,selected:selected,trace:trace,draft:draft)
+            context.withCGContext { drawing.draw($0) }
+        }
+        .clipped()
+        .accessibilityLabel(Text(verbatim:"\(graph.xLabel), \(graph.yLabel) · " + graph.layers.filter { !$0.hidden }.map(\.title).joined(separator:", ")))
+    }
+}
+
+extension MathGraph {
+    func outputSize(_ frame: CGRect) -> CGSize {
+        let ratio = max(0.15,min(6,frame.height/max(1e-6,frame.width)))
+        let edge = 1400.0/max(1,ratio)
+        return CGSize(width:edge,height:edge*ratio)
+    }
+    func block(_ original: BoardBlock) throws -> BoardBlock {
+        guard valid else { throw GraphError("请检查图形范围、公式和点数。") }
+        var copy = original
+        copy.diagram = nil
+        copy.mathArchive = try GraphArchive(self)
+        copy.thumbnail = nil
+        if copy.title.isEmpty { copy.title = xLabel + " / " + yLabel + " · " + (layers.first?.title ?? "Graph") }
+        copy.data = GraphDrawing(graph:self,size:outputSize(copy.frame)).preview().pngData()
+        guard copy.valid else { throw GraphError("图形无法保存。") }
+        return copy
+    }
+}

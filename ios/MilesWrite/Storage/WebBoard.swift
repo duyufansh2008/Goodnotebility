@@ -256,6 +256,12 @@ enum WebBoard {
             }
             item.numberCells = numbers.isEmpty ? nil : numbers
         case .image:
+            if let payload = obj["milesGraph"] {
+                guard let encoded = payload as? String, encoded.utf8.count <= 1_398_104,
+                      let raw = Data(base64Encoded: encoded),
+                      let archive = try? GraphArchive(raw: raw) else { throw WebBoardError.invalid }
+                item.mathArchive = archive
+            }
             if let payload = obj["milesDiagram"] {
                 guard let encoded = payload as? String, encoded.utf8.count <= 1_500_000,
                       let bytes = Data(base64Encoded: encoded),
@@ -428,6 +434,7 @@ enum WebBoard {
         obj["name"] = name.isEmpty ? "Goodnotebility" : name
         // Native peers restore editable paths. Older clients still receive
         // the ordinary image fields and need no new document kind.
+        if let archive = item.mathArchive { obj["milesGraph"] = archive.raw.base64EncodedString() }
         if let diagram = item.diagram {
             let encoded = try JSONEncoder().encode(diagram).base64EncodedString()
             guard encoded.utf8.count <= 1_500_000 else { throw WebBoardError.large }

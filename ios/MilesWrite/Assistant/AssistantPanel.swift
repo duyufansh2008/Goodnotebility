@@ -26,6 +26,7 @@ struct AssistantPanel: View {
     var selectedID: String?
     var locateSearch: ((SearchHit) -> Void)? = nil
     var openQuestions: (() -> Void)? = nil
+    var openGraph: ((GraphLaunch) -> Void)? = nil
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
     @State private var showHistory = false
@@ -111,6 +112,16 @@ struct AssistantPanel: View {
             }.padding(.horizontal, 14).padding(.top, 6).foregroundStyle(.primary)
             Divider()
             if focus != nil { focusActions }
+            if openGraph != nil {
+                Button {
+                    let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
+                    let sketch = textOnly ? nil : focus?.image
+                    openGraph?(GraphLaunch(target:target,sketch:sketch,prompt:message,assistant:true))
+                } label: {
+                    Label(focus == nil ? "数学与经济学作图" : "AI 整理草图",systemImage:"chart.xyaxis.line")
+                        .font(.subheadline.weight(.medium)).frame(minHeight:40)
+                }.disabled(request != nil)
+            }
             transcript
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .image, .plainText, .commaSeparatedText,
@@ -537,6 +548,21 @@ struct AssistantPanel: View {
                     Button("加入错题本", systemImage: "book.closed") {
                         practiceSheet = .save(turn, turn.sourceFocusID == focus?.id ? focus : nil)
                     }.disabled(request != nil)
+                    if let openGraph {
+                        Button("转为可编辑图形",systemImage:"chart.xyaxis.line") {
+                            if let graph = turn.output?.mathGraph {
+                                openGraph(GraphLaunch(initial:graph))
+                            } else if let plot = TutorPlot.detect(in:turn.answer) {
+                                var graph = MathGraph()
+                                for text in [plot.first,plot.second] where !text.isEmpty && (try? GraphRule(text)) != nil {
+                                    graph.layers.append(GraphLayer(kind:.formula,text:text,color:graph.layers.count))
+                                }
+                                graph.reconcile()
+                                if !graph.layers.isEmpty { openGraph(GraphLaunch(initial:graph)) }
+                                else { openGraph(GraphLaunch(prompt:turn.answer.tutorLimit(600),assistant:true)) }
+                            } else { openGraph(GraphLaunch(prompt:turn.answer.tutorLimit(600),assistant:true)) }
+                        }
+                    }
                     Button("讲义与函数图", systemImage: "doc.richtext") {
                         handout = turn
                     }.disabled(request != nil)
