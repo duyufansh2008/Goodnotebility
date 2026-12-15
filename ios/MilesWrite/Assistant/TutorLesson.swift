@@ -5,18 +5,25 @@ import SwiftUI
 struct TutorFocus: Identifiable {
     let id = UUID()
     let ink: PKDrawing
-    let image: UIImage
+    let selectionImage: UIImage
+    let rows: [CGRect]
+    var paperImage: UIImage?
+    var paperRect: CGRect?
+    var formula = ""
+    var image: UIImage { paperImage ?? selectionImage }
+    var includesPaper: Bool { paperImage != nil }
 
     @MainActor init?(_ drawing: PKDrawing) {
         let box = drawing.bounds.insetBy(dx: -12, dy: -12)
         guard !drawing.strokes.isEmpty, !box.isEmpty, box.width.isFinite, box.height.isFinite else { return nil }
         ink = drawing
+        rows = drawing.strokes.count <= 2500 ? InkArrangement(drawing, groups: [:]).rows.map(\.box) : []
         let scale = min(4, 1200 / max(box.width, box.height))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let rect = CGRect(origin: .zero, size: CGSize(width: box.width * scale, height: box.height * scale))
-        image = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
+        selectionImage = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
             UIColor.white.setFill()
             renderer.fill(rect)
             UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
@@ -70,7 +77,7 @@ extension TutorThread {
             let folded = BoardSearchIndex.fold(note.text)
             return (terms.filter { folded.contains($0) }.count, note)
         }.sorted { $0.0 > $1.0 }
-        let memory = ranked.prefix(6).map { "学习笔记 · " + $0.1.text }
+        let memory = ranked.filter { $0.0 > 0 }.prefix(6).map { "学习笔记 · " + $0.1.text }
         return ([ink, recognized] + memory).filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
     }
 }
@@ -119,80 +126,29 @@ struct TutorNotesView: View {
     }
 }
 
-struct TutorReview: Identifiable {
-    let id = UUID()
-    let destination: String
-    let excerpts: [TutorExcerpt]
-    let items: [BoardBlock]
-    let resume: CheckedContinuation<Set<String>?, Never>
-}
-
-struct TutorReviewView: View {
-    let review: TutorReview
-    let finish: (Set<String>?) -> Void
-    @State private var excluded = Set<String>()
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(verbatim: review.destination)
-                } header: { Text("本次发送到") } footer: {
-                    Text("取消勾选可排除资料。画面、提问、附件和本对话上下文仍会一起发送。")
-                }
-                if !review.excerpts.isEmpty {
-                    Section("检索摘录") {
-                        ForEach(review.excerpts) { entry in
-                            row(entry.id, title: entry.label, detail: entry.text)
-                        }
-                    }
-                }
-                if !review.items.isEmpty {
-                    Section("允许模型按需查看") {
-                        ForEach(review.items) { item in
-                            row(item.id, title: item.title.isEmpty ? String(item.text.prefix(48)) : item.title,
-                                detail: item.kind.rawValue)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("核对资料").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { finish(nil) } }
-                ToolbarItem(placement: .confirmationAction) { Button("发送") { finish(excluded) } }
-            }
-        }
-    }
-
-    private func row(_ id: String, title: String, detail: String) -> some View {
-        Button {
-            if !excluded.insert(id).inserted { excluded.remove(id) }
-        } label: {
-            HStack(alignment: .top) {
-                Image(systemName: excluded.contains(id) ? "circle" : "checkmark.circle.fill")
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: title).font(.headline)
-                    Text(verbatim: detail).font(.callout).foregroundStyle(.secondary)
-                }
-            }.frame(minHeight: 44)
-        }.accessibilityAddTraits(excluded.contains(id) ? [] : .isSelected)
-    }
-}
-
-/// Managed replies already contain paths. Direct providers can only choose
-/// data for the same three fixed layouts. Never accept arbitrary drawing code.
-struct TutorDiagram: Codable {
-    struct Line: Codable {
+struct TutorDiagram: Codable, Equatable {
+    struct Line: Codable, Equatable {
         var color: String
         var points: [[Double]]
     }
-    struct Label: Codable {
+    struct Label: Codable, Equatable {
         var x: Double
         var y: Double
         var text: String
     }
     var lines: [Line] = []
     var labels: [Label] = []
+    var plot: TutorPlot? = nil
+
+    var valid: Bool {
+        (plot?.valid ?? true) && (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
+            line.color.tutorColor != nil && (2...160).contains(line.points.count) && line.points.allSatisfy {
+                $0.count == 2 && (0...640).contains($0[0]) && (0...400).contains($0[1])
+            }
+        } && labels.allSatisfy {
+            (0...640).contains($0.x) && (0...400).contains($0.y) && $0.text.utf16.count <= 100
+        }
+    }
 
     static func template(_ data: TutorJSON) throws -> TutorDiagram {
         var result = TutorDiagram()
@@ -273,7 +229,8 @@ struct TutorDiagram: Codable {
             var item = try Tutor.textBlock(label.text)
             item.size = 15
             let width = (label.text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 15)]).width
-            item.frame = CGRect(x: origin.x + label.x - 6, y: origin.y + label.y - 16,
+            let x = max(3, min(637 - width, label.x)), y = max(0, min(380, label.y - 10))
+            item.frame = CGRect(x: origin.x + x - 6, y: origin.y + y - 6,
                                 width: min(640, max(44, width + 28)), height: width > 610 ? 72 : 36)
             guard item.valid else { throw TutorError() }
             return item
@@ -328,14 +285,48 @@ extension CanvasController {
         addLesson(item, beside: frame)
     }
 
-    func insertDiagram(_ diagram: TutorDiagram, beside anchor: CGRect?) throws {
-        let frame = lessonFrame(CGSize(width: 640, height: 400), beside: anchor)
-        let elements = try diagram.elements(at: frame.origin)
-        let next = PKDrawing(strokes: drawing.strokes + elements.ink)
+    func splitDiagram(_ item: BoardBlock) throws {
+        guard let diagram = item.diagram, item.valid, blocks.contains(item) else { throw TutorError() }
+        let parts = try diagram.elements(at: .zero)
+        let scale = item.frame.width / 640
+        let transform = CGAffineTransform(translationX: item.frame.midX, y: item.frame.midY)
+            .rotated(by: item.rotation).scaledBy(x: scale, y: item.frame.height / 400)
+            .translatedBy(x: -320, y: -200)
+        let ink = PKDrawing(strokes: parts.ink).transformed(using: transform)
+        let labels = try parts.captions.map { label in
+            var copy = label
+            // BlockContent always insets a label by six points, even for a
+            // tiny diagram. Transform the text origin, then restore that inset.
+            let origin = CGPoint(x: label.frame.minX + 6, y: label.frame.minY + 6).applying(transform)
+            copy.size = min(512, max(1, label.size * scale))
+            let width = max(32, (label.frame.width - 12) * scale + 12)
+            let text = TutorTextRenderer(source: copy.text, size: copy.size, color: .black).attributedText()
+            let bounds = text.boundingRect(with: CGSize(width: width - 12, height: 32768),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            let height = max((label.frame.height - 12) * scale, ceil(bounds.height) + 2) + 12
+            copy.frame.size = CGSize(width: width, height: height)
+            copy.rotation = item.rotation
+            let delta = CGPoint(x: width / 2 - 6, y: height / 2 - 6)
+                .applying(CGAffineTransform(rotationAngle: item.rotation))
+            copy.center(at: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
+            guard copy.valid else { throw TutorError() }
+            return copy
+        }
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
-        replaceInk(next)
-        for caption in elements.captions { apply(caption, centerNew: false) }
-        if !visible.intersects(frame) { go(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        change(item.id, to: nil, drawing: PKDrawing(strokes: drawing.strokes + ink.strokes))
+        for label in labels { change(label.id, to: label) }
+    }
+}
+
+extension TutorTurn {
+    @MainActor func boardItem() throws -> BoardBlock {
+        var item = try output ?? Tutor.lessonBlock(answer)
+        item.id = UUID().uuidString
+        if let diagram {
+            item.diagram = diagram
+            guard item.valid else { throw TutorError() }
+        }
+        return item
     }
 }

@@ -44,12 +44,14 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     // World sizes, independent of the original PDF crop boxes. Optional for old notebooks.
     var pdfSizes: [CGSize]? = nil
     var exerciseCode: String? = nil
+    // Keep the PNG in data for older readers and portable image exports.
+    var diagram: TutorDiagram? = nil
 }
 
 extension BoardBlock {
     var needsNativeArchive: Bool {
         (rotation != 0 && [.sheet, .word, .presentation].contains(kind)) ||
-        exerciseCode != nil || documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
+        documentInk?.isEmpty == false || formulaCells?.isEmpty == false || bookmarks?.isEmpty == false
     }
 
     var supportsMarkup: Bool {
@@ -69,6 +71,7 @@ extension BoardBlock {
 
     var valid: Bool {
         guard kind == .recording ? recording?.valid == true && data == nil : recording == nil else { return false }
+        if let diagram, kind != .image || data?.isEmpty != false || !diagram.valid { return false }
         if let code = exerciseCode, kind != .text || code.utf8.count >= 16_000 { return false }
         if let sizes = pdfSizes {
             guard kind == .pdf, ["single", "double", "flip"].contains(mode),

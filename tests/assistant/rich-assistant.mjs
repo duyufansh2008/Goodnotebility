@@ -138,7 +138,7 @@ async function exercise(engine){
     await page.waitForFunction(async md=>{
       const db=await new Promise(r=>{const req=indexedDB.open(window.personalDatabase());req.onsuccess=()=>r(req.result);});
       const items=await new Promise(r=>{const req=db.transaction('strokes').objectStore('strokes').getAll();req.onsuccess=()=>r(req.result);});db.close();
-      return items.some(i=>i.text===md) && items.some(i=>Array.isArray(i.points) && i.points.length>1);
+      return items.some(i=>i.text===md && i.milesExercise) && items.some(i=>Array.isArray(i.points) && i.points.length>1);
     },markdown);
     const saved=await card.boundingBox();
     await page.reload();await card.waitFor();await card.locator('.intelligent button[aria-pressed]').first().waitFor();

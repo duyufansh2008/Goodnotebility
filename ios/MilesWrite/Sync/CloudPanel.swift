@@ -70,6 +70,9 @@ struct AccountPanel: View {
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {
+                Button("使用 Google 网站授权登录") {
+                    Task { await account.perform { try await account.webGoogle() } }
+                }
                 TextField("账号", text: $username).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().textContentType(.username).textFieldStyle(.roundedBorder)
                 SecureField("密码", text: $password).textContentType(.password).textFieldStyle(.roundedBorder)
@@ -105,7 +108,9 @@ struct AccountPanel: View {
                         do { try account.changeWorkspace(guest: !account.visitingGuest) }
                         catch { account.message = error.localizedDescription }
                     }.accessibilityIdentifier("workspace-switch")
-                    Button("共享更新日志") { showingJournal = true }
+                    if !account.journalSubject.isEmpty {
+                        Button("共享更新日志") { showingJournal = true }
+                    }
                     Link("网页版隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                     if account.notability {
                         Button("断开 Notability 连接", role: .destructive) {
@@ -129,6 +134,12 @@ struct AccountPanel: View {
                     .accessibilityIdentifier("sync-all-settings")
                 Divider()
                 NotabilityButton(account: account, library: library)
+                if account.usesNativeGoogle {
+                    Link("管理 Google 第三方授权", destination: URL(string: "https://myaccount.google.com/connections")!)
+                        .font(.footnote)
+                    Text("断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
                 else if let remote = account.remoteBoard {
                     Text(account.backupMessage).font(.footnote)
@@ -333,7 +344,7 @@ private struct BoardHistoryPanel: View {
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote) }
             } footer: {
-                Text("合并前会自动保留本机快照。恢复时会在当前空间新建一块画板，保留现有版本和原同步设置。")
+                Text("编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。")
             }
             if history.isEmpty { Text("尚无历史版本").foregroundStyle(.secondary) }
             ForEach(history) { entry in
@@ -369,6 +380,7 @@ private struct BoardHistoryPanel: View {
 
     private func reason(_ key: String) -> String {
         switch key {
+        case "auto": return String(localized: "自动保存")
         case "cloud": return String(localized: "含远端冲突项")
         case "merge": return String(localized: "自动合并前")
         case "conflict": return String(localized: "解决冲突前")

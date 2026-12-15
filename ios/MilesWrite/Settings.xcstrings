@@ -1,6 +1,244 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本机崩溃摘要": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crash summaries on this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機當機摘要"
+          }
+        }
+      }
+    },
+    "导出本机诊断报告": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export diagnostics from this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出本機診斷報告"
+          }
+        }
+      }
+    },
+    "累计画板更新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total canvas updates"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累計畫板更新"
+          }
+        }
+      }
+    },
+    "近期帧间隔样本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent frame intervals"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期影格間隔樣本"
+          }
+        }
+      }
+    },
+    "服务器仅接收了兼容摘要，完整报告可在本机导出。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server accepted only a compatibility summary. You can export the full report on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "伺服器僅接收了相容摘要，完整報告可在本機匯出。"
+          }
+        }
+      }
+    },
+    "无法导出诊断报告，请检查可用存储空间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not export diagnostics. Check available storage."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法匯出診斷報告，請檢查可用儲存空間。"
+          }
+        }
+      }
+    },
+    "设备日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裝置記錄"
+          }
+        }
+      }
+    },
+    "系统可能在下次启动后才提供崩溃摘要。报告仅在确认后发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crash summaries may arrive after the next launch. Reports are sent only with your confirmation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統可能在下次啟動後才提供當機摘要。報告僅在確認後傳送。"
+          }
+        }
+      }
+    },
+    "发送设备日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send device logs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送裝置記錄"
+          }
+        }
+      }
+    },
+    "发送设备日志到 miles.bar？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send device logs to miles.bar?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送裝置記錄到 miles.bar？"
+          }
+        }
+      }
+    },
+    "发送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送"
+          }
+        }
+      }
+    },
+    "将发送设备和版本信息、内存、近期操作类型、采样统计及系统提供的崩溃、卡顿与退出摘要。服务器保留 14 天。不含笔记、截图、录音或账号信息。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes device, version, memory, recent action types, performance statistics and available crash, hang and exit summaries. Kept on the server for 14 days. No notes, screenshots, audio or account details."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將傳送裝置和版本資訊、記憶體、近期操作類型、取樣統計及系統提供的當機、卡頓與結束摘要。伺服器保留 14 天。不含筆記、截圖、錄音或帳號資訊。"
+          }
+        }
+      }
+    },
+    "已发送，报告编号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent. Report ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已傳送，報告編號"
+          }
+        }
+      }
+    },
+    "未收到回执，请检查网络后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No receipt received. Check your connection and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未收到回執，請檢查網路後再試。"
+          }
+        }
+      }
+    },
     "显示性能诊断": {
       "extractionState": "manual",
       "localizations": {
@@ -35,19 +273,87 @@
         }
       }
     },
-    "画布刷新率": {
+    "画布实时更新": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Canvas refresh rate"
+            "value": "Live canvas updates"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "畫布更新率"
+            "value": "畫布即時更新"
+          }
+        }
+      }
+    },
+    "活动时系统回调": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active display callbacks"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活動時系統回呼"
+          }
+        }
+      }
+    },
+    "帧间隔 P99": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frame interval P99"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影格間隔 P99"
+          }
+        }
+      }
+    },
+    "Metal 提交帧数": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal frames submitted"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal 提交影格數"
+          }
+        }
+      }
+    },
+    "悬停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hover"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "懸停"
           }
         }
       }
@@ -99,6 +405,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "輸入處理 P95"
+          }
+        }
+      }
+    },
+    "输入处理 P99": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input handling P99"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入處理 P99"
           }
         }
       }
@@ -205,19 +528,19 @@
         }
       }
     },
-    "刷新率上限": {
+    "屏幕最高刷新率": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Maximum refresh rate"
+            "value": "Display maximum"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新率上限"
+            "value": "螢幕最高更新率"
           }
         }
       }
@@ -256,19 +579,19 @@
         }
       }
     },
-    "输入处理仅统计采集触点和更新预览的耗时，不含屏幕显示延迟。横线为目标帧间隔。": {
+    "画板静止时显示 0 FPS。均值和百分位数取最近 1,200 个样本，横线为目标帧间隔。输入处理不含屏幕显示延迟。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Input time covers touch collection and preview updates. It excludes display latency. The line marks the target frame interval."
+            "value": "An idle canvas shows 0 FPS. Averages and percentiles use the latest 1,200 samples. The line marks the target frame interval. Input handling excludes display latency."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "輸入處理僅計算收集觸控點和更新預覽的時間，不含螢幕顯示延遲。橫線為目標影格間隔。"
+            "value": "畫板靜止時顯示 0 FPS。平均值和百分位數取最近 1,200 個樣本，橫線為目標影格間隔。輸入處理不含螢幕顯示延遲。"
           }
         }
       }

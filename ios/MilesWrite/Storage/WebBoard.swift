@@ -178,8 +178,16 @@ enum WebBoard {
             let size = try value(obj["size"], 8...96)
             let h = (string as NSString).boundingRect(with: CGSize(width: width, height: 32700),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: size)], context: nil).height
-            return BoardBlock(id: id, kind: .text, title: "文字", frame: CGRect(origin: pos, size: CGSize(width: width, height: max(64, h + size))),
+            var block = BoardBlock(id: id, kind: .text, title: "文字", frame: CGRect(origin: pos, size: CGSize(width: width, height: max(64, h + size))),
                               rotation: rotation, text: string, color: obj["color"] as? String ?? "#151716", size: size)
+            if let raw = obj["milesExercise"] {
+                guard let code = raw as? String, code.utf8.count <= 21_336,
+                      let bytes = Data(base64Encoded: code), bytes.count < 16_000,
+                      let value = String(data: bytes, encoding: .utf8) else { throw WebBoardError.invalid }
+                block.exerciseCode = value
+                block.frame.size.height = max(360, block.frame.height)
+            }
+            return block
         }
         guard let raw = obj["kind"] as? String, let kind = BlockKind(rawValue: raw),
               let pages = obj["pages"] as? [Object], let first = pages.first, pages.count <= 1000,
@@ -248,6 +256,13 @@ enum WebBoard {
             }
             item.numberCells = numbers.isEmpty ? nil : numbers
         case .image:
+            if let payload = obj["milesDiagram"] {
+                guard let encoded = payload as? String, encoded.utf8.count <= 1_500_000,
+                      let bytes = Data(base64Encoded: encoded),
+                      let diagram = try? JSONDecoder().decode(TutorDiagram.self, from: bytes),
+                      diagram.valid else { throw WebBoardError.invalid }
+                item.diagram = diagram
+            }
             item.data = item.data ?? item.thumbnail
             guard let data = item.data, Documents.thumbnail(data, maxPixel: 16) != nil else { throw WebBoardError.invalid }
         case .text:
@@ -388,6 +403,9 @@ enum WebBoard {
             guard item.text.utf16.count <= 16000 else { throw WebBoardError.large }
             obj["tool"] = "text"
             obj["text"] = item.text
+            if let exercise = item.exerciseCode {
+                obj["milesExercise"] = Data(exercise.utf8).base64EncodedString()
+            }
             obj["color"] = item.color
             obj["width"] = min(4096, max(32, item.frame.width))
             obj["size"] = min(96, max(8, item.size))
@@ -397,6 +415,13 @@ enum WebBoard {
         var name = String(item.title.prefix(255))
         while name.utf16.count > 255 { name.removeLast() }
         obj["name"] = name.isEmpty ? "Goodnotebility" : name
+        // Native peers restore editable paths. Older clients still receive
+        // the ordinary image fields and need no new document kind.
+        if let diagram = item.diagram {
+            let encoded = try JSONEncoder().encode(diagram).base64EncodedString()
+            guard encoded.utf8.count <= 1_500_000 else { throw WebBoardError.large }
+            obj["milesDiagram"] = encoded
+        }
         if let data = item.data, item.kind != .sheet {
             let mime = item.kind == .pdf ? "application/pdf" : "application/octet-stream"
             obj["original"] = "data:" + mime + ";base64," + data.base64EncodedString()

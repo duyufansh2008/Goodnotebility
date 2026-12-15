@@ -20,10 +20,23 @@ struct VoicePreferences: View {
     @AppStorage("recording.engine") private var engine = VoiceEngine.automatic.rawValue
     @AppStorage("recording.language") private var language = "zh-CN"
     @AppStorage("recording.live") private var live = false
+    @State private var interrupted = [URL]()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("录音与转写").font(.headline)
+                .onAppear { interrupted = voice.interruptedFiles }
+            if !interrupted.isEmpty {
+                DisclosureGroup("中断的原始录音") {
+                    Text("这些片段可能无法播放，可导出原文件尝试恢复。").font(.footnote).foregroundStyle(.secondary)
+                    ForEach(interrupted, id: \.self) { file in
+                        ShareLink(item: file) {
+                            let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                            Label(date?.formatted() ?? file.lastPathComponent, systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
             Picker("转写模型", selection: $engine) {
                 ForEach(VoiceEngine.allCases, id: \.rawValue) { option in
                     Text(LocalizedStringKey(option.label)).tag(option.rawValue)

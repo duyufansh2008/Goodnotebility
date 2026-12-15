@@ -13,6 +13,25 @@ struct DeskIcon: View {
     }
 }
 
+struct ToolbarGlyph: View {
+    let name: String
+    var active = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Image("toolbar-" + name).renderingMode(.template).resizable().scaledToFit()
+            .foregroundStyle(active && name != "select" ? Color(uiColor: .link) :
+                (scheme == .dark ? Color(white: 0.92) : Color(red: 0.27, green: 0.31, blue: 0.38)))
+            .background {
+                if name == "select" && active {
+                    Image("toolbar-hand-fill").renderingMode(.template).resizable()
+                        .foregroundStyle(.indigo.opacity(0.32))
+                }
+            }
+            .frame(width: 28, height: 28).accessibilityHidden(true)
+    }
+}
+
 extension View {
     func edgeLight<S: InsettableShape>(_ shape: S) -> some View {
         overlay {
@@ -68,7 +87,7 @@ struct DeskLayout {
     init(safe: CGRect, edge: ToolbarEdge) {
         self.safe = safe
         self.edge = edge
-        let slots = CGFloat(Instrument.allCases.count + 4)
+        let slots = CGFloat(Instrument.allCases.count + 6)
         let length = edge.horizontal ? safe.width : safe.height
         // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
         step = min(48, max(44, (length - 52) / slots))
@@ -154,7 +173,7 @@ extension WritingDesk {
             }
             contextualControls(layout)
             if meter && !filesOpen && !board.palette {
-                Text("画面 \(board.meter.fps) FPS · \(board.zoomPercent)%")
+                CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
                     .font(.caption.monospacedDigit()).padding(8).deskMaterial()
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
@@ -201,7 +220,7 @@ extension WritingDesk {
     @ViewBuilder private func toolPanels(_ layout: DeskLayout) -> some View {
         if board.palette {
             let width = min(228, layout.panelWidth)
-            let slot = Instrument.allCases.firstIndex(of: board.instrument) ?? 0
+            let slot = brushSlot
             let origin = layout.panelOrigin(width: width, slot: slot)
             let bottom = layout.edge == .bottom
             BrushPalette(board: board, finger: $fingerDrawing, width: width)
@@ -210,7 +229,7 @@ extension WritingDesk {
                 .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
         if filesOpen {
-            let slot = Instrument.allCases.firstIndex(of: .move) ?? 0
+            let slot = 7
             let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
             webFiles(width: layout.panelWidth)
                 .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
@@ -253,17 +272,22 @@ extension WritingDesk {
         TutorFrame(board: board, screen: size, anchor: tutorAnchor,
                    placement: tutorPlacement) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.blocks.filter { $0.kind != .recording } }, apply: { board.apply($0) },
+                              snapshot: { board.snapshot() }, blocks: { board.allBlocks }, apply: { item in
+                                  if board.isFocused, !board.blocks.contains(where: { $0.id == item.id }),
+                                     board.allBlocks.contains(where: { $0.id == item.id }) { board.exitFocus() }
+                                  board.apply(item)
+                              },
                               focus: $tutorFocus, inkContext: { TutorFocus.describe(board.drawing, within: board.visible) },
                               insert: { item, box in board.addLesson(item, beside: box) },
-                              addInk: { diagram, box in try board.insertDiagram(diagram, beside: box) },
                               annotate: { item, box in try board.annotateLesson(item, around: box) },
+                              drawing: { board.drawing }, viewport: { board.visible },
+                              insertHandout: { items, anchor in try board.addHandout(items, beside: anchor) },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
-                              locate: { id, page in
-                                  guard let block = board.blocks.first(where: { $0.id == id }) else { return }
+                              locate: { id, page, seconds in
+                                  guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
                                   navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
-                                                       block: id, page: page))
+                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) }))
                                   tutorVisible = false
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
                                   tutorVisible = false
@@ -396,6 +420,15 @@ extension WritingDesk {
                 Button { panel = .recognition } label: {
                     Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
                 }.accessibilityIdentifier("ink-recognize")
+                Button { panel = .tidy } label: { icon("text.alignleft") }
+                    .accessibilityLabel("智能整理").disabled(selectedInk.strokes.count > 2500)
+                Button { panel = .equation } label: { icon("function") }.accessibilityLabel("识别公式")
+                Menu {
+                    lassoTransforms(includeLabels: false)
+                    if board.hasLassoLabels {
+                        Section("连同圈内文字") { lassoTransforms(includeLabels: true) }
+                    }
+                } label: { icon("rotate.right") }.accessibilityLabel("缩放与旋转")
                 Button { board.groupInk(true) } label: { icon("square.stack.3d.up") }.accessibilityLabel("组合笔迹")
                 if board.groupedSelection {
                     Button { board.groupInk(false) } label: { icon("rectangle.on.rectangle.slash") }.accessibilityLabel("取消组合")
@@ -403,6 +436,13 @@ extension WritingDesk {
                 Button { board.transformSelection(by: nil) } label: { icon("trash") }.accessibilityLabel("移除笔迹")
             }.padding(3).deskMaterial()
         } else if let item = board.activeBlock { selection(item) }
+    }
+
+    @ViewBuilder private func lassoTransforms(includeLabels: Bool) -> some View {
+        Button("放大") { board.transformLasso(scale: 1.2, includeLabels: includeLabels) }
+        Button("缩小") { board.transformLasso(scale: 1 / 1.2, includeLabels: includeLabels) }
+        Button("向左旋转 15°") { board.transformLasso(angle: -.pi / 12, includeLabels: includeLabels) }
+        Button("向右旋转 15°") { board.transformLasso(angle: .pi / 12, includeLabels: includeLabels) }
     }
 
     private func closePopups() {
@@ -472,24 +512,58 @@ extension WritingDesk {
         .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.28), value: toolbarDrag == nil)
     }
 
+    private var brushSlot: Int {
+        switch board.instrument {
+        case .pen: board.tools.style == "毛笔" ? 0 : board.tools.style == "单线" ? 1 : 2
+        case .marker: 3
+        case .eraser: 4
+        case .text: 5
+        case .lasso: 6
+        case .move: 9
+        }
+    }
+
+    private func penButton(_ name: String, _ label: LocalizedStringKey, style: String,
+                           slot: Int, step: CGFloat) -> some View {
+        dockButton(name, label, step, !filesOpen && brushSlot == slot) {
+            filesOpen = false
+            if board.instrument == .pen && board.tools.style == style {
+                board.palette.toggle()
+            } else {
+                board.palette = false
+                board.tools.style = style
+                if board.instrument != .pen { board.instrument = .pen }
+            }
+        }
+    }
+
     private func toolButtons(step: CGFloat) -> some View {
         let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return stack {
-            ForEach(Instrument.allCases, id: \.self) { tool in
-                if tool == .move {
-                    dockButton("file", "文件", step, filesOpen) {
-                        board.palette = false
-                        filesOpen.toggle()
-                    }
-                }
+            penButton("fountain", "钢笔", style: "毛笔", slot: 0, step: step)
+            penButton("ballpoint", "单线笔", style: "单线", slot: 1, step: step)
+            penButton("pencil", "铅笔", style: "铅笔", slot: 2, step: step)
+            ForEach([Instrument.marker, .eraser, .text, .lasso], id: \.self) { tool in
                 dockButton(tool.web, LocalizedStringKey(tool.rawValue), step, !filesOpen && tool == board.instrument) {
                     filesOpen = false
                     if tool == board.instrument {
-                        if tool != .move && tool != .lasso { board.palette.toggle() }
+                        if tool != .lasso { board.palette.toggle() }
                     } else { board.instrument = tool }
                 }
             }
+            dockButton("file", "文件", step, filesOpen) {
+                board.palette = false
+                filesOpen.toggle()
+            }
             RecordButton(voice: board.voice, step: step, horizontal: toolbarEdge.horizontal, closePopups: closePopups)
+            dockButton("select", "选择", step, !filesOpen && board.instrument == .move) {
+                closePopups()
+                board.instrument = .move
+            }.overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
+                Rectangle().fill(.secondary.opacity(0.4))
+                    .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
+                    .allowsHitTesting(false)
+            }
             dockButton("search", "画布助教", step, tutorVisible) {
                 closePopups()
                 showTutor(auto: false)
@@ -501,8 +575,7 @@ extension WritingDesk {
     private func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            DeskIcon(name).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
-                .foregroundStyle(active ? Color(uiColor: .link) : Color.primary.opacity(0.84))
+            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
                 .background {
                     if active && name == "search" { Lens() }
                     else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
@@ -755,5 +828,15 @@ private struct LassoHandle: View {
         guard max(box.width, box.height) * scale <= 32768 else { return }
         board.transformSelection(by: CGAffineTransform(translationX: box.minX, y: box.minY)
             .scaledBy(x: scale, y: scale).translatedBy(x: -box.minX, y: -box.minY))
+    }
+}
+
+// Only the badge observes the counter. Never invalidate the whole desk per frame.
+private struct CanvasFrameBadge: View {
+    @ObservedObject var meter: FrameMonitor
+    let zoom: Int
+
+    var body: some View {
+        Text("画面 \(meter.fps) FPS · \(zoom)%")
     }
 }

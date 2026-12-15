@@ -362,6 +362,10 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var performanceSettings: some View {
+        card("设备日志") {
+            note("系统可能在下次启动后才提供崩溃摘要。报告仅在确认后发送。")
+            DeviceReportButton(board: board)
+        }
         card("性能") {
             toggle("省电模式", $lowPower)
             note("开启后暂停额外的笔尖预测、悬停和本机识别，保留系统书写。")
@@ -386,8 +390,8 @@ private struct NativeSettings: View {
                     if meter { meter = false; board.meter.enabled = false }
                     else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
                 }
-                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty {
-                    action("清除记录") { board.meter.reset(); measuring.toggle() }
+                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty || PerformanceArchive.previous != nil {
+                    action("清除记录") { board.meter.reset(clearArchive: true); measuring.toggle() }
                 }
             }
             if showDiagnostics {
@@ -396,7 +400,8 @@ private struct NativeSettings: View {
             let report = SettingsSample(board.meter.intervals)
             if report.frames > 0 {
                 VStack(spacing: 10) {
-                    LabeledContent(settingText("采样点"), value: String(report.frames))
+                    LabeledContent(settingText("累计画板更新"), value: String(board.meter.changedFrameCount))
+                    LabeledContent(settingText("近期帧间隔样本"), value: String(report.frames))
                     LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
                     ForEach(FrameMonitor.Activity.allCases, id: \.self) { activity in
                         let sample = SettingsSample(board.meter.history(for: activity))
@@ -422,6 +427,7 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
+        SettingsCard(String(localized: "系统集成")) { SystemPreferences() }
         card("画板") {
             toggle("自动命名", $autoName)
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
@@ -430,9 +436,8 @@ private struct NativeSettings: View {
             action("AI 模型") { showModelSettings = true }
                 .accessibilityIdentifier("settings-ai-models")
             Divider()
-            toggle("允许助教按需检索画板", $tutorSearchWorkspace)
-            note("在当前工作区本机检索，发送前可核对摘录和按需查看的文件。圈选提问只使用选中笔迹，不检索其他画板。")
-            note("只检索当前空间，按需发送相关摘录或页面。关闭后仍可主动提问和附加文件。")
+            toggle("检索工作区资料", $tutorSearchWorkspace)
+            note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
             Divider()
             action("根据当前画面建议名称") { dismiss(); suggest() }
             toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
@@ -684,18 +689,6 @@ private struct NativeSettings: View {
             .accessibilityValue(settingText(current))
             .menuIndicator(.hidden)
         }
-    }
-}
-
-struct SettingsSample {
-    let frames: Int
-    let fps: Int
-    let p95: TimeInterval
-    init(_ intervals: [TimeInterval]) {
-        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
-        frames = valid.count
-        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
-        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
     }
 }
 

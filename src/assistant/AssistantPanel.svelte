@@ -9,13 +9,15 @@
   import Icon from '../components/Icon.svelte';
   import MathText from '../text/MathText.svelte';
   import IntelligentAnswer from './IntelligentAnswer.svelte';
-  import {splitAnswer} from './intelligent-answer';
-  import {boardSession,type BoardView,type PendingEdit} from './assistant-board';
+  import {validProposal} from '../../shared/assistant-artifacts';
+  import {requestedPlacement} from './intelligent-answer';
+  import {largeRequest,requestedPages} from './assistant-pages';
+  import {boardSession,tutorBody,type BoardView,type PendingEdit} from './assistant-board';
   import {scoped} from '../app/access';
   import {readReply} from './assistant-stream';
-  import {readAttachment} from './assistant-media';
+  import {readAttachment,attachmentPages} from './assistant-media';
   import {artifactDocument} from './assistant-output';
-  import {deleteConversation,loadConversation,loadConversations,saveTurn,type Source,type Conversation,type Summary,type Turn} from './assistant-history';
+  import {tutorHistory,deleteConversation,loadConversation,loadConversations,saveTurn,type Source,type Conversation,type Summary,type Turn} from './assistant-history';
   import {assistantAccept,type DocumentItem} from '../documents/documents';
   let attachment=$state.raw<Awaited<ReturnType<typeof readAttachment>>>();
   let picker=$state<HTMLInputElement>(null!),reading=$state(false),fileError=$state(''),applying=$state(false);
@@ -135,27 +137,33 @@
         if(next.version!==captureVersion())throw Error(tr('画面已变化，请重新提问'));
         useCapture(next);
       }
-      const history=turns.slice(-3).flatMap(t=>[{role:'user',content:t.question || tr("解释这张画布")},{role:'assistant',content:((t.edit?tr('预览修改')+'\n':'')+t.answer+(typeof t.output!=='string' && t.output.rows?'\n'+JSON.stringify(t.output.rows):'')).slice(0,6000)}]);
+      const history=tutorHistory(turns,includeFiles && !!text.trim());
       // Automatic explanations stay scoped to the visible area. Only typed questions may inspect files.
-      const session=includeFiles && text.trim()?boardSession(assistantView(focusId),current):undefined;
+      const session=includeFiles && text.trim()?boardSession(assistantView(focusId)):undefined;
+      const selected=attachment || session?requestedPages(text):[];
+      if(selected.length)phase=tr('正在查看画板资料…');
+      const pages=attachment?await attachmentPages(attachment,selected,controller.signal):undefined;
+      if(!attachment)await session?.prefetch(text,selected,controller.signal);
       let proposal,edit:PendingEdit|undefined;
       for(;;){
+        const body=await tutorBody({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
+          pages,board:session?.input},controller.signal);
         session?.check();
-        const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,
-          body:JSON.stringify({language,image,question:current,history,protocol:"chatkit",threadId:chatId,canvasActions:true,
-            pages:attachment?.pages,board:session?.input})});
+        const response=await fetch('./api/ask',{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream'},signal:controller.signal,body});
+        if(response.status===413)throw largeRequest();
         const result=await readReply(response,()=>{phase=tr("思考中");},text=>{
           phase=tr("回答中");answer+=text;if(!frame)frame=requestAnimationFrame(show);
         });
         controller.signal.throwIfAborted();session?.check();
-        if(result?.kind!=='inspect' && result?.kind!=='edit'){proposal=result;break;}
+        if(!result || validProposal(result)){proposal=result;break;}
         if(!session)throw Error(tr('生成的画板内容无效'));
         cancelAnimationFrame(frame);frame=0;partial=answer='';
         if(result.kind==='edit'){
           edit=session.edit(result);answer=edit.summary;break;
         }
         phase=tr('正在查看画板资料…');
-        await session.inspect(result,controller.signal);
+        if(result.kind==='search')await session.search(result,controller.signal);
+        else await session.inspect(result,controller.signal);
       }
       if(!answer.trim() && proposal)answer=proposal.kind==='text'?proposal.text:proposal.kind==='previous'?tr("上一条回答已准备好。"):proposal.title;
       if(!answer.trim())throw Error(tr("没有收到回答，请重试"));
@@ -163,13 +171,13 @@
       if(controller.signal.aborted || closing)return;
       const prior=turns.at(-1);
       if(proposal?.kind==='previous' && (!prior || prior.edit))throw Error(tr("没有可加入画板的上一条回答"));
-      const output=!proposal?(splitAnswer(answer).text || tr("互动练习")):proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
+      const output=!proposal?answer:proposal.kind==='previous'?prior!.output:proposal.kind==='text'?proposal.text:artifactDocument(proposal);
       const turn:Turn={id:crypto.randomUUID(),sources:session?.sources,edit:!!edit,question:current,answer:proposal?.kind==='text'?proposal.text:answer,output};
       cancelAnimationFrame(frame);frame=0;
       if(edit)suggestion={turn:turn.id,change:edit};
-      turns=[...turns,turn];current='';partial='';
+      turns=[...turns,turn];current='';partial='';attachment=undefined;
       try{await saveTurn(chatId,turn);}catch{fileError=tr("当前回答未能保存到对话记录");}
-      if(proposal?.place && text.trim() && !controller.signal.aborted && !closing){
+      if(proposal?.place && requestedPlacement(text) && !controller.signal.aborted && !closing){
         if(proposal.kind==='previous' && prior){
           if(!added.has(prior.id))await addTurn(prior);
           if(added.has(prior.id))added=new Set([...added,turn.id]);
@@ -283,7 +291,7 @@
     {#if !showHistory && !historyOnly}
     <footer>
       <label class="scope"><input type="checkbox" bind:checked={includeFiles} onchange={()=>tick().then(rememberDirectory)} disabled={pending}/>
-        {tr('提问时发送本画板目录，按需查看资料')}</label>
+        {tr('提问时发送本画板目录，按需读取资料和录音文稿')}</label>
       <TextFormats field={()=>composer}/>
       {#if fileError}<p class="status" role="alert">{fileError}</p>{/if}
       {#if attachment || reading}<div class="attachment">

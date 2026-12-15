@@ -2,8 +2,8 @@ import Charts
 import Darwin
 import SwiftUI
 
-/// The chart shows measured display-link intervals, never an estimate of
-/// physical stylus-to-display latency. Sampling stays off until explicitly started.
+/// Changed canvas frames, display callbacks and submitted GPU commands have
+/// different clocks. None of them measures physical tip-to-display latency.
 struct PerformanceDiagnostics: View {
     let board: CanvasController
     let limited: Bool
@@ -14,7 +14,7 @@ struct PerformanceDiagnostics: View {
     private var maxHz: Int { board.meter.screen?.maximumFramesPerSecond ?? board.meter.displayHz }
     private var targetHz: Int { board.meter.targetHz > 0 ? board.meter.targetHz : min(maxHz, limited ? 60 : 120) }
 
-    private static func memoryMB() -> Double? {
+    static func memoryMB() -> Double? {
         var info = task_vm_info_data_t()
         let length = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
         var count = mach_msg_type_number_t(length)
@@ -54,6 +54,7 @@ struct PerformanceDiagnostics: View {
     var body: some View {
         let monitor = board.meter
         let report = SettingsSample(monitor.intervals)
+        let callbacks = SettingsSample(monitor.callbacks)
         let input = SettingsSample(monitor.inputSamples)
         let recent = monitor.recentIntervals.map { $0 * 1000 }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
@@ -62,7 +63,7 @@ struct PerformanceDiagnostics: View {
                 let memory = phase == .active ? Self.memoryMB() : nil
                 VStack(alignment: .leading, spacing: 12) {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
-                        metric("画布刷新率", report.frames > 0 ? String(report.fps) : nil, "FPS")
+                        metric("画布实时更新", String(monitor.fps), "FPS")
                         metric("帧间隔 P95", report.frames > 0 ? String(format: "%.1f", report.p95 * 1000) : nil, "ms")
                         metric("进程内存", memory.map { String(format: "%.0f", $0) }, "MB")
                         metric("输入处理 P95", input.frames > 0 ? String(format: "%.2f", input.p95 * 1000) : nil, "ms")
@@ -76,11 +77,21 @@ struct PerformanceDiagnostics: View {
             Divider()
             VStack(spacing: 12) {
                 LabeledContent(settingText("笔迹预测"), value: board.trace.observePredictions ? "UIKit" : settingText("已关闭"))
-                LabeledContent(settingText("刷新率上限"), value: maxHz > 0 ? "\(maxHz) Hz" : "—")
+                LabeledContent(settingText("屏幕最高刷新率"), value: maxHz > 0 ? "\(maxHz) Hz" : "—")
+                if callbacks.frames > 0 {
+                    LabeledContent(settingText("活动时系统回调"), value: "\(callbacks.fps) Hz")
+                }
+                if report.frames > 0 {
+                    LabeledContent(settingText("帧间隔 P99"), value: String(format: "%.1f ms", report.p99 * 1000))
+                }
+                if input.frames > 0 {
+                    LabeledContent(settingText("输入处理 P99"), value: String(format: "%.2f ms", input.p99 * 1000))
+                }
+                LabeledContent(settingText("Metal 提交帧数"), value: String(monitor.metalSubmissions))
                 LabeledContent(settingText("手写识别路径"), value: handwriting)
                 LabeledContent(settingText("语音识别设置"), value: speech)
             }
-            Text(settingText("输入处理仅统计采集触点和更新预览的耗时，不含屏幕显示延迟。横线为目标帧间隔。"))
+            Text(settingText("画板静止时显示 0 FPS。均值和百分位数取最近 1,200 个样本，横线为目标帧间隔。输入处理不含屏幕显示延迟。"))
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline)

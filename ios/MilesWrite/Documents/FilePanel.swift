@@ -125,6 +125,14 @@ extension WritingDesk {
                 .accessibilityIdentifier("file-export-pdf")
             }
 
+            if board.allBlocks.contains(where: { $0.recording != nil }) {
+                Button {
+                    filesOpen = false
+                    confirmLessonExport = true
+                } label: { fileLabelRow(String(localized: "导出离线课堂笔记"), "waveform") }
+                .buttonStyle(.plain).disabled(busy || board.voice.capturing)
+                .accessibilityIdentifier("export-offline-lesson")
+            }
             fileAction("导出整个画布", "square.and.arrow.down") {
                 filesOpen = false
                 if board.allBlocks.contains(where: { $0.kind == .recording }) {

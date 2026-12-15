@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {exerciseSource} from '../assistant/intelligent-answer';
   import {tr} from '../locales/i18n';
   import {flushSync,onDestroy} from 'svelte';
   import {mediaTransform,blockCenter,blockRect,contains,moveBlock,resizeBlock,rotateBlock,type Block} from './blocks';
@@ -11,6 +12,15 @@
     block:Block;previewItem:Block|null;spread?:number;selecting:boolean;canvas:HTMLCanvasElement;camera:Camera;mathReady:boolean;change:(before:Block,after:Block|null)=>boolean;
     preview:(before:Block,after:Block|null)=>void;editText:()=>void;message:(s:string)=>void;focusCanvas:()=>void
   }=$props();
+  let exerciseDialog=$state<HTMLDialogElement>();
+  let exercise=$state('');
+  function openExercise(){
+    if(block.tool!=='text')return;
+    const code=exerciseSource(block.milesExercise);
+    if(!code || code.includes('```')){message(tr('互动内容未能显示'));return;}
+    exercise='```openui\n'+code+'\n```';
+    exerciseDialog?.showModal();
+  }
   type Gesture='move'|'resize'|'rotate';
   let drag=$state.raw<{id:number;mode:Gesture;x:number;y:number;base:Block;view:Camera;value:Block;moved:boolean}|null>(null);
   const shown=$derived(drag?.value ?? previewItem ?? block);
@@ -204,6 +214,9 @@
 {/if}
 <div class="block-actions material" role="group" aria-label={isSheet(block)?tr("表格块操作"):block.tool==='text'?tr("文字块操作"):block.kind==='image'?tr("图片操作"):block.name}>
   {#if block.tool==='text' || isSheet(block)}<button onclick={edit} aria-label={isSheet(block)?tr("编辑单元格"):tr("编辑文字块")} title={tr("编辑")}><Icon name="pencil"/></button>{/if}
+  {#if block.tool==='text' && block.milesExercise}
+    <button class="row-action" onclick={openExercise}>{tr("互动练习")}</button>
+  {/if}
   <button onclick={()=>resize(1/1.2)} aria-label={tr("缩小所选块")} title={tr("缩小")}><Icon name="minus"/></button>
   <button onclick={()=>resize(1.2)} aria-label={tr("放大所选块")} title={tr("放大")}><Icon name="plus"/></button>
   {#if isSheet(block)}
@@ -212,7 +225,22 @@
   {/if}
   <button class="delete" onclick={()=>change(block,null)} aria-label={tr("删除所选块")} title={tr("删除整块")}><Icon name="trash"/></button>
 </div>
+{#if block.tool==='text' && block.milesExercise}
+  <dialog bind:this={exerciseDialog} class="exercise" data-glass-popup aria-label={tr("互动练习")} onclose={()=>exercise=''}>
+    <header><strong>{tr("互动练习")}</strong><button onclick={()=>exerciseDialog?.close()}>{tr("关闭")}</button></header>
+    {#if exercise}
+      {#await import('../assistant/IntelligentAnswer.svelte') then view}
+        <view.default answer={exercise}/>
+      {:catch}<p role="status">{tr("互动内容加载失败")}</p>{/await}
+    {/if}
+  </dialog>
+{/if}
 <style>
+  .exercise{margin:auto;max-height:80dvh;width:min(92vw,480px);padding:16px 20px;overflow:auto;border:none;border-radius:20px;color:var(--write-text,#172530);background:var(--write-panel,white);box-shadow:0 16px 50px #0002}
+  .exercise::backdrop{background:#17253046}
+  .exercise header{display:flex;align-items:center;justify-content:space-between}
+  .exercise button,.block-actions .row-action{padding-inline:10px}
+
   .block-outline,.cell{position:absolute;pointer-events:none;outline:1.5px solid #3369a3;outline-offset:1px}
   .block-outline,.cell,.handle{z-index:2}
   .block-outline{border-radius:2px}.cell{outline-offset:-1.5px;background:#3778b40e}

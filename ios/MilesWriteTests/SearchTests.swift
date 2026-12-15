@@ -291,3 +291,15 @@ extension SearchTests {
         XCTAssertTrue(SearchHit.ranked(early, adding: late, limit: 0).isEmpty)
     }
 }
+
+extension SearchTests {
+    func testRelatedFusionRewardsAgreementAndKeepsExactFirst() {
+        let merged = SemanticSearch.fusion(lexical: [1, 2], semantic: [3, 2])
+        XCTAssertEqual(merged.first?.0, 2)
+        let book = Notebook(id: UUID(), name: "课堂", filename: "Notebook.mwpk")
+        let related = SearchHit(book: book, snippet: "利率", label: "", point: .zero,
+                                block: nil, page: nil, approximate: true, relevance: 1)
+        let direct = SearchHit(book: book, snippet: "物价", label: "", point: .zero, block: nil, page: nil)
+        XCTAssertEqual(SearchHit.ranked([related], adding: [direct], limit: 1).first?.id, direct.id)
+    }
+}

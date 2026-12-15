@@ -6,6 +6,7 @@ import SwiftUI
 
 struct DocumentReader: View {
     @Binding var block: BoardBlock
+    var initialSeconds: Double? = nil
     var drawing = PKDrawing()
     var commitMarkup: ((BoardBlock) -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -236,7 +237,13 @@ struct DocumentReader: View {
                 }
             case .video:
                 let asset = AVURLAsset(url: file, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
-                if try await asset.load(.isPlayable) { player = AVPlayer(playerItem: AVPlayerItem(asset: asset)) }
+                if try await asset.load(.isPlayable) {
+                    let clip = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                    if let time = initialSeconds, time.isFinite, time >= 0 {
+                        await clip.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    }
+                    player = clip
+                }
             default: break
             }
             block.page = max(0, min(block.page, count - 1))

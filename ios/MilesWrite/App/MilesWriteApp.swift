@@ -1,3 +1,4 @@
+import MetricKit
 import PencilKit
 import SwiftUI
 import PhotosUI
@@ -11,10 +12,17 @@ struct MilesWriteApp: App {
     @State private var target: Destination?
     @State private var showLibrary = true
 
+    init() {
+        DeviceEvents.record(.launch)
+        _ = PerformanceArchive.previous
+        CrashSummaries.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
                 .id(library.canvasID)
+                .modifier(StudyIndexing(library: library, account: account))
                 .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
                 .onChange(of: library.workspace) { _, _ in
                     target = nil
@@ -23,7 +31,10 @@ struct MilesWriteApp: App {
                 .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                     Button("知道了") {}
                 } message: { Text(library.problem ?? "") }
-                .task { try? await account.refresh() }
+                .task {
+                    try? await account.refresh()
+                    if !Task.isCancelled { StudyAccess.shared.ready = true }
+                }
         }
     }
 }
@@ -61,12 +72,18 @@ private struct Canvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case importFile, recognition, journal, search, editor, share, scanner
+    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot
     var id: String { rawValue }
 }
 
 struct WritingDesk: View {
     @Environment(\.scenePhase) private var phase
+    @ObservedObject var access = StudyAccess.shared
+    @AppStorage("studyHandoff") var useHandoff = false
+    @AppStorage("studySpotlight") var spotlightTitles = false
+    @AppStorage("studyRecent") var recentTitles = false
+    @State var suggestedTitle: String?
+    @State var shortcutQuery = ""
     @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
     @Binding var showLibrary: Bool
@@ -102,6 +119,7 @@ struct WritingDesk: View {
     @State var panel: DeskPanel?
     @State var searchSelection: (book: Notebook, destination: Destination)?
     @State var pending = BoardBlock(kind: .text)
+    @State var confirmLessonExport = false
     @State var sharing: URL?
     @State var reading = false
     @State var pickingPhoto = false
@@ -134,7 +152,7 @@ struct WritingDesk: View {
     }
 
     var body: some View {
-        desk
+        systemActions(desk, busy: editorBusy)
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
@@ -171,10 +189,20 @@ struct WritingDesk: View {
                 if let item { photo = nil; importPhoto(item) }
             }
             .onOpenURL { url in
+                if NativeGoogle.handle(url) { return }
+                if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
+                if url.scheme == "mileswrite", url.host == "recent", recentTitles,
+                   let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
                     load(url)
                 }
+            }
+            .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
+                Button("导出 HTML 文件") { exportLesson() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。")
             }
             .alert("重命名画板", isPresented: $rename) {
                 TextField("名称", text: $title)
@@ -188,7 +216,12 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next != .active { board.voice.interrupt(); board.liveInk.cancel(); board.save(); board.meter.stop() }
+                if next == .active { board.synchronizeAppearance() }
+                else { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
+            }
+            .onChange(of: phase == .active && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
+                      initial: true) { _, visible in
+                board.meter.setActive(visible)
             }
             .onChange(of: board.status) { _, next in
                 if next == .saved && book.id == library.current.id {

@@ -6,7 +6,7 @@ import {canvasMath} from './canvas-math.ts';
 import {richBlocks,type Span} from './rich-text.ts';
 import type {Box as Formula} from 'katex-canvas';
 
-export type TextItem = {id:string; tool:'text'; x:number; y:number; width:number; size:number; color:string; text:string; rotation?:number};
+export type TextItem = {id:string; tool:'text'; x:number; y:number; width:number; size:number; color:string; text:string; rotation?:number; milesExercise?:string};
 export const fontFamily='-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
 export const validColor=(v:unknown):v is string=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
 type Run={x:number;width:number;font:string;span:Span;formula?:Formula};

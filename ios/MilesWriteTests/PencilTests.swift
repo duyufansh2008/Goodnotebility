@@ -126,6 +126,10 @@ extension PencilTests {
         c.trace.onEnd?(trace, false)
         let cut = try XCTUnwrap(c.drawing.strokes.first?.mask)
         XCTAssertFalse(cut.contains(center))
+        let corrected = InkArrangement(c.drawing, groups: [:]).arranged(.geometry, factor: 1)
+        let correctedMask = try XCTUnwrap(corrected.strokes.first?.mask)
+        XCTAssertFalse(correctedMask.contains(center))
+        XCTAssertTrue(correctedMask.contains(sample(-32, 0).point))
         XCTAssertTrue(cut.contains(sample(-32, 0).point))
         XCTAssertTrue(cut.contains(sample(32, 0).point))
         c.undo()
@@ -201,5 +205,272 @@ extension PencilTests {
             XCTAssertEqual(index.candidates(in: query), boxes.indices.filter { boxes[$0].intersects(query) })
         }
         XCTAssertTrue(CanvasSpatialIndex([]).candidates(in: .zero).isEmpty)
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testPinchKeepsLastTwoTouchViewportOnLift() {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.go(to: CGPoint(x: -1350, y: 370), animated: false)
+        for scale: CGFloat in [1.8, 0.45, 14, 0.01, 8] {
+            let focus = CGPoint(x: 223, y: 164)
+            let end = CGPoint(x: 301, y: 211)
+            let before = c.canvas.contentOffset
+            let world = CGPoint(x: (before.x + focus.x) / c.canvas.zoomScale,
+                                y: (before.y + focus.y) / c.canvas.zoomScale)
+            c.beginBoardZoom(at: focus)
+            c.updateBoardZoom(scale: scale, at: end, touches: 2)
+            let offset = c.canvas.contentOffset
+            let zoom = c.canvas.zoomScale
+            XCTAssertEqual(world.x * zoom - offset.x, end.x, accuracy: 1)
+            XCTAssertEqual(world.y * zoom - offset.y, end.y, accuracy: 1)
+            c.updateBoardZoom(scale: .nan, at: focus, touches: 2)
+            c.updateBoardZoom(scale: 0.1, at: .zero, touches: 1)
+            c.endBoardZoom()
+            XCTAssertEqual(c.canvas.contentOffset, offset)
+            XCTAssertEqual(c.canvas.zoomScale, zoom)
+            XCTAssertTrue(c.canvas.panGestureRecognizer.isEnabled)
+            c.view.layoutIfNeeded()
+            XCTAssertEqual(c.canvas.contentOffset, offset)
+        }
+    }
+
+    @MainActor
+    func testUndoDuringEraserPreviewAndTileBudget() throws {
+        let tiles = InkTiles()
+        let sample = InkSample(point: CGPoint(x: 100, y: 100), time: 1, force: 0.5,
+                               altitude: .pi / 2, azimuth: 0, roll: 0)
+        var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        model.update([sample], ending: true)
+        let stroke = try XCTUnwrap(model.stroke(color: .black))
+        tiles.push(stroke)
+        var trace = StrokeTrace()
+        trace.append(sample)
+        tiles.erase(trace, width: 10, whole: true)
+        XCTAssertNotNil(tiles.erasedStrokes())
+        XCTAssertNotNil(tiles.pop())
+        tiles.cancelErase()
+        tiles.push(stroke)
+        XCTAssertNil(tiles.erasedStrokes())
+        let viewport = CGSize(width: 1366 * 2.2, height: 1024 * 2.2)
+        let pixels = InkTiles.tilePixels(for: viewport, side: 384, scale: 2, pressure: true)
+        let maxCount = (ceil(viewport.width / 384) + 3) * (ceil(viewport.height / 384) + 3)
+        XCTAssertLessThanOrEqual(pixels * pixels * 4 * maxCount, 24 * 1024 * 1024)
+    }
+
+    @MainActor
+    func testDiagramIsOneSelectableBlockAndSplitsAfterRotation() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        let diagram = try TutorDiagram.template(["layout": "geometry", "shape": "triangle", "label": "ABC"])
+        let spec = try JSONSerialization.jsonObject(with: JSONEncoder().encode(diagram))
+        let output = try Tutor.output(["kind": "diagram", "title": "ABC", "place": true, "diagram": spec], previous: nil)
+        let turn = TutorTurn(question: "", answer: "", sources: [], output: output, diagram: diagram)
+        c.addLesson(try turn.boardItem(), beside: nil)
+        XCTAssertEqual(c.blocks.count, 1)
+        XCTAssertEqual(c.hit(c.boardCenter)?.id, c.selected)
+        var item = try XCTUnwrap(c.activeBlock)
+        let center = c.boardCenter
+        item.frame.size = CGSize(width: 320, height: 200)
+        item.center(at: center)
+        item.rotation = .pi / 2
+        c.apply(item)
+        let decoded = try PropertyListDecoder().decode(BoardBlock.self, from: PropertyListEncoder().encode(item))
+        XCTAssertEqual(decoded.diagram, diagram)
+        for chunked in [false, true] {
+            let data = try WebBoard.export(c.scene, visible: c.visible, forceVersion5: chunked)
+            let restored = try WebBoard.read(data, viewport: c.canvas.bounds.size)
+            let synced = try XCTUnwrap(restored.blocks.first)
+            XCTAssertEqual(synced.diagram, diagram)
+            XCTAssertEqual(synced.rotation, item.rotation, accuracy: 0.0001)
+            XCTAssertEqual(synced.data, item.data)
+        }
+        XCTAssertEqual(c.hit(CGPoint(x: center.x, y: center.y + 140))?.id, item.id)
+        XCTAssertNil(c.hit(CGPoint(x: center.x + 140, y: center.y)))
+        c.undoManager?.removeAllActions()
+        try c.splitDiagram(item)
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertEqual(c.blocks.first?.text, "ABC")
+        XCTAssertEqual(c.blocks.first?.size, 7.5)
+        XCTAssertEqual(c.blocks.first?.rotation, item.rotation)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        item.frame.size = CGSize(width: 128, height: 80)
+        item.center(at: center)
+        c.apply(item)
+        try c.splitDiagram(item)
+        let caption = try XCTUnwrap(c.blocks.first)
+        XCTAssertGreaterThan(caption.frame.height, 12 + caption.size)
+        let inset = CGPoint(x: 6 - caption.frame.width / 2, y: 6 - caption.frame.height / 2)
+            .applying(CGAffineTransform(rotationAngle: caption.rotation))
+        let label = try XCTUnwrap(diagram.labels.first)
+        XCTAssertEqual(caption.frame.midX + inset.x, center.x - (label.y - 10 - 200) * 0.2, accuracy: 0.01)
+        XCTAssertEqual(caption.frame.midY + inset.y, center.y + (label.x - 320) * 0.2, accuracy: 0.01)
+    }
+
+    func testDeviceReportKeepsOnlyAppRelativeFrames() throws {
+        let frame = #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"UIKitCore","address":1234,"subFrames":[{"binaryName":"MilesWrite","offsetIntoBinaryTextSegment":42,"address":9999}]}]}]}"#
+        let result = DiagnosticHistory.appFrames(Data(frame.utf8))
+        XCTAssertNil(result.0)
+        XCTAssertEqual(result.1, [42])
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testFirstContactBeforeMetalAndAfterRestoringViewport() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = BoardStore(url: url)
+        var board = Board()
+        board.zoom = 0.22
+        _ = try store.save(board)
+        let c = CanvasController(store: store)
+        c.liveInk.preferMetal = true
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        XCTAssertTrue(c.ready)
+        XCTAssertTrue(c.trace.view === c.view && c.trace.boardCanvas === c.canvas)
+        XCTAssertTrue(c.trace.ownsContact)
+        XCTAssertFalse(c.inkSurface.isUserInteractionEnabled)
+        XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
+        XCTAssertEqual(c.meter.fps, 0)
+        for finger in [false, true] {
+            c.setFingerDrawing(finger)
+            XCTAssertEqual(c.trace.includeFinger, finger)
+            XCTAssertEqual(c.canvas.panGestureRecognizer.minimumNumberOfTouches, finger ? 2 : 1)
+            var packet = StrokeTrace()
+            packet.append(InkSample(point: c.boardCenter, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0))
+            c.trace.onUpdate?(packet)
+            XCTAssertTrue(c.liveInk.isActive)
+            let layers = c.inkSurface.layer.sublayers ?? []
+            let live = layers.flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
+            XCTAssertTrue(live.contains { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
+            c.trace.onEnd?(packet, false)
+            XCTAssertFalse(c.liveInk.isActive)
+            c.setZoom(0.27)
+            XCTAssertEqual(c.inkSurface.bounds, c.canvas.bounds)
+        }
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        c.meter.stop()
+    }
+
+    @MainActor
+    func testRepeatedShortStrokesAndDarkPaperRoundTrip() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        c.liveInk.preferMetal = true
+        c.paper = .dark
+        XCTAssertTrue(c.darkPaper)
+        XCTAssertTrue(Paper.dots.isDark(in: UITraitCollection(userInterfaceStyle: .dark)))
+        XCTAssertFalse(Paper.warm.isDark(in: UITraitCollection(userInterfaceStyle: .dark)))
+        XCTAssertEqual(c.cursor.color.inkHex, "#FFFFFF")
+        for zoom: CGFloat in [0.22, 0.27] {
+            c.setZoom(zoom)
+            for i in 0..<12 {
+                var trace = StrokeTrace()
+                let sample = InkSample(point: c.boardCenter, time: Double(i), force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+                trace.append(sample)
+                if i % 2 == 0 { c.trace.onUpdate?(trace) }
+                c.trace.onEnd?(trace, false)
+            }
+        }
+        XCTAssertEqual(c.drawing.strokes.count, 24)
+        c.instrument = .lasso
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#FFFFFF")
+        let saved = try PKDrawing(data: c.drawing.dataRepresentation())
+        XCTAssertEqual(saved.strokes.first?.ink.color.inkHex, "#000000")
+        let exported = Paper.displayDrawing(saved, dark: true)
+        XCTAssertEqual(exported.strokes.first?.ink.color.inkHex, "#FFFFFF")
+        XCTAssertEqual(Paper.displayDrawing(saved, dark: false).strokes.first?.ink.color.inkHex, "#000000")
+        c.paper = .plain
+        XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#000000")
+        let blue = UIColor(inkHex: "#265EBB")
+        XCTAssertEqual(Paper.displayInk(blue, dark: true), blue)
+        XCTAssertEqual(Paper.displayInk(.white, dark: true), .white)
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testAutomaticPaperRecolorsLiveAndCommittedInkWithoutChangingTheArchive() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        c.paper = .dots
+        c.liveInk.preferMetal = false
+        let paper = try XCTUnwrap(c.view.subviews.compactMap { $0 as? PaperView }.first)
+        @MainActor func switchPaper(_ style: UIUserInterfaceStyle) {
+            paper.overrideUserInterfaceStyle = style
+            paper.layoutIfNeeded()
+            c.synchronizeAppearance()
+        }
+        switchPaper(.dark)
+        XCTAssertTrue(c.darkPaper)
+        var trace = StrokeTrace()
+        trace.append(InkSample(point: c.boardCenter, time: 1, force: 0.5, altitude: 1, azimuth: 0, roll: 0))
+        c.trace.onUpdate?(trace)
+        let shapes = (c.inkSurface.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAShapeLayer }
+        let tip = try XCTUnwrap(shapes.first { $0.path?.contains(c.boardCenter) == true && !$0.isHidden })
+        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#FFFFFF")
+        switchPaper(.light)
+        XCTAssertTrue(c.liveInk.isActive)
+        XCTAssertEqual(UIColor(cgColor: try XCTUnwrap(tip.fillColor)).inkHex, "#000000")
+        switchPaper(.dark)
+        c.trace.onEnd?(trace, false)
+        XCTAssertEqual(c.drawing.strokes.first?.ink.color.inkHex, "#000000")
+        let tileGroup = try XCTUnwrap(c.inkSurface.layer.sublayers?.first)
+        let oldTile = try XCTUnwrap(tileGroup.sublayers?.first)
+        switchPaper(.light)
+        XCTAssertNil(oldTile.superlayer)
+        XCTAssertFalse(tileGroup.sublayers?.isEmpty ?? true)
+        c.instrument = .lasso
+        for style in [UIUserInterfaceStyle.dark, .light, .dark, .light] {
+            switchPaper(style)
+            XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, style == .dark ? "#FFFFFF" : "#000000")
+            let saved = try PKDrawing(data: c.drawing.dataRepresentation())
+            XCTAssertEqual(saved.strokes.first?.ink.color.inkHex, "#000000")
+        }
+        c.meter.stop()
+    }
+
+    @MainActor
+    func testOnlyBlackIsAdaptedAndEqualDatesDoNotMixOriginalColors() throws {
+        let point = PKStrokePoint(location: CGPoint(x: 12, y: 12), timeOffset: 0,
+                                  size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        let path = PKStrokePath(controlPoints: [point], creationDate: Date())
+        let colors: [UIColor] = [.black, .white, UIColor(inkHex: "#265EBB")]
+        let strokes = colors.enumerated().map { index, color in
+            PKStroke(ink: PKInk(.pen, color: color), path: path, mask: nil, randomSeed: UInt32(index + 1))
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = CanvasController(store: BoardStore(url: url))
+        c.view.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        c.view.layoutIfNeeded()
+        c.paper = .dark
+        c.replaceInk(PKDrawing(strokes: strokes))
+        XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, ["#FFFFFF", "#FFFFFF", "#265EBB"])
+        let source = ["#000000", "#FFFFFF", "#265EBB"]
+        XCTAssertEqual(c.drawing.strokes.map { $0.ink.color.inkHex }, source)
+        c.paper = .plain
+        XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, source)
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum TutorCompatibility: Error { case unsupported }
+enum TutorCompatibility: Error { case tools, streaming }
 
 // Normalize streamed Chat Completions to the same validated proposal path as JSON.
 struct TutorCompletion {
@@ -14,21 +14,24 @@ struct TutorCompletion {
         .compactMap { contract[$0] as? String }.joined(separator: "\n")
 
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
-        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 6 else { throw TutorError() }
+        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 8 else { throw TutorError() }
         let board = body["board"] as? TutorJSON
         let items = board?["items"] as? [TutorJSON] ?? []
         let reads = board?["reads"] as? [TutorJSON] ?? []
-        let remaining = 2 - ((body["pages"] as? [String])?.count ?? 0) - reads.count
+        let adaptive = board == nil || board?["adaptive"] as? Bool == true
+        let remaining = (adaptive ? Int.max : 2) - ((body["pages"] as? [String])?.count ?? 0) - reads.count
         guard remaining >= 0 else { throw TutorError() }
         var inspect = false, edit = false
-        for item in items where item["kind"] as? String != "excerpt" {
+        for item in items where !["excerpt", "audio_locked"].contains(item["kind"] as? String ?? "") {
             guard let ref = item["ref"] as? Int else { continue }
             let count = reads.filter { $0["ref"] as? Int == ref }.count
             if remaining > 0 && count < (item["pages"] as? Int ?? 100_000) { inspect = true }
-            if count > 0 { edit = true }
+            if count > 0 && item["kind"] as? String != "recording" { edit = true }
         }
         return definitions.filter { definition in
             switch (definition["function"] as? TutorJSON)?["name"] as? String {
+            case "read_pages": return adaptive && inspect && items.contains { ["pdf", "word", "presentation", "epub", "recording"].contains($0["kind"] as? String ?? "") }
+            case "search": return inspect && board?["canSearch"] as? Bool == true
             case "inspect": return inspect
             case "edit": return edit
             case "previous": return (body["history"] as? [[String: String]])?.isEmpty == false

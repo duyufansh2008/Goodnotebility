@@ -1,41 +1,13 @@
 import PencilKit
 import UIKit
 
-struct InkSample: Codable, Equatable {
-    let point: CGPoint
-    let time: TimeInterval
-    let force, altitude, azimuth, roll: CGFloat
-}
-
-struct StrokeTrace {
-    private(set) var samples: [InkSample] = []
-    private(set) var preview: [InkSample] = []
-    private(set) var dirtyIndex: Int?
-    mutating func acknowledged() { dirtyIndex = nil }
-    private var corrections = [Int: Int]()
-
-    mutating func append(_ sample: InkSample, estimate: Int? = nil) {
-        if let estimate { corrections[estimate] = samples.count }
-        samples.append(sample)
-    }
-    mutating func revise(_ sample: InkSample, estimate: Int, final: Bool) {
-        guard let i = corrections[estimate] else { return }
-        dirtyIndex = min(i, dirtyIndex ?? i)
-        samples[i] = sample
-        if final { corrections.removeValue(forKey: estimate) }
-    }
-    mutating func predict(_ points: [InkSample]) { preview = points }
-    mutating func finish() { preview.removeAll() }
-}
-
 /// Coalesced and estimated input. Predicted points are never appended to samples.
 final class PencilTrace: UIGestureRecognizer {
     private(set) var stroke = StrokeTrace()
     private(set) var last = StrokeTrace()
     private(set) var updateCount = 0
-    private weak var tracked: UITouch? {
+    private var tracked: UITouch? {
         didSet {
-            updatePencilLatency()
             if (tracked != nil) != (oldValue != nil) {
                 LocalWorkScheduler.shared.contact(self, active: tracked != nil)
             }
@@ -47,32 +19,17 @@ final class PencilTrace: UIGestureRecognizer {
     var onUpdate: ((StrokeTrace) -> Void)?
     var onEnd: ((StrokeTrace, Bool) -> Void)?
     var includeFinger = false
+    weak var boardCanvas: UIView?
+    var ownsContact = false
+    private var recognizing: Bool { state == .began || state == .changed }
     var zoom: CGFloat = 1
     var observePredictions = true {
         didSet { if !observePredictions { stroke.finish() } }
     }
-    var requestsLowLatency = false {
-        didSet { if oldValue != requestsLowLatency { updatePencilLatency() } }
-    }
-    // The closure retains the iOS 18 link only for the lifetime of a Pencil stroke.
-    private var endPencilUpdates: (() -> Void)?
+    // Never create or tear down an update link from a Pencil event callback.
     var estimatedPresentationTime: TimeInterval? {
-        guard #available(iOS 18.0, *), endPencilUpdates != nil, let view else { return nil }
+        guard #available(iOS 18.0, *), pencilInContact, let view else { return nil }
         return UIUpdateInfo.current(for: view)?.estimatedPresentationTime
-    }
-
-    private func updatePencilLatency() {
-        guard #available(iOS 18.0, *), requestsLowLatency, pencilInContact, let view else {
-            endPencilUpdates?()
-            endPencilUpdates = nil
-            return
-        }
-        guard endPencilUpdates == nil else { return }
-        let link = UIUpdateLink(view: view)
-        link.wantsLowLatencyEventDispatch = true
-        link.wantsImmediatePresentation = true
-        link.isEnabled = true
-        endPencilUpdates = { link.isEnabled = false }
     }
 
     weak var monitor: FrameMonitor?
@@ -90,7 +47,11 @@ final class PencilTrace: UIGestureRecognizer {
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     override func reset() {
-        tracked = nil
+        if tracked != nil {
+            tracked = nil
+            stroke.finish()
+            onUpdate?(StrokeTrace())
+        }
         super.reset()
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -105,25 +66,34 @@ final class PencilTrace: UIGestureRecognizer {
         trackingPencil = tracked.type == .pencil
         stroke = StrokeTrace()
         anchor = nil
+        if ownsContact, state == .possible { state = .began }
         capture(tracked, event)
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let tracked, touches.contains(tracked) { capture(tracked, event) }
+        if let tracked, touches.contains(tracked) {
+            capture(tracked, event)
+            if recognizing { state = .changed }
+        }
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
+        let start = monitor?.enabled == true ? CACurrentMediaTime() : nil
+        defer { if let start { monitor?.recordInput(CACurrentMediaTime() - start) } }
         capture(tracked, event, ending: true)
         stroke.finish()
         last = stroke
-        onEnd?(last, tracked.timestamp - anchorTime >= 0.45)
+        let held = tracked.timestamp - anchorTime >= 0.45
         self.tracked = nil
-        state = .failed
+        onEnd?(last, held)
+        state = recognizing ? .ended : .failed
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         if let tracked, touches.contains(tracked) { cancel() }
     }
 
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        let start = monitor?.enabled == true ? CACurrentMediaTime() : nil
+        defer { if let start { monitor?.recordInput(CACurrentMediaTime() - start) } }
         for touch in touches {
             guard let i = touch.estimationUpdateIndex?.intValue else { continue }
             let final = touch.estimatedPropertiesExpectingUpdates.isEmpty
@@ -132,31 +102,35 @@ final class PencilTrace: UIGestureRecognizer {
             last.revise(value, estimate: i, final: final)
             updateCount += 1
         }
-        if tracked != nil { onUpdate?(stroke); stroke.acknowledged() }
+        if tracked != nil && stroke.dirtyIndex != nil { onUpdate?(stroke); stroke.acknowledged() }
     }
 
     private func cancel() {
         stroke.finish()
         tracked = nil
         onUpdate?(StrokeTrace())
-        state = .failed
+        state = recognizing ? .cancelled : .failed
     }
     private func sample(_ touch: UITouch) -> InkSample {
-        let point = touch.preciseLocation(in: view)
+        let coordinateView: UIView? = boardCanvas ?? view
+        let point = touch.preciseLocation(in: coordinateView)
         var roll: CGFloat = 0
         if #available(iOS 17.5, *), trackingPencil { roll = touch.rollAngle }
         let pressure = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0.5
         return InkSample(point: CGPoint(x: point.x / zoom, y: point.y / zoom),
                          time: touch.timestamp, force: trackingPencil ? pressureCurve.convert(pressure) : 0.5,
-                         altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: view), roll: roll)
+                         altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: coordinateView), roll: roll)
     }
     private func capture(_ touch: UITouch, _ event: UIEvent, ending: Bool = false) {
-        let start = !ending && monitor?.enabled == true ? CACurrentMediaTime() : nil
+        let start = monitor?.enabled == true && !ending ? CACurrentMediaTime() : nil
         defer {
             if let start { monitor?.recordInput(CACurrentMediaTime() - start) }
         }
-        for part in event.coalescedTouches(for: touch) ?? [touch] {
+        guard zoom.isFinite, zoom > 0 else { return }
+        let batch = event.coalescedTouches(for: touch) ?? []
+        for part in batch.isEmpty ? [touch] : batch {
             let s = sample(part)
+            guard s.point.x.isFinite, s.point.y.isFinite, s.time.isFinite else { continue }
             if let last = stroke.samples.last, s.time <= last.time { continue }
             if anchor == nil || hypot(s.point.x - anchor!.x, s.point.y - anchor!.y) * zoom > 3 {
                 anchor = s.point
@@ -175,6 +149,8 @@ final class PencilTrace: UIGestureRecognizer {
 @MainActor
 final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     private let tip = CAShapeLayer()
+    weak var monitor: FrameMonitor?
+    private var lastHover: InkSample?
     private weak var canvas: PKCanvasView?
     var settings = ToolSettings()
     var tool = Instrument.pen
@@ -208,17 +184,22 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
             rollAngle = event.rollAngle
         }
         guard allowed, event.state == .began || event.state == .changed else {
-            tip.path = nil
-            tracker = InkModel.Cursor()
+            hideTip()
             hoverHeight = nil
             return
         }
-        hoverHeight = event.zOffset
         let p = event.location(in: canvas)
         let zoom = canvas.zoomScale
         let sample = InkSample(point: CGPoint(x: p.x / zoom, y: p.y / zoom),
                                time: ProcessInfo.processInfo.systemUptime, force: 0.5,
                                altitude: event.altitudeAngle, azimuth: event.azimuthAngle(in: canvas), roll: rollAngle)
+        if let last = lastHover,
+           hypot(sample.point.x - last.point.x, sample.point.y - last.point.y) * zoom < 0.5,
+           abs(sample.roll - last.roll) < 0.02, abs(sample.azimuth - last.azimuth) < 0.02,
+           abs(sample.altitude - last.altitude) < 0.02, abs((hoverHeight ?? 0) - event.zOffset) < 0.03 { return }
+        lastHover = sample
+        hoverHeight = event.zOffset
+        if let monitor { monitor.tick(lowPower: monitor.lowPower, action: .hover) }
         var model = InkModel(zoom: zoom, settings: settings, instrument: tool)
         model.frameDuration = 1 / Double(canvas.window?.screen.maximumFramesPerSecond ?? 60)
         let pose = tracker.update(sample, model: model)
@@ -237,7 +218,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         CATransaction.commit()
     }
 
-    func hideTip() { tip.path = nil; tracker = InkModel.Cursor() }
+    func hideTip() { tip.path = nil; lastHover = nil; tracker = InkModel.Cursor() }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {

@@ -46,7 +46,7 @@ struct WebJournal: View {
             .preferredColorScheme(.light)
             .statusBarHidden(true)
             .interactiveDismissDisabled(model.canUndo || model.saving)
-            .task(id: account.subject) {
+            .task(id: account.journalSubject) {
                 if let language = JournalLanguage(rawValue: preferred), model.language != language {
                     model.language = language
                 }

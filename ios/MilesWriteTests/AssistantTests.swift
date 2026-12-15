@@ -121,7 +121,10 @@ final class AssistantTests: XCTestCase {
         XCTAssertEqual(thread.history.count, 6)
         XCTAssertEqual(thread.history.first?["content"], "3")
         let boardID = UUID().uuidString
-        defer { try? FileManager.default.removeItem(at: TutorThread.location(boardID)) }
+        defer {
+            try? FileManager.default.removeItem(at: TutorThread.location(boardID))
+            try? FileManager.default.removeItem(at: TutorThread.location(boardID).appendingPathExtension("turns"))
+        }
         try TutorThread.persist([thread], boardID: boardID)
         XCTAssertEqual(try TutorThread.load(boardID).first?.id, thread.id)
         XCTAssertTrue(try TutorThread.load(boardID + "other").isEmpty)
@@ -516,7 +519,7 @@ extension AssistantTests {
         let block = try Tutor.lessonBlock(text)
         XCTAssertEqual(block.text, "练习")
         XCTAssertNotNil(block.exerciseCode)
-        XCTAssertTrue(block.valid && block.needsNativeArchive)
+        XCTAssertTrue(block.valid && !block.needsNativeArchive)
         let copy = try PropertyListDecoder().decode(BoardBlock.self, from: PropertyListEncoder().encode(block))
         XCTAssertEqual(copy.exerciseCode, block.exerciseCode)
         let diagram = try TutorDiagram.template(["layout": "geometry", "shape": "triangle", "label": "ABC"])

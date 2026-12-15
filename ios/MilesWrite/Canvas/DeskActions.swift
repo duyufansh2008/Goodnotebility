@@ -14,7 +14,7 @@ extension WritingDesk {
     func saveCurrent() -> Bool {
         board.voice.cancelPendingStart()
         board.voice.finish()
-        guard board.ready else { return board.status == .unreadable }
+        guard board.ready else { return board.canLeaveAfterLoad }
         let dirty = board.status != .saved
         board.save()
         if board.status == .failed {
@@ -125,6 +125,17 @@ extension WritingDesk {
                     Button("向左旋转 15°") { rotate(item, -.pi/12) }
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
+                }
+                if item.diagram?.plot != nil {
+                    Button("编辑函数图", systemImage: "function") {
+                        pending = item
+                        panel = .plot
+                    }
+                }
+                if item.diagram != nil {
+                    Button("拆分为笔迹和文字", systemImage: "square.on.square.dashed") {
+                        perform { try board.splitDiagram(item) }
+                    }
                 }
                 Button("复制") {
                     var copy = item

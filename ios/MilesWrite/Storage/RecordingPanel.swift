@@ -315,7 +315,9 @@ private struct RecordingDocument: View {
                     } else {
                         Button("发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }
                             .buttonStyle(.borderedProminent)
-                        Text("仅发送转写文字，音频留在本机。").font(.footnote).foregroundStyle(.secondary)
+                        Text("只发送文稿。中断后再次提取，可继续已保存的进度。").font(.footnote).foregroundStyle(.secondary)
+                        Button("仅在本机摘录") { voice.summarize(using: account, local: true) }
+                            .buttonStyle(.bordered)
                     }
                     Spacer()
                 } else {
@@ -341,7 +343,11 @@ private struct RecordingDocument: View {
                     if voice.tab == 0 && note.partial { Button("有新片段，重新转写全部") { requestText() }.font(.caption) }
                     if voice.tab == 1 {
                         if !note.generated { Text("重点摘录").font(.caption).foregroundStyle(.secondary) }
-                        Button("重新发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }.disabled(voice.locked)
+                        Menu("提取重点", systemImage: "text.badge.star") {
+                            Button("发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }
+                            Button("重新发送文稿给 AI 助手提取重点") { voice.summarize(using: account, refresh: true) }
+                            Button("仅在本机摘录") { voice.summarize(using: account, local: true) }
+                        }.disabled(voice.locked)
                     }
                     transcript(rows)
                 }
@@ -462,10 +468,11 @@ struct RecordButton: View {
             if voice.capturing { voice.finish() }
             else { voice.begin() }
         } label: {
-            Image(systemName: voice.capturing ? "stop.circle.fill" : "mic.fill")
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(voice.capturing ? Color.red : Color.primary)
-                .frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
+            Group {
+                if voice.capturing {
+                    Image(systemName: "stop.circle.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(.red)
+                } else { ToolbarGlyph(name: "mic") }
+            }.frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio")

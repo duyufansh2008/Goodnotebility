@@ -53,8 +53,10 @@ try{
   await page.mouse.move(170,360);await page.mouse.wheel(0,2600);
   await page.locator('img.document-page').waitFor({state:'detached'});
   await button('搜索 · 询问画布助教').click();
+  assert.equal(await page.locator('.scope input').isChecked(),true);
   await send('图片里的算式答案是多少？');await page.getByText('图中算式的答案是 85。').waitFor();
   const index=asks[0].board;
+  assert.equal(index.adaptive,true);
   assert.equal(index.reads.length,0);
   assert.equal(index.items.find(e=>e.name===file).visible,false);
   assert(!JSON.stringify(index).includes('data:'));

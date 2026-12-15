@@ -1,9 +1,42 @@
 import CoreGraphics
 import Foundation
+import QuartzCore
+
+struct InkSample: Codable, Equatable {
+    let point: CGPoint
+    let time: TimeInterval
+    let force, altitude, azimuth, roll: CGFloat
+}
+
+struct StrokeTrace {
+    private(set) var samples: [InkSample] = []
+    private(set) var preview: [InkSample] = []
+    private(set) var dirtyIndex: Int?
+    mutating func acknowledged() { dirtyIndex = nil }
+    private var corrections = [Int: Int]()
+
+    mutating func append(_ sample: InkSample, estimate: Int? = nil) {
+        if let estimate { corrections[estimate] = samples.count }
+        samples.append(sample)
+    }
+    mutating func revise(_ sample: InkSample, estimate: Int, final: Bool) {
+        guard let i = corrections[estimate] else { return }
+        dirtyIndex = min(i, dirtyIndex ?? i)
+        samples[i] = sample
+        if final { corrections.removeValue(forKey: estimate) }
+    }
+    mutating func predict(_ points: [InkSample]) { preview = points }
+    mutating func finish() { preview.removeAll() }
+}
 
 /// Scalar port of canvas.ts and ink.ts. Positions are in board units, angles in radians,
 /// and all timestamps in monotonic seconds. Only the Web formulas use milliseconds.
 struct InkModel {
+    static func isBlack(red: CGFloat, green: CGFloat, blue: CGFloat) -> Bool {
+        let rgb = ((red * 255).rounded(), (green * 255).rounded(), (blue * 255).rounded())
+        return rgb == (0, 0, 0) || rgb == (21, 23, 22)
+    }
+
     struct Nib {
         let rx: CGFloat
         let ry: CGFloat
@@ -212,10 +245,14 @@ struct InkModel {
 
     /// Use non-zero fill, with bridges and contact ellipses sharing the same winding.
     func path<C: Collection>(_ samples: C) -> CGPath where C.Element == InkSample {
+        Self.footprint(samples) { ($0.point, nib($0)) }
+    }
+
+    static func footprint<C: Collection>(_ samples: C, contact: (C.Element) -> (CGPoint, Nib)) -> CGPath {
         let path = CGMutablePath()
         var old: (CGPoint, Nib)?
         for sample in samples {
-            let p = sample.point, n = nib(sample)
+            let (p, n) = contact(sample)
             if let (previous, oldNib) = old {
                 let dx = p.x - previous.x, dy = p.y - previous.y
                 let distance = hypot(dx, dy)
@@ -294,5 +331,131 @@ extension InkModel {
                         shadowAngle: direction + lead, shadowScale: (36 + 72 * cos(next.altitude)) / 100,
                         expiry: next.time + 2 * model.frameDuration)
         }
+    }
+}
+
+// A display callback can show at most one changed canvas, even if UIKit
+// delivered multiple coalesced contacts. A static canvas has no updated frames.
+struct FrameRateWindow {
+    private var start: TimeInterval?
+    private var lastChange: TimeInterval?
+    private(set) var pending = false
+    private var frames = 0
+    private var primed = false
+
+    mutating func changed(at time: TimeInterval) {
+        guard time.isFinite else { return }
+        if let lastChange, time - lastChange >= 0.2 { self = FrameRateWindow() }
+        lastChange = time
+        pending = true
+    }
+
+    // Zero stops the link. Seed the badge after the first two distinct
+    // refreshes so that a short flick is visible, then publish once per second.
+    mutating func record(_ time: TimeInterval) -> Int? {
+        guard time.isFinite else { return nil }
+        guard let lastChange, time - lastChange < 0.2 else {
+            self = FrameRateWindow()
+            return 0
+        }
+        guard let start else { self.start = time; pending = false; return nil }
+        let elapsed = time - start
+        guard elapsed > 0 else { return nil }
+        if pending { frames += 1; pending = false }
+        if !primed && frames > 0 {
+            primed = true
+            return max(1, Int((Double(frames) / max(elapsed, 0.001)).rounded()))
+        }
+        guard elapsed >= 1 - 1e-6 else { return nil }
+        let value = max(1, Int((Double(frames) / elapsed).rounded()))
+        self.start = time
+        frames = 0
+        return value
+    }
+
+    static func rates(maximum: Int, limited: Bool, hot: Bool, writing: Bool,
+                      slow: Bool = false) -> (min: Int, max: Int, preferred: Int) {
+        let ceiling = target(maximum: maximum, limited: limited || (slow && !writing))
+        let preferred = hot && !writing ? min(60, ceiling) : ceiling
+        return (min(writing ? 60 : 30, preferred), ceiling, preferred)
+    }
+
+    static func target(maximum: Int, limited: Bool) -> Int {
+        max(1, min(maximum, limited ? 60 : 120))
+    }
+}
+
+// The display surface and the scroll view have the same bounds origin. Give
+// every ink container real bounds before its first display transaction.
+@MainActor
+enum InkLayout {
+    static func position(_ layer: CALayer, in viewport: CGRect, zoom: CGFloat) {
+        guard !viewport.isEmpty, zoom > 0, zoom.isFinite else { return }
+        layer.anchorPoint = .zero
+        layer.bounds = viewport.applying(CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom))
+        layer.position = viewport.origin
+        layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+    }
+
+    static func draw(_ path: CGPath, in layer: CAShapeLayer) {
+        let rect = path.boundingBoxOfPath.insetBy(dx: -1, dy: -1)
+        guard !rect.isEmpty, !rect.isInfinite else { layer.path = nil; return }
+        layer.anchorPoint = .zero
+        layer.bounds = rect
+        layer.position = rect.origin
+        layer.path = path
+    }
+}
+
+// Revisions of estimated pressure can reach back before the last visible
+// point. Merge from the earliest revision, never drop the intervening samples.
+struct InkFrameChanges {
+    private var first: Int?
+    mutating func invalidate(from index: Int) {
+        first = max(0, min(first ?? index, index))
+    }
+    mutating func take() -> Int? {
+        defer { first = nil }
+        return first
+    }
+}
+
+// Use distances in screen points, independent of the board zoom. Two thresholds
+// keep small changes of velocity from repeatedly switching the preferred rate.
+struct PanSpeed {
+    private var since: TimeInterval?
+    private var distance: CGFloat = 0
+    private(set) var slow = false
+
+    mutating func add(distance delta: CGFloat, at time: TimeInterval) -> Bool {
+        guard delta.isFinite, time.isFinite else { return slow }
+        guard let since, time >= since, time - since < 0.2 else {
+            self.since = time
+            distance = 0
+            slow = false
+            return false
+        }
+        distance += abs(delta)
+        let elapsed = time - since
+        guard elapsed >= 0.06 else { return slow }
+        let speed = distance / CGFloat(elapsed)
+        if speed < 200 { slow = true }
+        else if speed > 350 { slow = false }
+        distance = 0
+        self.since = time
+        return slow
+    }
+}
+
+struct SettingsSample {
+    let frames: Int
+    let fps: Int
+    let p95, p99: TimeInterval
+    init(_ intervals: [TimeInterval]) {
+        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
+        frames = valid.count
+        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
+        p99 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.99)) - 1]
+        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
     }
 }

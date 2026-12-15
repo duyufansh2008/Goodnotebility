@@ -4,7 +4,7 @@ import {boardContext, tutorTools, interactivePrompt, studyInstructions} from '..
 
 const bundled = JSON.parse(readFileSync(new URL('../../ios/MilesWrite/TutorTools.json',import.meta.url)));
 assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions});
-assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,6);
+assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,8);
 const item = (kind,ref=1,pages=1)=>({kind,ref,name:'示例',pages,page:1,selected:false,visible:false});
 const read = (ref=1,page=1)=>({ref,page,text:'资料'});
 function query(items,reads,attached=0){
@@ -24,4 +24,23 @@ assert.equal(query([item('pdf',1,3)],[read(),read(1,2)],1),undefined);
 assert.equal(query([item('pdf',1,3)],[read(),read()]),undefined);
 assert.equal(query([item('image')],[read(1,2)]),undefined);
 assert.equal(query([item('pdf',1,3)],[read()],1).context.remaining,0);
-console.log('iPad tool resource, read-only excerpts, duplicates and page budgets passed');
+
+// New clients advertise batch reads. All titles are visible before any page is read.
+const directory=[item('pdf',1,200),item('recording',2,120),item('audio_locked',3),
+  ...Array.from({length:147},(_,i)=>item('image',i+4))];
+const adaptive=(reads,extras={})=>boardContext({items:directory,total:directory.length,reads,
+  adaptive:true,canSearch:true,supportsBatch:true,...extras},()=>true,3);
+assert.equal(adaptive([]).context.catalog.length,150);
+assert.equal(adaptive([]).context.details.length,0);
+assert.equal(adaptive([]).pages.length,0);
+assert.equal(adaptive([]).context.remaining,undefined);
+const related=[read(1,5),read(1,190),read(1,2),read(2,51)];
+const answer=adaptive(related,{searchContext:'ref=1 page=190'});
+assert.deepEqual(answer.context.details.map(({ref,page})=>[ref,page]),[[1,5],[1,190],[1,2],[2,51]]);
+assert.deepEqual(answer.available.slice(4).map(t=>t.function.name),['inspect','edit','search','read_pages']);
+assert(!adaptive([read(2,51)]).available.some(t=>t.function.name==='edit'));
+assert(!adaptive([],{supportsBatch:false}).available.some(t=>t.function.name==='read_pages'));
+assert.equal(adaptive([read(3)]),undefined);
+assert.equal(adaptive([read(1,201)]),undefined);
+assert.equal(adaptive([...related,read(1,190)]),undefined);
+console.log('Tutor resource, 150 titles, multi-page reads, transcript cues and legacy clients passed');

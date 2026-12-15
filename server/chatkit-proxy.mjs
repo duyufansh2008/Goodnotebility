@@ -4,12 +4,13 @@ import {pipeline} from 'node:stream/promises';
 import {EventSourceParserStream} from 'eventsource-parser/stream';
 import {finalizeProposal} from './canvas-tools.mjs';
 
-async function* canvasEvents(upstream,allowTools,errorMessage){
+async function* canvasEvents(upstream,tools,errorMessage){
   const events=Readable.toWeb(upstream).pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({maxBufferSize:256*1024}));
   for await(const frame of events){
     const event=JSON.parse(frame.data);
     if(event.type==='client_effect'){
-      if(event.name!=='canvas.proposal' || !allowTools)continue;
+      if(event.name!=='canvas.proposal' || !tools.length)continue;
+      if(!tools.some(t=>t.function.name===event.data?.kind)){yield {type:'error',message:errorMessage,allow_retry:true};return;}
       try{event.data=finalizeProposal(event.data);}
       catch{yield {type:'error',message:errorMessage,allow_retry:true};return;}
     }
@@ -62,7 +63,7 @@ export async function streamChatKit(context,res,signal,protocol){
     res.setHeader('X-Accel-Buffering','no');
     res.flushHeaders();
   }
-  const events=canvasEvents(upstream,context.tools.length>0,context.streamError);
+  const events=canvasEvents(upstream,context.tools,context.streamError);
   if(protocol==='chatkit')await pipeline(Readable.from(chatkitFrames(events)),res,{signal});
   else await legacyResponse(events,res,protocol==='legacy',context.toolResults);
 }

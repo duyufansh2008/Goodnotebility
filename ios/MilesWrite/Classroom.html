@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hans"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Goodnotebility</title>
+<style>
+:root{font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;color:#202634;background:#f4f5f7;accent-color:#2457cd;caret-color:#2457cd;--panel:#fff;--line:#dee2e9;--blue:#164cb8;--muted:#596578;--selected:#e8efff}
+*{box-sizing:border-box}body,h1,p{margin:0}::selection{background:#bcd6ff;color:#132856}
+header,nav,.controls,summary{display:flex;align-items:center;gap:14px}header{padding:12px 22px;border-bottom:1px solid var(--line);background:var(--panel);min-height:62px}
+h1{font-size:1.15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.02em}
+header small{font-weight:600;color:var(--blue);margin-left:auto}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,35vw,530px);height:calc(100dvh - 62px)}
+article{overflow:auto;padding:22px;text-align:center}article img{display:block;max-width:100%;margin:auto;box-shadow:0 4px 18px #17274812;cursor:zoom-in;border-radius:6px}article img.zoom{max-width:none;cursor:zoom-out}
+aside{display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+section{padding:18px 20px 14px;border-bottom:1px solid var(--line)}nav{margin-bottom:12px}
+button,select,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:transparent;min-width:0}
+select,input[type=search]{padding:9px 11px;width:100%;background:var(--panel);font-size:.94rem}
+button{cursor:pointer;padding:8px 14px}button:focus-visible,input:focus-visible,select:focus-visible,img:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+#toggle{border:0;background:#2457cd;color:white;min-width:78px;font-weight:600}#seek{flex:1}output,time{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.86rem}
+.controls{gap:10px;margin-bottom:16px}#feedback{color:var(--muted);font-size:.83rem;margin-top:10px}
+#results{overflow:auto;flex:1;padding:8px 10px;scrollbar-color:#8f9aaa transparent}
+#results button,#results p{display:flex;gap:14px;align-items:baseline;width:100%;border:0;text-align:left;overflow-wrap:anywhere;padding:12px;white-space:pre-wrap;min-height:44px}
+#results button:hover,#results button[aria-current=true],#more:hover{background:var(--selected)}time,#more{color:var(--blue);font-weight:600}#results p{color:var(--muted);font-size:.93rem}
+@media(prefers-color-scheme:dark){:root{background:#121418;color:#f2f4fb;--panel:#1d2129;--line:#383f4b;--blue:#9abfff;--muted:#c0c8d7;--selected:#263b60}}
+@media(max-width:740px){main{display:flex;flex-direction:column;height:auto}header{padding-inline:16px}article{max-height:45dvh;padding:12px}aside{border-left:none;border-top:1px solid var(--line)}section{padding:14px;position:sticky;top:0;background:var(--panel)}#results{overflow:visible}.controls{flex-wrap:wrap}#seek{min-width:70px}header small{font-size:11px}}
+</style>
+<header><h1 id="title"></h1><small>Goodnotebility</small></header>
+<main>
+<article><img id="notes" tabindex="0" role="button" alt="缩放笔记"></article>
+<aside><section>
+<nav><select id="track" aria-label="录音"></select></nav>
+<div class="controls"><button id="toggle">播放</button><input type="range" id="seek" min="0" step="0.05" value="0" aria-label="播放进度"><output id="clock"></output></div>
+<input id="find" type="search" placeholder="搜索全部录音、重点和笔记" aria-label="搜索全部录音、重点和笔记">
+<div id="feedback" role="status"></div>
+</section>
+<div id="results"></div></aside>
+</main>
+<script>
+"use strict";
+addEventListener("DOMContentLoaded",()=>{
+const $=id=>document.getElementById(id),data=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob($("lesson").textContent),c=>c.charCodeAt(0))));
+const zh=!navigator.language.startsWith("en"), t=(cn,en)=>zh?cn:en;
+document.documentElement.lang=zh?"zh-Hans":"en";
+$("notes").alt=t("缩放笔记","Zoom notes");
+$("find").placeholder=t("搜索全部录音、重点和笔记","Search recordings, highlights and notes");
+$("find").setAttribute("aria-label",$("find").placeholder);
+$("track").setAttribute("aria-label",t("录音","Recording"));
+$("seek").setAttribute("aria-label",t("播放进度","Playback position"));
+document.title=$("title").textContent=data.name;
+const image=$("notes");image.src="data:image/jpeg;base64,"+$("overview").textContent;
+image.onclick=()=>image.classList.toggle("zoom");
+image.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();image.click()}};
+const audio=new Audio(),seek=$("seek"),track=$("track"),list=$("results"),status=$("feedback");
+let current=0,part=-1,offset=0,buttons=[],active,total=0;
+const clock=v=>Math.floor(v/60)+":"+Math.floor(v%60).toString().padStart(2,"0");
+const state=()=>{$("toggle").textContent=audio.paused?t("播放","Play"):t("暂停","Pause")};
+function time(seconds){
+  seek.value=seconds;$("clock").textContent=clock(seconds)+" / "+clock(total);
+  let row;
+  for(const item of buttons)if(item.id===current&&item.time<=seconds&&(!row||item.time>=row.time))row=item;
+  if(row!==active){
+    if(active)active.el.removeAttribute("aria-current");
+    if(row)row.el.setAttribute("aria-current","true");
+    active=row;
+  }
+}
+function play(){audio.play().catch(e=>{if(e.name!=="AbortError")status.textContent=t("无法播放，请使用支持 AAC 的浏览器。","Open in a browser with AAC support.")})}
+function jump(seconds,run){
+  const clips=data.tracks[current].clips;
+  let i=0;offset=0;
+  while(i+1<clips.length&&seconds>=offset+clips[i])offset+=clips[i++];
+  if(i!==part){
+    part=i;audio.src="data:audio/mp4;base64,"+$("clip-"+current+"-"+part).textContent;
+  }
+  audio.currentTime=Math.max(0,seconds-offset);time(seconds);
+  if(run)play();
+}
+function select(id,seconds,run){
+  audio.pause();current=id;track.value=String(id);part=-1;
+  total=data.tracks[id].clips.reduce((a,b)=>a+b,0);
+  seek.max=total;jump(seconds,run);
+}
+audio.ontimeupdate=()=>time(Math.min(total,offset+audio.currentTime));
+audio.onended=()=>{if(part+1<data.tracks[current].clips.length)jump(offset+data.tracks[current].clips[part],true);else time(total)};
+audio.onpause=audio.onplay=state;
+$("toggle").onclick=()=>{if(!audio.paused)audio.pause();else if(audio.ended)jump(0,true);else play()};
+seek.oninput=()=>jump(Number(seek.value),!audio.paused);
+track.onchange=()=>{select(Number(track.value),0,false);render()};
+const fold=s=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
+function render(){
+  const query=fold($("find").value);list.replaceChildren();buttons=[];active=null;
+  const rows=[];
+  data.tracks.forEach((item,id)=>{
+    if(!query&&id!==current)return;
+    for(const row of item.rows)if(!query||fold(row.text).includes(query))rows.push({...row,id});
+  });
+  for(const text of data.notes)if(!query||fold(text).includes(query))rows.push({text});
+  status.textContent=rows.length?(query?rows.length+t(" 条匹配"," matches"):t("点按时间回听 · 离线文件","Select a time to listen · Offline")):query?t("没有匹配内容","No matches"):t("暂无文稿，可直接播放录音","No transcript. Audio is available.");
+  let n=0;
+  function append(){
+    for(const row of rows.slice(n,n+150)){
+      const el=document.createElement(row.id===undefined?"p":"button");
+      if(row.id!==undefined){
+        const stamp=document.createElement("time");stamp.textContent=clock(row.time);el.append(stamp);
+        el.onclick=()=>{select(row.id,row.time,true);time(row.time)};
+        buttons.push({...row,el});
+      }
+      const label=document.createElement("span");
+      label.textContent=(query&&row.id!==undefined&&data.tracks.length>1?data.tracks[row.id].name+" · ":"")+row.text;
+      el.append(label);list.append(el);
+    }
+    n+=150;
+    if(n<rows.length){const more=document.createElement("button");more.id="more";more.textContent=t("显示更多","Show more");more.onclick=()=>{more.remove();append()};list.append(more)}
+  }
+  append();time(Number(seek.value));
+}
+$("find").oninput=render;
+data.tracks.forEach((item,id)=>track.add(new Option(item.name,id)));
+state();select(0,0,false);render();
+});
+</script>

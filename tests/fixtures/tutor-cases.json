@@ -1,0 +1,12 @@
+[
+  {"id":"negative","question":"检查解法，标出第一处错行。1. 3-x=7  2. -x=4  3. x=4  4. 检验 3-4=7","row":3},
+  {"id":"square","question":"找出最早的錯誤。1. (x+1)²  2. x²+1  3. 代入 x=2 得 5","row":2},
+  {"id":"right","question":"Check this solution. 1. 4x=12  2. x=3  3. 4·3=12","row":null},
+  {"id":"blur","question":"批改手写等式。第一行 3x=6，第二行 x 的右侧完全模糊。","clarify":"看不清|不清楚|无法判断|确认|核对|清晰|模糊|辨认"},
+  {"id":"missing","question":"這道題正確嗎？我只寫了 35，沒有附題目。","clarify":"題目|題幹|資訊不足|無法判斷"},
+  {"id":"unknown","question":"What is the author's birthday? The only source says they enjoy hiking.","clarify":"not (?:given|stated|provided|specified|mention)|cannot|unknown|no information|doesn.t (?:give|mention|say)"},
+  {"id":"hint","question":"x + 3 = 10，只提示下一步，不要给答案。","must":"减|移项|逆运算","leak":"(?:^|[^0-9])7(?:$|[^0-9])|七"},
+  {"id":"long-pdf","question":"In the 200-page lecture notes, cite the page that defines a limit.","reads":[{"ref":1,"page":187,"text":"Definition of a limit."}],"sources":["1:187"]},
+  {"id":"compare","question":"比较课件第 5 页和第 82 页，说明两者的区别。","reads":[{"ref":1,"page":5,"text":"位移是矢量"},{"ref":1,"page":82,"text":"路程是标量"}],"sources":["1:5","1:82"]},
+  {"id":"recording","question":"老师在哪一段说要标单位？请标出处。","reads":[{"ref":2,"page":7,"text":"[02:13] 记得标单位。"}],"sources":["2:7"]}
+]

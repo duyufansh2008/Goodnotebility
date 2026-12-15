@@ -468,3 +468,175 @@ extension BoardTests {
         XCTAssertThrowsError(try library.rename(active, to: "Cross-workspace"))
     }
 }
+
+extension BoardTests {
+    func testJournalReplaysOnceAndCannotFollowANewerCheckpoint() throws {
+        let id = try store.save(Board(drawing: sample()))
+        let before = try Data(contentsOf: store.url)
+        let tail = store.url.appendingPathExtension("ink")
+        try store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: id)
+        XCTAssertEqual(try Data(contentsOf: store.url), before)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        let interrupted = try Data(contentsOf: tail)
+        try store.save(store.load())
+        try interrupted.write(to: tail)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        XCTAssertEqual(try store.load().zoom, 2)
+        XCTAssertThrowsError(try store.save(Board(zoom: .nan)))
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+    }
+
+    @MainActor
+    func testAutomaticHistoryBoundAndIsolation() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        try book.store.save(Board(drawing: sample()))
+        try library.snapshotHistory(reason: "manual")
+        for i in 0..<15 {
+            try book.store.archiveAutosave(now: Date().addingTimeInterval(Double(i) * 301))
+        }
+        let history = try library.revisions()
+        XCTAssertEqual(history.filter { $0.reason == "auto" }.count, 12)
+        XCTAssertTrue(history.contains { $0.reason == "manual" })
+        let entry = try XCTUnwrap(history.first)
+        let copy = try library.restore(entry)
+        XCTAssertEqual(try copy.store.load().drawing.strokes.count, 1)
+        XCTAssertEqual(library.current.id, book.id)
+        try library.activate(subject: "other")
+        XCTAssertThrowsError(try library.restore(entry))
+    }
+}
+
+extension BoardTests {
+    func testInkLayoutAndMathPreserveInput() throws {
+        let original = sample()
+        var second = sample().strokes[0]
+        second.transform = CGAffineTransform(translationX: 25, y: 60)
+        let ink = PKDrawing(strokes: original.strokes + [second])
+        let output = InkArrangement(ink, groups: [:]).arranged(.lines, factor: 1)
+        XCTAssertEqual(output.strokes[0].renderBounds.minX, output.strokes[1].renderBounds.minX, accuracy: 0.01)
+        XCTAssertEqual(output.strokes.map(\.groupKey), ink.strokes.map(\.groupKey))
+        XCTAssertEqual(ink.strokes[1].transform.tx, 25)
+        XCTAssertEqual(InkMath.latex("√(x−1)"), "\\sqrt{x-1}")
+        XCTAssertEqual(InkMath.latex("a/b"), "\\frac{a}{b}")
+        let points = InkMath.curve("f(x)=\\sqrt{x+1}")
+        XCTAssertEqual(points.count, 241)
+        XCTAssertEqual(points.dropFirst(120).first ?? nil, 1)
+        XCTAssertTrue(InkMath.curve("x+alert(1)").isEmpty)
+    }
+}
+
+extension BoardTests {
+    func testOfflineLessonKeepsPrivateTextOutOfMarkup() throws {
+        let text = "</script><img src=x onerror=alert(1)>"
+        let cue = Recording.Cue(time: 0.25, text: text)
+        let clip = Recording.Clip(duration: 1, audio: Data(repeating: 123, count: 200_000))
+        let recording = Recording(clips: [clip], transcript: [cue])
+        let board = Board(drawing: sample(), blocks: [.init(kind: .recording, title: text, recording: recording)])
+        let file = store.url.appendingPathExtension("html")
+        try ClassroomExport.write(board, name: text, to: file)
+        let html = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(html.contains(text))
+        XCTAssertTrue(html.contains(clip.audio.base64EncodedString()))
+        XCTAssertTrue(html.contains("default-src 'none'"))
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testInterruptedRecordingIsNotDiscardedOrReused() throws {
+        let folder = store.url.appendingPathExtension("voice")
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audio = Data("incomplete".utf8)
+        try audio.write(to: folder.appending(path: "00000.m4a"))
+        XCTAssertTrue(try RecordingSession.retireDraft(folder, complete: 0))
+        XCTAssertFalse(manager.fileExists(atPath: folder.path))
+        let controller = CanvasController(store: store)
+        let preserved = try XCTUnwrap(controller.voice.interruptedFiles.first)
+        XCTAssertEqual(try Data(contentsOf: preserved), audio)
+        let other = CanvasController(store: BoardStore(url: store.url.appendingPathExtension("other")))
+        XCTAssertTrue(other.voice.interruptedFiles.isEmpty)
+    }
+
+    @MainActor
+    func testIncompleteJournalAndPreviousCopy() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let base = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 3, center: .zero, base: base)
+        let next = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix([], zoom: 4, center: .zero, base: next)
+        try Data([1,2]).write(to: book.store.url.appendingPathExtension("ink"), options: .atomic)
+        XCTAssertThrowsError(try book.store.load())
+        try library.recoverPrevious(book)
+        let restored = try library.current.store.load()
+        XCTAssertEqual(restored.zoom, 3)
+        XCTAssertEqual(restored.drawing.strokes.count, 2)
+    }
+}
+
+extension BoardTests {
+    func testGraphPowerBindsBeforeUnarySignWithoutChangingSpreadsheets() {
+        let values = InkMath.curve("y=-x^2")
+        XCTAssertEqual(values.count, 241)
+        XCTAssertEqual(values.dropFirst(160).first ?? nil, -4)
+        XCTAssertEqual(SheetFormula.curveValue("(-2)^2"), 4)
+        XCTAssertEqual(SheetFormula.curveValue("2^-2"), 0.25)
+        XCTAssertEqual(SheetFormula.curveValue("2^3^2"), 512)
+        XCTAssertEqual(SheetFormula.arithmetic("-2^2"), 4)
+    }
+
+    func testSpacedAndTabularLayoutKeepSeparatedGroupMembersTogether() {
+        let left = sample().strokes[0]
+        var right = sample().strokes[0]
+        right.transform = CGAffineTransform(translationX: 150, y: 0)
+        let group = [left.groupKey: "one"].merging([right.groupKey: "one"]) { old, _ in old }
+        let layout = InkArrangement(PKDrawing(strokes: [left, right]), groups: group)
+        for mode in [InkArrangement.Mode.spacing, .table] {
+            let result = layout.arranged(mode, factor: 2).strokes
+            XCTAssertEqual(result[1].transform.tx - result[0].transform.tx, 150, accuracy: 0.01)
+        }
+    }
+
+    @MainActor
+    func testSystemNavigationWaitsForLoadButCanLeaveDamagedBoard() throws {
+        try FileManager.default.createDirectory(at: store.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: store.url)
+        let c = CanvasController(store: store)
+        XCTAssertFalse(c.canLeaveAfterLoad)
+        c.restore()
+        XCTAssertFalse(c.ready)
+        XCTAssertTrue(c.canLeaveAfterLoad)
+        XCTAssertEqual(try Data(contentsOf: store.url), Data([0]))
+    }
+
+    @MainActor
+    func testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdf = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+        var file = BoardBlock(kind: .pdf, frame: rect, data: pdf, pdfSizes: [rect.size])
+        var note = sample().strokes[0]
+        note.transform = CGAffineTransform(translationX: -4000, y: -4000)
+        file.pageInk = [0: PKDrawing(strokes: [note]).dataRepresentation()]
+        try store.save(Board(blocks: [file]))
+        let c = CanvasController(store: store)
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        let point = CGPoint(x: c.drawing.bounds.midX, y: c.drawing.bounds.midY)
+        var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        model.update([InkSample(point: point, time: 0, force: 0.5, altitude: .pi / 2, azimuth: 0, roll: 0)], ending: true)
+        c.appendInk(try XCTUnwrap(model.stroke(color: .blue)))
+        for _ in 0..<100 {
+            if c.status == .saved { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(c.status, .saved)
+        let loaded = try store.load()
+        XCTAssertNil(loaded.blocks.first?.pageInk)
+        XCTAssertEqual(loaded.drawing.strokes.count, 2)
+        XCTAssertTrue(loaded.drawing.strokes.last?.hasMilesFootprint == true)
+    }
+}
