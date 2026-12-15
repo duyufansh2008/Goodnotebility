@@ -81,6 +81,9 @@ final class LiveInk {
     private var cue: Timer?
     private var recent: (knot: InkModel.Knot, time: TimeInterval, path: PKStrokePath)?
     private var pressed: (knot: InkModel.Knot, date: Date)?
+    private var nativePrefix: PKDrawing?
+    private var nativeAnchor: TimeInterval?
+    private var nativeRecent: (knot: InkModel.Knot, time: TimeInterval, prefix: PKDrawing)?
     private var consumed = false
     private let prompt = UILabel()
     private let orb: UIVisualEffectView = {
@@ -136,6 +139,7 @@ final class LiveInk {
         orb.layer.removeAllAnimations()
         group.removeAnimation(forKey: "summon")
         group.isHidden = false
+        if nativePrefix != nil { outline.path = nil }
     }
 
     private func showCue(_ knot: InkModel.Knot, in canvas: PKCanvasView) {
@@ -168,9 +172,10 @@ final class LiveInk {
         orb.layer.add(show, forKey: "appear")
         let vanish = CABasicAnimation(keyPath: "transform")
         vanish.fromValue = NSValue(caTransform3D: group.transform)
-        let end = CGAffineTransform(translationX: center.x, y: center.y)
+        // The ink group's anchor is the top left of the current viewport.
+        let end = CGAffineTransform(translationX: (center.x - bounds.minX) * 0.68,
+                                    y: (center.y - bounds.minY) * 0.68)
             .scaledBy(x: z * 0.32, y: z * 0.32)
-            .translatedBy(x: -knot.center.x, y: -knot.center.y)
         vanish.toValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(end))
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = group.opacity
@@ -183,16 +188,29 @@ final class LiveInk {
         group.add(dissolve, forKey: "summon")
     }
 
+    func cancelSummon() {
+        recent = nil
+        nativeRecent = nil
+        if nativePrefix != nil { consumed = false }
+        stopCue()
+    }
+
+    private func stopCue() {
+        cue?.invalidate()
+        cue = nil
+        hideCue()
+        pressed = nil
+        nativePrefix = nil
+        nativeAnchor = nil
+    }
+
     func cancel() {
         frameChanges = InkFrameChanges()
         metal?.hide()
         drawingOnMetal = false
         hold?.invalidate()
         hold = nil
-        cue?.invalidate()
-        cue = nil
-        hideCue()
-        pressed = nil
+        stopCue()
         consumed = false
         expiry?.invalidate()
         expiry = nil
@@ -335,13 +353,82 @@ final class LiveInk {
         hypot(p.x-q.x, p.y-q.y) * zoom > 3
     }
 
+    // PencilKit owns the actual stroke. Only inspect its real samples on a
+    // pause or lift. No second prediction, shape fitting or drawing on move.
+    func observeNative(_ trace: StrokeTrace, in board: CanvasController) {
+        guard let sample = trace.samples.last else { cancel(); return }
+        guard !consumed else { return }
+        let anchor = board.trace.anchorTime
+        guard nativeAnchor != anchor else { return }
+        nativeAnchor = anchor
+        if !orb.isHidden { hideCue() }
+        pressed = nil
+        if nativePrefix == nil {
+            let prefix = board.canvas.drawing
+            nativePrefix = prefix
+            if let last = nativeRecent, sample.time - last.time < 8,
+               hypot(sample.point.x - last.knot.center.x, sample.point.y - last.knot.center.y)
+                    <= last.knot.radius + 6 / board.canvas.zoomScale,
+               let added = BoardStore.verifiedAppend(prefix, after: last.prefix), added.count == 1,
+               let stroke = added.first, last.knot.contains(stroke, zoom: board.canvas.zoomScale) {
+                pressed = (last.knot, stroke.path.creationDate)
+            }
+            nativeRecent = nil
+        }
+        armAssistant(sample, in: board)
+    }
+
+    func finishNative(_ trace: StrokeTrace, in board: CanvasController) {
+        defer { stopCue(); consumed = false }
+        guard !consumed, let nativePrefix, let end = trace.samples.last,
+              let knot = InkModel.inkKnot(in: trace.samples, zoom: board.canvas.zoomScale) else { return }
+        // PencilKit may commit after the touch-end callback. Verify the new
+        // stroke against this prefix only if the next press is inside the knot.
+        nativeRecent = (knot, end.time, nativePrefix)
+    }
+
+    private func nativeCue(in board: CanvasController) -> InkModel.Knot? {
+        let samples = board.trace.stroke.samples
+        let zoom = board.canvas.zoomScale
+        guard board.observesNativeKnot, board.trace.trackingInput,
+              let knot = pressed?.knot ?? InkModel.inkKnot(in: samples, zoom: zoom) else { return nil }
+        let path = CGMutablePath()
+        path.addLines(between: samples.map(\.point))
+        InkLayout.position(group, in: board.canvas.bounds, zoom: zoom)
+        group.opacity = 1
+        outline.strokeColor = board.cursor.color.cgColor
+        outline.lineWidth = board.tools.pen
+        outline.path = path
+        return knot
+    }
+
+    private func consumeNative(_ prefix: PKDrawing, knot: InkModel.Knot, in board: CanvasController) {
+        // Cancel only after the full hold. An early lift must remain normal ink.
+        let gesture = board.canvas.drawingGestureRecognizer
+        if gesture.isEnabled {
+            gesture.isEnabled = false
+            gesture.isEnabled = true
+        }
+        // Some PencilKit versions commit on cancellation. Never pop a stroke
+        // based on its position alone or undo an unrelated edit.
+        guard let added = BoardStore.verifiedAppend(board.canvas.drawing, after: prefix),
+              added.count == 1, let stroke = added.first,
+              knot.contains(stroke, zoom: board.canvas.zoomScale) else { return }
+        var drawing = board.drawing
+        guard drawing.strokes.last?.path.creationDate == stroke.path.creationDate else { return }
+        drawing.strokes.removeLast()
+        board.replaceInk(drawing)
+    }
+
     private func armAssistant(_ sample: InkSample, in board: CanvasController, delay: Double? = nil) {
         cue?.invalidate()
         let wait = delay ?? (sample.force >= 0.68 ? 0.5 : 0.72)
         cue = schedule(sample.time + wait) { [weak board] live in
-            guard let board, board.askGesture, let model = live.model,
-                  let knot = live.pressed?.knot ?? model.inkKnot() else { return }
-            if live.drawingOnMetal {
+            guard let board, board.askGesture, board.trace.trackingInput else { return }
+            let candidate = live.nativePrefix == nil
+                ? (live.pressed?.knot ?? live.model?.inkKnot()) : live.nativeCue(in: board)
+            guard let knot = candidate else { return }
+            if live.drawingOnMetal, let model = live.model {
                 live.metal?.hide()
                 live.drawingOnMetal = false
                 live.renderLayers(model, dirty: 0)
@@ -351,13 +438,16 @@ final class LiveInk {
                 : NSLocalizedString("继续按住，打开助教", comment: "")
             live.showCue(knot, in: board.canvas)
             live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
-                guard let board, board.askGesture, board.view.window != nil,
+                guard let board, board.askGesture, board.trace.trackingInput, board.view.window != nil,
                       board.view.window?.windowScene?.activationState == .foregroundActive else { return }
                 current.consumed = true
                 current.metal?.hide()
                 current.hideCue()
                 current.chunks.forEach { $0.isHidden = true }
                 current.outline.path = nil
+                if let prefix = current.nativePrefix {
+                    current.consumeNative(prefix, knot: knot, in: board)
+                }
                 if let pressed = current.pressed {
                     var drawing = board.drawing
                     guard drawing.strokes.last?.path.creationDate == pressed.date else { return }
@@ -392,6 +482,16 @@ final class LiveInk {
         board.appendInk(stroke)
         if board.askGesture, let knot = model.inkKnot() {
             recent = (knot, end.time, stroke.path)
+        }
+    }
+}
+
+private extension InkModel.Knot {
+    func contains(_ stroke: PKStroke, zoom: CGFloat) -> Bool {
+        let tolerance = radius + 8 / zoom
+        return !stroke.path.isEmpty && stroke.path.allSatisfy { point in
+            let p = point.location.applying(stroke.transform)
+            return abs(p.x - center.x) <= tolerance && abs(p.y - center.y) <= tolerance
         }
     }
 }

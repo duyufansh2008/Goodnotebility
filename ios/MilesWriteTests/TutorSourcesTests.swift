@@ -157,6 +157,12 @@ extension TutorSourcesTests {
         XCTAssertEqual(catalog.references.map(\.blockID), photos.map(\.id))
         XCTAssertEqual(Set(catalog.references.map(\.label)).count, 4)
         XCTAssertEqual(Set(catalog.reads.compactMap { $0["image"] as? String }).count, 4)
+        var previous = TutorCitationHistory()
+        XCTAssertEqual(try previous.merge(catalog), [1, 2, 3, 4])
+        XCTAssertEqual(try previous.merge(catalog), [1, 2, 3, 4])
+        XCTAssertThrowsError(try previous.validate(Array(photos.dropLast())))
+        XCTAssertNoThrow(try previous.validate(photos))
+        XCTAssertEqual(catalog.citedAnswer("[[cite:4:1]][[cite:1:1]]", labels: [4, 3, 2, 1]), "〔4〕〔1〕")
         XCTAssertEqual(catalog.citedAnswer("[[cite:4:1]][[cite:1:1]]"), "〔1〕〔4〕")
         let profile = try TutorProfile(endpoint: "https://provider.invalid", key: UUID().uuidString,
                                        assistant: "test", naming: "test")
@@ -169,8 +175,26 @@ extension TutorSourcesTests {
         try await single.prefetch(question: "只看第二张照片", current: photos)
         XCTAssertEqual(single.references.map(\.blockID), [photos[1].id])
         var byTool = TutorCatalog(photos, visible: screen, adaptive: true)
-        try await byTool.inspectRequested(["ref": 1, "page": 1], current: photos, allowedVideo: nil)
+        let requests: [TutorJSON] = (1...4).map { ["kind": "inspect", "ref": $0, "page": 1] }
+        let added = try await byTool.inspectBatch(requests, current: photos)
+        XCTAssertTrue(added)
         XCTAssertEqual(byTool.references.count, 4)
+        XCTAssertEqual(byTool.citedAnswer("[[cite:4:1]] [[cite:1:1]] [[cite:5:1]]"), "〔1〕 〔4〕 ")
+        let repeated = try await byTool.inspectBatch(requests, current: photos)
+        XCTAssertFalse(repeated)
+        XCTAssertEqual(byTool.reads.count, 4)
+        var followup = body
+        followup["answerFromReads"] = true
+        let final = try TutorProvider.payload(profile, naming: false, body: followup)
+        XCTAssertNil(final["tools"])
+        let messagesAfter = try XCTUnwrap(final["messages"] as? [TutorJSON])
+        let supplied = try XCTUnwrap(messagesAfter.last?["content"] as? [TutorJSON])
+        XCTAssertEqual(supplied.filter { $0["type"] as? String == "image_url" }.count, 5)
+        var invalid = TutorCatalog(photos, visible: screen, adaptive: true)
+        do {
+            _ = try await invalid.inspectBatch(requests + [["kind": "inspect", "ref": 99, "page": 1]], current: photos)
+            XCTFail("A bad source invalidates the whole batch")
+        } catch { XCTAssertTrue(invalid.reads.isEmpty) }
         XCTAssertThrowsError(try byTool.check(current: Array(photos.dropFirst())))
     }
 }

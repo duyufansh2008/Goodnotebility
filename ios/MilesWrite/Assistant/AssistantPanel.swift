@@ -77,6 +77,7 @@ struct AssistantPanel: View {
     @State private var confirmFormula = false
     @State private var following = true
     @State private var interrupted = ""
+    @State private var partialCitations = TutorCitationHistory()
     @State private var mediaSeconds: Double?
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
@@ -421,7 +422,7 @@ struct AssistantPanel: View {
                             }
                             if delivery.retry != nil && request == nil {
                                 HStack {
-                                    Button("放弃") { delivery.retry = nil; errorText = "" }
+                                    Button("放弃") { delivery.retry = nil; interrupted = ""; errorText = "" }
                                     Button("重试", systemImage: "arrow.clockwise") {
                                         send(input: outgoing)
                                     }.accessibilityIdentifier("chat-retry")
@@ -429,17 +430,15 @@ struct AssistantPanel: View {
                             }
                         }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    if !interrupted.isEmpty {
+                    if !interrupted.isEmpty, let retry = delivery.retry {
                         GroupBox("未完成的回答") {
-                            Text(verbatim: interrupted).textSelection(.enabled)
+                            TutorMarkdown(source: interrupted, streaming: true)
                             Button("继续回答") {
-                                let prior = delivery.retry?.question ?? message
-                                message = String(localized: "接着上次未完成的回答继续") + "\n" + prior.tutorLimit(700) + "\n" + String(interrupted.suffix(500))
-                                interrupted = ""
+                                send(input: retry.continuing(interrupted))
                             }.disabled(request != nil)
                         }
                     }
-                    if !partial.isEmpty { Text(verbatim: TutorFocus.clean(partial)).textSelection(.enabled) }
+                    if !partial.isEmpty { TutorMarkdown(source: partial, streaming: true) }
                     if !status.isEmpty { HStack { ProgressView(); Text(LocalizedStringKey(status)).foregroundStyle(.secondary) } }
                     if let edit {
                         GroupBox("待确认的修改") {
@@ -709,7 +708,7 @@ struct AssistantPanel: View {
         status = ""
         if !partial.isEmpty { interrupted = partial }
         partial = ""
-        if let restored = delivery.cancel(hasDraft: !message.isEmpty || !pages.isEmpty) {
+        if let restored = delivery.cancel(hasDraft: !message.isEmpty || !pages.isEmpty || !interrupted.isEmpty) {
             message = restored.text
             pages = restored.pages
             fileName = restored.name
@@ -768,7 +767,9 @@ struct AssistantPanel: View {
         let searchEnabled = includeBoard && !textOnly && selection == nil
         let workspaceSearch = searchEnabled && inspect
         interrupted = ""
-        partial = ""
+        let retained = outgoing.previousAnswer.isEmpty ? TutorCitationHistory() : partialCitations
+        partialCitations = retained
+        partial = outgoing.previousAnswer
         edit = nil
         if input == nil {
             message = ""
@@ -781,6 +782,8 @@ struct AssistantPanel: View {
         do { route = try TutorRoute(account: account) }
         catch {
             delivery.fail()
+            interrupted = partial
+            partial = ""
             errorText = error.localizedDescription
             if !account.workspaceLocked { modelSettings = true }
             return
@@ -830,6 +833,7 @@ struct AssistantPanel: View {
                 summary = memory.guidance(patterns ?? [], question: question)
             }
             let contextNotes = [includeMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
+            try retained.validate(blocks())
             let available = searchEnabled ? blocks() : []
             let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: viewport())
             var catalog = TutorCatalog(files, question: question, visible: viewport(), selectedID: selectedID, adaptive: true)
@@ -853,6 +857,7 @@ struct AssistantPanel: View {
                 .filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
             var calls = 0, sentBytes = 0
             var retriedPhotos = false
+            var answerFromReads = false
             while true {
                 try Task.checkCancellation()
                 try route.check(account)
@@ -863,7 +868,7 @@ struct AssistantPanel: View {
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var first: Int?
                 let summarize = collect && (QuestionIntake.problem(question) || selection != nil)
-                var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(question) : question, "language": Tutor.language,
+                var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(outgoing.prompt) : outgoing.prompt, "language": Tutor.language,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if let picture { body["image"] = picture }
@@ -871,10 +876,16 @@ struct AssistantPanel: View {
                 else { body["textOnly"] = true }
                 if !study.isEmpty { body["study"] = study }
                 if !catalog.items.isEmpty || !catalog.excerpts.isEmpty { body["board"] = catalog.json }
+                if answerFromReads { body["answerFromReads"] = true }
+                var combined = retained
+                let labels = try combined.merge(catalog)
+                let citations = combined
                 let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
                     if !Task.isCancelled && delivery.pending?.id == outgoing.id {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
-                        partial = progress
+                        let visible = catalog.citedAnswer(TutorFocus.clean(progress), labels: labels)
+                        partialCitations = citations
+                        partial = outgoing.joined(visible).tutorLimit(64_000)
                         status = "回答中"
                     }
                 }
@@ -884,11 +895,11 @@ struct AssistantPanel: View {
                 calls += reply.requestCount
                 sentBytes += reply.requestBytes
                 if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
-                if reply.proposal == nil, !retriedPhotos, outgoing.pages.isEmpty,
+                if reply.proposal == nil, !answerFromReads, !retriedPhotos, outgoing.pages.isEmpty,
                    TutorSources.requestedPages(question).isEmpty, TutorPhotos.insufficient(reply.answer) {
                     retriedPhotos = true
                     if try await catalog.readPhotos(current: blocks(), missingEvidence: true) {
-                        partial = ""
+                        partial = outgoing.previousAnswer
                         status = "正在查看资料"
                         continue
                     }
@@ -896,22 +907,25 @@ struct AssistantPanel: View {
                 var answer = reply.answer
                 var output: BoardBlock?
                 if let value = reply.proposal {
+                    guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
                     switch value["kind"] as? String {
                     case "search":
-                        partial = ""
                         status = "正在检索相关页"
                         try await catalog.searchRequested(value, current: blocks())
                         try catalog.check(current: blocks())
+                        partial = outgoing.previousAnswer
                         continue
                     case "inspect", "read_pages":
-                        partial = ""
                         status = "正在查看资料"
-                        if value["kind"] as? String == "read_pages" {
-                            try await catalog.readPages(value, current: blocks())
-                        } else {
-                            try await catalog.inspectRequested(value, current: blocks(), allowedVideo: nil)
-                        }
+                        let added = try await catalog.inspectBatch([value] + reply.additionalReads, current: blocks())
                         try catalog.check(current: blocks())
+                        // A previous group read can already satisfy the entire request.
+                        // Finish with the same evidence and no tools, at most once.
+                        if !added {
+                            guard route.personal != nil else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                            answerFromReads = true
+                        }
+                        partial = outgoing.previousAnswer
                         continue
                     case "edit":
                         edit = try catalog.edit(value, current: blocks())
@@ -927,17 +941,22 @@ struct AssistantPanel: View {
                         }
                     }
                 }
-                if reply.proposal == nil && !catalog.items.isEmpty { answer = catalog.citedAnswer(answer) }
+                try retained.validate(blocks())
+                if reply.proposal == nil { answer = catalog.citedAnswer(answer, labels: labels) }
                 let marked = selection?.correction(in: answer)
                 if selection != nil { answer = TutorFocus.clean(answer) }
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
+                if reply.proposal == nil {
+                    answer = outgoing.joined(answer)
+                    guard answer.utf16.count <= 64_000 else { throw TutorError("接口返回的内容过大。") }
+                }
                 var diagram: TutorDiagram?
                 if let paths = reply.proposal?["diagram"] as? TutorJSON, output?.kind == .image {
                     diagram = try JSONDecoder().decode(TutorDiagram.self, from: JSONSerialization.data(withJSONObject: paths))
                 } else if reply.proposal?["kind"] as? String == "previous" { diagram = thread.turns.last?.diagram }
                 let turn = TutorTurn(id: outgoing.id, question: question, answer: answer,
-                                     sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + catalog.sources, output: output,
-                                     references: catalog.references, isEdit: edit != nil, providerID: route.providerID,
+                                     sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + citations.references.map(\.label), output: output,
+                                     references: citations.references, isEdit: edit != nil, providerID: route.providerID,
                                      snippets: catalog.excerpts, anchor: marked ?? selection?.ink.bounds, diagram: diagram,
                                      sourceFocusID: selection?.id,
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),

@@ -301,6 +301,7 @@ private struct TutorChart: View {
 
 struct TutorMarkdown: View {
     let source: String
+    var streaming = false
 
     enum Part: Equatable {
         case paragraph(String)
@@ -308,10 +309,45 @@ struct TutorMarkdown: View {
         case code(String)
     }
 
-    nonisolated static func parts(_ input: String) -> [Part] {
+    // Keep the full reply for continuation and final interactive cards. Only
+    // the display copy waits for complete citations, formulas and table rows.
+    nonisolated static func preview(_ source: String) -> String {
+        var text = source
+        let fence = String(repeating: "\u{60}", count: 3)
+        if let open = text.range(of: fence + "openui", options: .caseInsensitive) {
+            let end = text.range(of: fence, range: open.upperBound..<text.endIndex)?.upperBound ?? text.endIndex
+            text.removeSubrange(open.lowerBound..<end)
+        }
+        if let start = text.range(of: "[[", options: .backwards) {
+            let tail = text[start.lowerBound...]
+            if "[[cite:".hasPrefix(tail) || "[[row:".hasPrefix(tail) ||
+                ((tail.hasPrefix("[[cite:") || tail.hasPrefix("[[row:")) && !tail.contains("]]")) {
+                text.removeSubrange(start.lowerBound...)
+            }
+        }
+        // Keep ordinary currency amounts visible while waiting for TeX delimiters.
+        for (open, close) in [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)")] {
+            guard let start = text.range(of: open, options: .backwards) else { continue }
+            let unfinished = open == close
+                ? text.components(separatedBy: open).count.isMultiple(of: 2)
+                : !text[start.upperBound...].contains(close)
+            if unfinished { text.removeSubrange(start.lowerBound...) }
+        }
+        if let start = text.lastIndex(of: "$") {
+            let rest = text[text.index(after: start)...]
+            if rest.hasPrefix("\\") && !rest.contains("\n") { text.removeSubrange(start...) }
+        }
+        return text
+    }
+
+    nonisolated static func parts(_ input: String, streaming: Bool = false) -> [Part] {
         let fence = String(repeating: "\u{60}", count: 3)
         guard input.contains("|") || input.contains(fence) else { return [.paragraph(input)] }
-        let lines = input.components(separatedBy: "\n")
+        var lines = input.components(separatedBy: "\n")
+        if streaming, let tail = lines.last?.tutorTrim, tail.hasPrefix("|"),
+           tail == "|" || !tail.hasSuffix("|") {
+            lines.removeLast()
+        }
         var result: [Part] = [], body: [String] = []
         var index = 0
         func flush() {
@@ -342,11 +378,17 @@ struct TutorMarkdown: View {
                 break
             }
             let line = lines[index]
+            if streaming, line.tutorTrim.hasPrefix("|"),
+               index == lines.count - 1 || (index == lines.count - 2 && lines.last == "") { break }
             if line.tutorTrim.hasPrefix(fence),
                let end = lines[(index+1)...].firstIndex(where: { $0.tutorTrim == fence }) {
                 flush()
                 result.append(.code(lines[(index+1)..<end].joined(separator: "\n")))
                 index = end + 1
+            } else if streaming, line.tutorTrim.hasPrefix(fence) {
+                flush()
+                result.append(.code(lines[(index+1)...].joined(separator: "\n")))
+                break
             } else if index + 1 < lines.count, let headings = cells(line),
                       let divider = cells(lines[index+1]), headings.count == divider.count,
                       divider.allSatisfy({ $0.range(of: #"^:?-{3,}:?$"#, options: .regularExpression) != nil }) {
@@ -358,6 +400,10 @@ struct TutorMarkdown: View {
                     index += 1
                 }
                 result.append(.table(rows))
+            } else if streaming, index + 2 == lines.count, line.tutorTrim.hasPrefix("|"),
+                      lines[index + 1].allSatisfy({ "|-: \t".contains($0) }) {
+                // A divider like |---| can still be the first cell of three.
+                break
             } else { body.append(line); index += 1 }
         }
         flush()
@@ -365,7 +411,7 @@ struct TutorMarkdown: View {
     }
 
     var body: some View {
-        let entries = Self.parts(source)
+        let entries = Self.parts(streaming ? Self.preview(source) : source, streaming: streaming)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(entries.indices, id: \.self) { index in
                 switch entries[index] {

@@ -185,7 +185,12 @@ extension InkModel {
 
     /// Match the compact loop/tangle detector used to summon the Web assistant.
     func inkKnot() -> Knot? {
-        guard instrument != .eraser, (8...6000).contains(raw.count) else { return nil }
+        guard instrument != .eraser else { return nil }
+        return Self.inkKnot(in: raw, zoom: zoom)
+    }
+
+    static func inkKnot(in raw: [InkSample], zoom: CGFloat) -> Knot? {
+        guard (8...6000).contains(raw.count), zoom.isFinite, zoom > 0 else { return nil }
         let bounds = Self.envelope(raw.map(\.point))
         let diameter = max(bounds.width, bounds.height)
         guard diameter * zoom >= 7, diameter * zoom <= 76,

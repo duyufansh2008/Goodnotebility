@@ -5,8 +5,27 @@ struct TutorInput: Identifiable, Equatable {
     let text: String
     var name = ""
     var pages: [String] = []
+    var previousAnswer = ""
     var isEmpty: Bool { text.tutorTrim.isEmpty && pages.isEmpty }
     var question: String { text.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : text.tutorTrim }
+
+    // Keep instructions out of the composer, the question book and retries.
+    var prompt: String {
+        guard !previousAnswer.isEmpty else { return question }
+        let suffix = "\n" + String(localized: "接着上次未完成的回答继续") + "\n" + String(previousAnswer.suffix(500)).tutorLimit(1000)
+        return question.tutorLimit(2000 - suffix.utf16.count) + suffix
+    }
+
+    func continuing(_ answer: String) -> Self {
+        var input = self
+        input.previousAnswer = answer
+        return input
+    }
+
+    func joined(_ answer: String) -> String {
+        guard !previousAnswer.isEmpty, !answer.hasPrefix(previousAnswer) else { return answer }
+        return previousAnswer + answer
+    }
 }
 
 struct TutorDelivery {

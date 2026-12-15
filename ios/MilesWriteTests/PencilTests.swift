@@ -531,6 +531,61 @@ extension PencilTests {
     }
 
     @MainActor
+    func testNativePenCanSummonWithoutChangingInkOrLeavingHover() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = CanvasController(store: BoardStore(url: path))
+        c.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        c.view.layoutIfNeeded()
+        if !c.ready { c.restore() }
+        let standalone = PKCanvasView()
+        let cursor = PencilCursor()
+        cursor.attach(to: standalone)
+        let tip = try XCTUnwrap(standalone.layer.sublayers?.last as? CAShapeLayer)
+        tip.path = UIBezierPath(ovalIn: CGRect(x: 10, y: 20, width: 4, height: 4)).cgPath
+        tip.shadowPath = tip.path
+        cursor.inContact = true
+        XCTAssertNil(tip.path)
+        XCTAssertNil(tip.shadowPath)
+        for style in ["单线", "毛笔"] {
+            c.tools.style = style
+            XCTAssertTrue(c.observesNativeKnot)
+            XCTAssertFalse(c.trace.ownsContact)
+            XCTAssertFalse(c.trace.needsPredictions)
+            c.trace.onContactChanged?(true)
+            XCTAssertTrue(c.cursor.inContact)
+            c.trace.onContactChanged?(false)
+            XCTAssertFalse(c.cursor.inContact)
+            c.askGesture = false
+            XCTAssertFalse(c.observesNativeKnot)
+            c.askGesture = true
+        }
+        for zoom: CGFloat in [0.36, 0.62, 1, 2] {
+            c.setZoom(zoom)
+            let center = CGPoint(x: 8400, y: 9600)
+            c.go(to: center, animated: false)
+            XCTAssertGreaterThan(c.canvas.contentSize.width, c.canvas.bounds.maxX)
+            XCTAssertGreaterThan(c.canvas.contentSize.height, c.canvas.bounds.maxY)
+            XCTAssertEqual(c.boardCenter.x, center.x, accuracy: 2)
+            XCTAssertEqual(c.boardCenter.y, center.y, accuracy: 2)
+            var samples = [InkSample]()
+            for i in 0...48 {
+                let t = CGFloat(i) * .pi / 12
+                let point = CGPoint(x: center.x + cos(t) * 12 / zoom, y: center.y + sin(t) * 12 / zoom)
+                samples.append(InkSample(point: point, time: Double(i) / 120, force: 0.5, altitude: 1, azimuth: 0, roll: 0))
+            }
+            let knot = try XCTUnwrap(InkModel.inkKnot(in: samples, zoom: zoom))
+            XCTAssertEqual(knot.center.x, center.x, accuracy: 0.01)
+            XCTAssertEqual(knot.center.y, center.y, accuracy: 0.01)
+            XCTAssertNil(InkModel.inkKnot(in: Array(samples.prefix(5)), zoom: zoom))
+        }
+        c.instrument = .eraser
+        XCTAssertFalse(c.observesNativeKnot)
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.meter.stop()
+    }
+
+    @MainActor
     func testIdleMonitorAndNativeToolPredictionPolicy() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }

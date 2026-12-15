@@ -81,8 +81,20 @@ struct TutorFrame<Content: View>: View {
         .onChange(of: placement, initial: true) { _, _ in
             save(.placed(at: anchor, viewport: board.visible, zoom: zoom, screen: screen))
         }
-        .task {
+        .task(id: placement) {
             board.followsViewport = true
+            if anchor != nil && !reduced {
+                visible = false
+                line = 0
+                detail = 0
+                do {
+                    try await Task.sleep(for: .milliseconds(16))
+                    withAnimation(.easeInOut(duration: 0.26)) { line = 1 }
+                    try await Task.sleep(for: .milliseconds(220))
+                    withAnimation(.easeOut(duration: 0.15)) { detail = 1 }
+                    try await Task.sleep(for: .milliseconds(135))
+                } catch { return }
+            }
             withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { visible = true }
         }
         .onDisappear { board.followsViewport = false }

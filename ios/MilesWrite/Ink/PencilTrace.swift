@@ -9,13 +9,15 @@ final class PencilTrace: UIGestureRecognizer {
     private var tracked: UITouch? {
         didSet {
             if (tracked != nil) != (oldValue != nil) {
+                onContactChanged?(tracked != nil)
                 LocalWorkScheduler.shared.contact(self, active: tracked != nil)
             }
         }
     }
     private var anchor: CGPoint?
-    private var anchorTime = TimeInterval.zero
+    private(set) var anchorTime = TimeInterval.zero
     private var trackingPencil = false
+    var onContactChanged: ((Bool) -> Void)?
     var onUpdate: ((StrokeTrace) -> Void)?
     var onEnd: ((StrokeTrace, Bool) -> Void)?
     var includeFinger = false
@@ -157,7 +159,12 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     var tool = Instrument.pen
     private var tracker = InkModel.Cursor()
     var color = UIColor.black
-    var hoverEnabled = true
+    var hoverEnabled = true {
+        didSet { if !hoverEnabled && oldValue { hideTip() } }
+    }
+    var inContact = false {
+        didSet { if inContact { hideTip() } }
+    }
     var onAction: ((UIPencilPreferredAction, CGPoint?, Bool) -> Void)?
     private(set) var hoverHeight: CGFloat?
     private(set) var rollAngle: CGFloat = 0
@@ -179,6 +186,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
 
     @objc private func hovering(_ event: UIHoverGestureRecognizer) {
         guard let canvas else { return }
+        guard !inContact else { return }
         var allowed = hoverEnabled && tool != .eraser
         if #available(iOS 17.5, *) {
             allowed = allowed && UIPencilInteraction.prefersHoverToolPreview
@@ -225,7 +233,17 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
         CATransaction.commit()
     }
 
-    func hideTip() { tip.path = nil; tip.shadowPath = nil; lastHover = nil; tracker = InkModel.Cursor() }
+    func hideTip() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tip.removeAllAnimations()
+        tip.path = nil
+        tip.shadowPath = nil
+        CATransaction.commit()
+        hoverHeight = nil
+        lastHover = nil
+        tracker = InkModel.Cursor()
+    }
 
     func confirmShape(at point: CGPoint) {
         if #available(iOS 17.5, *) {

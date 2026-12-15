@@ -40,46 +40,85 @@ struct TutorCompletion {
         }
     }
 
-    private var answer = ""
-    private var name = ""
-    private var arguments = ""
+    private struct Call {
+        var id: String?
+        var name = ""
+        var arguments = ""
+    }
+    static let maxCalls = 16
+    private var calls = [Int: Call]()
+    private var argumentBytes = 0
+    private(set) var answer = ""
     private var reason: String?
-    private var lastUpdate = 0
+    private var nextUpdate: TimeInterval = 0
     private(set) var done = false
+
+    private mutating func append(_ fragments: [TutorJSON]) throws {
+        for fragment in fragments {
+            let index = fragment["index"] as? Int ?? (fragments.count == 1 ? 0 : -1)
+            guard (0..<Self.maxCalls).contains(index) else { throw TutorError() }
+            var call = calls[index] ?? Call()
+            if let id = fragment["id"] as? String, !id.isEmpty {
+                guard call.id == nil || call.id == id else { throw TutorError() }
+                call.id = id
+            }
+            let function = fragment["function"] as? TutorJSON
+            if let name = function?["name"] as? String, name != call.name { call.name += name }
+            if let args = function?["arguments"] as? String {
+                argumentBytes += args.utf8.count
+                call.arguments += args
+            }
+            guard call.name.utf8.count <= 32, argumentBytes <= 262_144 else { throw TutorError("接口返回的内容过大。") }
+            calls[index] = call
+        }
+    }
 
     mutating func feed(_ line: Data) throws -> String? {
         guard !done, let source = String(data: line, encoding: .utf8) else { throw TutorError() }
         guard source.hasPrefix("data:") else { return nil }
         let data = String(source.dropFirst(5)).tutorTrim
+        if data.isEmpty { return nil }
         if data == "[DONE]" { done = true; return nil }
-        guard let event = try JSONSerialization.jsonObject(with: Data(data.utf8)) as? TutorJSON,
-              event["error"] == nil, let choices = event["choices"] as? [TutorJSON] else { throw TutorError() }
-        guard let choice = choices.first else { return nil } // optional usage event
-        guard reason == nil, (choice["index"] as? Int ?? 0) == 0 else { throw TutorError() }
-        reason = choice["finish_reason"] as? String
-        let delta = choice["delta"] as? TutorJSON ?? [:]
-        if let calls = delta["tool_calls"] as? [TutorJSON], !calls.isEmpty {
-            guard calls.count == 1, (calls[0]["index"] as? Int ?? 0) == 0,
-                  let function = calls[0]["function"] as? TutorJSON else { throw TutorError() }
-            name += function["name"] as? String ?? ""
-            arguments += function["arguments"] as? String ?? ""
-            guard name.utf8.count <= 32, arguments.utf8.count <= 262_144 else { throw TutorError() }
+        guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? TutorJSON,
+              event["error"] == nil else { throw TutorError("回答已中断") }
+        guard let choices = event["choices"] as? [TutorJSON] else {
+            if event["usage"] != nil { return nil }
+            throw TutorError()
         }
-        guard let part = delta["content"] as? String, !part.isEmpty else { return nil }
+        guard let choice = choices.first else { return nil }
+        guard (choice["index"] as? Int ?? 0) == 0 else { throw TutorError() }
+        let finish = choice["finish_reason"] as? String
+        let delta = choice["delta"] as? TutorJSON ?? [:]
+        let part = delta["content"] as? String ?? ""
+        let fragments = delta["tool_calls"] as? [TutorJSON] ?? []
+        if let reason {
+            // A trailing usage/empty stop frame must never repeat or extend the answer.
+            guard part.isEmpty, fragments.isEmpty, finish == nil || finish == reason else { throw TutorError() }
+            return nil
+        }
+        if let finish, !finish.isEmpty { reason = finish }
+        try append(fragments)
+        guard !part.isEmpty else { return nil }
         answer += part
-        let size = answer.utf16.count
-        guard size <= 64_000 else { throw TutorError() }
-        guard lastUpdate == 0 || size - lastUpdate >= 24 else { return nil }
-        lastUpdate = size
+        guard answer.utf16.count <= 64_000 else { throw TutorError("接口返回的内容过大。") }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextUpdate else { return nil }
+        nextUpdate = now + 0.08
         return answer
     }
 
     func finish() throws -> Data {
-        guard done || reason != nil, reason == nil || reason == "stop" || reason == "tool_calls" else { throw TutorError() }
+        guard done || reason != nil else { throw TutorError("连接已中断，请重试") }
+        guard reason == nil || reason == "stop" || reason == "tool_calls" else { throw TutorError("回答已中断") }
         var message: TutorJSON = ["content": answer]
-        if reason == "tool_calls" || !name.isEmpty || !arguments.isEmpty {
-            guard !name.isEmpty, !arguments.isEmpty else { throw TutorError() }
-            message["tool_calls"] = [["function": ["name": name, "arguments": arguments]]]
+        if reason == "tool_calls" || !calls.isEmpty {
+            guard !calls.isEmpty else { throw TutorError("回答已中断") }
+            message["tool_calls"] = try (0..<calls.count).map { index -> TutorJSON in
+                guard let call = calls[index], !call.name.isEmpty, !call.arguments.isEmpty else {
+                    throw TutorError("回答已中断")
+                }
+                return ["function": ["name": call.name, "arguments": call.arguments]]
+            }
         }
         return try JSONSerialization.data(withJSONObject: ["choices": [["message": message]]])
     }

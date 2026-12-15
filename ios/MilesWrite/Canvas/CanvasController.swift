@@ -185,7 +185,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var lowPower = false {
         didSet { meter.lowPower = lowPower }
     }
-    var askGesture = true
+    var askGesture = true {
+        didSet { if oldValue && !askGesture { liveInk.cancelSummon() } }
+    }
     var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
     // Rendering, hit testing and tools share one editable subset. Only a complete
@@ -340,6 +342,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             self.liveInk.displayPending(interval: interval, meter: self.meter)
         }
         trace.boardCanvas = canvas
+        trace.onContactChanged = { [weak self] active in self?.cursor.inContact = active }
         tiles.attach(inkSurface)
         liveInk.attach(to: inkSurface)
         trace.onUpdate = { [weak self] samples in
@@ -355,9 +358,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 self.erase(samples, commit: false)
                 return
             }
-            guard self.usesWebInk else { return }
-            self.cursor.hideTip()
-            self.liveInk.update(samples, in: self)
+            if self.usesWebInk {
+                self.liveInk.update(samples, in: self)
+            } else if self.observesNativeKnot {
+                self.liveInk.observeNative(samples, in: self)
+            }
         }
         trace.onEnd = { [weak self] samples, _ in
             guard let self, self.ready else { return }
@@ -365,8 +370,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if self.meter.enabled && !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
             if self.instrument == .eraser { self.erase(samples, commit: true); return }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
-            guard self.usesWebInk else { return }
-            self.liveInk.finish(samples, in: self)
+            if self.usesWebInk {
+                self.liveInk.finish(samples, in: self)
+            } else if self.observesNativeKnot {
+                self.liveInk.finishNative(samples, in: self)
+            }
         }
         // Observe contact at the desk boundary, independent of PKCanvasView's
         // internal gesture setup and the drawing-enabled state of its current tool.
@@ -414,6 +422,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func alignInkSurface() {
+        // Insets make empty space scrollable, but only contentSize gives
+        // PencilKit a drawable region. Grow outside of an active stroke.
+        if ready, !applyingViewport, !trace.trackingInput {
+            let size = InkLayout.expandedSize(canvas.contentSize, viewport: canvas.bounds)
+            if size != canvas.contentSize {
+                applyingViewport = true
+                let offset = canvas.contentOffset
+                UIView.performWithoutAnimation {
+                    canvas.contentSize = size
+                    if canvas.contentOffset != offset { canvas.contentOffset = offset }
+                }
+                applyingViewport = false
+            }
+        }
         guard inkSurface.bounds != canvas.bounds else { return }
         UIView.performWithoutAnimation { inkSurface.bounds = canvas.bounds }
     }
@@ -538,6 +560,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     var usesWebInk: Bool {
         !canvas.isRulerActive && (instrument == .marker || (instrument == .pen && tools.style == "铅笔"))
+    }
+
+    var observesNativeKnot: Bool {
+        askGesture && instrument == .pen && !canvas.isRulerActive && !usesWebInk
     }
 
     // PencilKit continues to own native strokes and the single eraser cursor.
