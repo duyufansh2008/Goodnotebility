@@ -182,3 +182,107 @@ final class TutorPracticeTests: XCTestCase {
         XCTAssertTrue(reopened.isEmpty)
     }
 }
+
+extension TutorPracticeTests {
+    func testSameProblemReconcilesDraftPhotosAndStudentWork() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        let original = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "计算 -2 + 4？",
+                                    reason: "", solution: "", outcome: .unanswered)
+        try await store.change(scope, previous: nil, new: original)
+        let page = QuestionPicture(data: Data([1, 2]), kind: .pdf, page: 6)
+        let work = QuestionPicture(data: Data([3, 4]), kind: .capture)
+        var turns = [TutorTurn]()
+        for value in [5, 6] {
+            let draft = TutorTurn(question: "我做的对吗？", answer: "", sources: [], output: nil)
+            try await store.pending(draft, in: scope, book: book, prior: nil)
+            let response = "**原题：** 计算 −2+4\n手写提取：\n-2+4\n=\(value)\n错因：丢了负号\n订正：2"
+            let turn = TutorTurn(id: draft.id, question: draft.question, answer: response, sources: [], output: nil)
+            turns.append(turn)
+            for _ in 0..<2 {
+                try await store.intake(turn, in: scope, book: book, prior: nil, useMemory: false, pictures: [page, work])
+            }
+        }
+        let saved = try await store.read(scope)
+        XCTAssertEqual(saved.map(\.id), [original.id])
+        let result = try XCTUnwrap(saved.first)
+        XCTAssertEqual(result.attempts?.map(\.response), ["-2+4\n=5", "-2+4\n=6"])
+        XCTAssertEqual(result.reason, "丢了负号")
+        XCTAssertEqual(result.state, .wrong)
+        let pictures = try await store.pictures(scope, id: result.id)
+        XCTAssertEqual(pictures, [page, work])
+        let faces = try await store.previews(scope)
+        XCTAssertNil(faces.first?.extractedWork)
+        let positive = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "计算 2+4", reason: "", solution: "6")
+        try await store.change(scope, previous: nil, new: positive, photo: page)
+        try await store.change(scope, previous: result, new: nil)
+        try await store.importThread(TutorThread(turns: turns), book: book, scope: scope)
+        let kept = try await store.read(scope)
+        XCTAssertEqual(kept.map(\.id), [positive.id])
+        let shared = try await store.pictures(scope, id: positive.id)
+        XCTAssertEqual(shared, [page])
+        let deleted = try await store.pictures(scope, id: result.id)
+        XCTAssertTrue(deleted.isEmpty)
+    }
+
+    func testMultiProblemFeedbackAndTypedAnswersStaySeparate() {
+        let book = UUID()
+        let reply = "原题：计算 2+3\n手写提取：4\n错因：少加了 1\n订正：5\n原题：计算 8+10\n手写提取：18"
+        let turn = TutorTurn(question: "我的答案对吗？", answer: reply, sources: ["PDF"], output: nil)
+        let cards = QuestionIntake.events(turn, book: book).map(\.card)
+        XCTAssertEqual(cards.map(\.reason), ["少加了 1", ""])
+        XCTAssertEqual(cards.map(\.attempt), ["4", "18"])
+        XCTAssertEqual(cards.map(\.solution), ["5", ""])
+        let check = TutorTurn(question: "我的答案对吗？", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(check, book: book).first?.card.attempt, "")
+        let typed = TutorTurn(question: "我的答案是 -6，帮我批改", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(typed, book: book).first?.card.attempt, "-6")
+    }
+
+    func testStudentWorkStopsBeforeTutorSolution() {
+        for title in ["Solution:", "**Solution:**", "解析：", "答案："] {
+            let result = QuestionExtraction.parse("Student work: x = 1\n" + title + "\nx = 2")
+            XCTAssertEqual(result.first?.work, "x = 1")
+        }
+        for prompt in ["这题 x=2 对吗？", "请帮我解答这道题？"] {
+            let turn = TutorTurn(question: prompt, answer: "请补充题干", sources: ["PDF"], output: nil)
+            XCTAssertTrue(QuestionIntake.events(turn, book: UUID()).first?.card.needsEvidence == true)
+        }
+    }
+
+    func testAmbiguousQuestionNeedsMatchingImage() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        for byte: UInt8 in [1, 2, 2] {
+            let turn = TutorTurn(question: "我做的对吗？", answer: "请补充题干", sources: [], output: nil)
+            try await store.intake(turn, in: scope, book: book, prior: nil, useMemory: false,
+                                   pictures: [QuestionPicture(data: Data([byte]), kind: .photo)])
+        }
+        let cards = try await store.read(scope)
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertTrue(cards.allSatisfy { $0.attempt.isEmpty && $0.reason.isEmpty })
+    }
+
+    @MainActor
+    func testCenterFirstStrokeUsesTimeAndTransform() {
+        func stroke(_ seconds: Double, _ x: CGFloat) -> PKStroke {
+            let samples = [x, x + 1].map {
+                PKStrokePoint(location: CGPoint(x: $0, y: 42), timeOffset: 0,
+                              size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+            let path = PKStrokePath(controlPoints: samples, creationDate: Date(timeIntervalSinceReferenceDate: seconds))
+            return PKStroke(ink: PKInk(.pen, color: .black), path: path,
+                            transform: CGAffineTransform(translationX: 10, y: 20))
+        }
+        XCTAssertNil(CanvasController.firstInkPoint([]))
+        var erased = stroke(0, 10)
+        erased.mask = UIBezierPath(rect: CGRect(x: 200, y: 200, width: 10, height: 10))
+        XCTAssertEqual(CanvasController.firstInkPoint([erased, stroke(5, 100)]), CGPoint(x: 110, y: 62))
+        let point = CanvasController.firstInkPoint([stroke(5, 100), stroke(1, 25)])
+        XCTAssertEqual(point, CGPoint(x: 35, y: 62))
+    }
+}

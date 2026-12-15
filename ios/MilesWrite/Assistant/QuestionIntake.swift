@@ -46,54 +46,80 @@ enum QuestionIntake {
     static func formatted(_ question: String) -> String {
         let extra = """
 
-        For study problems only, identify each original problem and topic in the answer language. When checking the student's own work, only for a definite error include separate lines for Original problem, Topic, Mistake and Correction (原题、知识点、错因、订正). Never infer an error from asking a question. Preserve requested formats and hints.
+        For study problems only, group each question separately using labelled lines in the answer language: Original problem (原题), Topic (知识点), Student work (手写提取). Transcribe the actual problem and the student's visible or typed steps faithfully. Omit missing or unreadable fields. Never attribute your solution to the student. Only when checking a definite student error, add Mistake (错因) and Correction (订正). Respect requested formats and hints.
         """
         return question.utf16.count + extra.utf16.count <= 2000 ? question + extra : question
+    }
+
+    private static func typedWork(_ text: String) -> String {
+        let prefix = #"(?i)(?:我的(?:答案|解法|解答|作答)|我(?:选|選|算出|写了|寫了|得到)|my (?:answer|solution)|i (?:got|chose|answered)\b)\s*(?:是|为|為|is\b|[:：=])?\s*"#
+        guard let range = text.range(of: prefix, options: .regularExpression) else { return "" }
+        let work = String(text[range.upperBound...]).replacingOccurrences(
+            of: #"(?i)[，,。\s]*(?:请?帮我批改|請?幫我批改|对吗|對嗎|是否正确|是否正確|is (?:this|that) (?:right|correct))[?？。!！]*$"#,
+            with: "", options: .regularExpression).tutorTrim
+        guard let first = work.first, !"?？,，。".contains(first) else { return "" }
+        return work.tutorLimit(1200)
     }
 
     static func events(_ turn: TutorTurn, book: UUID, prior: UUID? = nil, memory: Bool = true) -> [QuestionEvent] {
         let text = turn.question.tutorTrim
         guard turn.excludeFromPractice != true, !text.isEmpty, !privateText(text), turn.isEdit != true, turn.output == nil else { return [] }
         let answer = privateText(turn.answer) ? "" : turn.answer.tutorLimit(6000)
-        let original = TutorMistake.field(["原题","原題","original problem","problem","question"], in: answer)
-        let topic = TutorMistake.field(["知识点","知識點","topic","concept"], in: answer) ?? ""
-        let reason = TutorMistake.field(["错因","錯因","mistake","error","cause"], in: answer) ?? ""
-        let fix = TutorMistake.field(["订正","訂正","correction","correct solution"], in: answer)
-        let checking = text.range(of: #"(?i)我的(?:答案|解法|解答|作答)|我(?:选|選|算|答|做错|做錯|写的|寫的)|批改|订正|訂正|my (answer|work|solution)|i (got|chose|answered)|check my"#, options: .regularExpression) != nil
+        let extracts = QuestionExtraction.parse(answer)
+        let original = extracts.first?.problem
+        let checking = text.range(of: #"(?i)我的(?:答案|解法|解答|作答)|我(?:选|選|算|答|做|写|寫)|对吗|對嗎|批改|检查|檢查|订正|訂正|my (answer|work|solution)|i (got|chose|answered)|check my|is (?:this|it) (?:right|correct)"#, options: .regularExpression) != nil
         let follow = prior != nil && text.range(of: #"(?i)^(?:然后呢|然後呢|再解释|再解釋|下一步|继续|繼續|还是不懂|還是不懂|为什么这样|為什麼這樣|你刚才|这是我订正|这是我的答案|why\??$|continue|next step|explain that|i still)"#, options: .regularExpression) != nil
         let variant = text.contains("变式题") || text.contains("變式題") || text.localizedCaseInsensitiveContains("variant problem")
         let candidate = original ?? (variant && !answer.isEmpty ? answer : text)
-        guard follow || checking || original != nil || !topic.isEmpty || turn.sourceFocusID != nil ||
+        guard follow || checking || original != nil || extracts.first?.topic != nil || turn.sourceFocusID != nil ||
             problem(candidate) || text.contains("题") || text.contains("題") || !turn.sources.isEmpty else { return [] }
         let originals = split(text)
-        let questions = originals.count > 1 ? originals : split(candidate)
-        let success = checking && reason.isEmpty && answer.range(of: #"(?i)(?:你的(?:答案|解法|作答)(?:是|完全)?(?:正确|正確)|your (?:answer|solution) is correct\b)"#, options: .regularExpression) != nil
+        let questions = originals.count > extracts.count ? originals :
+            extracts.count > 1 ? extracts.compactMap(\.problem) : split(candidate)
+        let typed = questions.count == 1 ? typedWork(text) : ""
+        let success = checking && answer.range(of: #"(?i)(?:你的(?:答案|解法|作答)(?:是|完全)?(?:正确|正確)|your (?:answer|solution) is correct\b)"#, options: .regularExpression) != nil
         return questions.enumerated().compactMap { index, value in
             guard !value.isEmpty, !privateText(value) else { return nil }
-            let verified = questions.count == 1 && checking && !reason.isEmpty && fix != nil &&
+            // Never distribute the feedback for a single labelled question across a list.
+            let part = questions.count == extracts.count ? extracts[index] : QuestionExtraction()
+            let reason = part.reason ?? ""
+            let fix = part.correction
+            var work = part.work ?? ""
+            if ["无","無","未提供","看不清","无法辨认","無法辨認","none","n/a","not provided","unreadable"].contains(work.lowercased()) { work = "" }
+            let response = work.isEmpty ? typed : work
+            let verified = (checking || !work.isEmpty) && !reason.isEmpty && fix != nil &&
                 !["无","無","没有","沒有","正确","正確","看不清","none","not applicable","no mistake","no error","n/a"]
                     .contains(where: { reason.lowercased().hasPrefix($0) })
             let reference = turn.references?.first
             let id = index == 0 ? turn.id : UUID()
+            // Do not copy a shared answer with several problems into each solution.
+            let solution = questions.count > 1 ? (fix ?? "") : verified ? (fix ?? answer) : answer
             var card = TutorMistake(id: id, book: book, bounds: turn.anchor, prompt: value.tutorLimit(1800),
-                                    reason: verified ? reason.tutorLimit(800) : "", solution: verified ? (fix ?? answer).tutorLimit(6000) : answer)
-            card.topic = topic.tutorLimit(80)
+                                    reason: verified ? reason.tutorLimit(800) : "", solution: solution)
+            card.topic = part.topic ?? ""
+            card.extractedProblem = part.problem
+            card.extractedWork = work.isEmpty ? nil : work
+            card.attempt = answer.isEmpty ? "" : response
             card.source = QuestionSource(book: book, block: reference?.blockID, page: reference?.page,
                                          bounds: turn.anchor, turn: turn.id)
             card.provider = memory ? turn.providerID : nil
             card.created = .now
             card.outcome = verified ? .wrong : answer.isEmpty ? .unanswered : .studying
-            if success && questions.count == 1 {
-                card.attempt = text.tutorLimit(1200)
-                card.record(.correct, response: text, feedback: answer)
-            }
             if verified {
-                card.attempt = text.tutorLimit(1200)
-                card.record(.wrong, response: text, feedback: reason)
+                card.record(.wrong, response: response, feedback: reason)
+            } else if success && reason.isEmpty && questions.count == 1 {
+                card.record(.correct, response: response, feedback: answer)
+            } else if !response.isEmpty && !answer.isEmpty {
+                card.record(.studying, response: response, feedback: "")
+            }
+            if let references = turn.references, references.count > 1 {
+                card.otherSources = references.dropFirst().map {
+                    QuestionSource(book: book, block: $0.blockID, page: $0.page, turn: turn.id)
+                }
             }
             let key = "turn-" + turn.id.uuidString + (index == 0 ? "" : "-\(index)")
             return QuestionEvent(key: key, card: card, follows: follow ? prior : nil,
-                                 canMatch: original != nil || (turn.anchor == nil && turn.sources.isEmpty && !variant))
+                                 canMatch: !variant || original != nil)
         }
     }
 
@@ -126,9 +152,17 @@ extension TutorMistakeStore {
         try collect(drafts, scope: scope)
     }
 
-    func intake(_ turn: TutorTurn, in scope: String, book: UUID, prior: UUID?, useMemory: Bool) throws {
+    func intake(_ turn: TutorTurn, in scope: String, book: UUID, prior: UUID?, useMemory: Bool,
+                pictures: [QuestionPicture] = [], visible: BoardBlock? = nil) throws {
         guard QuestionIntake.enabled(scope) else { return }
-        try collect(QuestionIntake.events(turn, book: book, prior: prior, memory: useMemory), scope: scope)
+        var events = QuestionIntake.events(turn, book: book, prior: prior, memory: useMemory)
+        if let visible {
+            for i in events.indices where events[i].card.origin.block == nil {
+                events[i].card.source = QuestionSource(book: book, block: visible.id, page: visible.page,
+                                                       bounds: turn.anchor ?? visible.frame, turn: turn.id)
+            }
+        }
+        try collect(events, scope: scope, pictures: pictures)
     }
 
     func importHistory(_ book: Notebook, workspace: String, owner: String, recognize: Bool) async throws {
@@ -179,10 +213,12 @@ extension TutorMistakeStore {
             let key = "object-" + book.uuidString + block.id + (recognize ? "-ocr-" : "-text-") +
                 SearchStore.hash(try PropertyListEncoder().encode(content))
             if try ledger(scope).seen(key) != nil { continue }
-            func collectText(_ text: String, _ page: Int?, uncertain: Bool = false) throws {
+            func collectText(_ text: String, _ page: Int?, uncertain: Bool = false, pdf: PDFDocument? = nil) throws {
                 let source = QuestionSource(book: book, block: block.id, page: page, bounds: block.frame)
                 let events = QuestionIntake.fromText(text, source: source, uncertain: uncertain)
-                try collect(events, scope: scope)
+                guard !events.isEmpty else { return }
+                let image = QuestionIntake.pagePicture(block, page: page ?? block.page, pdf: pdf)
+                try collect(events, scope: scope, pictures: image.map { [$0] } ?? [])
             }
             for (page, note) in block.notes { try collectText(note, page) }
             if block.kind == .pdf, let pdf = try? Documents.document(block.data) {
@@ -192,9 +228,9 @@ extension TutorMistakeStore {
                     let pageKey = key + "-page-" + String(page)
                     if try ledger(scope).seen(pageKey) != nil { continue }
                     guard let leaf = pdf.page(at: page) else { continue }
-                    if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page) }
+                    if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page, pdf: pdf) }
                     else if recognize, let image = leaf.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage {
-                        try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true)
+                        try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true, pdf: pdf)
                     }
                     try ledger(scope).mark(pageKey, id: nil)
                 }
@@ -224,9 +260,64 @@ extension TutorMistakeStore {
                 let ink = PKDrawing(strokes: row.strokes)
                 let text = try await worker.transcribe(ink, rect: row.bounds)
                 let source = QuestionSource(book: book, bounds: row.bounds)
-                try collect(QuestionIntake.fromText(text, source: source, uncertain: true), scope: scope)
+                let events = QuestionIntake.fromText(text, source: source, uncertain: true)
+                if !events.isEmpty {
+                    let photo = QuestionIntake.inkPicture(ink)
+                    try collect(events, scope: scope, pictures: photo.map { [$0] } ?? [])
+                }
                 try ledger(scope).mark(key, id: nil)
             }
         }
+    }
+}
+
+extension QuestionIntake {
+    // Use the exact images from this turn, never a later snapshot or the
+    // whole PDF. Pinned screenshots and text-only turns have no live fallback.
+    static func materials(pages: [String], name: String, capture: String?, selection: Bool,
+                          catalog: TutorCatalog, visible: BoardBlock?) async -> [QuestionPicture] {
+        var result = [QuestionPicture]()
+        let numbers = name.components(separatedBy: " · ").last?.components(separatedBy: ", ").compactMap { Int($0) } ?? []
+        for (index, url) in pages.enumerated() {
+            let pdf = name.lowercased().contains("pdf")
+            if let image = QuestionPicture(url: url, kind: pdf ? .pdf : .attachment,
+                                           page: pdf && numbers.indices.contains(index) ? numbers[index] : nil) {
+                result.append(image)
+            }
+        }
+        for read in catalog.reads {
+            guard let ref = read["ref"] as? Int, catalog.items.indices.contains(ref - 1),
+                  let url = read["image"] as? String else { continue }
+            let item = catalog.items[ref - 1]
+            guard item.kind == .image || item.kind == .pdf else { continue }
+            let page = item.kind == .pdf ? read["page"] as? Int : nil
+            if let image = QuestionPicture(url: url, kind: page == nil ? .photo : .pdf, page: page) { result.append(image) }
+        }
+        if let visible, result.isEmpty, let page = pagePicture(visible, page: visible.page) { result.append(page) }
+        if let capture, let shot = QuestionPicture(url: capture, kind: selection ? .ink : .capture) { result.append(shot) }
+        return result
+    }
+
+    static func pagePicture(_ block: BoardBlock, page: Int, pdf: PDFDocument? = nil) -> QuestionPicture? {
+        guard block.kind == .pdf || block.kind == .image else { return nil }
+        return autoreleasepool {
+            var copy = block
+            copy.page = page
+            copy.mode = "single"
+            guard let image = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf),
+                  let url = try? Tutor.image(image) else { return nil }
+            return QuestionPicture(url: url, kind: block.kind == .pdf ? .pdf : .photo,
+                                   page: block.kind == .pdf ? page + 1 : nil)
+        }
+    }
+
+    static func inkPicture(_ ink: PKDrawing) -> QuestionPicture? {
+        guard !ink.strokes.isEmpty else { return nil }
+        let box = ink.bounds.insetBy(dx: -8, dy: -8)
+        let side = max(box.width, box.height)
+        guard side.isFinite, side > 0 else { return nil }
+        let image = ink.image(from: box, scale: min(3, 1200 / side))
+        guard let bytes = try? Tutor.image(image) else { return nil }
+        return QuestionPicture(url: bytes, kind: .ink)
     }
 }

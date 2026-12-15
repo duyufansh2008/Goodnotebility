@@ -81,6 +81,10 @@ final class QuestionLedger {
         try run("CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY, card TEXT NOT NULL)")
         try run("CREATE TABLE IF NOT EXISTS insights(id TEXT PRIMARY KEY, provider TEXT, topic TEXT, status TEXT, stamp REAL)")
         try run("CREATE INDEX IF NOT EXISTS by_provider ON insights(provider,topic)")
+        try run("CREATE TABLE IF NOT EXISTS pictures(hash TEXT PRIMARY KEY, bytes BLOB NOT NULL)")
+        try run("CREATE TABLE IF NOT EXISTS links(card TEXT, hash TEXT, kind TEXT, page TEXT, PRIMARY KEY(card,hash))")
+        try run("CREATE INDEX IF NOT EXISTS by_image ON links(hash)")
+        try run("CREATE INDEX IF NOT EXISTS by_card ON events(card)")
         if try seen("import-v1") == nil {
             let file = folder.appending(path: "Cards.plist")
             let old: [TutorMistake]
@@ -95,6 +99,28 @@ final class QuestionLedger {
                 }
                 try mark("import-v1", id: nil)
             }
+        }
+        if try seen("group-v2") == nil {
+            var migrated = [URL]()
+            try transaction {
+                guard try seen("group-v2") == nil else { return }
+                // Reindex once without loading all of the student's drawings at once.
+                let faces = try previews()
+                try run("UPDATE cards SET fingerprint=''")
+                for face in faces {
+                    try Task.checkCancellation()
+                    guard let card = try cards(id: face.id).first else { throw failure }
+                    let url = directory.appending(path: face.id.uuidString + ".jpg")
+                    var photos = [QuestionPicture]()
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        photos.append(QuestionPicture(data: try Data(contentsOf: url), kind: .ink))
+                        migrated.append(url)
+                    }
+                    try saveUnique(card, pictures: photos, historical: true)
+                }
+                try mark("group-v2", id: nil)
+            }
+            for url in migrated { try? FileManager.default.removeItem(at: url) }
         }
     }
     deinit { sqlite3_close(db) }
@@ -189,7 +215,9 @@ final class QuestionLedger {
         face.attempt = ""
         face.otherSources = nil
         face.solution = ""
-        face.hasPicture = FileManager.default.fileExists(atPath: directory.appending(path: card.id.uuidString + ".jpg").path)
+        face.extractedWork = nil
+        face.extractedProblem = nil
+        face.hasPicture = try !hashes(card.id).isEmpty
         try run("INSERT INTO faces(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                 [card.id.uuidString], data: PropertyListEncoder().encode(face))
         let source = card.provider ?? (card.source != nil && card.source?.turn == nil ? "local.board" : nil)
@@ -200,9 +228,73 @@ final class QuestionLedger {
                     [card.id.uuidString, provider, concept.rawValue, status, String(date.timeIntervalSince1970)])
         } else { try run("DELETE FROM insights WHERE id=?", [card.id.uuidString]) }
         try run("INSERT INTO cards(id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint,payload=excluded.payload",
-                [card.id.uuidString, card.fingerprint], data: PropertyListEncoder().encode(card))
+                [card.id.uuidString, card.matchKey], data: PropertyListEncoder().encode(card))
     }
+    private func hashes(_ id: UUID) throws -> Set<String> {
+        var result = Set<String>()
+        try run("SELECT hash FROM links WHERE card=?", [id.uuidString]) { row in
+            if let value = sqlite3_column_text(row, 0) { result.insert(String(cString: value)) }
+        }
+        return result
+    }
+
+    func pictures(_ id: UUID, firstOnly: Bool = false) throws -> [QuestionPicture] {
+        var result = [QuestionPicture]()
+        let sql = "SELECT bytes,kind,page FROM links JOIN pictures USING(hash) WHERE card=? ORDER BY links.rowid"
+        try run(sql + (firstOnly ? " LIMIT 1" : ""), [id.uuidString]) { row in
+            guard let bytes = sqlite3_column_blob(row, 0), let name = sqlite3_column_text(row, 1),
+                  let kind = QuestionPicture.Kind(rawValue: String(cString: name)) else { throw failure }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+            let page = sqlite3_column_text(row, 2).flatMap { Int(String(cString: $0)) }
+            result.append(QuestionPicture(data: data, kind: kind, page: page))
+        }
+        return result
+    }
+
+    private func attach(_ pictures: [QuestionPicture], to id: UUID) throws {
+        for image in pictures {
+            guard !image.data.isEmpty, image.data.count <= 1_500_000 else {
+                throw TutorError("图片过大，请取消保存预览。")
+            }
+            try run("INSERT OR IGNORE INTO pictures(hash,bytes) VALUES(?,?)", [image.id], data: image.data)
+            try run("INSERT OR IGNORE INTO links(card,hash,kind,page) VALUES(?,?,?,?)",
+                    [id.uuidString, image.id, image.kind.rawValue, image.page.map(String.init) ?? ""])
+        }
+    }
+
+    // Called inside the same transaction as the event receipt. Consolidate
+    // again after a pending turn has been replaced by its actual problem.
+    @discardableResult
+    func saveUnique(_ card: TutorMistake, pictures: [QuestionPicture] = [], historical: Bool = false,
+                    match: Bool = true) throws -> UUID {
+        try attach(pictures, to: card.id)
+        if match {
+            let candidates = try cards(fingerprint: card.matchKey)
+            for var existing in candidates where existing.id != card.id && existing.comparisonText == card.comparisonText {
+                if card.needsEvidence || existing.needsEvidence {
+                    let evidence = try hashes(card.id)
+                    guard !evidence.isEmpty, try hashes(existing.id) == evidence else { continue }
+                }
+                existing.absorb(card, historical: historical)
+                try run("INSERT OR IGNORE INTO links SELECT ?,hash,kind,page FROM links WHERE card=? ORDER BY rowid",
+                        [existing.id.uuidString, card.id.uuidString])
+                try run("UPDATE events SET card=? WHERE card=?", [existing.id.uuidString, card.id.uuidString])
+                try mark("alias-" + card.id.uuidString, id: existing.id)
+                try remove(card.id)
+                try put(existing)
+                return existing.id
+            }
+        }
+        try put(card)
+        return card.id
+    }
+
     func remove(_ id: UUID) throws {
+        let removed = try hashes(id)
+        try run("DELETE FROM links WHERE card=?", [id.uuidString])
+        for hash in removed {
+            try run("DELETE FROM pictures WHERE hash=? AND NOT EXISTS(SELECT 1 FROM links WHERE hash=?)", [hash, hash])
+        }
         // Keep the source receipt so a subsequent history scan respects deletion.
         try run("DELETE FROM insights WHERE id=?", [id.uuidString])
         try run("DELETE FROM faces WHERE id=?", [id.uuidString])
@@ -218,7 +310,7 @@ struct QuestionEvent {
 }
 
 extension TutorMistakeStore {
-    func collect(_ events: [QuestionEvent], scope: String) throws {
+    func collect(_ events: [QuestionEvent], scope: String, pictures: [QuestionPicture] = []) throws {
         guard !events.isEmpty else { return }
         let ledger = try ledger(scope)
         try ledger.transaction {
@@ -238,43 +330,22 @@ extension TutorMistakeStore {
                     previous = try ledger.cards(id: target).first
                 }
                 if previous == nil { previous = try ledger.cards(id: incoming.id).first }
-                if previous == nil && event.canMatch {
-                    previous = try ledger.cards(fingerprint: incoming.fingerprint).first(where: {
-                        $0.prompt == incoming.prompt && !$0.isCard && ($0.book == incoming.book || incoming.prompt.count >= 20)
-                    })
-                }
                 var next = previous ?? incoming
-                if previous != nil {
-                    if next.provider == nil && incoming.provider != nil {
-                        next.provider = incoming.provider
-                        next.created = incoming.created
-                    }
-                    if next.state == .unanswered, next.origin.turn == incoming.origin.turn,
-                       incoming.origin.turn != nil && !incoming.solution.isEmpty {
+                if let previous {
+                    if previous.state == .unanswered && previous.origin.turn == incoming.origin.turn &&
+                        incoming.origin.turn != nil && incoming.state != .unanswered {
                         next.source = incoming.source
                         next.prompt = incoming.prompt
                     }
-                    if next.topic.isEmpty { next.topic = incoming.topic }
-                    if next.solution.isEmpty { next.solution = incoming.solution }
-                    if incoming.state == .wrong {
-                        next.reason = incoming.reason
-                        next.due = .now
-                        next.step = 0
-                    }
-                    if incoming.state == .wrong || incoming.state == .correct || incoming.state == .corrected {
-                        let result: QuestionState = next.state == .wrong && incoming.state == .correct ? .corrected : incoming.state
-                        next.record(result, response: incoming.attempt, feedback: incoming.solution)
-                    } else if next.state == .unanswered && !incoming.solution.isEmpty { next.state = .studying }
-                    if next.origin != incoming.origin && !(next.otherSources ?? []).contains(incoming.origin) {
-                        next.otherSources = (next.otherSources ?? []) + [incoming.origin]
-                    }
-                    if event.follows != nil, !incoming.solution.isEmpty {
-                        next.followups = (next.followups ?? []) + [incoming.solution.tutorLimit(1600)]
-                    }
+                    next.absorb(incoming, follow: event.follows != nil)
                 }
-                try ledger.put(next)
-                try ledger.mark(event.key, id: next.id)
+                let id = try ledger.saveUnique(next, pictures: pictures, match: event.canMatch)
+                try ledger.mark(event.key, id: id)
             }
         }
+    }
+
+    func canonicalID(_ scope: String, id: UUID) throws -> UUID {
+        try ledger(scope).seen("alias-" + id.uuidString).flatMap(UUID.init(uuidString:)) ?? id
     }
 }

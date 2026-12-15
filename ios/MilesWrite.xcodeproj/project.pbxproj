@@ -96,6 +96,7 @@
 		02239469BCDC8455423EB8EB /* QuestionIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB996FA1B8947E037E9DF0F2 /* QuestionIntake.swift */; };
 		8075438D43939C2B8B92AEB7 /* QuestionLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAB45064F2396BA66A795A3D /* QuestionLayout.swift */; };
 		A1C1033E314698DA93204F0E /* QuestionLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B5B5FB358838E50CE67C0C /* QuestionLedger.swift */; };
+		DD8BAD35FC3A44B99E863C75 /* QuestionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A314BE8DB24E76A334668D /* QuestionRecord.swift */; };
 		EB53AD533C2C1293CEFB8774 /* QuestionMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F3505F43FD5548C5DD46CF2 /* QuestionMemory.swift */; };
 		0CB50A8C1E823F4D428EB6AB /* TutorPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BECA49D42628CC64D2D17C /* TutorPractice.swift */; };
 		E0D77CCDFCB86804E70B71DA /* TutorMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */; };
@@ -265,6 +266,7 @@
 		EB996FA1B8947E037E9DF0F2 /* QuestionIntake.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionIntake.swift; sourceTree = "<group>"; };
 		BAB45064F2396BA66A795A3D /* QuestionLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionLayout.swift; sourceTree = "<group>"; };
 		F4B5B5FB358838E50CE67C0C /* QuestionLedger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionLedger.swift; sourceTree = "<group>"; };
+		01A314BE8DB24E76A334668D /* QuestionRecord.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionRecord.swift; sourceTree = "<group>"; };
 		0F3505F43FD5548C5DD46CF2 /* QuestionMemory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionMemory.swift; sourceTree = "<group>"; };
 		42BECA49D42628CC64D2D17C /* TutorPractice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorPractice.swift; sourceTree = "<group>"; };
 		FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorMemory.swift; sourceTree = "<group>"; };
@@ -422,6 +424,7 @@
 				EB996FA1B8947E037E9DF0F2 /* QuestionIntake.swift */,
 				BAB45064F2396BA66A795A3D /* QuestionLayout.swift */,
 				F4B5B5FB358838E50CE67C0C /* QuestionLedger.swift */,
+				01A314BE8DB24E76A334668D /* QuestionRecord.swift */,
 				0F3505F43FD5548C5DD46CF2 /* QuestionMemory.swift */,
 				42BECA49D42628CC64D2D17C /* TutorPractice.swift */,
 				FD6EC687FA122AFA066AF6F0 /* TutorMemory.swift */,
@@ -858,6 +861,7 @@
 				02239469BCDC8455423EB8EB /* QuestionIntake.swift in Sources */,
 				8075438D43939C2B8B92AEB7 /* QuestionLayout.swift in Sources */,
 				A1C1033E314698DA93204F0E /* QuestionLedger.swift in Sources */,
+				DD8BAD35FC3A44B99E863C75 /* QuestionRecord.swift in Sources */,
 				EB53AD533C2C1293CEFB8774 /* QuestionMemory.swift in Sources */,
 				0CB50A8C1E823F4D428EB6AB /* TutorPractice.swift in Sources */,
 				E0D77CCDFCB86804E70B71DA /* TutorMemory.swift in Sources */,
@@ -961,7 +965,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1046,7 +1050,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1129,7 +1133,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1149,7 +1153,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1167,7 +1171,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1187,7 +1191,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1208,7 +1212,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1238,7 +1242,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.6.5;
+				MARKETING_VERSION = 1.6.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

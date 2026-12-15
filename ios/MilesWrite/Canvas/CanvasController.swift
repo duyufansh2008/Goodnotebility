@@ -778,6 +778,33 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                        animations: { highlight.alpha = 0 }, completion: { _ in highlight.removeFromSuperview() })
     }
 
+    // Native and tiled ink have separate storage orders. A moved stroke keeps its
+    // creation date, but its first sample must be mapped back to canvas coordinates.
+    static func firstInkPoint(_ strokes: [PKStroke]) -> CGPoint? {
+        var earliest: Date?
+        var first: CGPoint?
+        for stroke in strokes {
+            if let earliest, stroke.path.creationDate >= earliest { continue }
+            guard let sample = stroke.path.first else { continue }
+            var location = sample.location
+            if let mask = stroke.mask, !mask.contains(location) {
+                guard let start = stroke.maskedPathRanges.first?.lowerBound else { continue }
+                location = stroke.path.interpolatedPoint(at: start).location
+            }
+            let point = location.applying(stroke.transform)
+            guard point.x.isFinite, point.y.isFinite else { continue }
+            first = point
+            earliest = stroke.path.creationDate
+        }
+        return first
+    }
+
+    func centerOnFirstInk(animated: Bool) {
+        guard ready, !liveInk.isActive, !trace.trackingInput, !zoomingBoard else { return }
+        let point = Self.firstInkPoint(drawing.strokes) ?? blocks.first?.focusCenter ?? Board().center
+        go(to: point, animated: animated)
+    }
+
     func go(to center: CGPoint, animated: Bool = true) {
         canvas.setContentOffset(CGPoint(x: center.x * canvas.zoomScale - canvas.bounds.width / 2,
                                          y: center.y * canvas.zoomScale - canvas.bounds.height / 2), animated: animated)
