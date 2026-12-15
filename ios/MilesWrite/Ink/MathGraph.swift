@@ -674,7 +674,9 @@ struct GraphProposal: Decodable {
         let maxX: Double?
         let openLeft: Bool?
         let openRight: Bool?
+        let triangle: Bool?
     }
+    var unitTax: Double?
     var axes: [String]?
     var center: [Double]?
     var width: Double?
@@ -694,7 +696,6 @@ struct GraphProposal: Decodable {
         var graph = base
         graph.layers = []
         graph.unitTax = nil
-        graph.crossingPair = nil
         if let axes = plan.axes {
             guard axes.count == 2 else { throw invalid }
             graph.xLabel = axes[0]
@@ -717,18 +718,27 @@ struct GraphProposal: Decodable {
             }
             guard let kind = GraphLayer.Kind(rawValue: series.equation == nil ? (series.kind ?? "spline") : "formula")
             else { throw invalid }
-            // Older providers may copy the bounds but omit endpoint flags.
+            // Match only a unique unchanged layer. Providers may omit optional flags.
             let matches = base.layers.filter { original in
                 !original.hidden && original.kind == kind && original.text == (series.equation ?? "") &&
-                    original.points == points && original.lower == series.minX && original.upper == series.maxX
+                    original.points.count == points.count &&
+                    zip(original.points, points).allSatisfy { $0.x == $1.x && $0.y == $1.y } &&
+                    original.lower == series.minX && original.upper == series.maxX
             }
             let prior = matches.count == 1 ? matches.first : nil
-            let layer = GraphLayer(
+            var layer = GraphLayer(
                 kind: kind, text: series.equation ?? "", label: series.name ?? "",
                 points: points, color: graph.layers.count % 7, dashed: series.dashed ?? false,
                 lower: series.minX, upper: series.maxX,
                 openLeft: series.openLeft ?? prior?.openLeft ?? false,
-                openRight: series.openRight ?? prior?.openRight ?? false)
+                openRight: series.openRight ?? prior?.openRight ?? false,
+                triangle: series.triangle ?? prior?.triangle)
+            if let prior, !graph.layers.contains(where: { $0.id == prior.id }) {
+                layer.id = prior.id
+                layer.color = prior.color
+                layer.dashed = series.dashed ?? prior.dashed
+                layer.label = series.name ?? prior.label
+            }
             guard layer.valid else { throw invalid }
             graph.layers.append(layer)
         }
@@ -736,6 +746,12 @@ struct GraphProposal: Decodable {
         for (key, n) in plan.values ?? [:] {
             guard graph.parameters[key] != nil else { throw invalid }
             graph.parameters[key] = GraphParameter(value: n, min: min(n, -10), max: max(n, 10))
+        }
+        if let tax = plan.unitTax {
+            guard GraphMarket(graph, tax: tax) != nil else { throw invalid }
+            graph.unitTax = tax
+        } else if let tax = base.unitTax, GraphMarket(graph, tax: tax) != nil {
+            graph.unitTax = tax
         }
         if graph.xLabel.lowercased() == "q" {
             graph.guides = true

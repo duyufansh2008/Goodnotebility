@@ -138,6 +138,17 @@ import CoreGraphics
         precondition(StudyPolynomial(formula("x^3-3x").rule.tree, [:], false)!.extrema.count == 2)
         precondition(StudyPolynomial(formula("1/x").rule.tree, [:], false) == nil)
         var triangle = GraphTriangle.make(MathGraph())
+        var geometry = graph
+        geometry.layers = [triangle]
+        geometry.reconcile()
+        let shape = #"{"series":[{"kind":"spline","points":[[-2,-1.5],[2,-1.5],[-2,1.5]]},{"equation":"x^2"}]}"#
+        let copied = try GraphProposal.read(shape, base: geometry).0
+        precondition(GraphTriangle(copied.layers[0])?.area == 6 && copied.layers[0].id == triangle.id)
+        let explicit = #"{"series":[{"kind":"spline","points":[[0,0],[4,0],[0,3]],"triangle":true}]}"#
+        let restoredTriangle = try GraphProposal.read(explicit, base: graph).0
+        precondition(GraphTriangle(restoredTriangle.layers[0])?.area == 6)
+        let invalidTriangle = #"{"series":[{"kind":"spline","points":[[0,0],[4,0]],"triangle":true}]}"#
+        precondition((try? GraphProposal.read(invalidTriangle, base: graph)) == nil)
         let tri = GraphTriangle(triangle)!
         precondition(tri.area == 6 && tri.lengths.reduce(0,+) == 12 && tri.angles[0] == 90)
         triangle.points[2] = tri.midpoints[0]

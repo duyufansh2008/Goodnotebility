@@ -649,6 +649,14 @@ extension PencilTests {
         privateGraph.layers = [GraphLayer(kind: .formula, text: "y=k*x", hidden: true)]
         privateGraph.reconcile()
         XCTAssertFalse(GraphTutor.context(privateGraph).contains("k"))
+        var geometry = MathGraph()
+        geometry.layers = [GraphTriangle.make(geometry)]
+        let copy = try GraphProposal.read(GraphTutor.context(geometry), base: MathGraph()).0
+        XCTAssertEqual(GraphTriangle(copy.layers[0])?.area, 6)
+        var market = MathGraph.market
+        market.unitTax = 1.2
+        let taxed = try GraphProposal.read(GraphTutor.context(market), base: MathGraph()).0
+        XCTAssertEqual(taxed.unitTax, 1.2)
         let sample = #"{"axes":["Q","P"],"series":[{"name":"需求","equation":"P=10-Q"},{"name":"供给","equation":"P=Q"}]}"#
         let (draft, _) = try GraphProposal.read(sample, base: MathGraph())
         XCTAssertTrue(draft.valid && draft.guides)
