@@ -165,6 +165,13 @@ struct MathGraph: Codable, Equatable {
     var grid = true
     var intersections = false
     var guides = false
+    var crossingPair: [UUID]?
+    var candidates: [GraphLayer] {
+        layers.filter { layer in
+            guard let f = GraphFunction(layer, self) else { return false }
+            return !f.rule.shaded && f.rule.axis != .implicit
+        }
+    }
     var layers: [GraphLayer] = []
     var parameters = [String: GraphParameter]()
     var values: [String: Double] { parameters.mapValues { $0.value } }
@@ -179,6 +186,8 @@ struct MathGraph: Codable, Equatable {
             parameters.count <= 8, parameters.values.allSatisfy(\.valid),
             parameters.keys.allSatisfy({ $0.count == 1 && "abckmnh".contains($0) })
         else { return false }
+        if let pair = crossingPair, pair.count != 2 || Set(pair).count != 2 ||
+            !Set(pair).isSubset(of: Set(candidates.map(\.id))) { return false }
         return names == Set(parameters.keys)
     }
     var names: Set<String> {
@@ -189,6 +198,8 @@ struct MathGraph: Codable, Equatable {
         return keys
     }
     mutating func reconcile() {
+        if let pair = crossingPair, pair.count != 2 || Set(pair).count != 2 ||
+            !Set(pair).isSubset(of: Set(candidates.map(\.id))) { crossingPair = nil }
         let used = names
         parameters = parameters.filter { used.contains($0.key) }
         for name in used where parameters[name] == nil {
@@ -387,6 +398,10 @@ extension GraphFunction {
         } else {
             var a = lo
             var fa = difference(lo)
+            var previous: (x: Double, y: Double)?
+            // Even roots have no sign change. Minimize |f-g| only around
+            // strict local dips, then require a finite, near-zero residual.
+            var dips = 32
             for i in 1...384 {
                 let b = lo + (hi - lo) * Double(i) / 384
                 let fb = difference(b)
@@ -404,6 +419,22 @@ extension GraphFunction {
                     }
                     check(fa == 0 ? a : (l + r) / 2)
                 }
+                if let p = previous, dips > 0, p.y.isFinite, fa.isFinite, fb.isFinite,
+                    p.y * fa > 0, fa * fb > 0, abs(fa) <= abs(p.y), abs(fa) < abs(fb) {
+                    dips -= 1
+                    var l = p.x, r = b
+                    for _ in 0..<60 {
+                        let u = l + (r-l)/3, v = r - (r-l)/3
+                        let fu = abs(difference(u)), fv = abs(difference(v))
+                        if !fu.isFinite || !fv.isFinite { l = .nan; break }
+                        if fu <= fv { r = v } else { l = u }
+                    }
+                    let candidate = (l + r) / 2
+                    if candidate.isFinite && abs(difference(candidate)) <= min(1e-11, abs(fa) * 1e-4) {
+                        check(candidate)
+                    }
+                }
+                previous = (a, fa)
                 if hits.count >= 20 { break }
                 a = b
                 fa = fb

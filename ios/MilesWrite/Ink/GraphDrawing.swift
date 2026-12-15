@@ -173,7 +173,7 @@ struct GraphDrawing {
                         }
                     }
                 } else {
-                    functions.append(f)
+                    if !f.rule.shaded { functions.append(f) }
                     for branch in f.paths(v) {
                         let pts = branch.map(screen)
                         guard let a = pts.first, let b = pts.last else { continue }
@@ -227,8 +227,10 @@ struct GraphDrawing {
         }
         if graph.intersections {
             var seen = [GraphPoint]()
-            for (i, f) in functions.prefix(8).enumerated() {
-                for g in functions.prefix(8).dropFirst(i + 1) {
+            let shown = graph.crossingPair.map { pair in functions.filter { pair.contains($0.layer.id) } }
+                ?? Array(functions.prefix(8))
+            for (i, f) in shown.enumerated() {
+                for g in shown.dropFirst(i + 1) {
                     for p in f.crossings(g, view: v) where seen.count < 24 && rect.contains(v.screen(p)) {
                         guard !seen.contains(where: { $0.distance(p) < 1e-7 }) else { continue }
                         seen.append(p)
@@ -240,6 +242,10 @@ struct GraphDrawing {
                         labels.append(((graph.guides ? "E\(seen.count) " : "") + "≈" + p.label, s, ink))
                     }
                 }
+            }
+            if graph.crossingPair == nil && functions.count > 8 || seen.count == 24 {
+                text(NSLocalizedString("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。", comment: ""),
+                     at: CGPoint(x: 5, y: size.height - 20), color: ink)
             }
         }
         if let trace {
