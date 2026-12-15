@@ -346,10 +346,10 @@ struct GraphDrawing {
         for (label, p, color) in labels { text(label, at: CGPoint(x: p.x + 7, y: p.y - 21), color: color, bold: true) }
     }
 
-    func preview() -> UIImage {
+    func preview(scale: CGFloat = 1) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
-        format.scale = 1
+        format.scale = scale
         return UIGraphicsImageRenderer(size: size, format: format).image { draw($0.cgContext) }
     }
     func pdf() -> Data {
@@ -374,14 +374,15 @@ struct GraphPicture: View {
             context.withCGContext { drawing.draw($0) }
         }
         .clipped()
-        .accessibilityLabel(
-            Text(
-                verbatim: "\(graph.xLabel), \(graph.yLabel) · "
-                    + graph.layers.filter { !$0.hidden }.map(\.title).joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: graph.accessibleTitle))
     }
 }
 
 extension MathGraph {
+    var accessibleTitle: String {
+        "\(xLabel), \(yLabel) · " + layers.filter { !$0.hidden }.map(\.title).joined(separator: ", ")
+    }
+
     func block(_ original: BoardBlock) throws -> BoardBlock {
         guard valid else { throw GraphError("请检查图形范围、公式和点数。") }
         var copy = original

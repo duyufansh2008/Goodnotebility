@@ -637,6 +637,50 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    @MainActor
+    func testPlacedGraphUsesFullBackingThroughEveryZoomFrame() throws {
+        let size = CGSize(width: 3200, height: 3430)
+        var source = MathGraph()
+        source.layers = [GraphLayer(kind: .formula, text: "x^2+y^2=9")]
+        let block = try source.block(BoardBlock(kind: .image, frame: CGRect(origin: .zero, size: size)))
+        let stored = try XCTUnwrap(block.mathGraph)
+        let surface = BoardGraphImage.Surface(frame: block.frame)
+        surface.display(stored, frameSize: size, dark: false)
+        let original = try XCTUnwrap(surface.image)
+        let backing = try XCTUnwrap(original.cgImage)
+        XCTAssertEqual(max(backing.width, backing.height), 1400)
+        let host = UIView()
+        host.addSubview(surface)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        for zoom: CGFloat in [0.145, 0.15, 0.226, 0.3, 0.145] {
+            host.bounds = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
+            surface.center = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+            surface.transform = CGAffineTransform(scaleX: zoom, y: zoom)
+            surface.display(stored, frameSize: size, dark: false)
+            XCTAssertTrue(surface.image === original)
+            host.layoutIfNeeded()
+            // Draw the first frame immediately. All four corners must be painted.
+            let frame = UIGraphicsImageRenderer(size: host.bounds.size, format: format).image {
+                host.layer.render(in: $0.cgContext)
+            }
+            let raster = try XCTUnwrap(frame.cgImage)
+            for x in [12, raster.width - 13] {
+                for y in [12, raster.height - 13] {
+                    let pixel = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    let corner = try XCTUnwrap(raster.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+                    pixel.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    XCTAssertEqual(pixel.data?.load(fromByteOffset: 3, as: UInt8.self), 255)
+                }
+            }
+        }
+        surface.display(stored, frameSize: size, dark: true)
+        XCTAssertFalse(surface.image === original)
+        XCTAssertEqual(stored, source)
+    }
+
     func testGraphTutorKeepsEntireCurvesAndRespectsImplicitDomains() throws {
         var source = MathGraph()
         for count in [30, 128] {

@@ -92,6 +92,18 @@ extension WritingTests {
         capture.lifetime = .keepAlways
         add(capture)
         done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        func captureBoard(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        captureBoard("Graph on board")
+        let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 6))
+        surface.pinch(withScale: 1.45, velocity: 1.5)
+        captureBoard("Graph after zoom")
         let undo = app.buttons["undo-action"].firstMatch
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 6))
         undo.tap()
