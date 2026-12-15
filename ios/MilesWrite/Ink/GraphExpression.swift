@@ -262,3 +262,22 @@ extension GraphExpression {
         return ((0..<3).map { u.0[$0]+sign*v.0[$0] }, (0..<3).map { u.1[$0]+sign*v.1[$0] })
     }
 }
+
+// NSCache serializes access. All published rules are immutable value snapshots.
+extension GraphRule {
+    private final class Parsed {
+        let result: GraphRule
+        init(_ rule: GraphRule) { result = rule }
+    }
+    private nonisolated(unsafe) static let rules: NSCache<NSString, Parsed> = {
+        let cache = NSCache<NSString, Parsed>()
+        cache.countLimit = 96
+        return cache
+    }()
+    static func cached(_ source: String) -> GraphRule? {
+        if let found = rules.object(forKey: source as NSString) { return found.result }
+        guard let parsed = try? GraphRule(source) else { return nil }
+        rules.setObject(Parsed(parsed), forKey: source as NSString)
+        return parsed
+    }
+}

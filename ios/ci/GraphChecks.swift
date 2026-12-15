@@ -58,7 +58,7 @@ import Foundation
         precondition(formula("tan(pi/2+x)").eval(0).isNaN)
         for source in ["x²+y²=4", "x²/4+y²=1", "x²/4-y²=1", "x²+y²<=4"] {
             var edges = 0
-            formula(source).contours(view) { pts, fill in if !fill { edges += 1 } }
+            formula(source).contours(view) { pts, fill in if !fill { edges += max(0, pts.count - 1) } }
             precondition(edges > 5)
         }
         let zero = formula("0")

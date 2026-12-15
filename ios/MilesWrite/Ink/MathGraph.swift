@@ -193,7 +193,7 @@ struct MathGraph: Codable, Equatable {
     var names: Set<String> {
         var keys = Set<String>()
         for layer in layers where layer.kind == .formula {
-            if let rule = try? GraphRule(layer.text) { keys.formUnion(rule.parameters) }
+            if let rule = GraphRule.cached(layer.text) { keys.formUnion(rule.parameters) }
         }
         return keys
     }
@@ -234,12 +234,21 @@ struct GraphFunction {
     let degrees: Bool
     init?(_ layer: GraphLayer, _ graph: MathGraph) {
         guard !layer.hidden, [.formula, .line, .segment, .parabola].contains(layer.kind),
-            let parsed = try? GraphRule(layer.equation)
+            let parsed = GraphRule.cached(layer.equation)
         else { return nil }
         self.layer = layer
         rule = parsed
         values = graph.values
         degrees = graph.degrees
+    }
+    func renderKey(_ v: GraphViewport) -> String {
+        let deps = rule.parameters.sorted().map { $0 + "=" + String((values[$0] ?? .nan).bitPattern) }
+        let numbers = [v.center.x, v.center.y, v.scale, Double(v.size.width), Double(v.size.height),
+                       layer.lower ?? -.infinity, layer.upper ?? .infinity]
+        return [layer.id.uuidString, layer.equation, layer.kind.rawValue, String(degrees),
+                String(layer.openLeft), String(layer.openRight), deps.joined(separator: ","),
+                numbers.map { String($0.bitPattern) }.joined(separator: ","),
+                layer.points.map { "\($0.x.bitPattern)/\($0.y.bitPattern)" }.joined(separator: ",")].joined(separator: ";")
     }
     func eval(_ t: Double) -> Double {
         guard layer.includes(t) else { return .nan }

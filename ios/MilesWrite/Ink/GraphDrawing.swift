@@ -1,13 +1,48 @@
 import SwiftUI
 import UIKit
 
+// Per-editor cache. Keep paths in local coordinates; color, selection and
+// readout are deliberately drawn separately. Export creates its own drawing.
+final class GraphRenderCache {
+    final class Geometry {
+        let stroke: CGPath
+        let fill: CGPath
+        let last: CGPoint?
+        init(_ stroke: CGPath, _ fill: CGPath, _ last: CGPoint?) {
+            self.stroke = stroke
+            self.fill = fill
+            self.last = last
+        }
+    }
+    final class Roots {
+        let points: [GraphPoint]
+        init(_ points: [GraphPoint]) { self.points = points }
+    }
+    let paths = NSCache<NSString, Geometry>()
+    private let pairs = NSCache<NSString, Roots>()
+    init() {
+        paths.countLimit = 32
+        paths.totalCostLimit = 120000
+        pairs.countLimit = 96
+    }
+    func crossings(_ a: GraphFunction, _ b: GraphFunction, _ view: GraphViewport) -> [GraphPoint] {
+        let key = (a.renderKey(view) + "|" + b.renderKey(view)) as NSString
+        if let cached = pairs.object(forKey: key) { return cached.points }
+        let result = a.crossings(b, view: view)
+        pairs.setObject(Roots(result), forKey: key)
+        return result
+    }
+}
+
 struct GraphDrawing {
+
     let graph: MathGraph
     let size: CGSize
     var dark = false
     var selected: UUID?
     var trace: GraphPoint?
     var draft: GraphLayer?
+    var cache: GraphRenderCache?
     var view: GraphViewport { GraphViewport(graph, size) }
 
     static func ink(_ index: Int, dark: Bool) -> UIColor {
@@ -160,45 +195,58 @@ struct GraphDrawing {
             let thickness: CGFloat = active ? 2.8 : 2.1
             var last: CGPoint?
             if let f = GraphFunction(layer, graph) {
-                let stroke = CGMutablePath()
-                let fill = CGMutablePath()
-                if f.rule.axis == .implicit {
-                    f.contours(v) { points, shaded in
-                        let shape = path(points.map(screen))
-                        if shaded {
-                            fill.addPath(shape)
-                            fill.closeSubpath()
-                        } else {
-                            stroke.addPath(shape)
-                            if last == nil { last = points.lazy.map(screen).first { rect.insetBy(dx: 8, dy: 8).contains($0) } }
-                        }
-                    }
+                if f.rule.axis != .implicit && !f.rule.shaded { functions.append(f) }
+                let key = f.renderKey(v) as NSString
+                let geometry: GraphRenderCache.Geometry
+                if let hit = cache?.paths.object(forKey: key) {
+                    geometry = hit
+                    last = hit.last
                 } else {
-                    if !f.rule.shaded { functions.append(f) }
-                    for branch in f.paths(v) {
-                        let pts = branch.map(screen)
-                        guard let a = pts.first, let b = pts.last else { continue }
-                        stroke.addPath(path(pts))
-                        if let p = pts.last(where: { rect.insetBy(dx: 28, dy: 22).contains($0) }) {
-                            last = p
-                        } else if pts.count == 2 {
-                            last = CGPoint(x: a.x * 0.14 + b.x * 0.86, y: a.y * 0.14 + b.y * 0.86)
-                        }
-                        if f.rule.shaded {
-                            fill.addPath(path(pts))
-                            if f.rule.axis == .vertical {
-                                let x = f.rule.above ? size.width : 0
-                                fill.addLine(to: .init(x: x, y: b.y))
-                                fill.addLine(to: .init(x: x, y: a.y))
+                    var cost = 0
+                    let stroke = CGMutablePath()
+                    let fill = CGMutablePath()
+                    if f.rule.axis == .implicit {
+                        f.contours(v) { points, shaded in
+                            cost += points.count
+                            let shape = path(points.map(screen))
+                            if shaded {
+                                fill.addPath(shape)
+                                fill.closeSubpath()
                             } else {
-                                let y = f.rule.above ? 0 : size.height
-                                fill.addLine(to: .init(x: b.x, y: y))
-                                fill.addLine(to: .init(x: a.x, y: y))
+                                stroke.addPath(shape)
+                                if last == nil { last = points.lazy.map(screen).first { rect.insetBy(dx: 8, dy: 8).contains($0) } }
                             }
-                            fill.closeSubpath()
+                        }
+                    } else {
+                        for branch in f.paths(v) {
+                            cost += branch.count
+                            let pts = branch.map(screen)
+                            guard let a = pts.first, let b = pts.last else { continue }
+                            stroke.addPath(path(pts))
+                            if let p = pts.last(where: { rect.insetBy(dx: 28, dy: 22).contains($0) }) {
+                                last = p
+                            } else if pts.count == 2 {
+                                last = CGPoint(x: a.x * 0.14 + b.x * 0.86, y: a.y * 0.14 + b.y * 0.86)
+                            }
+                            if f.rule.shaded {
+                                fill.addPath(path(pts))
+                                if f.rule.axis == .vertical {
+                                    let x = f.rule.above ? size.width : 0
+                                    fill.addLine(to: .init(x: x, y: b.y))
+                                    fill.addLine(to: .init(x: x, y: a.y))
+                                } else {
+                                    let y = f.rule.above ? 0 : size.height
+                                    fill.addLine(to: .init(x: b.x, y: y))
+                                    fill.addLine(to: .init(x: a.x, y: y))
+                                }
+                                fill.closeSubpath()
+                            }
                         }
                     }
+                    geometry = .init(stroke, fill, last)
+                    cache?.paths.setObject(geometry, forKey: key, cost: cost)
                 }
+                let stroke = geometry.stroke, fill = geometry.fill
                 if !fill.isEmpty {
                     c.addPath(fill)
                     c.setFillColor(color.withAlphaComponent(0.15).cgColor)
@@ -232,7 +280,7 @@ struct GraphDrawing {
                 ?? Array(functions.prefix(8))
             for (i, f) in shown.enumerated() {
                 for g in shown.dropFirst(i + 1) {
-                    for p in f.crossings(g, view: v) where seen.count < 24 && rect.contains(v.screen(p)) {
+                    for p in (cache?.crossings(f, g, v) ?? f.crossings(g, view: v)) where seen.count < 24 && rect.contains(v.screen(p)) {
                         guard !seen.contains(where: { $0.distance(p) < 1e-7 }) else { continue }
                         seen.append(p)
                         let s = screen(p)
@@ -278,11 +326,12 @@ struct GraphPicture: View {
     var selected: UUID?
     var trace: GraphPoint?
     var draft: GraphLayer?
+    @State private var cache = GraphRenderCache()
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         SwiftUI.Canvas { context, size in
             let drawing = GraphDrawing(
-                graph: graph, size: size, dark: scheme == .dark, selected: selected, trace: trace, draft: draft)
+                graph: graph, size: size, dark: scheme == .dark, selected: selected, trace: trace, draft: draft, cache: cache)
             context.withCGContext { drawing.draw($0) }
         }
         .clipped()
