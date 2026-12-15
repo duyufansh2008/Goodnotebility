@@ -92,6 +92,7 @@ struct GraphStudio: View {
     @State private var input = ""
     @State private var formulaOpen = false
     @State private var axesOpen = false
+    @State private var analysisOpen = false
     @State private var aiOpen = false
     @State private var layersOpen = false
     @State private var warning = ""
@@ -162,6 +163,9 @@ struct GraphStudio: View {
                     input = $0
                     warning = ""
                 }
+            }
+            .sheet(isPresented: $analysisOpen) {
+                GraphAnalysisSheet(graph: graph, selected: selected) { change($0) }
             }
             .sheet(isPresented: $axesOpen) {
                 GraphAxesSheet(graph: graph) { change($0) }
@@ -320,6 +324,7 @@ struct GraphStudio: View {
                         trace = nil
                     }
                     action("slider.horizontal.3", "坐标与参数") { axesOpen = true }
+                    action("function", "作图分析") { analysisOpen = true }
                     action("square.3.layers.3d", "图层") { layersOpen = true }
                     action("square.grid.3x3", "吸附", active: snap) { snap.toggle() }
                     action("circle.grid.cross", "显示交点", active: graph.intersections) {

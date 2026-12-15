@@ -303,3 +303,120 @@ struct GraphAxesSheet: View {
         }
     }
 }
+
+struct GraphAnalysisSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var graph: MathGraph
+    let selected: UUID?
+    let save: (MathGraph) -> Bool
+    @State private var first: UUID?
+    @State private var second: UUID?
+    @State private var lower = "0"
+    @State private var upper = "1"
+    @State private var invalid = false
+    private var layers: [GraphLayer] { graph.candidates }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    GraphPicture(graph: graph).aspectRatio(1.5,contentMode:.fit)
+                    if invalid { Text("请检查公式、区间或控制点。").foregroundStyle(.red) }
+                }
+                if graph.xLabel.lowercased() == "q" && graph.yLabel.lowercased() == "p" {
+                    market
+                }
+                if !layers.isEmpty {
+                    Section("函数与交点") {
+                        choose("主函数", $first)
+                        if layers.count > 1 {
+                            choose("对照函数", $second)
+                            Button("只求这两条的交点") {
+                                if let first, let second, first != second {
+                                    graph.crossingPair = [first,second]
+                                    graph.intersections = true
+                                }
+                            }.disabled(first == nil || second == nil || first == second)
+                            Button("恢复自动求交") { graph.crossingPair = nil; graph.intersections = true }
+                            Text("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let item = layers.first(where: { $0.id == first }), let f = GraphFunction(item,graph),
+                   f.rule.axis == .horizontal, let poly = StudyPolynomial(f.rule.tree,f.values,f.degrees) {
+                    calculus(f,poly)
+                } else {
+                    Text("选择关于 x 的三次或以下多项式，查看导数、极值和定积分。")
+                }
+            }
+            .navigationTitle("作图分析").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("应用") { if save(graph) { dismiss() } else { invalid = true } }
+                }
+            }
+            .onAppear {
+                first = graph.crossingPair?.first ?? layers.first(where: { $0.id == selected })?.id ?? layers.first?.id
+                second = graph.crossingPair?.last ?? layers.first(where: { $0.id != first })?.id
+            }
+        }
+    }
+    private func choose(_ label: LocalizedStringKey, _ id: Binding<UUID?>) -> some View {
+        Picker(label,selection:id) {
+            Text("请选择").tag(nil as UUID?)
+            ForEach(layers) { l in Text(verbatim:l.title + "   " + l.equation).tag(Optional(l.id)) }
+        }
+    }
+    private var market: some View {
+        Section("供需与单位税") {
+            Toggle("显示剩余与税收",isOn:Binding(get:{ graph.unitTax != nil },set:{ graph.unitTax = $0 ? 0 : nil }))
+            if let tax = graph.unitTax {
+                let value = Binding<Double>(get:{ graph.unitTax ?? 0 },set:{ graph.unitTax = $0 })
+                LabeledContent("单位税") { TextField("0",value:value,format:.number).multilineTextAlignment(.trailing) }
+                Slider(value: value,in:0...max(6,min(1e8,tax)),step:0.1).accessibilityLabel("单位税")
+                if let m = GraphMarket(graph,tax:tax) {
+                    Group {
+                        LabeledContent("成交量",value:graphNumber(m.quantity))
+                        LabeledContent("买价 / 卖价",value:graphNumber(m.buyer)+" / "+graphNumber(m.seller))
+                        LabeledContent("消费者剩余",value:graphNumber(m.consumer))
+                        LabeledContent("生产者剩余",value:graphNumber(m.producer))
+                        LabeledContent("税收",value:graphNumber(m.revenue))
+                        LabeledContent("无谓损失",value:graphNumber(m.loss))
+                    }.monospacedDigit()
+                } else { Text("请检查线性供需关系、交易区间和税额。当前没有有效的正交易量。") }
+            }
+        }
+    }
+    private func calculus(_ f: GraphFunction,_ poly: StudyPolynomial) -> some View {
+        Section("多项式分析") {
+            Text(verbatim:"f′(x) = " + poly.derivative).font(.body.monospaced())
+            Button("加入当前参数下的导函数") {
+                var layer = f.layer
+                layer.id = UUID()
+                layer.kind = .formula
+                layer.points = []
+                layer.text = "y="+poly.derivative
+                layer.label = "f′"
+                layer.color = (layer.color+1)%7
+                graph.layers.append(layer)
+                graph.reconcile()
+            }.disabled(graph.layers.count >= 64 || graph.layers.filter { $0.kind == .formula }.count >= 16)
+            let extrema = poly.extrema.filter { f.layer.includes($0.x.nextDown) && f.layer.includes($0.x.nextUp) }
+            if extrema.isEmpty { Text("区间内没有严格极值点") }
+            ForEach(extrema.indices, id:\.self) { i in
+                let extremum = extrema[i]
+                LabeledContent(extremum.minimum ? "极小值点" : "极大值点") {
+                    Text(verbatim:f.at(extremum.x).label)
+                }
+            }
+            LabeledContent("积分下限") { TextField("0",text:$lower) }
+            LabeledContent("积分上限") { TextField("1",text:$upper) }
+            if let a = GraphParser.scalar(lower), let b = GraphParser.scalar(upper),
+                f.layer.includes(a), f.layer.includes(b), let value = poly.integral(a,b) {
+                Text(verbatim:"∫ f(x) dx " + value).font(.headline.monospacedDigit())
+            } else { Text("积分区间须在定义域内。") }
+        }
+    }
+}
