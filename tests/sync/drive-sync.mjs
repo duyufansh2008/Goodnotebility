@@ -43,7 +43,7 @@ async function device(subject,loginGrant='drive'){
     assert(path.startsWith('/drive/v3/files/'));const f=files.find(x=>x.id===id && x.owner===subject);assert(f);return reply({json:f.body});
   });
   async function login(){
-    await p.goto(url);assert.equal(await p.locator('input').count(),0);
+    await p.goto(new URL('open.html',url).href);assert.equal(await p.locator('input').count(),0);
     await p.getByRole('button',{name:'使用 Google 账户登录'}).click();
     const tutorial=p.getByRole('button',{name:'跳过教程',exact:true});
     await p.waitForURL('**/write/open.html*');
@@ -164,7 +164,7 @@ try{
   assert.equal((await revoked).status(),200);
   await a.p.getByText('同步已关闭，服务器已移除同步凭据',{exact:true}).waitFor();
   await a.button('退出登录').click();
-  await a.p.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
+  await a.p.getByRole('link',{name:'Open the web app'}).waitFor();
   await a.login();
   await a.settings();
   assert.equal(await a.p.getByRole('switch',{name:'Google Drive 自动同步'}).getAttribute('aria-checked'),'false');

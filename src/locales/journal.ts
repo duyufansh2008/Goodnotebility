@@ -1,4 +1,6 @@
 export const journalMessages:Record<string,readonly [string,string]>={
+  "2026-12-14-public-pages-title":["公開首頁、隱私權政策和服務條款","Public homepage, privacy policy and terms"],
+  "2026-12-14-public-pages-body":["首頁原先會載入畫板。現在無需登入或啟用 JavaScript，即可閱讀應用程式介紹、隱私權政策和服務條款。政策說明 Google 登入、Drive 畫板同步、Notability 唯讀匯入和資料刪除方法。你仍可透過獨立連結試寫和批註政策。","The homepage used to load a board. You can now read about Goodnotebility and open its privacy policy and terms without signing in or enabling JavaScript. The policy explains Google sign-in, Drive sync, read-only Notability imports and how to delete your data. Separate links still open the practice board and policy annotation boards."],
   "2026-12-13-web-audio-title":["邊寫邊錄，點筆跡回聽","Record as you write and replay from a pen stroke"],
   "2026-12-13-web-audio-body":["現在可在網頁個人畫板點麥克風，留下有波形的錄音卡。下載中英文語音包後，可開啟即時字幕、搜尋文稿或點句子回聽。裝置無法產生摘要時顯示原文摘錄。錄音和文稿只留在此瀏覽器，請匯出整個畫布備份。","Tap the microphone on a personal web board to save a recording with its waveform. Download the Chinese and English speech model for live captions, searchable transcripts and playback from a sentence. If on-device summaries are unavailable, you’ll see transcript excerpts. Audio and transcripts stay in this browser. Export the full board to back them up."],
   "2026-12-13-notability-drive-title":["從 Google Drive 同步 Notability","Sync Notability from Google Drive"],
@@ -24,8 +26,8 @@ export const journalMessages:Record<string,readonly [string,string]>={
     "Canvas release notes"
   ],
   "date": [
-    "2026 年 12 月 12 日",
-    "December 12, 2026"
+    "2026 年 12 月 14 日",
+    "December 14, 2026"
   ],
   "colors-and-type-title": [
     "彩墨、打字與可編輯的更新記錄",

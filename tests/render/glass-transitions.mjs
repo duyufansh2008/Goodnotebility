@@ -24,7 +24,7 @@ try{
   },{forceLegacy,forceGPU});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/write/');
+  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/write/index.html');
   const button=page.getByRole('link',{name:'试写一笔'});
   await button.hover();
   // Allow an intended hover to warm the pipelines. Both builds use the same delay.

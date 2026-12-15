@@ -14,7 +14,7 @@ try{
       await installPaperReader(page);
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
-      assert.equal((await page.goto(url)).status(),200);
+      assert.equal((await page.goto(url+'index.html')).status(),200);
       await page.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       await page.getByRole('button',{name:'使用 Google 账户登录'}).waitFor();
       const board=page.locator('canvas.paper.ready');
@@ -77,7 +77,7 @@ try{
       assert.deepEqual(errors,[]);
       if(!live){
         await fixtureSession(page,url);
-        await page.goto(url);
+        await page.goto(url+'index.html');
         await page.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
         await page.getByRole('link',{name:'打开个人画板',exact:true}).click();
         await page.waitForURL('**/write/open.html');
@@ -89,7 +89,7 @@ try{
       await page.close();
 
       const motion=await browser.newPage({locale:'en-GB',viewport:{width:1280,height:900},serviceWorkers:'block'});
-      await motion.goto(url);
+      await motion.goto(url+'index.html');
       await motion.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
       await motion.getByRole('button',{name:'Sign in with Google'}).waitFor();
       assert.equal(await motion.locator('.home-paper-reveal').evaluate(el=>getComputedStyle(el).animationName),'home-paper');
@@ -113,15 +113,20 @@ try{
       await motion.locator('.home-feature-list article').first().scrollIntoViewIfNeeded();
       await motion.waitForFunction(()=>document.querySelectorAll('.home-feature-list [data-reveal=visible]').length===3);
       await motion.close();
-      const reader=await browser.newPage({javaScriptEnabled:false});
+      const reader=await browser.newPage({javaScriptEnabled:false,viewport:{width:320,height:744}});
       const response=await reader.goto(url);
       const markup=await response.text();
       assert.equal(response.status(),200);
       assert.match(markup,/<h1>Goodnotebility<\/h1>/);
-      assert.match(markup,/open-source app for handwritten notes and document annotation/);
+      assert.match(markup,/open-source app for handwritten notes, drawing and PDF annotation/);
       assert.match(markup,/non-consensual intimate imagery/);
       await reader.getByRole('heading',{name:'Goodnotebility',exact:true}).waitFor();
-      await reader.getByRole('link',{name:'Privacy Policy',exact:true}).waitFor();
+      assert.equal(await reader.locator('script').count(),0);
+      assert.equal(await reader.evaluate(()=>document.documentElement.scrollWidth),320);
+      assert.equal(await reader.getByRole('link',{name:'Privacy Policy',exact:true}).getAttribute('href'),'/write/Privacy');
+      assert.equal(await reader.getByRole('link',{name:'Terms of Service',exact:true}).getAttribute('href'),'/write/Privacy/public');
+      assert.equal(await reader.getByRole('link',{name:'Open the web app',exact:true}).getAttribute('href'),'/write/open.html');
+      assert.equal(await reader.getByRole('link',{name:'Try the practice board',exact:true}).getAttribute('href'),'/write/index.html#try-write');
       await reader.close();
       console.log(name,'home content, true canvas ink, after-scroll placement, undo, redo, reload and motion passed');
     }finally{await browser.close();}

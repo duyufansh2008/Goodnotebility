@@ -4,7 +4,7 @@ import {enter,installPaperReader,preview} from '../fixtures/accounts.mjs';
 
 const routes=[
   ['Privacy','隐私权政策','Privacy Policy','Privacy/board.html?lang=zh-Hans'],
-  ['Privacy/public','服务条款','Terms of Service','Privacy/public'],
+  ['Privacy/public','服务条款','Terms of Service','Privacy/public.html'],
 ];
 const live=process.env.WRITE_PUBLIC_URL;
 const server=live?undefined:await preview({preview:{host:'127.0.0.1',port:0}});
@@ -27,7 +27,7 @@ try{
       const context=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
       const page=await context.newPage();
       await page.goto(base);
-      for(const [path,title] of routes){
+      for(const [path,,title] of routes){
         assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
       }
       if(!live){
@@ -94,8 +94,7 @@ try{
         await reset.press('Control+Enter');
         const other=routes.find(([route])=>route!==path);
         await first.getByRole('link',{name:other[1],exact:true}).click();
-        if(other[0]==='Privacy')await first.getByRole('heading',{name:'Privacy Policy',exact:true}).waitFor();
-        else await first.getByRole('main',{name:other[1],exact:true}).waitFor();
+        await first.getByRole('heading',{name:other[2],exact:true}).waitFor();
         await first.goBack();
         assert.equal(await (await editTitle(first)).inputValue(),title);
       }
@@ -106,13 +105,11 @@ try{
       const reader=await browser.newPage({javaScriptEnabled:false});
       const privacy=await reader.goto(new URL('Privacy',base).href);
       assert.equal(privacy.status(),200);
-      const scripts=await reader.locator('script[src^="/write/"]').evaluateAll(all=>all.map(script=>script.getAttribute('src')));
-      assert(scripts.every(src=>/^\/write\/(?:assets\/appearance-[a-f0-9]+|appearance)\.js$/.test(src)));
-      assert.equal(await reader.locator('.privacy-document section').count(),9);
+      assert.equal(await reader.locator('script').count(),0);
       await reader.getByRole('heading',{name:'Rendering performance testing',exact:true}).waitFor();
       assert.equal(await reader.locator('link[rel=canonical]').getAttribute('href'),'https://miles.bar/write/Privacy');
-      const text=await reader.locator('.privacy-document').innerText();
-      for(const detail of ['openid','drive.appdata','appDataFolder','AES-256-GCM','Limited Use','To-Tokens','delete its hidden app data']){
+      const text=await reader.locator('main').innerText();
+      for(const detail of ['openid','drive.appdata','drive.readonly','appDataFolder','AES-256-GCM','Limited Use','To-Tokens','delete its hidden app data']){
         assert.ok(text.includes(detail),detail);
       }
       await reader.getByRole('link',{name:'Manage Google third-party connections',exact:true}).waitFor({state:'visible'});
@@ -123,11 +120,13 @@ try{
       await reader.getByRole('heading',{name:'隐私权政策',exact:true}).waitFor({state:'visible'});
       await reader.getByRole('link',{name:'服务条款',exact:true}).click();
       await reader.getByRole('heading',{name:'服务条款',exact:true}).waitFor({state:'visible'});
+      assert.equal(await reader.locator('script').count(),0);
+      assert.match(await reader.locator('main').innerText(),/NCII/);
       await reader.close();
       const english=await browser.newPage({locale:'en-GB',serviceWorkers:'block'});
       for(const [path,,title] of routes){
         await english.goto(new URL(path,base).href);
-        if(path==='Privacy')await english.getByRole('link',{name:'Open in the board',exact:true}).click();
+        await english.getByRole('link',{name:'Open in the board',exact:true}).click();
         await english.getByRole('main',{name:title,exact:true}).waitFor();
         assert.equal(await english.title(),title+' · Goodnotebility');
       }
