@@ -86,8 +86,10 @@ struct GraphLayer: Codable, Identifiable, Equatable {
     var upper: Double?
     var openLeft = false
     var openRight = false
+    var triangle: Bool?
 
     var valid: Bool {
+        if triangle == true && (kind != .spline || points.count != 3) { return false }
         guard text.utf8.count <= 240, label.utf8.count <= 128, (0..<7).contains(color),
             points.allSatisfy(\.valid), abs(lower ?? 0) <= 1e9, abs(upper ?? 0) <= 1e9,
             (lower ?? -1e10) < (upper ?? 1e10)
@@ -120,6 +122,7 @@ struct GraphLayer: Codable, Identifiable, Equatable {
     }
     var title: String {
         if !label.isEmpty { return label }
+        if triangle == true { return NSLocalizedString("动态三角形", comment: "") }
         if kind == .point || kind == .note { return points.first?.label ?? "" }
         if kind == .line || kind == .segment, points.count == 2 {
             let a = points[0]
@@ -733,5 +736,36 @@ struct GraphMarket {
         guard quantity > 0, seller >= 0, originalQ <= 1e9, buyer <= 1e9, originalP.isFinite,
               d.0.includes(0), s.0.includes(0), d.0.includes(originalQ), s.0.includes(originalQ),
               consumer.isFinite, producer.isFinite else { return nil }
+    }
+}
+
+struct GraphTriangle {
+    let vertices: [GraphPoint]
+    let area: Double
+    var flat: Bool { area <= 1e-12 * pow(lengths.max() ?? 1, 2) }
+    var lengths: [Double] { (0..<3).map { vertices[$0].distance(vertices[($0+1)%3]) } }
+    var midpoints: [GraphPoint] {
+        (0..<3).map { i in
+            let a = vertices[i], b = vertices[(i+1)%3]
+            return GraphPoint((a.x+b.x)/2,(a.y+b.y)/2)
+        }
+    }
+    var angles: [Double] {
+        (0..<3).map { i in
+            let o = vertices[i], u = vertices[(i+1)%3], v = vertices[(i+2)%3]
+            let dot = (u.x-o.x)*(v.x-o.x)+(u.y-o.y)*(v.y-o.y)
+            return atan2(2*area,dot)*180/Double.pi
+        }
+    }
+    init?(_ layer: GraphLayer) {
+        guard layer.triangle == true, layer.kind == .spline, layer.points.count == 3 else { return nil }
+        vertices = layer.points
+        let a = vertices[0], b = vertices[1], c = vertices[2]
+        area = abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2
+    }
+    static func make(_ graph: MathGraph) -> GraphLayer {
+        let cx = graph.center.x, cy = graph.center.y, u = graph.width/12
+        return GraphLayer(kind: .spline, points: [.init(cx-2*u,cy-1.5*u),.init(cx+2*u,cy-1.5*u),
+            .init(cx-2*u,cy+1.5*u)],color:2,triangle:true)
     }
 }

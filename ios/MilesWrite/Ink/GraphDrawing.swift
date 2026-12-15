@@ -283,6 +283,23 @@ struct GraphDrawing {
                         }
                     }
                 }
+            } else if let tri = GraphTriangle(layer) {
+                let pts = tri.vertices.map(screen)
+                line(path(pts + [pts[0]]),color,thickness,dash)
+                for i in 0..<3 {
+                    let m = screen(tri.midpoints[i])
+                    mark(m,color,radius:2.5)
+                    if rect.contains(m) { labels.append((graphNumber(tri.lengths[i],precision:5),m,color)) }
+                    if rect.contains(pts[i]), !tri.flat {
+                        labels.append((graphNumber(tri.angles[i],precision:4) + "°",pts[i],color))
+                    }
+                }
+                let centroid = CGPoint(x: pts.map(\.x).reduce(0,+)/3, y: pts.map(\.y).reduce(0,+)/3)
+                if rect.contains(centroid) {
+                    text(tri.flat ? NSLocalizedString("三点共线",comment:"") : "S = " + graphNumber(tri.area,precision:5),
+                         at:centroid, color:color, bold:true, centered:true)
+                }
+                last = pts.last
             } else if layer.kind == .sketch || layer.kind == .spline {
                 let pts = layer.points.map(screen)
                 line(path(pts, spline: layer.kind == .spline), color, thickness, dash)

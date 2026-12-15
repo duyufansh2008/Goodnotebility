@@ -327,6 +327,9 @@ struct GraphStudio: View {
                         next.intersections.toggle()
                         change(next)
                     }
+                    action("triangle", "动态三角形") {
+                        if update(GraphTriangle.make(graph)) { tool = .edit }
+                    }
                     action("sparkles", "数学助教") { aiOpen = true }
                 }
             }

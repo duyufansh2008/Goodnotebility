@@ -86,6 +86,11 @@ import Foundation
         precondition(StudyPolynomial(formula("x^3").rule.tree, [:], false)!.extrema.isEmpty)
         precondition(StudyPolynomial(formula("x^3-3x").rule.tree, [:], false)!.extrema.count == 2)
         precondition(StudyPolynomial(formula("1/x").rule.tree, [:], false) == nil)
+        var triangle = GraphTriangle.make(MathGraph())
+        let tri = GraphTriangle(triangle)!
+        precondition(tri.area == 6 && tri.lengths.reduce(0,+) == 12 && tri.angles[0] == 90)
+        triangle.points[2] = tri.midpoints[0]
+        precondition(GraphTriangle(triangle)!.flat)
         let market = MathGraph.market
         let taxed = GraphMarket(market, tax: 1.2)!
         precondition(abs(taxed.quantity-4) < 1e-8 && abs(taxed.buyer-5.6) < 1e-8 && abs(taxed.seller-4.4) < 1e-8)
