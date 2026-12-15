@@ -250,12 +250,26 @@ struct GraphFunction {
     }
     func derivative(_ t: Double) -> Double? {
         guard rule.axis != .implicit else { return nil }
-        let h = 1e-5 * max(1, abs(t))
         let mid = eval(t)
-        let left = (mid - eval(t - h)) / h
-        let right = (eval(t + h) - mid) / h
-        guard left.isFinite, right.isFinite, abs(left - right) < 0.001 * max(1, abs(left), abs(right)) else { return nil }
-        return (left + right) / 2
+        guard mid.isFinite, layer.includes(t.nextDown), layer.includes(t.nextUp) else { return nil }
+        if rule.axis == .horizontal, let p = rule.tree.polynomial(values, degrees) {
+            let result = p[1] + 2 * p[2] * t
+            return result.isFinite ? result : nil
+        }
+        var h = 1e-4 * max(1, abs(t))
+        var previous: Double?
+        for _ in 0..<15 {
+            defer { h *= 0.5 }
+            guard t + h > t, t - h < t else { break }
+            let left = (mid - eval(t - h)) / h, right = (eval(t + h) - mid) / h
+            guard left.isFinite && right.isFinite else { continue }
+            let slope = (left + right) / 2
+            let scale = max(1, abs(slope))
+            if let previous, abs(previous - slope) < 1e-6 * scale,
+                abs(left - right) < 0.001 * scale { return slope }
+            previous = slope
+        }
+        return nil
     }
     func tangent(_ t: Double) -> GraphLayer? {
         guard let slope = derivative(t) else { return nil }
