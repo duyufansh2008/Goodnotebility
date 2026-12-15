@@ -346,6 +346,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         trace.boardCanvas = canvas
         trace.onContactChanged = { [weak self] active in self?.cursor.inContact = active }
+        tiles.busy = { [weak self] in self?.trace.trackingInput == true || self?.liveInk.isActive == true }
         tiles.attach(inkSurface)
         liveInk.attach(to: inkSurface)
         trace.onUpdate = { [weak self] samples in
@@ -673,9 +674,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
               Board.magnification.contains(canvas.zoomScale) else { return }
         DeviceEvents.record(.zoom)
         zoomingBoard = true
+        tiles.pinching = true
         pinchStart = canvas.zoomScale
         let offset = canvas.contentOffset
         worldAnchor = CGPoint(x: (offset.x + focus.x) / pinchStart, y: (offset.y + focus.y) / pinchStart)
+        tiles.focus = worldAnchor
         canvas.panGestureRecognizer.isEnabled = false
         canvas.setContentOffset(offset, animated: false)
     }
@@ -694,6 +697,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
         }
         zoomingBoard = false
+        tiles.pinching = false
+        tiles.position(canvas)
+        tiles.focus = nil
         changed(incremental: true, viewportOnly: true)
     }
 
@@ -1132,6 +1138,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         strokeIndex = nil
         blockIndex = nil
         tiles.trim()
+        tiles.position(canvas)
     }
 
     private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {

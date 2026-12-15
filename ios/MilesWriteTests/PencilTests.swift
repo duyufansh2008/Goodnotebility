@@ -655,3 +655,14 @@ extension PencilTests {
         XCTAssertThrowsError(try GraphProposal.read(#"{"series":[{"kind":"line","points":[[1,0]]}]}"#, base: draft))
     }
 }
+
+extension PencilTests {
+    @MainActor func testPinchDefersOnlyOneTierAndSettles() {
+        XCTAssertEqual(InkTiles.tier(1.4, previous: 1, moving: true), 1)
+        XCTAssertEqual(InkTiles.tier(1.4, previous: 1, moving: false), 2)
+        XCTAssertEqual(InkTiles.tier(3, previous: 1, moving: true), 4)
+        let tiles = InkTiles()
+        tiles.trim()
+        XCTAssertTrue(tiles.underPressure)
+    }
+}
