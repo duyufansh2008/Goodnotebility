@@ -5,6 +5,7 @@ import QuartzCore
 // The macOS job exercises the production model without UIKit or a simulator.
 enum Instrument { case pen, marker, eraser }
 struct ToolSettings {
+    var style = "铅笔"
     var angle: CGFloat = 35
     func width(_ instrument: Instrument) -> CGFloat { instrument == .marker ? 15 : 3 }
 }
@@ -14,6 +15,7 @@ enum CanvasChecks {
     @MainActor static func main() throws {
         try checkDiagnostics()
         checkPhotoGroup()
+        checkOverviewInk()
         for zoom: CGFloat in [0.125, 0.36, 0.62, 1, 2, 8] {
             let initial = CGSize(width: 8192 * zoom, height: 8192 * zoom)
             let viewport = CGRect(x: initial.width - 160, y: initial.height - 120, width: 1280, height: 960)
@@ -87,7 +89,7 @@ enum CanvasChecks {
             precondition(black == (hex == 0 || hex == 0x151716))
         }
         var count = 0
-        for zoom: CGFloat in [0.22, 0.27, 1, 2] {
+        for zoom: CGFloat in [0.125, 0.13, 0.22, 0.25, 0.27, 1, 2] {
             checkFirstFrame(zoom)
             for instrument in [Instrument.pen, .marker] {
                 for length in [1, 2, 3, 63, 64, 65, 129] {
@@ -115,7 +117,44 @@ enum CanvasChecks {
                 }
             }
         }
-        print("Canvas checks passed for \(count) strokes, 9 colors, 4 cold first frames, idle, restart and partial FPS")
+        print("Canvas checks passed for \(count) strokes, 9 colors, 7 cold first frames, idle, restart and partial FPS")
+    }
+
+    // Measure the actual alpha left by the production tile painter. A stroke
+    // count alone passes even when a very fine line leaves the bitmap blank.
+    @MainActor private static func checkOverviewInk() {
+        precondition(InkLayout.outlineWidth(at: 0.26) == 0)
+        precondition(InkLayout.outlineWidth(at: 1) == 0)
+        for zoom: CGFloat in [0.125, 0.13, 0.25] {
+            let scale = InkLayout.overviewTier(zoom) * 2
+            let edge = InkLayout.outlineWidth(at: zoom)
+            for (style, tool) in [("单线", Instrument.pen), ("毛笔", .pen), ("铅笔", .pen), ("铅笔", .marker)] {
+                var model = InkModel(zoom: zoom, settings: ToolSettings(style: style), instrument: tool)
+                let samples = (0...8).map { i in
+                    InkSample(point: CGPoint(x: CGFloat(8 + 6 * i) / scale, y: 16 / scale),
+                              time: Double(i) / 120, force: 0.01, altitude: .pi / 2, azimuth: 0, roll: 0)
+                }
+                model.update(samples, ending: true)
+                let path = model.path(model.points)
+                let bounds = path.boundingBoxOfPath
+                @MainActor func peakAlpha(_ extra: CGFloat) -> Int {
+                    let g = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 256,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    g.clear(CGRect(x: 0, y: 0, width: 64, height: 32))
+                    g.scaleBy(x: scale, y: scale)
+                    InkLayout.paint(path, in: g, transform: .identity, color: CGColor(gray: 0, alpha: 1),
+                                    marker: tool == .marker, evenOdd: false, outline: extra)
+                    let bytes = g.data!.assumingMemoryBound(to: UInt8.self)
+                    return (0..<32).map { Int(bytes[$0 * 256 + 32 * 4 + 3]) }.max()!
+                }
+                let peak = peakAlpha(edge)
+                precondition(peak > 60 && path.boundingBoxOfPath == bounds)
+                if tool == .marker { precondition(peak <= 120) }
+                if style == "铅笔" && tool == .pen && zoom == 0.125 { precondition(peak > peakAlpha(0)) }
+            }
+        }
+        print("Overview ink coverage passed for four tools at 12.5%, 13% and 25%")
     }
 
     // Run the production Core Animation layout immediately, before committing

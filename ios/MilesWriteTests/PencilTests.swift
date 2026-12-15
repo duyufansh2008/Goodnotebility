@@ -330,6 +330,84 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testOverviewKeepsEachBrushVisibleAfterLiftAndReopen() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = BoardStore(url: url)
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        func openBoard() -> CanvasController {
+            let board = CanvasController(store: store)
+            board.view.frame = frame
+            board.view.layoutIfNeeded()
+            if !board.ready { board.restore() }
+            return board
+        }
+        func pixels(_ board: CanvasController) -> Data? {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            return UIGraphicsImageRenderer(size: frame.size, format: format).image { context in
+                board.inkSurface.layer.render(in: context.cgContext)
+            }.pngData()
+        }
+        let board = openBoard()
+        board.liveInk.preferMetal = true
+        board.tools.style = "单线"
+        XCTAssertFalse(board.trace.ownsContact)
+        let focus = CGPoint(x: frame.midX, y: frame.midY)
+        board.beginBoardZoom(at: focus)
+        board.updateBoardZoom(scale: 0.125, at: focus, touches: 2)
+        XCTAssertFalse(board.trace.ownsContact)
+        board.endBoardZoom()
+        XCTAssertTrue(board.trace.ownsContact)
+        XCTAssertEqual(board.zoomPercent, 13)
+        // Start at viewport origin and cross a 3072-unit tile boundary.
+        board.go(to: CGPoint(x: 2560, y: 1920), animated: false)
+        board.tools.pen = 0.6
+        let empty = try XCTUnwrap(pixels(board))
+        let brushes: [(String, Instrument)] = [("毛笔", .pen), ("单线", .pen), ("铅笔", .pen), ("铅笔", .marker)]
+        for (i, brush) in brushes.enumerated() {
+            board.tools.style = brush.0
+            board.instrument = brush.1
+            XCTAssertTrue(board.trace.ownsContact)
+            if #available(iOS 18.0, *) { XCTAssertFalse(board.canvas.isDrawingEnabled) }
+            let before = try XCTUnwrap(pixels(board))
+            var packet = StrokeTrace()
+            for j in 0...16 {
+                let point = CGPoint(x: 2944 + 16 * j, y: 1200 + 400 * i + (j.isMultiple(of: 2) ? 12 : 0))
+                packet.append(InkSample(point: point, time: Double(j) / 120,
+                                        force: 0.1, altitude: .pi / 2, azimuth: 0, roll: 0))
+            }
+            board.trace.onUpdate?(packet)
+            XCTAssertTrue(board.liveInk.isActive)
+            board.trace.onEnd?(packet, false)
+            XCTAssertFalse(board.liveInk.isActive)
+            XCTAssertEqual(board.drawing.strokes.count, i + 1)
+            XCTAssertNotEqual(try XCTUnwrap(pixels(board)), before)
+            let stroke = try XCTUnwrap(board.drawing.strokes.last)
+            XCTAssertTrue(stroke.hasMilesFootprint)
+            if brush.0 == "单线" {
+                XCTAssertEqual(stroke.path[0].size.width, 0.6, accuracy: 0.02)
+            }
+        }
+        board.instrument = .pen
+        board.tools.style = "单线"
+        board.save()
+        let restored = openBoard()
+        XCTAssertTrue(restored.trace.ownsContact)
+        XCTAssertEqual(restored.drawing.strokes.count, 4)
+        XCTAssertNotEqual(try XCTUnwrap(pixels(restored)), empty)
+        restored.setZoom(1)
+        XCTAssertFalse(restored.trace.ownsContact)
+        XCTAssertEqual(restored.canvas.drawing.strokes.count, 4)
+        restored.setZoom(0.13)
+        XCTAssertTrue(restored.trace.ownsContact)
+        XCTAssertEqual(restored.drawing.strokes.count, 4)
+        XCTAssertEqual(restored.tools.pen, 0.6, accuracy: 0.001)
+        board.meter.stop()
+        restored.meter.stop()
+    }
+
+    @MainActor
     func testFirstContactBeforeMetalAndAfterRestoringViewport() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

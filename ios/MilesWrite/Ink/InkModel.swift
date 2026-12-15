@@ -55,6 +55,8 @@ struct InkModel {
         }
     }
 
+    enum PenTip { case pencil, monoline, fountain }
+    private(set) var penTip = PenTip.pencil
     let zoom: CGFloat
     let size: CGFloat
     let angle: CGFloat
@@ -76,6 +78,13 @@ struct InkModel {
     init(zoom: CGFloat, settings: ToolSettings, instrument: Instrument) {
         self.init(zoom: zoom, size: settings.width(instrument),
                   angle: settings.angle * .pi / 180, instrument: instrument)
+        if instrument == .pen {
+            switch settings.style {
+            case "单线": penTip = .monoline
+            case "毛笔": penTip = .fountain
+            default: break
+            }
+        }
     }
 
     init(zoom: CGFloat, size: CGFloat, angle: CGFloat, instrument: Instrument) {
@@ -238,6 +247,14 @@ struct InkModel {
             return Nib(rx: w, ry: w * 0.56,
                        angle: angle + sample.roll + (side > 0.04 ? sample.azimuth : 0))
         }
+        switch penTip {
+        case .monoline:
+            return Nib(rx: size / 2, ry: size / 2, angle: 0)
+        case .fountain:
+            let radius = size * (0.2 + 0.5 * sqrt(pressure))
+            return Nib(rx: radius, ry: radius * 0.7, angle: angle + sample.roll)
+        case .pencil: break
+        }
         let w = size * (0.2 + 0.58 * sqrt(pressure))
         return Nib(rx: w * (1 + 1.6 * side), ry: w * (1 - 0.22 * side),
                    angle: sample.azimuth + sample.roll)
@@ -389,6 +406,47 @@ struct FrameRateWindow {
 // every ink container real bounds before its first display transaction.
 @MainActor
 enum InkLayout {
+    // Below one screen point at the default 3 pt size, keep the whole contact
+    // on one renderer. Only presentation gets an extra edge, never PKStroke.
+    static let overviewLimit: CGFloat = 0.25
+    static func overviewTier(_ zoom: CGFloat) -> CGFloat {
+        zoom <= 0.125 ? 0.125 : overviewLimit
+    }
+    static func outlineWidth(at zoom: CGFloat) -> CGFloat {
+        zoom <= overviewLimit ? 0.5 / overviewTier(zoom) : 0
+    }
+
+    // A single transparent group keeps a highlighter's overlapping fill and
+    // edge at 46%. Expand in board space, independent of any lasso transform.
+    static func paint(_ path: CGPath, in g: CGContext, transform: CGAffineTransform,
+                      color: CGColor, marker: Bool, evenOdd: Bool, outline: CGFloat) {
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.setFillColor(color)
+        if marker { g.setAlpha(0.46) }
+        if outline == 0 {
+            g.concatenate(transform)
+            g.addPath(path)
+            g.fillPath(using: evenOdd ? .evenOdd : .winding)
+            return
+        }
+        if marker {
+            let bounds = path.boundingBoxOfPath.applying(transform).insetBy(dx: -outline, dy: -outline)
+            let region = bounds.intersection(g.boundingBoxOfClipPath)
+            guard !region.isEmpty else { return }
+            g.beginTransparencyLayer(in: region, auxiliaryInfo: nil)
+        }
+        g.setStrokeColor(color)
+        g.setLineWidth(outline)
+        g.setLineJoin(.round)
+        g.saveGState()
+        g.concatenate(transform)
+        g.addPath(path)
+        g.restoreGState()
+        g.drawPath(using: evenOdd ? .eoFillStroke : .fillStroke)
+        if marker { g.endTransparencyLayer() }
+    }
+
     // UIScrollView reports both bounds and contentSize in scaled points.
     // Expand in chunks before the pen reaches the edge, without moving the origin.
     static func expandedSize(_ size: CGSize, viewport: CGRect) -> CGSize {
@@ -410,12 +468,16 @@ enum InkLayout {
         layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
     }
 
-    static func draw(_ path: CGPath, in layer: CAShapeLayer) {
-        let rect = path.boundingBoxOfPath.insetBy(dx: -1, dy: -1)
+    static func draw(_ path: CGPath, in layer: CAShapeLayer, outline: CGFloat = 0) {
+        let padding = 1 + outline / 2
+        let rect = path.boundingBoxOfPath.insetBy(dx: -padding, dy: -padding)
         guard !rect.isEmpty, !rect.isInfinite else { layer.path = nil; return }
         layer.anchorPoint = .zero
         layer.bounds = rect
         layer.position = rect.origin
+        layer.strokeColor = outline > 0 ? layer.fillColor : nil
+        layer.lineWidth = outline
+        layer.lineJoin = .round
         layer.path = path
     }
 }

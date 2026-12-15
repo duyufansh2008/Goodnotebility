@@ -245,7 +245,7 @@ struct BoardStore {
                 previous = index
                 let stroke = strokes[index]
                 if !stroke.hasMilesFootprint, let mask = stroke.mask,
-                   stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline || stroke.ink.inkType == .pen {
+                   stroke.supportsMilesFootprint {
                     strokes[index] = PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform,
                                               mask: mask, randomSeed: PKStroke.milesSolidSeed)
                 }

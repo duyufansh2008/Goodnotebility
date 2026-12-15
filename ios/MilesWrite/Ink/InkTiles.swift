@@ -83,6 +83,9 @@ final class InkTiles {
     // Retain the current, editable tier while zoom is in flight. Keep the
     // number of tiles bounded even across a very large pinch.
     static func tier(_ z: CGFloat, previous: CGFloat, moving: Bool) -> CGFloat {
+        // Settle on the same display edge as the live stroke, including a
+        // pinch from 25% to the exact 12.5% minimum.
+        if !moving && z <= InkLayout.overviewLimit { return InkLayout.overviewTier(z) }
         if moving && previous > 0 && previous < z * 2.2 && z <= previous * 2 { return previous }
         return previous >= z && previous < z * 2.2 ? previous : pow(CGFloat(2), ceil(log2(z)))
     }
@@ -124,7 +127,9 @@ final class InkTiles {
         return CGRect(x: CGFloat(cell.x) * side, y: CGFloat(cell.y) * side, width: side, height: side)
     }
 
-    private func invalidate(_ region: CGRect, appending index: Int? = nil) {
+    private func invalidate(_ changed: CGRect, appending index: Int? = nil) {
+        let padding = bucket > 0 ? InkLayout.outlineWidth(at: bucket) / 2 : 0
+        let region = changed.insetBy(dx: -padding, dy: -padding)
         dirty = dirty.union(region)
         empty = empty.filter { !tile($0).intersects(region) }
         for key in Array(cache.keys) where tile(key).intersects(region) {
@@ -281,6 +286,7 @@ final class InkTiles {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let side = 384 / level
+        let edge = InkLayout.outlineWidth(at: level)
         let limit = Self.tilePixels(for: rect.size, side: side, scale: canvas.window?.screen.scale ?? 2,
                                     pressure: underPressure)
         // Only increase resolution at a tier change to avoid oscillating
@@ -329,36 +335,37 @@ final class InkTiles {
                 guard existing == nil || extra != nil || upgrade, !empty.contains(key) else { continue }
                 let frame = tile(key)
                 // A new level or style always goes through a complete repaint.
-                let indices = extra ?? grid.visible(frame)
+                let indices = extra ?? grid.visible(frame.insetBy(dx: -edge / 2, dy: -edge / 2))
                 guard !indices.isEmpty else { empty.insert(key); continue }
                 lastPaintCount += indices.count
                 let piece = existing ?? Bitmap()
                 piece.layer.frame = frame
                 let format = UIGraphicsImageRendererFormat()
                 piece.resolution = upgrading == key ? limit : max(piece.resolution, pixels)
-                format.scale = piece.resolution / side
+                // Allocate whole pixels. At 12.5% one tile covers 3072 board
+                // units, yet the renderer may only have a few hundred pixels.
+                let bitmap = CGSize(width: piece.resolution, height: piece.resolution)
+                let density = piece.resolution / side
+                format.scale = 1
                 format.preferredRange = .standard
                 autoreleasepool {
                     let prior = upgrade ? nil : piece.image
-                    piece.image = UIGraphicsImageRenderer(size: frame.size, format: format).image { output in
+                    piece.image = UIGraphicsImageRenderer(size: bitmap, format: format).image { output in
                         let g = output.cgContext
                         if let prior {
                             g.interpolationQuality = .none
-                            UIImage(cgImage: prior).draw(in: CGRect(origin: .zero, size: frame.size),
+                            UIImage(cgImage: prior).draw(in: CGRect(origin: .zero, size: bitmap),
                                                         blendMode: .copy, alpha: 1)
                         }
+                        g.scaleBy(x: density, y: density)
                         g.translateBy(x: -frame.minX, y: -frame.minY)
                         for i in indices {
                             let stroke = strokes[i]
                             guard let mask = stroke.mask else { continue }
-                            g.saveGState()
-                            g.concatenate(stroke.transform)
                             let color = Paper.displayInk(stroke.ink.color, dark: darkPaper)
-                            g.setFillColor(color.cgColor)
-                            if stroke.ink.inkType == .marker { g.setAlpha(0.46) }
-                            g.addPath(preview[i] ?? mask.cgPath)
-                            g.fillPath(using: mask.usesEvenOddFillRule ? .evenOdd : .winding)
-                            g.restoreGState()
+                            InkLayout.paint(preview[i] ?? mask.cgPath, in: g, transform: stroke.transform,
+                                            color: color.cgColor, marker: stroke.ink.inkType == .marker,
+                                            evenOdd: mask.usesEvenOddFillRule, outline: edge)
                         }
                     }.cgImage
                 }
@@ -374,7 +381,10 @@ extension PKStroke {
     // PencilKit can decode archived monoline as pen. Tag only
     // strokes whose masks describe the entire filled footprint, never imported masks.
     static let milesSolidSeed: UInt32 = 0x4D570501
+    var supportsMilesFootprint: Bool {
+        ink.inkType == .monoline || ink.inkType == .pen || ink.inkType == .marker || ink.inkType == .fountainPen
+    }
     var hasMilesFootprint: Bool {
-        randomSeed == Self.milesSolidSeed && mask != nil && (ink.inkType == .monoline || ink.inkType == .pen || ink.inkType == .marker)
+        randomSeed == Self.milesSolidSeed && mask != nil && supportsMilesFootprint
     }
 }

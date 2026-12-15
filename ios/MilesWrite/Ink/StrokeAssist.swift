@@ -23,7 +23,9 @@ extension InkModel {
                                      opacity: 1, force: point.force, azimuth: az, altitude: point.altitude)
             }
         }
-        let ink = PKInk(instrument == .marker ? .marker : .monoline, color: color)
+        let type: PKInkingTool.InkType = instrument == .marker ? .marker :
+            (penTip == .fountain ? .fountainPen : .monoline)
+        let ink = PKInk(type, color: color)
         // Keep the editable stroke, but constrain PencilKit's spline and end caps
         // to the same contact footprint that was visible before lift. All contact
         // ellipses and bridges share a winding. Avoid a path boolean operation
@@ -233,6 +235,7 @@ final class LiveInk {
         metal?.hide()
         drawingOnMetal = false
         forecast.fillColor = next.cgColor
+        if forecast.lineWidth > 0 { forecast.strokeColor = next.cgColor }
         outline.strokeColor = next.cgColor
         for chunk in chunks { chunk.fillColor = next.cgColor }
         if snapped == nil { renderLayers(model, dirty: 0) }
@@ -247,8 +250,9 @@ final class LiveInk {
         let firstContact = model == nil
         if firstContact {
             // Keep the first stroke on Core Animation if the GPU is still warming.
-            drawingOnMetal = preferMetal && !board.lowPower && metal?.canStartStroke() == true
             let zoom = board.canvas.zoomScale
+            let edge = InkLayout.outlineWidth(at: zoom)
+            drawingOnMetal = edge == 0 && preferMetal && !board.lowPower && metal?.canStartStroke() == true
             model = InkModel(zoom: zoom, settings: board.tools, instrument: board.instrument)
             let hz = board.view.window?.screen.maximumFramesPerSecond ?? 60
             model?.frameDuration = 1 / Double(max(1, board.lowPower ? min(60, hz) : hz))
@@ -257,6 +261,9 @@ final class LiveInk {
             color = Paper.displayInk(sourceColor, dark: board.darkPaper)
             group.opacity = board.instrument == .marker ? 0.46 : 1
             forecast.fillColor = color.cgColor
+            forecast.strokeColor = edge > 0 ? color.cgColor : nil
+            forecast.lineWidth = edge
+            forecast.lineJoin = .round
             if board.askGesture, let last = recent, sample.time - last.time < 8,
                hypot(sample.point.x-last.knot.center.x, sample.point.y-last.knot.center.y) <= last.knot.radius + 6/zoom,
                board.lastInkDate == last.path.creationDate {
@@ -308,7 +315,7 @@ final class LiveInk {
                     live.chunks.forEach { $0.isHidden = true }
                     live.forecast.path = nil
                     live.outline.strokeColor = live.color.cgColor
-                    live.outline.lineWidth = model.shapeWidth
+                    live.outline.lineWidth = model.shapeWidth + InkLayout.outlineWidth(at: model.zoom)
                     live.outline.path = shape.path
                     board.cursor.confirmShape(at: CGPoint(x: tip.x * model.zoom, y: tip.y * model.zoom))
                 }
@@ -347,7 +354,8 @@ final class LiveInk {
     }
 
     private func renderLayers(_ model: InkModel, dirty: Int) {
-        InkChunks.draw(model, in: group, layers: &chunks, color: color, dirty: dirty)
+        InkChunks.draw(model, in: group, layers: &chunks, color: color, dirty: dirty,
+                       outline: InkLayout.outlineWidth(at: model.zoom))
     }
 
     private func moved(_ p: CGPoint, _ q: CGPoint, zoom: CGFloat) -> Bool {
@@ -471,7 +479,10 @@ final class LiveInk {
     }
 
     func finish(_ trace: StrokeTrace, in board: CanvasController) {
-        defer { cancel() }
+        // Install the persistent tile and retire the preview in one transaction.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { cancel(); CATransaction.commit() }
         guard !consumed, let end = trace.samples.last else { return }
         if model == nil { update(trace, in: board) }
         guard var model else { return }
@@ -500,7 +511,7 @@ private extension InkModel.Knot {
 @MainActor
 private enum InkChunks {
     static func draw(_ model: InkModel, in group: CALayer, layers chunks: inout [CAShapeLayer],
-                     color: UIColor, dirty: Int) {
+                     color: UIColor, dirty: Int, outline: CGFloat = 0) {
         let stride = 64
         let count = (model.points.count + stride - 1) / stride
         while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
@@ -514,7 +525,7 @@ private enum InkChunks {
             chunks[index].fillColor = color.cgColor
             let lower = max(0, index * stride - 1)
             let upper = min((index + 1) * stride, model.points.count)
-            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index])
+            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index], outline: outline)
         }
     }
 }
