@@ -3,7 +3,48 @@ import NaturalLanguage
 import SQLite3
 
 /// The search actor owns this bounded cache. No embeddings, queries or FTS rows go to disk.
-final class SemanticSearch {
+actor SemanticSearch {
+    private final class Corpus {
+        let db: OpaquePointer
+        var texts = [String]()
+        init?() {
+            var handle: OpaquePointer?
+            guard sqlite3_open(":memory:", &handle) == SQLITE_OK, let handle,
+                  sqlite3_exec(handle, "CREATE VIRTUAL TABLE chunks USING fts5(words)", nil, nil, nil) == SQLITE_OK
+            else { sqlite3_close(handle); return nil }
+            db = handle
+        }
+        deinit { sqlite3_close(db) }
+
+        func prepare(_ passages: [Entry]) throws -> Bool {
+            let next = passages.map(\.text)
+            if next == texts { return true }
+            guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { return false }
+            defer { if sqlite3_get_autocommit(db) == 0 { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
+            var insert: OpaquePointer?
+            let sql = "INSERT OR REPLACE INTO chunks(rowid,words) VALUES(?,?)"
+            guard sqlite3_prepare_v2(db,sql,-1,&insert,nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(insert) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            for (id, text) in next.enumerated() where !texts.indices.contains(id) || texts[id] != text {
+                try Task.checkCancellation()
+                let words = SemanticSearch.terms(text).joined(separator: " ")
+                sqlite3_reset(insert)
+                sqlite3_bind_int64(insert, 1, Int64(id))
+                sqlite3_bind_text(insert, 2, words, -1, transient)
+                guard sqlite3_step(insert) == SQLITE_DONE else { return false }
+            }
+            if next.count < texts.count {
+                guard sqlite3_exec(db, "DELETE FROM chunks WHERE rowid >= \(next.count)", nil,nil,nil) == SQLITE_OK else { return false }
+            }
+            guard sqlite3_exec(db,"COMMIT",nil,nil,nil) == SQLITE_OK else { return false }
+            texts = next
+            return true
+        }
+    }
+    private var corpora = [String: Corpus]()
+    private var recent = [String]()
+    private(set) var tablesBuilt = 0
     typealias Entry = BoardSearchIndex.Entry
     private var vectors = NSCache<NSString, Vector>()
     private final class Vector: NSObject {
@@ -47,27 +88,19 @@ final class SemanticSearch {
     }
 
     // Keep fallback keyword matches available when the device lacks a sentence model.
-    private func keywordOrder(_ terms: [String], passages: [Entry]) throws -> [Int] {
+    private func keywordOrder(_ terms: [String], passages: [Entry], scope: String) throws -> [Int] {
         guard !terms.isEmpty else { return [] }
-        var handle: OpaquePointer?
-        guard sqlite3_open(":memory:", &handle) == SQLITE_OK, let db = handle else {
-            sqlite3_close(handle)
-            return []
+        if corpora[scope] == nil {
+            guard let new = Corpus() else { return [] }
+            corpora[scope] = new
+            tablesBuilt += 1
         }
-        defer { sqlite3_close(db) }
-        guard sqlite3_exec(db, "CREATE VIRTUAL TABLE chunks USING fts5(words)", nil, nil, nil) == SQLITE_OK else { return [] }
-        var insert: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "INSERT INTO chunks(rowid,words) VALUES(?,?)", -1, &insert, nil) == SQLITE_OK else { return [] }
-        defer { sqlite3_finalize(insert) }
+        recent.removeAll { $0 == scope }
+        recent.append(scope)
+        if recent.count > 4 { corpora.removeValue(forKey: recent.removeFirst()) }
+        guard let corpus = corpora[scope], try corpus.prepare(passages) else { return [] }
+        let db = corpus.db
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (id, passage) in passages.enumerated() {
-            try Task.checkCancellation()
-            let words = Self.terms(passage.text).joined(separator: " ")
-            sqlite3_reset(insert)
-            sqlite3_bind_int64(insert, 1, Int64(id))
-            sqlite3_bind_text(insert, 2, words, -1, transient)
-            guard sqlite3_step(insert) == SQLITE_DONE else { return [] }
-        }
         var search: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT rowid FROM chunks WHERE chunks MATCH ? ORDER BY rank LIMIT 32", -1, &search, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(search) }
@@ -78,10 +111,10 @@ final class SemanticSearch {
         return result
     }
 
-    func ranked(_ passages: [Entry], query: String) async throws -> [(Entry, Double)] {
+    func ranked(_ passages: [Entry], query: String, scope: String = "session") async throws -> [(Entry, Double)] {
         guard !passages.isEmpty else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
-        let words = try keywordOrder(Self.terms(query), passages: passages)
+        let words = try keywordOrder(Self.terms(query), passages: passages, scope: scope)
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
         if let model = NLEmbedding.sentenceEmbedding(for: language),

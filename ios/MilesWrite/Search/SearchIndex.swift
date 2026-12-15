@@ -350,10 +350,11 @@ actor BoardSearchIndex {
         guard generation == epoch else { throw CancellationError() }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
-        let passages = try store.passages(indexKey, excluding: Self.fold(query)).filter {
+        let passages = try store.passages(indexKey, excluding: Self.fold(query), recordings: includeRecordings).filter {
             includeRecordings || ($0.localRecording != true && $0.recording == nil)
         }
-        let found = try await engine.ranked(passages, query: query)
+        let found = try await engine.ranked(passages, query: query,
+            scope: indexKey + ":" + stamp + (includeRecordings ? ":all" : ":tutor"))
         guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
             throw CancellationError()
         }
