@@ -333,7 +333,7 @@ extension TutorMistakeStore {
                 var next = previous ?? incoming
                 if let previous {
                     if previous.state == .unanswered && previous.origin.turn == incoming.origin.turn &&
-                        incoming.origin.turn != nil && !incoming.solution.isEmpty {
+                        incoming.origin.turn != nil && incoming.state != .unanswered {
                         next.source = incoming.source
                         next.prompt = incoming.prompt
                     }

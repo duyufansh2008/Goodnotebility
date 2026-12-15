@@ -227,6 +227,20 @@ extension TutorPracticeTests {
         XCTAssertTrue(deleted.isEmpty)
     }
 
+    func testMultiProblemFeedbackAndTypedAnswersStaySeparate() {
+        let book = UUID()
+        let reply = "原题：计算 2+3\n手写提取：4\n错因：少加了 1\n订正：5\n原题：计算 8+10\n手写提取：18"
+        let turn = TutorTurn(question: "我的答案对吗？", answer: reply, sources: ["PDF"], output: nil)
+        let cards = QuestionIntake.events(turn, book: book).map(\.card)
+        XCTAssertEqual(cards.map(\.reason), ["少加了 1", ""])
+        XCTAssertEqual(cards.map(\.attempt), ["4", "18"])
+        XCTAssertEqual(cards.map(\.solution), ["5", ""])
+        let check = TutorTurn(question: "我的答案对吗？", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(check, book: book).first?.card.attempt, "")
+        let typed = TutorTurn(question: "我的答案是 -6，帮我批改", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(typed, book: book).first?.card.attempt, "-6")
+    }
+
     func testAmbiguousQuestionNeedsMatchingImage() async throws {
         let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }

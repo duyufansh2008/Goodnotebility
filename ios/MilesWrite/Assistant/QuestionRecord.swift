@@ -34,7 +34,8 @@ extension TutorMistake {
             .replacingOccurrences(of: "＝", with: "=")
             .replacingOccurrences(of: "＋", with: "+")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        return text.replacingOccurrences(of: #"\s*([+=*/^×÷<>-])\s*"#, with: "$1", options: .regularExpression)
+        return text.replacingOccurrences(of: #"(?<=\p{Han})\s+|\s+(?=\p{Han})"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*([+=*/^×÷<>-])\s*"#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: #"[?？。]+$"#, with: "", options: .regularExpression).tutorTrim
     }
 
@@ -58,6 +59,7 @@ extension TutorMistake {
         if topic.isEmpty { topic = incoming.topic }
         if subject?.isEmpty != false { subject = incoming.subject }
         if tag?.isEmpty != false { tag = incoming.tag }
+        if incoming.isCard { isCard = true }
         if incoming.starred == true { starred = true }
         if incoming.locked == true { locked = true }
         if incoming.wasWrong { previouslyWrong = true }
@@ -103,7 +105,9 @@ extension TutorMistake {
         if !incoming.attempt.isEmpty && (attempt.isEmpty || !historical) { attempt = incoming.attempt }
 
         if historical {
-            if incoming.reviews > reviews || (incoming.reviews == reviews && state == .check) {
+            let moreComplete = [.check, .unanswered, .studying].contains(state) &&
+                [.corrected, .correct, .mastered].contains(incoming.state)
+            if incoming.reviews > reviews || (incoming.reviews == reviews && (state == .check || moreComplete)) {
                 step = incoming.step
                 due = incoming.due
                 state = incoming.state
@@ -118,7 +122,9 @@ extension TutorMistake {
             state = state == .wrong && incoming.state == .correct ? .corrected : incoming.state
         }
         if state == .check && incoming.state == .unanswered { state = .unanswered }
-        if [.unanswered, .check].contains(state) && !solution.isEmpty { state = .studying }
+        if [.unanswered, .check].contains(state) && (!solution.isEmpty || incoming.state == .studying) {
+            state = .studying
+        }
     }
 }
 
