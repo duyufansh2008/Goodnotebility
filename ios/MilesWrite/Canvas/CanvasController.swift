@@ -1595,16 +1595,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { block.updatePDFFrame() }
         }
         if centerNew && existing == nil { block.center(at: boardCenter) }
-        if let pages {
-            if block.kind == .pdf, let sizes = block.pdfSizes, sizes.count == 1 {
-                let fitted = Documents.fit(sizes[0], in: NotePages.size)
-                if fitted.width < sizes[0].width {
-                    block.pdfSizes = [fitted]
-                    block.updatePDFFrame()
-                }
-            }
-            block = pages.fitted(block)
-        }
+        if let pages { block = pages.fitted(block) }
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
         if block.continuousPDF, let current = existing, current.mode == block.mode,
            current.frame == block.frame, current.page != block.page,

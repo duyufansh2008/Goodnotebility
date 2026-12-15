@@ -751,3 +751,22 @@ extension PencilTests {
         XCTAssertNil(try BoardStore.readBackup(BoardStore.encode(Board())).pages)
     }
 }
+
+extension PencilTests {
+    func testFittedRotatedPDFUsesTheSameStripAsExport() throws {
+        let pages = NotePages()
+        for count in [1, 2] {
+            let sizes = Array(repeating: NotePages.size, count: count)
+            var source = BoardBlock(kind: .pdf, rotation: .pi / 2, mode: "flip", pdfSizes: sizes)
+            source.updatePDFFrame()
+            let fitted = pages.fitted(source)
+            let strip = PDFPageStrip(fitted)
+            let row = try XCTUnwrap(strip.row(at: 0))
+            XCTAssertEqual(row.width, fitted.frame.width, accuracy: 0.001)
+            XCTAssertEqual(row.height, fitted.frame.height, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(row.applying(fitted.worldToPDF.inverted()).width, NotePages.size.width + 0.001)
+            XCTAssertLessThanOrEqual(row.applying(fitted.worldToPDF.inverted()).height, NotePages.size.height + 0.001)
+            XCTAssertEqual(strip.hit(CGPoint(x: row.minX + 5, y: row.midY)), 0)
+        }
+    }
+}

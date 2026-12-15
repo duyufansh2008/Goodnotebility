@@ -100,12 +100,27 @@ struct NotePages: Codable, Equatable {
     func fitted(_ item: BoardBlock) -> BoardBlock {
         var copy = item
         let page = frame(index(item.frame.midY))
-        let rotated = CGRect(origin: .zero, size: item.frame.size)
-            .applying(CGAffineTransform(rotationAngle: item.rotation)).standardized.size
-        let ratio = min(1, page.width / max(0.01, rotated.width), page.height / max(0.01, rotated.height))
-        let x = rotated.width * ratio / 2, y = rotated.height * ratio / 2
-        copy.frame.size = CGSize(width: item.frame.width * ratio, height: item.frame.height * ratio)
-        if ratio < 1, item.kind == .text { copy.size = max(1, item.size * ratio) }
+        let rotation = CGAffineTransform(rotationAngle: item.rotation)
+        // PDFPageStrip adds a fixed gutter after scaling individual leaves.
+        // Subtract its projections before computing a uniform page scale.
+        let sizes = item.pdfSizes
+        if sizes != nil { copy.updatePDFFrame() }
+        let hasPair = item.mode != "single" && item.page - item.page % 2 + 1 < (sizes?.count ?? 0)
+        let gap: CGFloat = hasPair ? (item.mode == "flip" ? 2 : 12) : 0
+        let flexible = CGRect(x: 0, y: 0, width: max(0, copy.frame.width - gap), height: copy.frame.height)
+            .applying(rotation).standardized.size
+        let availableWidth = page.width - abs(rotation.a) * gap
+        let availableHeight = page.height - abs(rotation.b) * gap
+        let ratio = min(1, availableWidth / max(0.01, flexible.width), availableHeight / max(0.01, flexible.height))
+        if ratio < 1, let sizes {
+            copy.pdfSizes = sizes.map { CGSize(width: $0.width * ratio, height: $0.height * ratio) }
+            copy.updatePDFFrame()
+        } else if ratio < 1 {
+            copy.frame.size = CGSize(width: item.frame.width * ratio, height: item.frame.height * ratio)
+            if item.kind == .text { copy.size = max(1, item.size * ratio) }
+        }
+        let rotated = CGRect(origin: .zero, size: copy.frame.size).applying(rotation).standardized.size
+        let x = rotated.width / 2, y = rotated.height / 2
         copy.center(at: CGPoint(x: min(page.maxX - x, max(page.minX + x, item.frame.midX)),
                                 y: min(page.maxY - y, max(page.minY + y, item.frame.midY))))
         return copy
@@ -223,11 +238,18 @@ struct NoteRenderer {
             g.rotate(by: item.rotation)
             g.translateBy(x: -box.midX, y: -box.midY)
             g.clip(to: box)
-            if item.kind == .pdf, let pdf = try? Documents.document(item.data), let page = pdf.page(at: item.page) {
-                let natural = Documents.pageSize(page)
-                g.translateBy(x: box.minX, y: box.maxY)
-                g.scaleBy(x: box.width / max(0.01, natural.width), y: -box.height / max(0.01, natural.height))
-                page.draw(with: .cropBox, to: g)
+            if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
+                for leaf in PDFPageStrip(item).visible(in: box) {
+                    guard let page = pdf.page(at: leaf.index) else { continue }
+                    let natural = Documents.pageSize(page)
+                    g.saveGState()
+                    g.clip(to: leaf.rect)
+                    g.translateBy(x: leaf.rect.minX, y: leaf.rect.maxY)
+                    g.scaleBy(x: leaf.rect.width / max(0.01, natural.width),
+                              y: -leaf.rect.height / max(0.01, natural.height))
+                    page.draw(with: .cropBox, to: g)
+                    g.restoreGState()
+                }
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
                 let renderer = ImageRenderer(content: view)
