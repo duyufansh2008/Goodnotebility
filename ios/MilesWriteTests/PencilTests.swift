@@ -646,7 +646,10 @@ extension PencilTests {
         pad.drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: path)])
         GraphFormulaPad.selectTool(on: pad, erasing: true)
         let eraser = try XCTUnwrap(pad.tool as? PKEraserTool)
-        XCTAssertEqual(eraser.eraserType, .bitmap)
+        // PKCanvasView may bridge a width-configured bitmap tool back as
+        // fixedWidthBitmap. Both erase locally, unlike the vector tool.
+        XCTAssertTrue(eraser.eraserType == .fixedWidthBitmap || eraser.eraserType == .bitmap)
+        XCTAssertEqual(eraser.width, PKEraserTool(.bitmap, width: 16).width, accuracy: 0.01)
         GraphFormulaPad.selectTool(on: pad, erasing: false)
         let pen = try XCTUnwrap(pad.tool as? PKInkingTool)
         XCTAssertEqual(pen.inkType, .pen)
