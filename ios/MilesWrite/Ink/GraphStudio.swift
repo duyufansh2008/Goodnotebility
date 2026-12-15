@@ -65,6 +65,93 @@ private struct GraphInput: UIViewRepresentable {
     }
 }
 
+// PencilKit owns freehand capture. Convert each committed stroke once,
+// retaining the original graph coordinates for fitting and later edits.
+extension GraphViewport {
+    func sketch(_ stroke: PKStroke, color: Int) -> GraphLayer? {
+        let count = stroke.path.count
+        guard count > 0, size.width > 0, size.height > 0 else { return nil }
+        let n = min(2048, max(2, count))
+        var points = [GraphPoint]()
+        for i in 0..<n {
+            let point = stroke.path[i * (count - 1) / (n - 1)].location.applying(stroke.transform)
+            let p = math(CGPoint(x: min(max(0, point.x), size.width), y: min(max(0, point.y), size.height)))
+            if let last = points.last, i != n - 1, last.distance(p) * scale < 1.3 { continue }
+            points.append(p)
+        }
+        let item = GraphLayer(kind: .sketch, points: points, color: color)
+        return item.valid ? item : nil
+    }
+}
+
+private struct GraphSketchPad: UIViewRepresentable {
+    var viewport: GraphViewport
+    var color: Int
+    var add: (GraphLayer) -> Void
+    var navigate: (CGPoint, CGPoint, CGFloat, UITouch.Phase) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> PKCanvasView {
+        let pad = PKCanvasView()
+        pad.backgroundColor = .clear
+        pad.isOpaque = false
+        pad.overrideUserInterfaceStyle = .light
+        pad.drawingPolicy = .anyInput
+        pad.isScrollEnabled = false
+        pad.delegate = context.coordinator
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch(_:)))
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinch.cancelsTouchesInView = false
+        pad.addGestureRecognizer(pinch)
+        return pad
+    }
+    func updateUIView(_ pad: PKCanvasView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.owner = self
+        if coordinator.active == nil, coordinator.applied != color {
+            pad.tool = PKInkingTool(.monoline, color: GraphDrawing.ink(color, dark: false), width: 2)
+            coordinator.applied = color
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var owner: GraphSketchPad
+        var active: GraphSketchPad?
+        var applied: Int?
+        private var origin = CGPoint.zero
+        init(_ owner: GraphSketchPad) { self.owner = owner }
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            active = owner
+        }
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            let source = active ?? owner
+            active = nil
+            consume(canvasView, source)
+        }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            if active == nil { consume(canvasView, owner) }
+        }
+        private func consume(_ pad: PKCanvasView, _ source: GraphSketchPad) {
+            let strokes = pad.drawing.strokes
+            guard !strokes.isEmpty else { return }
+            pad.drawing = PKDrawing()
+            for stroke in strokes {
+                if let item = source.viewport.sketch(stroke, color: source.color) { source.add(item) }
+            }
+        }
+        @objc func pinch(_ gesture: UIPinchGestureRecognizer) {
+            let p = gesture.location(in: gesture.view)
+            switch gesture.state {
+            case .began: origin = p; owner.navigate(p, p, 1, .began)
+            case .changed: owner.navigate(origin, p, gesture.scale, .moved)
+            case .ended: owner.navigate(origin, p, gesture.scale, .ended)
+            case .failed, .cancelled: owner.navigate(origin, p, gesture.scale, .cancelled)
+            default: break
+            }
+        }
+    }
+}
+
 struct GraphStudio: View {
     let launch: GraphLaunch
     @ObservedObject var board: CanvasController
@@ -127,6 +214,16 @@ struct GraphStudio: View {
                         zoom(inside, a, b, factor, phase, box: box)
                     }
                 ).frame(width: size.width, height: size.height)
+                if tool == .sketch, world != nil, !box.isEmpty {
+                    GraphSketchPad(viewport: GraphViewport(graph, box.size), color: inkColor,
+                                   add: { _ = update($0) }, navigate: { a, b, factor, phase in
+                        let start = CGPoint(x: box.minX + a.x, y: box.minY + a.y)
+                        let current = CGPoint(x: box.minX + b.x, y: box.minY + b.y)
+                        zoom(true, start, current, factor, phase, box: box)
+                    })
+                    .frame(width: box.width, height: box.height)
+                    .offset(x: box.minX, y: box.minY)
+                }
                 if let target = other, let overlay = target.mathGraph {
                     let frame = target.frame
                     let projected = CGRect(
@@ -776,7 +873,6 @@ struct GraphStudio: View {
             before = graph
             contactStart = raw
             handle = nil
-            if tool == .sketch { draft = GraphLayer(kind: .sketch, points: [raw], color: inkColor) }
             if tool == .edit {
                 for i in graph.layers.indices.reversed() where graph.layers[i].kind != .sketch && !graph.layers[i].hidden {
                     if let j = graph.layers[i].points.firstIndex(where: { $0.distance(raw) * view.scale < 17 }) {
@@ -824,17 +920,6 @@ struct GraphStudio: View {
                     graph = snapshot
                     warning = String(localized: "请检查控制点。")
                 }
-            }
-            return
-        }
-        if tool == .sketch, var work = draft {
-            if let last = work.points.last, last.distance(raw) * view.scale >= 1.3, work.points.count < 2048 {
-                work.points.append(raw)
-                draft = work
-            }
-            if phase == .ended {
-                if work.valid { update(work) }
-                draft = nil
             }
             return
         }

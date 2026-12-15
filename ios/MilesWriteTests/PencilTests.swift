@@ -525,6 +525,16 @@ extension PencilTests {
     }
 
     @MainActor
+    func testSystemSketchPreservesCoordinatesAndColor() throws {
+        let view = GraphViewport(MathGraph(), CGSize(width: 400, height: 300))
+        var stroke = mark(CGPoint(x: 14, y: 17), PKInk(.monoline, color: .black))
+        stroke.transform = CGAffineTransform(translationX: 36, y: 10)
+        let item = try XCTUnwrap(view.sketch(stroke, color: 2))
+        XCTAssertEqual(item.points, [view.math(CGPoint(x: 50, y: 27)), view.math(CGPoint(x: 55, y: 27))])
+        XCTAssertEqual(item.color, 2)
+    }
+
+    @MainActor
     func testPlacedGraphUsesFullBackingThroughEveryZoomFrame() throws {
         let size = CGSize(width: 3200, height: 3430)
         var source = MathGraph()

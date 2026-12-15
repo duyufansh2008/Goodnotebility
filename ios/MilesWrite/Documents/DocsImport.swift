@@ -11,6 +11,7 @@ enum DocumentError: String, LocalizedError {
     case large = "文件超过 128 MB 或解压后超过 192 MB，请拆分后导入。"
     case unsupported = "设备无法打开此格式，请转换文件格式后再试。"
     case spreadsheet = "可编辑表格支持 60 行、12 列，每格最多 240 个字符。"
+    case residualInk = "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。"
     case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
     case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
     case slides = "演示文稿超过 120 页，请拆分后导入。"

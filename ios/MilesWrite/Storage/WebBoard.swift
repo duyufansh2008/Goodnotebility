@@ -6,7 +6,7 @@ import SwiftUI
 enum WebBoardError: String, LocalizedError {
     case invalid = "画板格式无效或数据不完整，原文件未更改。"
     case large = "内容超过跨端格式限制，请使用原生备份。"
-    case erase = "笔迹蒙版无效，请导出原生备份。"
+    case erase = "部分擦除的笔迹无法完整转换，请导出 .mwpk 原生备份。"
     case page = "文档包含独立的页面笔迹。请使用原生备份或导出带批注的 PDF。"
     case recording = "含录音的画板仅保存在本机，请使用 .mwpk 原生备份。跨端同步已暂停。"
     case unsupported = "画板包含暂不支持的对象，原文件未更改。"
@@ -337,6 +337,8 @@ enum WebBoard {
                 guard !stroke.path.isEmpty else { throw WebBoardError.invalid }
                 let last = CGFloat(stroke.path.count - 1)
                 let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+                // A visible rim can survive without any part of its centerline.
+                if ranges.isEmpty, !stroke.renderBounds.isEmpty { throw WebBoardError.erase }
                 for range in ranges {
                     guard range.lowerBound.isFinite, range.upperBound.isFinite,
                           range.lowerBound <= last, range.upperBound >= 0 else { throw WebBoardError.erase }

@@ -423,6 +423,7 @@ extension Documents {
         for stroke in drawing.strokes where !stroke.path.isEmpty && stroke.renderBounds.intersects(display) {
             let last = CGFloat(stroke.path.count - 1)
             let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+            guard !ranges.isEmpty else { throw DocumentError.residualInk }
             let pathTransform = stroke.transform.concatenating(pageTransform)
             let strokeScale = hypot(pathTransform.a, pathTransform.b)
             let line = stroke.path.reduce(CGFloat.zero) { $0 + max($1.size.width, $1.size.height) }

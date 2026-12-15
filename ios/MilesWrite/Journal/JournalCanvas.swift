@@ -32,6 +32,9 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     private var labels = [String: UILabel]()
     private var scales = [String: CGFloat]()
     private var rendered = -1
+    private var committedCount = 0
+    private var usingTool = false
+    private var pendingErase = [InkSample]()
     private var displayedEdition = ""
     private var reset = 0
     private var ready = false
@@ -61,23 +64,18 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         tap.cancelsTouchesInView = false
         canvas.addGestureRecognizer(tap)
         trace.delegate = self
-        trace.onUpdate = { [weak self] stroke in
-            guard let self else { return }
-            self.model.marking = !stroke.samples.isEmpty
-        }
+        // The shared document format describes erasing by trajectory. Only
+        // observe that gesture, and only publish it if PencilKit changed ink.
+        trace.observePredictions = false
+        trace.needsPredictions = false
         trace.onEnd = { [weak self] stroke, _ in
-            guard let self else { return }
-            let points = stroke.samples.map { sample in
+            guard let self, self.drawingTool == .eraser else { return }
+            self.pendingErase = stroke.samples.map { sample in
                 let pos = CGPoint(x: sample.point.x - self.margin, y: sample.point.y - self.margin)
                 return InkSample(point: pos, time: sample.time, force: sample.force,
                                  altitude: sample.altitude, azimuth: sample.azimuth, roll: sample.roll)
             }
-            let tool = self.drawingTool
-            // Keep the journal locked against a refresh until the edit has landed.
-            DispatchQueue.main.async { [weak self] in
-                self?.model.add(points, tool: tool)
-                self?.model.marking = false
-            }
+            self.publishErase()
         }
         canvas.addGestureRecognizer(trace)
     }
@@ -112,7 +110,64 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         canvas.contentOffset = CGPoint(x: margin * zoom, y: margin * zoom - 60)
     }
 
+    private var priorErase: PKDrawing?
+    private var sequence = 0
+
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        publishInk()
+        usingTool = true
+        sequence &+= 1
+        model.marking = true
+        pendingErase = []
+        priorErase = drawingTool == .eraser ? canvas.drawing : nil
+    }
+
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        if !usingTool { publishInk() }
+    }
+
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        usingTool = false
+        publishInk()
+        let current = sequence
+        DispatchQueue.main.async { [weak self] in
+            guard let self, current == self.sequence else { return }
+            self.publishInk()
+            self.model.marking = false
+        }
+    }
+
+    private func publishErase() {
+        guard !usingTool, let priorErase, !pendingErase.isEmpty, priorErase != canvas.drawing else { return }
+        self.priorErase = nil
+        committedCount = canvas.drawing.strokes.count
+        model.add(pendingErase, tool: .eraser)
+        pendingErase = []
+        rendered = model.generation
+    }
+
+    private func publishInk() {
+        guard !usingTool, rendered == model.generation else { return }
+        if drawingTool == .eraser { publishErase(); return }
+        let strokes = canvas.drawing.strokes
+        guard strokes.count > committedCount else { return }
+        let additions = strokes.dropFirst(committedCount)
+        committedCount = strokes.count
+        for stroke in additions {
+            let points = stroke.path.map { point in
+                let p = point.location.applying(stroke.transform)
+                return InkSample(point: CGPoint(x: p.x - margin, y: p.y - margin),
+                                 time: point.timeOffset, force: point.force,
+                                 altitude: point.altitude, azimuth: point.azimuth, roll: 0)
+            }
+            model.add(points, tool: stroke.ink.inkType == .marker ? .marker : .pencil)
+            // Do not replay our own published model over the system canvas.
+            rendered = model.generation
+        }
+    }
+
     func display(fingerDrawing: Bool, reset: Int) {
+        guard !usingTool else { return }
         if ready, reset != self.reset { self.reset = reset; home() }
         let tool = model.writable && !model.saving ? model.tool : .move
         let settings = model.settings
@@ -122,7 +177,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
             drawingTool = tool
             let draw = tool != .move && tool != .text
             trace.includeFinger = fingerDrawing
-            trace.isEnabled = draw
+            trace.isEnabled = tool == .eraser
             tap.isEnabled = tool == .text || tool == .move
             canvas.drawingPolicy = draw && fingerDrawing ? .anyInput : .pencilOnly
             canvas.drawingGestureRecognizer.isEnabled = draw
@@ -143,6 +198,9 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         if ready && editionChanged && !canvas.isDragging && !canvas.isZooming && !canvas.isDecelerating {
             home()
         }
+        priorErase = nil
+        pendingErase = []
+        committedCount = model.board.drawing.strokes.count
         canvas.drawing = model.board.drawing.transformed(using: CGAffineTransform(translationX: margin, y: margin))
         labels.values.forEach { $0.removeFromSuperview() }
         labels.removeAll()
