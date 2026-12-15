@@ -18,19 +18,19 @@
         }
       }
     },
-    "仅用于图片与扫描件的文字行。由系统分配 CPU 和神经网络引擎，失败时回退到 CPU。": {
+    "仅试用于图片与扫描件中的短行。系统分配 CPU 和神经网络引擎。长行或识别失败时使用 CPU。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For lines of text in images and scans. The system chooses between the CPU and Neural Engine. Failures fall back to CPU."
+            "value": "For short lines in images and scans. The system chooses between the CPU and Neural Engine. Long lines and retries use the CPU."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "僅用於圖片與掃描件的文字行。由系統分配 CPU 和神經網路引擎，失敗時回退到 CPU。"
+            "value": "僅試用於圖片與掃描件中的短行。系統分配 CPU 和神經網路引擎。長行或辨識失敗時使用 CPU。"
           }
         }
       }

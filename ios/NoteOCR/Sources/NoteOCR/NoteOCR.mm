@@ -1,6 +1,7 @@
 #import "NoteOCR.h"
 #include <onnxruntime/onnxruntime_cxx_api.h>
 #include <array>
+#include <vector>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -26,17 +27,28 @@ static void report(NSError **outError, const std::exception &e) {
         static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "LocalOCR");
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(2);
-        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        options.SetGraphOptimizationLevel(preferCoreML ? GraphOptimizationLevel::ORT_ENABLE_BASIC
+                                                      : GraphOptimizationLevel::ORT_ENABLE_ALL);
         _checkAcceleratedOutput = preferCoreML;
         if (preferCoreML) {
             auto providers = Ort::GetAvailableProviders();
             if (std::find(providers.begin(), providers.end(), "CoreMLExecutionProvider") == providers.end())
                 throw std::runtime_error("Core ML unavailable");
+            // The verified small recognizer already zero-pads shorter lines to 320.
+            // Resolve its symbolic dimensions before partitioning the graph.
+            options.AddFreeDimensionOverrideByName("DynamicDimension.0", 1);
+            options.AddFreeDimensionOverrideByName("DynamicDimension.1", 320);
             // Keep the GPU available for handwriting. ORT runs unsupported graph partitions on CPU.
             options.AppendExecutionProvider("CoreML", {{"ModelFormat", "MLProgram"},
-                                                        {"MLComputeUnits", "CPUAndNeuralEngine"}});
+                                                        {"MLComputeUnits", "CPUAndNeuralEngine"},
+                                                        {"RequireStaticInputShapes", "1"}});
         }
         _session = std::make_unique<Ort::Session>(env, path.fileSystemRepresentation, options);
+        if (preferCoreML) {
+            const auto shape = _session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+            if (shape != std::vector<int64_t>{1, 3, 48, 320})
+                throw std::runtime_error("Core ML input shape mismatch");
+        }
         return self;
     } catch (const std::exception &e) {
         report(error, e);

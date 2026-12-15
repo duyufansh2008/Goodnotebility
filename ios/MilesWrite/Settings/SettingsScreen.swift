@@ -516,7 +516,7 @@ private struct NativeSettings: View {
                 toggle("试用 Core ML 文字识别", $coreML)
                     .disabled(rebuilding != nil)
                 if coreML {
-                    note("仅用于图片与扫描件的文字行。由系统分配 CPU 和神经网络引擎，失败时回退到 CPU。")
+                    note("仅试用于图片与扫描件中的短行。系统分配 CPU 和神经网络引擎。长行或识别失败时使用 CPU。")
                     if documents.ready {
                         note(coreMLRegistered ? "已注册 Core ML，实际分配由系统决定。" : "本次识别使用 CPU。")
                     }

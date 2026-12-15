@@ -213,6 +213,14 @@ extension SettingsTests {
 }
 
 extension SettingsTests {
+    func testCoreMLOnlyAcceptsExistingShortLinePadding() {
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 0))
+        XCTAssertTrue(PaddleSearch.canUseCoreML(width: 1))
+        XCTAssertTrue(PaddleSearch.canUseCoreML(width: 320))
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 321))
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 1280))
+    }
+
     @MainActor
     func testResumePriorityAndDelayedPresentationAfterReset() {
         XCTAssertLessThan(LocalWorkScheduler.delay(for: .thumbnail), LocalWorkScheduler.delay(for: .indexing))

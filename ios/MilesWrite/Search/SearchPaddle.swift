@@ -8,10 +8,12 @@ final class PaddleSearch {
     let model: SearchModel
     private var detector: NoteOCRSession?
     private let detectorPath: String
-    private var recognizer: NoteOCRSession
+    private var recognizer: NoteOCRSession?
+    private var shortLines: NoteOCRSession?
     private let recognizerAsset: SearchAsset
     let requestedCoreML: Bool
-    private var registeredCoreML = false
+    static let paddedWidth = 320
+    static func canUseCoreML(width: Int) -> Bool { (1...paddedWidth).contains(width) }
     static func prefersCoreML(_ model: SearchModel) -> Bool {
         model == .small && UserDefaults.standard.bool(forKey: "ocrCoreML")
     }
@@ -56,12 +58,11 @@ final class PaddleSearch {
         let timing = BoardSignposts.begin("OCR session")
         defer { BoardSignposts.end("OCR session", timing) }
         if requestedCoreML, let accelerated = try? NoteOCRSession(path: files[2].url.path, preferCoreML: true) {
-            recognizer = accelerated
-            registeredCoreML = true
+            shortLines = accelerated
         } else {
             recognizer = try NoteOCRSession(path: files[2].url.path)
         }
-        UserDefaults.standard.set(registeredCoreML, forKey: "ocrCoreMLRegistered")
+        UserDefaults.standard.set(shortLines != nil, forKey: "ocrCoreMLRegistered")
         try SearchModel.checkPower()
         reviewer = model == .quality ? try NoteOCRSession(path: files[3].url.path) : nil
     }
@@ -69,7 +70,7 @@ final class PaddleSearch {
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
                      session: NoteOCRSession) throws -> [Float] {
         try SearchModel.checkPower()
-        let tensorWidth = detect ? width : max(320, width)
+        let tensorWidth = detect ? width : max(Self.paddedWidth, width)
         guard width > 0, height > 0, region.width > 0, region.height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -146,6 +147,16 @@ final class PaddleSearch {
                        alternatives: variants, confidence: sum / Float(max(1, tokens.count)))
     }
 
+    // Only open a second session when we encounter a line wider than the
+    // recognizer's usual padding. Never resize or truncate a line to fit the EP.
+    private func cpuRecognizer() throws -> NoteOCRSession {
+        if let recognizer { return recognizer }
+        guard try recognizerAsset.verified(recognizerAsset.url) else { throw SearchModelError.invalid }
+        let cpu = try NoteOCRSession(path: recognizerAsset.url.path)
+        recognizer = cpu
+        return cpu
+    }
+
     private func read(_ image: CGImage, region: CGRect) throws -> Reading {
         let width = Int(min(1280, max(1, ceil(48 * region.width / region.height))))
         func recognize(_ session: NoteOCRSession) throws -> Reading {
@@ -154,21 +165,23 @@ final class PaddleSearch {
                 return try Self.candidate(scores, dictionary: dictionary)
             }
         }
-        let interval = BoardSignposts.begin("OCR line")
-        defer { BoardSignposts.end("OCR line", interval) }
-        let primary: Reading
-        do {
-            primary = try recognize(recognizer)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // Retry the same region once. Recheck the asset in case the download was removed.
-            guard registeredCoreML, try recognizerAsset.verified(recognizerAsset.url) else { throw error }
-            recognizer = try NoteOCRSession(path: recognizerAsset.url.path)
-            registeredCoreML = false
-            UserDefaults.standard.set(false, forKey: "ocrCoreMLRegistered")
-            primary = try recognize(recognizer)
+        if Self.canUseCoreML(width: width), let shortLines {
+            let interval = BoardSignposts.begin("OCR Core ML line")
+            defer { BoardSignposts.end("OCR Core ML line", interval) }
+            do {
+                return try recognize(shortLines)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A failed provider is retired for this model's lifetime. Retry
+                // this same region on the normal CPU session below.
+                self.shortLines = nil
+                UserDefaults.standard.set(false, forKey: "ocrCoreMLRegistered")
+            }
         }
+        let interval = BoardSignposts.begin("OCR CPU line")
+        defer { BoardSignposts.end("OCR CPU line", interval) }
+        let primary = try recognize(cpuRecognizer())
         guard let reviewer else { return primary }
         return try primary.reviewed(by: recognize(reviewer))
     }
