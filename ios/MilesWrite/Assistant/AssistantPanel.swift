@@ -421,6 +421,11 @@ struct AssistantPanel: View {
                                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 270)
                             }
                         }
+                        if let math = turn.output?.mathGraph, let openGraph {
+                            Button("打开图形编辑器",systemImage:"chart.xyaxis.line") {
+                                openGraph(GraphLaunch(initial:math))
+                            }.disabled(request != nil)
+                        }
                         actions(turn)
                     }
                     if let outgoing = delivery.pending ?? delivery.retry {
@@ -816,7 +821,12 @@ struct AssistantPanel: View {
         let current = library.current
         let books = library.books
         let startTime = ProcessInfo.processInfo.systemUptime
-        let collect = includePractice && QuestionIntake.enabled(context)
+        let previousGraph = includeHistory ? thread.turns.last.flatMap {
+            $0.providerID == route.providerID ? $0.output?.mathGraph : nil
+        } : nil
+        let drawingRequest = outgoing.previousAnswer.isEmpty &&
+            GraphTutor.requestsGraph(question,continuing:previousGraph != nil)
+        let collect = includePractice && !drawingRequest && QuestionIntake.enabled(context)
         let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         start("正在读取当前画面") {
             // Let the sent message render before encoding the reviewed capture.
@@ -836,6 +846,39 @@ struct AssistantPanel: View {
                 picture = try await Tutor.encodedCapture(capture)
             }
             try Task.checkCancellation()
+            if drawingRequest {
+                status = "数学作图"
+                let source = searchEnabled ? blocks().first(where:{ $0.id == selectedID })?.mathGraph : nil
+                let seed = source ?? previousGraph ?? MathGraph()
+                let prompt = GraphTutor.instructions + "\nStudent: " + question
+                guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
+                var body: TutorJSON = ["protocol":"chatkit","threadId":thread.id.uuidString.lowercased(),
+                    "question":prompt,"language":Tutor.language,"pages":outgoing.pages,"canvasActions":false,
+                    "history":includeHistory ? thread.history(for:route.providerID) : [],
+                    "study":GraphTutor.context(seed)]
+                if route.personal != nil { body["graphRequest"] = true }
+                if let picture { body["image"] = picture }
+                else { body["textOnly"] = true }
+                let response = try await Tutor.stream(account:account,route:route,body:body) { _ in }
+                try route.check(account)
+                guard context == library.workspace, current.id == library.current.id,
+                      delivery.pending?.id == outgoing.id, response.proposal == nil else { throw TutorError() }
+                let (graph,note) = try GraphProposal.read(response.answer,base:seed)
+                let block = try graph.block(BoardBlock(kind:.image,frame:CGRect(x:0,y:0,width:510,height:340)))
+                let answer = note.isEmpty ? graph.layers.map(\.title).joined(separator:"\n") : note
+                let turn = TutorTurn(id:outgoing.id,question:question,answer:answer.isEmpty ? block.title : answer,
+                    sources:outgoing.pages.isEmpty ? [] : [outgoing.name],output:block,providerID:route.providerID,
+                    anchor:selection?.ink.bounds,sourceFocusID:selection?.id,requests:response.requestCount,
+                    inputBytes:response.requestBytes,excludeFromPractice:true)
+                delivery.complete(outgoing.id)
+                thread.turns.append(turn)
+                thread.updated = Date()
+                history.removeAll { $0.id == thread.id }
+                history.insert(thread,at:0)
+                save()
+                partial = ""
+                return
+            }
             var recognition = ""
             if let selection, localOCR, !lowPower {
                 do {

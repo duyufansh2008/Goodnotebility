@@ -152,6 +152,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var canRedo = false
     @Published private(set) var blocks = [BoardBlock]()
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
+    var editingGraphID: String? { didSet { positionObjects() } }
     @Published var palette = false
     @Published var openSelected = false
     var summonCenter: CGPoint?
@@ -1181,7 +1182,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             if hosts[item.id] == nil { mount(item) }
             guard let layer = hosts[item.id]?.view else { continue }
-            layer.isHidden = false
+            layer.isHidden = item.id == editingGraphID
             layer.layer.zPosition = CGFloat(depth)
             // The SwiftUI root still describes the committed block during a
             // gesture. Scale that view without clipping it to a new layout.

@@ -62,3 +62,39 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
     }
 }
+
+extension WritingTests {
+    @MainActor
+    func testGraphToolCreatesEditableBoardObject() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        graph.tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.22))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.67))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        let done = app.buttons["graph-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        let line = app.buttons["直线"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 6))
+        line.tap()
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.54))
+        let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
+        a.press(forDuration: 0.1, thenDragTo: b)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Graphs"
+        capture.lifetime = .keepAlways
+        add(capture)
+        done.tap()
+        let undo = app.buttons["undo-action"].firstMatch
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        undo.tap()
+        XCTAssertTrue(app.buttons["redo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    }
+}

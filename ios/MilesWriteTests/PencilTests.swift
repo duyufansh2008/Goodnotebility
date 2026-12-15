@@ -1,4 +1,5 @@
 import PencilKit
+import UIKit
 import XCTest
 import Metal
 @testable import MilesWrite
@@ -632,5 +633,19 @@ extension PencilTests {
         let newer = try GraphArchive(raw: Data(#"{"version":2,"future":true}"#.utf8))
         XCTAssertNil(newer.graph)
         XCTAssertThrowsError(try GraphArchive(raw: Data(#"{"version":1}"#.utf8)))
+    }
+}
+
+extension PencilTests {
+    func testGraphTutorProposalsRequireAnExplicitRequestAndValidPoints() throws {
+        XCTAssertTrue(GraphTutor.requestsGraph("画供需曲线", continuing: false))
+        XCTAssertTrue(GraphTutor.requestsGraph("plot y=x²", continuing: false))
+        XCTAssertTrue(GraphTutor.requestsGraph("右移两个单位", continuing: true))
+        XCTAssertFalse(GraphTutor.requestsGraph("不要画图，只解释函数", continuing: false))
+        XCTAssertFalse(GraphTutor.requestsGraph("求函数的定义域", continuing: false))
+        let sample = #"{"axes":["Q","P"],"series":[{"name":"需求","equation":"P=10-Q"},{"name":"供给","equation":"P=Q"}]}"#
+        let (draft, _) = try GraphProposal.read(sample, base: MathGraph())
+        XCTAssertTrue(draft.valid && draft.guides)
+        XCTAssertThrowsError(try GraphProposal.read(#"{"series":[{"kind":"line","points":[[1,0]]}]}"#, base: draft))
     }
 }

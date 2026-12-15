@@ -143,6 +143,9 @@ struct TutorThread: Identifiable, Codable {
             lines.append(String(localized: "提问") + "\n" + turn.question)
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
             lines.append(String(localized: "回答") + "\n" + turn.answer)
+            if let graph = turn.output?.mathGraph {
+                lines.append(graph.layers.filter { !$0.hidden }.map { $0.label + " " + $0.equation }.joined(separator:"\n"))
+            }
             if let output = turn.output, output.kind == .sheet {
                 lines.append(output.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n"))
             }
@@ -180,6 +183,9 @@ struct TutorThread: Identifiable, Codable {
     func history(for providerID: String?) -> [[String: String]] {
         turns.reversed().prefix(while: { $0.providerID == providerID }).prefix(3).reversed().flatMap { turn -> [[String: String]] in
             var content = turn.answer
+            if let graph = turn.output?.mathGraph {
+                content += "\n" + GraphTutor.context(graph)
+            }
             if let sheet = turn.output, sheet.kind == .sheet {
                 content += "\n" + sheet.rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
             }

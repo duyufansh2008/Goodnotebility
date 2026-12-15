@@ -5,11 +5,13 @@ import Foundation
 struct GraphError: LocalizedError {
     let reason: String
     init(_ reason: String) { self.reason = reason }
-    var errorDescription: String? { reason }
+    var errorDescription: String? { NSLocalizedString(reason, comment: "") }
 }
 
 indirect enum GraphExpression {
-    case number(Double), x, y, parameter(String)
+    case number(Double)
+    case x, y
+    case parameter(String)
     case unary(String, GraphExpression)
     case binary(Character, GraphExpression, GraphExpression)
 
@@ -36,7 +38,8 @@ indirect enum GraphExpression {
             default: return .nan
             }
         case .binary(let op, let a, let b):
-            let u = a.value(x, y, parameters, degrees), v = b.value(x, y, parameters, degrees)
+            let u = a.value(x, y, parameters, degrees)
+            let v = b.value(x, y, parameters, degrees)
             guard u.isFinite, v.isFinite else { return .nan }
             switch op {
             case "+": return u + v
@@ -64,21 +67,21 @@ indirect enum GraphExpression {
     func polynomial(_ p: [String: Double], _ degrees: Bool) -> [Double]? {
         if !names.contains("x") {
             let n = value(0, 0, p, degrees)
-            return n.isFinite ? [n,0,0] : nil
+            return n.isFinite ? [n, 0, 0] : nil
         }
         switch self {
-        case .x: return [0,1,0]
+        case .x: return [0, 1, 0]
         case .unary("-", let a): return a.polynomial(p, degrees)?.map { -$0 }
         case .binary(let op, let a, let b):
             guard let u = a.polynomial(p, degrees), let v = b.polynomial(p, degrees) else { return nil }
             if op == "+" || op == "-" { return (0..<3).map { u[$0] + (op == "+" ? v[$0] : -v[$0]) } }
             if op == "/", v[0] != 0, v[1] == 0, v[2] == 0 { return u.map { $0 / v[0] } }
-            if op == "^", v == [1,0,0] { return u }
-            if op == "*" || (op == "^" && v == [2,0,0]) {
+            if op == "^", v == [1, 0, 0] { return u }
+            if op == "*" || (op == "^" && v == [2, 0, 0]) {
                 let w = op == "*" ? v : u
-                if u[2]*w[2] != 0 || u[1]*w[2] + u[2]*w[1] != 0 { return nil }
-                let quadratic = u[0]*w[2] + u[1]*w[1] + u[2]*w[0]
-                return [u[0]*w[0], u[0]*w[1] + u[1]*w[0], quadratic]
+                if u[2] * w[2] != 0 || u[1] * w[2] + u[2] * w[1] != 0 { return nil }
+                let quadratic = u[0] * w[2] + u[1] * w[1] + u[2] * w[0]
+                return [u[0] * w[0], u[0] * w[1] + u[1] * w[0], quadratic]
             }
             return nil
         default: return nil
@@ -92,19 +95,24 @@ struct GraphParser {
     private var nodes = 0
     private var depth = 0
     private var here: Character { i < tokens.count ? tokens[i] : "\0" }
-    private var error: GraphError { GraphError("请检查第 \(i+1) 个字符附近的数学符号。") }
+    private var error: GraphError {
+        GraphError(String(format: NSLocalizedString("请检查第 %lld 个字符附近的数学符号。", comment: ""), Int64(i + 1)))
+    }
     static func normalize(_ source: String) -> String {
         var s = source.lowercased().filter { !$0.isWhitespace && $0 != "$" }
-        for (a,b) in [("−","-"),("–","-"),("×","*"),("·","*"),("÷","/"),("²","^2"),("³","^3"),
-                      ("π","pi"),("√","sqrt"),("（","("),("）",")"),("＝","="),("≤","<="),("≥",">="),
-                      ("\\left",""),("\\right",""),("\\times","*"),("\\cdot","*"),("\\div","/"),
-                      ("\\leq","<="),("\\geq",">="),("\\le","<="),("\\ge",">="),("\\,",""),("\\","")] {
+        for (a, b) in [
+            ("−", "-"), ("–", "-"), ("×", "*"), ("·", "*"), ("÷", "/"), ("²", "^2"), ("³", "^3"),
+            ("π", "pi"), ("√", "sqrt"), ("（", "("), ("）", ")"), ("＝", "="), ("≤", "<="), ("≥", ">="),
+            ("\\left", ""), ("\\right", ""), ("\\times", "*"), ("\\cdot", "*"), ("\\div", "/"),
+            ("\\leq", "<="), ("\\geq", ">="), ("\\le", "<="), ("\\ge", ">="), ("\\,", ""), ("\\", ""),
+        ] {
             s = s.replacingOccurrences(of: a, with: b)
         }
         for _ in 0..<10 where s.contains("frac{") {
             s = s.replacingOccurrences(of: #"\^\{([^{}]+)\}"#, with: "^($1)", options: .regularExpression)
             s = s.replacingOccurrences(of: #"sqrt\{([^{}]+)\}"#, with: "sqrt($1)", options: .regularExpression)
-            s = s.replacingOccurrences(of: #"frac\{([^{}]+)\}\{([^{}]+)\}"#, with: "(($1)/($2))", options: .regularExpression)
+            s = s.replacingOccurrences(
+                of: #"frac\{([^{}]+)\}\{([^{}]+)\}"#, with: "(($1)/($2))", options: .regularExpression)
         }
         var vertical = false
         return s.replacingOccurrences(of: "{", with: "(").replacingOccurrences(of: "}", with: ")")
@@ -138,7 +146,7 @@ struct GraphParser {
     }
     private mutating func product() throws -> GraphExpression {
         var lhs = try unary()
-        while here == "*" || here == "/" || here == "(" || here.isLetter || here.isNumber {
+        while here == "*" || here == "/" || here == "(" || here.isLetter {
             let op = here
             if op == "*" || op == "/" { i += 1 }
             lhs = .binary(op == "/" ? "/" : "*", lhs, try unary())
@@ -157,7 +165,10 @@ struct GraphParser {
             return negative ? .unary("-", rhs) : rhs
         }
         var atom = try base()
-        if here == "^" { i += 1; atom = .binary("^", atom, try unary()) }
+        if here == "^" {
+            i += 1
+            atom = .binary("^", atom, try unary())
+        }
         return atom
     }
     private mutating func base() throws -> GraphExpression {
@@ -171,14 +182,14 @@ struct GraphParser {
         if here.isNumber || here == "." {
             let start = i
             while here.isNumber || here == "." { i += 1 }
-            if here == "e", i+2 < tokens.count, ["+","-"].contains(tokens[i+1]), tokens[i+2].isNumber {
+            if here == "e", i + 2 < tokens.count, ["+", "-"].contains(tokens[i + 1]), tokens[i + 2].isNumber {
                 i += 2
                 while here.isNumber { i += 1 }
             }
             guard let n = Double(String(tokens[start..<i])), n.isFinite else { throw error }
             return .number(n)
         }
-        for name in ["sqrt","sin","cos","tan","log","ln","exp","abs","pi"] where tokens[i...].starts(with: name) {
+        for name in ["sqrt", "sin", "cos", "tan", "log", "ln", "exp", "abs", "pi"] where tokens[i...].starts(with: name) {
             i += name.count
             if name == "pi" { return .number(.pi) }
             if here == "(" { return .unary(name, try base()) }
@@ -188,8 +199,8 @@ struct GraphParser {
         let ch = here
         i += 1
         switch ch {
-        case "x","q": return .x
-        case "y","p": return .y
+        case "x", "q": return .x
+        case "y", "p": return .y
         case "e": return .number(exp(1.0))
         default: return .parameter(String(ch))
         }
@@ -201,7 +212,7 @@ struct GraphRule {
     let tree: GraphExpression
     var axis = Axis.horizontal
     var relation = "="
-    var parameters: Set<String> { tree.names.subtracting(["x","y"]) }
+    var parameters: Set<String> { tree.names.subtracting(["x", "y"]) }
     var strict: Bool { relation == ">" || relation == "<" }
     var shaded: Bool { relation != "=" }
     var above: Bool { relation.hasPrefix(">") }
@@ -209,14 +220,14 @@ struct GraphRule {
     init(_ source: String) throws {
         guard source.utf8.count <= 240 else { throw GraphError("公式过长。") }
         let text = GraphParser.normalize(source)
-        let sign = ["<=",">=","=",">","<"].first { text.contains($0) }
-        let sides = sign.map { text.components(separatedBy: $0) } ?? ["y",text]
+        let sign = ["<=", ">=", "=", ">", "<"].first { text.contains($0) }
+        let sides = sign.map { text.components(separatedBy: $0) } ?? ["y", text]
         guard sides.count == 2 else { throw GraphError("每行请输入一个关系式。") }
         relation = sign ?? "="
         let rhs = try GraphParser.read(sides[1])
-        if ["y","p","f(x)"].contains(sides[0]), !rhs.names.contains("y") {
+        if ["y", "p", "f(x)"].contains(sides[0]), !rhs.names.contains("y") {
             tree = rhs
-        } else if ["x","q"].contains(sides[0]), !rhs.names.contains("x") {
+        } else if ["x", "q"].contains(sides[0]), !rhs.names.contains("x") {
             axis = .vertical
             tree = rhs
         } else {
