@@ -459,16 +459,3 @@ struct PanSpeed {
         return slow
     }
 }
-
-struct SettingsSample {
-    let frames: Int
-    let fps: Int
-    let p95, p99: TimeInterval
-    init(_ intervals: [TimeInterval]) {
-        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
-        frames = valid.count
-        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
-        p99 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.99)) - 1]
-        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
-    }
-}
