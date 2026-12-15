@@ -29,7 +29,9 @@ final class TutorSourcesTests: XCTestCase {
         }
         let pdf = BoardBlock(kind: .pdf, title: "notes.pdf", data: data)
         var catalog = TutorCatalog([pdf], adaptive: true)
-        let dense = (String(repeating: "t", count: 6000), String(repeating: "A", count: 1_500_000))
+        // Keep 6,000 bytes of prose. A single 6,000-character token is
+        // rejected by the privacy filter before the page budget is tested.
+        let dense = (String(repeating: "graph ", count: 1000), String(repeating: "A", count: 1_500_000))
         for page in 1...3 {
             try catalog.inspect(["ref": 1, "page": page], current: [pdf], prepared: dense)
         }
