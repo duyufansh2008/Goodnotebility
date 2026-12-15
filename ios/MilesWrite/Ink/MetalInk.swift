@@ -241,7 +241,7 @@ final class MetalInk {
         layer.isHidden = true
     }
 
-    func draw(_ model: InkModel, dirty: Int, color: UIColor) -> Bool {
+    func draw(_ model: InkModel, dirty: Int, color: UIColor, meter: FrameMonitor? = nil) -> Bool {
         prepare()
         guard let canvas, let resources, let drawable = reserved, !canvas.bounds.isEmpty,
               canvas.bounds == preparedBounds, canvas.window?.windowScene?.activationState == .foregroundActive,
@@ -284,6 +284,15 @@ final class MetalInk {
         let token = epoch
         occupied[slot] = true
         reserved = nil
+        if let meter, meter.enabled {
+            let epoch = meter.sampleEpoch
+            let submitted = CACurrentMediaTime()
+            drawable.addPresentedHandler { [weak meter] frame in
+                let elapsed = frame.presentedTime - submitted
+                guard elapsed > 0 else { return }
+                Task { @MainActor [weak meter] in meter?.presentedMetalFrame(after: elapsed, epoch: epoch) }
+            }
+        }
         command.present(drawable)
         command.addCompletedHandler { [weak self] completed in
             let ok = completed.status == .completed

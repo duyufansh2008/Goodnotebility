@@ -1,4 +1,5 @@
 import NoteOCR
+import Accelerate
 import UIKit
 
 /// Confined to the BoardSearchIndex actor. Like search-ocr.ts, keep separate sessions
@@ -7,7 +8,14 @@ final class PaddleSearch {
     let model: SearchModel
     private var detector: NoteOCRSession?
     private let detectorPath: String
-    private let recognizer: NoteOCRSession
+    private var recognizer: NoteOCRSession
+    private let recognizerAsset: SearchAsset
+    let requestedCoreML: Bool
+    private var registeredCoreML = false
+    static func prefersCoreML(_ model: SearchModel) -> Bool {
+        model == .small && UserDefaults.standard.bool(forKey: "ocrCoreML")
+    }
+    var matchesPreference: Bool { requestedCoreML == Self.prefersCoreML(model) }
     private let reviewer: NoteOCRSession?
     private let dictionary: [String]
 
@@ -43,7 +51,17 @@ final class PaddleSearch {
         self.model = model
         dictionary = try JSONDecoder().decode([String].self, from: Data(contentsOf: files[0].url))
         detectorPath = files[1].url.path
-        recognizer = try NoteOCRSession(path: files[2].url.path)
+        recognizerAsset = files[2]
+        requestedCoreML = Self.prefersCoreML(model)
+        let timing = BoardSignposts.begin("OCR session")
+        defer { BoardSignposts.end("OCR session", timing) }
+        if requestedCoreML, let accelerated = try? NoteOCRSession(path: files[2].url.path, preferCoreML: true) {
+            recognizer = accelerated
+            registeredCoreML = true
+        } else {
+            recognizer = try NoteOCRSession(path: files[2].url.path)
+        }
+        UserDefaults.standard.set(registeredCoreML, forKey: "ocrCoreMLRegistered")
         try SearchModel.checkPower()
         reviewer = model == .quality ? try NoteOCRSession(path: files[3].url.path) : nil
     }
@@ -75,9 +93,15 @@ final class PaddleSearch {
             for row in 0..<height {
                 let src = row * width * 4 + 2 - channel
                 let dst = (channel * height + row) * tensorWidth
-                for col in 0..<width {
-                    floats[dst + col] = (Float(bytes[src + 4 * col]) / 255 - mean) / scale
-                }
+                // Leave the padded part of the recognition tensor zeroed. Keep the scalar
+                // operation order so that the CPU path uses the same normalization.
+                let target = floats.advanced(by: dst)
+                let length = vDSP_Length(width)
+                var divisor: Float = 255, offset = -mean, spread = scale
+                vDSP_vfltu8(bytes.advanced(by: src), 4, target, 1, length)
+                vDSP_vsdiv(target, 1, &divisor, target, 1, length)
+                vDSP_vsadd(target, 1, &offset, target, 1, length)
+                vDSP_vsdiv(target, 1, &spread, target, 1, length)
             }
         }
         let result = try session.run(data, width: tensorWidth, height: height, classes: detect ? 0 : dictionary.count)
@@ -130,7 +154,21 @@ final class PaddleSearch {
                 return try Self.candidate(scores, dictionary: dictionary)
             }
         }
-        let primary = try recognize(recognizer)
+        let interval = BoardSignposts.begin("OCR line")
+        defer { BoardSignposts.end("OCR line", interval) }
+        let primary: Reading
+        do {
+            primary = try recognize(recognizer)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Retry the same region once. Recheck the asset in case the download was removed.
+            guard registeredCoreML, try recognizerAsset.verified(recognizerAsset.url) else { throw error }
+            recognizer = try NoteOCRSession(path: recognizerAsset.url.path)
+            registeredCoreML = false
+            UserDefaults.standard.set(false, forKey: "ocrCoreMLRegistered")
+            primary = try recognize(recognizer)
+        }
         guard let reviewer else { return primary }
         return try primary.reviewed(by: recognize(reviewer))
     }

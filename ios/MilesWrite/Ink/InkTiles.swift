@@ -33,6 +33,14 @@ struct InkGrid {
     }
 
     func visible(_ rect: CGRect) -> [Int] {
+        // Short eraser sweeps usually hit a single cell, already in paint order.
+        if overflow.isEmpty, !rect.isNull, !rect.isInfinite, rect.width >= 0, rect.height >= 0,
+           abs(rect.minX) < 1e9, abs(rect.minY) < 1e9,
+           floor(rect.minX / 384) == floor(rect.maxX / 384),
+           floor(rect.minY / 384) == floor(rect.maxY / 384) {
+            let key = Cell(x: Int(floor(rect.minX / 384)), y: Int(floor(rect.minY / 384)))
+            return cells[key]?.filter { bounds[$0].intersects(rect) } ?? []
+        }
         var indices = Set(overflow)
         guard Self.visit(rect, { if let items = cells[$0] { indices.formUnion(items) } })
         else { return bounds.indices.filter { bounds[$0].intersects(rect) } }
@@ -131,6 +139,17 @@ final class InkTiles {
             preview[i] = whole ? CGMutablePath() : mask.subtracting(cut)
             invalidate(whole ? mask.boundingBoxOfPath.applying(stroke.transform) : sweep.boundingBoxOfPath)
         }
+    }
+
+    // Subtracting a mask only shrinks the footprint, so the original grid is
+    // still conservative. Removing a whole stroke would renumber later slots.
+    var canCommitMasks: Bool { !preview.isEmpty && preview.values.allSatisfy { !$0.isEmpty } }
+
+    func commitMasks() {
+        precondition(canCommitMasks)
+        for (i, path) in preview { strokes[i].mask = UIBezierPath(cgPath: path) }
+        preview.removeAll(keepingCapacity: true)
+        processed = 0
     }
 
     func erasedStrokes() -> [PKStroke]? {

@@ -211,3 +211,19 @@ extension SettingsTests {
         catch is CancellationError {}
     }
 }
+
+extension SettingsTests {
+    @MainActor
+    func testResumePriorityAndDelayedPresentationAfterReset() {
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .thumbnail), LocalWorkScheduler.delay(for: .indexing))
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .recognition), LocalWorkScheduler.delay(for: .practice))
+        let monitor = FrameMonitor()
+        monitor.enabled = true
+        let epoch = monitor.sampleEpoch
+        monitor.presentedMetalFrame(after: 0.012, epoch: epoch)
+        XCTAssertEqual(monitor.presentationSamples, [0.012])
+        monitor.reset()
+        monitor.presentedMetalFrame(after: 0.020, epoch: epoch)
+        XCTAssertTrue(monitor.presentationSamples.isEmpty)
+    }
+}

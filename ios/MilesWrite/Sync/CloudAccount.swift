@@ -1056,6 +1056,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         return try library.revisions()
     }
 
+    func preview(_ entry: Library.History) async throws -> Library.Preview {
+        guard !workspaceLocked, let library else { throw CloudFailure.identity }
+        let owner = generation
+        let result = try await library.preview(entry)
+        guard !workspaceLocked, owner == generation, self.library === library else { throw CloudFailure.identity }
+        return result
+    }
+
     func captureHistory() throws {
         guard !workspaceLocked, let library, let source,
               library.current.id == source.id, source.save() else { throw CloudFailure.invalid }

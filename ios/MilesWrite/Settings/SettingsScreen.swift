@@ -83,6 +83,7 @@ private struct NativeSettings: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("writeAppearance") private var appearance = "system"
     @AppStorage("pencilTap") private var pencilTap = PencilChoice.system
+    @AppStorage("pencilFeedback") private var pencilFeedback = true
     @AppStorage("pencilSqueeze") private var pencilSqueeze = PencilChoice.system
     @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     @AppStorage("fingerDrawing") private var fingerDrawing = false
@@ -90,6 +91,9 @@ private struct NativeSettings: View {
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("hover") private var hover = true
     @AppStorage("prediction") private var prediction = true
+    @AppStorage("shareLocalPDF") private var shareLocalPDF = false
+    @AppStorage("ocrCoreML") private var coreML = false
+    @AppStorage("ocrCoreMLRegistered") private var coreMLRegistered = false
     @AppStorage("localOCR") private var ocr = false
     @ObservedObject private var documents = DocumentOCR.shared
     @AppStorage("meter") private var meter = false
@@ -341,6 +345,9 @@ private struct NativeSettings: View {
                     Button(settingText(item.rawValue)) { pencilTap = item }
                 }
             }
+            if #available(iOS 17.5, *), UIDevice.current.userInterfaceIdiom == .pad {
+                toggle("Apple Pencil 操作触觉反馈", $pencilFeedback)
+            }
             selection("挤压笔身", pencilSqueeze.rawValue) {
                 ForEach(PencilChoice.allCases, id: \.self) { item in
                     Button(settingText(item.rawValue)) { pencilSqueeze = item }
@@ -429,6 +436,8 @@ private struct NativeSettings: View {
     @ViewBuilder private var boardSettings: some View {
         SettingsCard(String(localized: "系统集成")) { SystemPreferences() }
         card("画板") {
+            toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
+            note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
             toggle("自动命名", $autoName)
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
         }
@@ -504,6 +513,14 @@ private struct NativeSettings: View {
                 }
             if ocr {
                 DocumentOCRStatus()
+                toggle("试用 Core ML 文字识别", $coreML)
+                    .disabled(rebuilding != nil)
+                if coreML {
+                    note("仅用于图片与扫描件的文字行。由系统分配 CPU 和神经网络引擎，失败时回退到 CPU。")
+                    if documents.ready {
+                        note(coreMLRegistered ? "已注册 Core ML，实际分配由系统决定。" : "本次识别使用 CPU。")
+                    }
+                }
                 note("手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。")
                 if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
                 if rebuilding != nil {

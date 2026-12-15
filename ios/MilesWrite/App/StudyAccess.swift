@@ -11,7 +11,7 @@ final class StudyAccess: ObservableObject {
     static let handoff = "bar.miles.MilesWrite.continue"
     static let group = "group.bar.miles.MilesWrite"
     enum Action {
-        case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent
+        case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent, questions
     }
     struct Request: Identifiable {
         let id = UUID()
@@ -52,6 +52,8 @@ final class StudyAccess: ObservableObject {
                 let records = books.map { book in
                     let attributes = CSSearchableItemAttributeSet(contentType: UTType.data)
                     attributes.title = book.title
+                    attributes.keywords = book.title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                        .prefix(12).map(String.init)
                     return CSSearchableItem(uniqueIdentifier: book.id.uuidString, domainIdentifier: Self.domain,
                                             attributeSet: attributes)
                 }
@@ -90,8 +92,18 @@ struct OpenStudyBoard: AppIntent {
     }
 }
 
+struct ReviewStudyQuestions: AppIntent {
+    static var title: LocalizedStringResource = "打开题目本"
+    static var openAppWhenRun: Bool { true }
+    @MainActor func perform() async throws -> some IntentResult {
+        StudyAccess.shared.send(.questions)
+        return .result()
+    }
+}
+
 struct StudyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ReviewStudyQuestions(), phrases: ["在\(.applicationName)复习题目"], shortTitle: "打开题目本", systemImageName: "rectangle.stack")
         AppShortcut(intent: NewStudyBoard(), phrases: ["在\(.applicationName)新建画板"], shortTitle: "新建画板", systemImageName: "square.and.pencil")
         AppShortcut(intent: FindStudyBoard(), phrases: ["在\(.applicationName)搜索画板"], shortTitle: "搜索画板", systemImageName: "magnifyingglass")
         AppShortcut(intent: OpenStudyBoard(), phrases: ["用\(.applicationName)继续书写"], shortTitle: "继续书写", systemImageName: "book.closed")
@@ -176,6 +188,10 @@ extension WritingDesk {
             showLibrary = false
             panel = .search
         case .library: showLibrary = true
+        case .questions:
+            showLibrary = false
+            questionSeed = nil
+            showQuestions = true
         case .openCurrent: showLibrary = false
         case .open(let id):
             guard let match = library.books.first(where: { !$0.archived && $0.id == id }) else {

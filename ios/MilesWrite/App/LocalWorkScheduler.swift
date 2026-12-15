@@ -20,7 +20,7 @@ enum BoardSignposts {
 @MainActor
 final class LocalWorkScheduler: ObservableObject {
     static let shared = LocalWorkScheduler()
-    enum Job: Sendable { case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice }
+    enum Job: Sendable, Hashable { case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice }
     struct Load {
         var writing = false
         var speech = false
@@ -47,6 +47,26 @@ final class LocalWorkScheduler: ObservableObject {
     private var writers = NSHashTable<PencilTrace>.weakObjects()
     private var voices = NSHashTable<RecordingSession>.weakObjects()
     private var settleUntil = ContinuousClock.now
+    // Only spread the first wave after contention. Steady state scans do not
+    // sleep per word or per page. The live recording and save queues never enter.
+    private var nextResume = ContinuousClock.now
+    private var resumeWindow = ContinuousClock.now
+    private var resumed = Set<Job>()
+    private func beginRecoveryWave(at time: ContinuousClock.Instant) {
+        nextResume = time
+        resumeWindow = time + .milliseconds(900)
+        resumed.removeAll(keepingCapacity: true)
+    }
+
+    static func delay(for job: Job) -> Duration {
+        switch job {
+        case .thumbnail: .zero
+        case .recordedSpeech, .recognition: .milliseconds(30)
+        case .indexing: .milliseconds(85)
+        case .shelf: .milliseconds(135)
+        case .summary, .practice: .milliseconds(190)
+        }
+    }
     private var waiters = [UUID: AsyncStream<Void>.Continuation]()
     private var notifications = Set<AnyCancellable>()
 
@@ -59,6 +79,7 @@ final class LocalWorkScheduler: ObservableObject {
     }
 
     func loadChanged() {
+        if !waiters.isEmpty { beginRecoveryWave(at: max(.now, settleUntil)) }
         let pending = waiters.values
         waiters.removeAll(keepingCapacity: true)
         for waiter in pending { waiter.finish() }
@@ -91,6 +112,7 @@ final class LocalWorkScheduler: ObservableObject {
         else {
             writers.remove(source)
             settleUntil = .now + .milliseconds(320)
+            beginRecoveryWave(at: settleUntil)
             loadChanged()
         }
     }
@@ -126,6 +148,8 @@ final class LocalWorkScheduler: ObservableObject {
     }
 
     func checkpoint(_ job: Job) async throws {
+        let interval = BoardSignposts.begin("Worker admission")
+        defer { BoardSignposts.end("Worker admission", interval) }
         while true {
             try Task.checkCancellation()
             let current = load
@@ -139,6 +163,17 @@ final class LocalWorkScheduler: ObservableObject {
                     try await Task.sleep(for: .milliseconds(current.hot ? 200 : current.warm ? 100 : 50))
                     try Task.checkCancellation()
                     if load.shouldWait(job) { continue }
+                }
+                try Task.checkCancellation()
+                let now = ContinuousClock.now
+                if now < resumeWindow, job != .thumbnail, !resumed.contains(job) {
+                    let start = max(nextResume, resumeWindow - .milliseconds(900) + Self.delay(for: job))
+                    if now < start {
+                        try await Task.sleep(until: start, clock: .continuous)
+                        continue // recheck writing, speech and temperature after each wake
+                    }
+                    resumed.insert(job)
+                    nextResume = now + .milliseconds(65)
                 }
                 return
             }

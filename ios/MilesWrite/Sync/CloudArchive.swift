@@ -109,11 +109,12 @@ struct CloudArchive {
         let header: Object = ["title": clipped, "uuid": id, "manual": true]
         let stamp: Object = ["n": checkpoint.clock + 1, "writer": checkpoint.writer]
         var changes: [Object] = []
+        var retryingDocuments = Set<String>()
         var hashes: [String: Data] = [:]
         var result: [Data] = []
         func flush() throws {
             let pack: Object = ["format": "miles-write-drive", "version": 1, "changes": changes]
-            let data = try JSONSerialization.data(withJSONObject: pack, options: .withoutEscapingSlashes)
+            let data = try JSONSerialization.data(withJSONObject: pack, options: [.sortedKeys, .withoutEscapingSlashes])
             guard data.count <= limit else { throw CloudFailure.exceeded }
             result.append(data)
             changes.removeAll(keepingCapacity: true)
@@ -126,7 +127,16 @@ struct CloudArchive {
             if checkpoint.hashes[key] == hash && !checkpoint.pending.contains(key) { return }
             let isDocument = item["tool"] as? String == "document"
             if !changes.isEmpty && (changes.count == 48 || isDocument) { try flush() }
-            changes.append(["key": [id, key], "stamp": stamp, "value": item])
+            // A v1 document is a single immutable batch. Keep the exact stamp for
+            // a byte-identical, still unacknowledged local document, even after relaunch.
+            var version = stamp
+            if isDocument, checkpoint.pending.contains(key), checkpoint.hashes[key] == hash,
+               let prior = checkpoint.versions?[key], prior.writer == checkpoint.writer,
+               prior.n > 0, prior.n <= checkpoint.clock {
+                version["n"] = prior.n
+                retryingDocuments.insert(key)
+            }
+            changes.append(["key": [id, key], "stamp": version, "value": item])
             checkpoint.pending.insert(key)
             if isDocument { try flush() }
         }
@@ -148,9 +158,9 @@ struct CloudArchive {
         }
         if !changes.isEmpty { try flush() }
         if !result.isEmpty {
-            checkpoint.clock += 1
+            if retryingDocuments != checkpoint.pending { checkpoint.clock += 1 }
             if var versions = checkpoint.versions {
-                for key in checkpoint.pending {
+                for key in checkpoint.pending where !retryingDocuments.contains(key) {
                     versions[key] = CloudVersion(n: checkpoint.clock, writer: checkpoint.writer, manual: key.isEmpty ? true : nil)
                 }
                 checkpoint.versions = versions

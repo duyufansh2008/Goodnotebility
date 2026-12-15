@@ -20,21 +20,61 @@ struct MilesWriteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
-                .id(library.canvasID)
-                .modifier(StudyIndexing(library: library, account: account))
-                .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
-                .onChange(of: library.workspace) { _, _ in
-                    target = nil
-                    showLibrary = true
-                }
-                .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-                    Button("知道了") {}
-                } message: { Text(library.problem ?? "") }
-                .task {
-                    try? await account.refresh()
-                    if !Task.isCancelled { StudyAccess.shared.ready = true }
-                }
+            SingleEditor {
+                mainDesk
+            }
+        }
+        WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
+            ReferenceWindow(ticket: ticket.wrappedValue, library: library, account: account)
+        }
+    }
+
+    private var mainDesk: some View {
+        WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
+            .id(library.canvasID)
+            .modifier(StudyIndexing(library: library, account: account))
+            .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
+            .onChange(of: library.workspace) { _, _ in
+                target = nil
+                showLibrary = true
+            }
+            .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                Button("知道了") {}
+            } message: { Text(library.problem ?? "") }
+            .task {
+                try? await account.refresh()
+                if !Task.isCancelled { StudyAccess.shared.ready = true }
+            }
+    }
+}
+
+// Multiple iPad scenes share a Library and CloudAccount. Only the original
+// editor may attach a sync source, restore drafts or save a live canvas.
+@MainActor
+private final class EditorClaim: ObservableObject {
+    private static weak var owner: EditorClaim?
+    @Published private(set) var owns = false
+    init() { acquire() }
+    func acquire() {
+        guard Self.owner == nil else { return }
+        Self.owner = self
+        owns = true
+    }
+}
+
+private struct SingleEditor<Content: View>: View {
+    @StateObject private var claim = EditorClaim()
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if claim.owns { content() }
+        else {
+            ContentUnavailableView {
+                Label("画板正在另一个窗口中编辑", systemImage: "rectangle.on.rectangle")
+            } description: {
+                Text("可从阅读器打开 PDF 参考窗口。关闭原编辑窗口后可在这里继续。")
+            } actions: {
+                Button("继续书写") { claim.acquire() }
+            }
         }
     }
 }
@@ -45,6 +85,7 @@ struct Destination {
     let page: Int?
     var bounds: CGRect?
     var recording: RecordingLocation?
+    var reviewInk = false
 }
 
 struct DeskCanvas: UIViewControllerRepresentable {
@@ -124,6 +165,8 @@ struct WritingDesk: View {
     @State var confirmLessonExport = false
     @State var sharing: URL?
     @State var reading = false
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State var pickingPhoto = false
     @State var photo: PhotosPickerItem?
     @AppStorage("focusMode") var focusMode = false
@@ -135,6 +178,12 @@ struct WritingDesk: View {
     @State var placementPoint: CGPoint?
     @State var tutorAnchor: CGPoint?
     @State var sheetInPlace: BoardBlock?
+
+    private func openReference(_ item: BoardBlock) {
+        guard !account.workspaceLocked, library.current.id == book.id, item.kind == .pdf else { return }
+        let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
+        openWindow(id: "pdf-reference", value: ticket)
+    }
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
@@ -192,11 +241,13 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if library.current.id == book.id { board.endReading(pending) }
             }) {
-                DocumentReader(block: $pending, drawing: board.drawing) { saved in
+                DocumentReader(block: $pending, drawing: board.drawing,
+                               reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
+                               commitMarkup: { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
                     board.endReading(saved)
                     board.save()
-                }
+                })
             }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
             .onChange(of: photo) { _, item in

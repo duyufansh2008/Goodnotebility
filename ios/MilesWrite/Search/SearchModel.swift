@@ -406,17 +406,18 @@ struct LocalSearchMaintenance: ViewModifier {
     @AppStorage("localOCR") private var enabled = false
     @AppStorage("lowPower") private var lowPower = false
     @ObservedObject private var model = DocumentOCR.shared
+    @AppStorage("ocrCoreML") private var coreML = false
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @State private var restricted = (try? SearchModel.checkPower()) == nil
 
     private struct Request: Equatable {
-        let enabled, active, suspended: Bool
+        let enabled, active, suspended, coreML: Bool
         let retry: Int
     }
 
     func body(content: Content) -> some View {
         let request = Request(enabled: enabled, active: phase == .active && !locked,
-                              suspended: lowPower || restricted || scheduler.busy, retry: model.retry)
+                              suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry)
         content
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 scheduler.memoryWarning()

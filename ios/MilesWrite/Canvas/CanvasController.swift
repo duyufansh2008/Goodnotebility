@@ -32,7 +32,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
     private var blockIndex: CanvasSpatialIndex?
-    private var strokeIndex: CanvasSpatialIndex?
+    private var strokeIndex: CanvasSpatialIndex? {
+        didSet { if strokeIndex == nil { voice.invalidateInk() } }
+    }
     let voice = RecordingSession()
     private let store: BoardStore
     @Published private(set) var ready = false
@@ -578,7 +580,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             meter.driving && view.window != nil
         if erasePending { return }
         tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
-        if commit, let strokes = tiles.erasedStrokes() {
+        if commit, tiles.canCommitMasks {
+            let previous = drawing
+            tiles.commitMasks()
+            history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
+            committedInkChanged()
+        } else if commit, let strokes = tiles.erasedStrokes() {
             replaceInk(PKDrawing(strokes: nativeDrawing.strokes + strokes))
         } else {
             if commit { tiles.cancelErase() }
@@ -1583,7 +1590,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func changed(incremental: Bool = false, viewportOnly: Bool = false) {
         guard ready else { return }
-        if !viewportOnly { contentRevision &+= 1 }
+        if !viewportOnly { contentRevision &+= 1; voice.invalidateInk() }
         if !incremental || isFocused {
             nativePrefix = nil
             baseline = nil
@@ -1641,7 +1648,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let base = baseline
         let prefix = nativePrefix
         let native = prefix == nil || base == nil ? nil : nativeDrawing
+        let prepare = BoardSignposts.begin("Prepare autosave")
         let snapshot = base == nil ? scene : nil
+        BoardSignposts.end("Prepare autosave", prepare)
         let suffix = additions, zoom = canvas.zoomScale, center = boardCenter
         writes.async { [weak self] in
             var append = suffix

@@ -48,6 +48,58 @@ struct BoardStore {
         // classification outside its archive, alongside the original drawing.
         var solidIndices: [Int]?
         var baseline: UUID?
+        // Present exclusively on a v3 private snapshot. Portable files stay v2.
+        var assets: [String: String]?
+    }
+
+    var assetFolder: URL { url.deletingLastPathComponent().appending(path: "SharedPDF", directoryHint: .isDirectory) }
+
+    private static func digest(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func sharedFile(_ folder: URL, key: String) throws -> URL {
+        guard key.utf8.count == 64, key.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return folder.appending(path: key)
+    }
+
+    private static func readShared(_ folder: URL, key: String) throws -> Data {
+        let file = try sharedFile(folder, key: key)
+        let props = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+        guard props.isSymbolicLink == false, props.isRegularFile == true,
+              let count = props.fileSize, count <= Documents.maxBytes else { throw CocoaError(.fileReadCorruptFile) }
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        guard bytes.count == count, digest(bytes) == key else { throw CocoaError(.fileReadCorruptFile) }
+        return bytes
+    }
+
+    private static func storeShared(_ bytes: Data, in folder: URL) throws -> String {
+        let key = digest(bytes)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = try sharedFile(folder, key: key)
+        if !fm.fileExists(atPath: file.path) {
+            let staged = folder.appending(path: UUID().uuidString + ".tmp")
+            defer { try? fm.removeItem(at: staged) }
+            try bytes.write(to: staged, options: [.atomic, .completeFileProtectionUnlessOpen])
+            do { try fm.linkItem(at: staged, to: file) }
+            catch { if !fm.fileExists(atPath: file.path) { throw error } }
+        }
+        // Verify existing data, including concurrent writers, before committing any reference.
+        let attributes = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+        guard attributes.isRegularFile == true, attributes.isSymbolicLink == false,
+              attributes.fileSize == bytes.count, try Data(contentsOf: file, options: .mappedIfSafe) == bytes else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return key
+    }
+
+    fileprivate static func hasSharedAssets(_ data: Data) throws -> Bool {
+        struct Header: Decodable { let version: Int }
+        return try PropertyListDecoder().decode(Header.self, from: data).version == 3
     }
 
     private var audioFolder: URL { url.appendingPathExtension("audio") }
@@ -85,22 +137,101 @@ struct BoardStore {
         return board
     }
 
+    fileprivate func snapshot(at url: URL, automatic: Bool) throws -> Board {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        return try automatic ? decodeLocal(data) : BoardStore.decode(data)
+    }
+
+    fileprivate func savedCounts() throws -> (Int, Int) {
+        let scene = try load()
+        return (scene.drawing.strokes.count, scene.blocks.count)
+    }
+
+    /// Render a bounded, read-only excerpt around the saved center without opening
+    /// a second editor. Never materialize a world-sized bitmap or start playback.
+    static func thumbnail(_ scene: Board) throws -> UIImage {
+        let size = CGSize(width: 960, height: 640)
+        let scale = min(4, max(0.125, scene.zoom))
+        let world = CGRect(x: scene.center.x - size.width / (2 * scale),
+                           y: scene.center.y - size.height / (2 * scale),
+                           width: size.width / scale, height: size.height / scale)
+        guard world.minX.isFinite, world.minY.isFinite else { throw CocoaError(.fileReadCorruptFile) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { output in
+            let context = output.cgContext
+            let traits = UITraitCollection(userInterfaceStyle: .light)
+            context.setFillColor(scene.paper.background.resolvedColor(with: traits).cgColor)
+            context.fill(CGRect(origin: .zero, size: size))
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -world.minX, y: -world.minY)
+            var remaining = 8
+            for block in scene.blocks where !Task.isCancelled && block.canvasBounds.intersects(world) {
+                context.saveGState()
+                context.translateBy(x: block.frame.midX, y: block.frame.midY)
+                context.rotate(by: block.rotation)
+                context.translateBy(x: -block.frame.midX, y: -block.frame.midY)
+                if block.pdfSizes != nil {
+                    for page in PDFPageStrip(block).visible(in: world.applying(block.worldToPDF)) where remaining > 0 {
+                        var leaf = block
+                        leaf.page = page.index
+                        leaf.mode = "single"
+                        Documents.preview(leaf, maxSize: size)?.draw(in: page.rect)
+                        remaining -= 1
+                    }
+                } else {
+                    context.setFillColor(UIColor(white: 0.94, alpha: 1).cgColor)
+                    context.fill(block.frame)
+                    if remaining > 0 && block.kind != .recording {
+                        if block.kind == .text {
+                            String(block.text.prefix(500)).draw(in: block.frame, withAttributes: [
+                                .font: UIFont.systemFont(ofSize: min(72, max(10, block.size))),
+                                .foregroundColor: UIColor.black])
+                        } else { Documents.preview(block, maxSize: size)?.draw(in: block.frame) }
+                        remaining -= 1
+                    }
+                }
+                context.restoreGState()
+            }
+            if !Task.isCancelled {
+                let drawing = Paper.displayDrawing(scene.drawing, dark: scene.paper.isDark(in: traits))
+                drawing.image(from: world, scale: scale).draw(in: world)
+            }
+        }
+    }
+
     fileprivate func decodeLocal(_ data: Data) throws -> Board {
         let decoder = PropertyListDecoder()
         decoder.userInfo[Recording.Clip.folderKey] = audioFolder
-        return try Self.decode(data, decoder: decoder, blockLimit: blockLimit)
+        return try Self.decode(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetFolder)
     }
 
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
 
-    private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000) throws -> Board {
+    private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000, assetRoot: URL? = nil) throws -> Board {
         let file = try decoder.decode(File.self, from: data)
-        guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
+        guard ((1...2).contains(file.version) && file.assets == nil) ||
+              (file.version == 3 && assetRoot != nil && file.assets?.isEmpty == false),
+              Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
               abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
         var blocks = file.blocks ?? []
+        if let refs = file.assets, let assetRoot {
+            guard refs.count <= blocks.count, blocks.count <= blockLimit else { throw CocoaError(.fileReadCorruptFile) }
+            var resolved = 0
+            var loaded = [String: Data]()
+            for i in blocks.indices {
+                guard let key = refs[blocks[i].id] else { continue }
+                guard blocks[i].kind == .pdf, blocks[i].data == nil else { throw CocoaError(.fileReadCorruptFile) }
+                if loaded[key] == nil { loaded[key] = try readShared(assetRoot, key: key) }
+                blocks[i].data = loaded[key]
+                resolved += 1
+            }
+            guard resolved == refs.count else { throw CocoaError(.fileReadCorruptFile) }
+        }
         let groups = file.inkGroups ?? [:]
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
               Set(blocks.map(\.id)).count == blocks.count, blocks.count <= blockLimit,
@@ -134,11 +265,21 @@ struct BoardStore {
         try encode(board, audioFolder: nil)
     }
 
-    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil) throws -> Data {
+    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil, shared: URL? = nil) throws -> Data {
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
-        let file = File(version: 2, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
-                        center: board.center, blocks: board.blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
-                        solidIndices: indices.isEmpty ? nil : indices, baseline: baseline)
+        var blocks = board.blocks
+        var refs = [String: String]()
+        if let shared {
+            for i in blocks.indices where blocks[i].kind == .pdf {
+                guard let bytes = blocks[i].data, bytes.count >= 1024 * 1024, bytes.count <= Documents.maxBytes,
+                      let key = try? storeShared(bytes, in: shared) else { continue }
+                refs[blocks[i].id] = key
+                blocks[i].data = nil
+            }
+        }
+        let file = File(version: refs.isEmpty ? 2 : 3, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
+                        center: board.center, blocks: blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
+                        solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs)
         let encoder = PropertyListEncoder()
         if let audioFolder { encoder.userInfo[Recording.Clip.folderKey] = audioFolder }
         encoder.outputFormat = .binary
@@ -204,12 +345,13 @@ struct BoardStore {
     }
 
     @discardableResult
-    func save(_ board: Board) throws -> UUID {
+    func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF")) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
         let base = UUID()
-        let data = try Self.encode(board, audioFolder: audioFolder, baseline: base)
+        let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
+                                   shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         // Each commit uses atomic replacement. The previous inode therefore
@@ -367,7 +509,7 @@ final class Library: ObservableObject {
         }
         let raw = try Data(contentsOf: url, options: .mappedIfSafe)
         let snapshot = try original.store.load()
-        if !original.store.journalStamp.isEmpty || snapshot.blocks.contains(where: { $0.recording != nil }) {
+        if try BoardStore.hasSharedAssets(raw) || !original.store.journalStamp.isEmpty || snapshot.blocks.contains(where: { $0.recording != nil }) {
             try BoardStore.encode(snapshot).write(to: copy.store.url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
             return
         }
@@ -490,7 +632,8 @@ final class Library: ObservableObject {
         if let scene {
             try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
         } else if FileManager.default.fileExists(atPath: original.path) {
-            if !target.store.journalStamp.isEmpty || FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
+            let shared = FileManager.default.fileExists(atPath: target.store.assetFolder.path)
+            if shared || !target.store.journalStamp.isEmpty || FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
                 try BoardStore.encode(target.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
                 return
             }
@@ -501,12 +644,42 @@ final class Library: ObservableObject {
         }
     }
 
-    @discardableResult
-    func restore(_ entry: History) throws -> Notebook {
+    private func checkedHistoryURL(_ entry: History) throws -> URL {
         guard entry.boardID == current.id, entry.folder == historyFolder(for: current),
               try revisions().contains(where: { $0.id == entry.id }) else { throw CocoaError(.fileReadNoPermission) }
-        let raw = try Data(contentsOf: entry.folder.appending(path: entry.id), options: .mappedIfSafe)
-        let restored = try entry.reason == "auto" ? current.store.decodeLocal(raw) : BoardStore.decode(raw)
+        return entry.folder.appending(path: entry.id)
+    }
+
+    struct Preview {
+        let image: UIImage
+        let ink, objects: Int
+        let savedInk, savedObjects: Int?
+    }
+
+    func preview(_ entry: History) async throws -> Preview {
+        let url = try checkedHistoryURL(entry)
+        let store = current.store
+        let read = Task.detached(priority: .userInitiated) { () throws -> Preview in
+            let interval = BoardSignposts.begin("History preview")
+            defer { BoardSignposts.end("History preview", interval) }
+            let scene = try store.snapshot(at: url, automatic: entry.reason == "auto")
+            try Task.checkCancellation()
+            let image = try BoardStore.thumbnail(scene)
+            try Task.checkCancellation()
+            let counts = try? store.savedCounts()
+            return Preview(image: image, ink: scene.drawing.strokes.count, objects: scene.blocks.count,
+                           savedInk: counts?.0, savedObjects: counts?.1)
+        }
+        let result = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+        try Task.checkCancellation()
+        guard try checkedHistoryURL(entry) == url else { throw CocoaError(.fileReadNoPermission) }
+        return result
+    }
+
+    @discardableResult
+    func restore(_ entry: History) throws -> Notebook {
+        let url = try checkedHistoryURL(entry)
+        let restored = try current.store.snapshot(at: url, automatic: entry.reason == "auto")
         return try appendRemote(restored, title: "恢复副本 · " + current.name)
     }
 
