@@ -618,6 +618,10 @@ extension DocsTests {
         XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil))
         XCTAssertNotNil(cache.image(page: 0, edge: 256, ink: nil))
         XCTAssertEqual(cache.cost, cost * 2)
+        let doc = UUID()
+        cache.insert(small, page: 1, edge: 256, ink: nil, document: doc)
+        XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil, document: UUID()))
+        XCTAssertNotNil(cache.image(page: 1, edge: 256, ink: nil, document: doc))
     }
 }
 
