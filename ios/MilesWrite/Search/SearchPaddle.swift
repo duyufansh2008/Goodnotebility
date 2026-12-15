@@ -9,13 +9,16 @@ final class PaddleSearch {
     private var detector: NoteOCRSession?
     private let detectorPath: String
     private var recognizer: NoteOCRSession?
+    private var longLines: NoteOCRSession?
+    private var failedLongLines = false
+    let includesImages = InkOptions.images
     private var shortLines: NoteOCRSession?
     private let recognizerAsset: SearchAsset
     let requestedCoreML: Bool
     static let paddedWidth = 320
     static func canUseCoreML(width: Int) -> Bool { (1...paddedWidth).contains(width) }
     static func prefersCoreML(_ model: SearchModel) -> Bool {
-        model == .small && UserDefaults.standard.bool(forKey: "ocrCoreML")
+        (model == .small || model == .medium) && (UserDefaults.standard.object(forKey: "ocrCoreML") as? Bool ?? true)
     }
     var matchesPreference: Bool { requestedCoreML == Self.prefersCoreML(model) }
     private let reviewer: NoteOCRSession?
@@ -68,9 +71,9 @@ final class PaddleSearch {
     }
 
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
-                     session: NoteOCRSession) throws -> [Float] {
+                     session: NoteOCRSession, padded: Int = 320) throws -> [Float] {
         try SearchModel.checkPower()
-        let tensorWidth = detect ? width : max(Self.paddedWidth, width)
+        let tensorWidth = detect ? width : max(padded, width)
         guard width > 0, height > 0, region.width > 0, region.height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -157,11 +160,15 @@ final class PaddleSearch {
         return cpu
     }
 
+    func readLine(_ image: CGImage) throws -> Reading {
+        try read(image, region: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
     private func read(_ image: CGImage, region: CGRect) throws -> Reading {
         let width = Int(min(1280, max(1, ceil(48 * region.width / region.height))))
-        func recognize(_ session: NoteOCRSession) throws -> Reading {
+        func recognize(_ session: NoteOCRSession, padded: Int = 320) throws -> Reading {
             try autoreleasepool {
-                let scores = try run(image, region: region, width: width, height: 48, detect: false, session: session)
+                let scores = try run(image, region: region, width: width, height: 48, detect: false, session: session, padded: padded)
                 return try Self.candidate(scores, dictionary: dictionary)
             }
         }
@@ -178,6 +185,14 @@ final class PaddleSearch {
                 self.shortLines = nil
                 UserDefaults.standard.set(false, forKey: "ocrCoreMLRegistered")
             }
+        }
+        if width > 320 && width <= 640 && shortLines != nil && !failedLongLines {
+            try SearchModel.checkPower()
+            do {
+                if longLines == nil { longLines = try NoteOCRSession(path: recognizerAsset.url.path, coreMLWidth: 640) }
+                if let longLines { return try recognize(longLines, padded: 640) }
+            } catch is CancellationError { throw CancellationError() }
+            catch { failedLongLines = true; longLines = nil }
         }
         let interval = BoardSignposts.begin("OCR CPU line")
         defer { BoardSignposts.end("OCR CPU line", interval) }

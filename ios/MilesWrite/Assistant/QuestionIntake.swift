@@ -222,12 +222,13 @@ extension TutorMistakeStore {
         if try ledger(scope).seen(token + stamp) != nil { return }
         let scene = try book.store.load()
         try await scanBlocks(scene.blocks, book: book.id, scope: scope, recognize: recognize, requested: true)
-        try await scanInk(scene.drawing, book: book.id, scope: scope, recognize: recognize)
+        try await scanInk(scene.drawing, notebook: book, scope: scope, recognize: recognize)
         guard try BoardFileVersion(book) == version else { throw SearchModelError.changed }
         try ledger(scope).mark(token + stamp, id: nil)
     }
 
     func scanBlocks(_ blocks: [BoardBlock], book: UUID, scope: String, recognize: Bool, requested: Bool = false) async throws {
+        let recognize = recognize && InkOptions.images
         for block in blocks where block.kind != .recording && block.kind != .video {
             try await LocalWorkScheduler.shared.checkpoint(.practice)
             guard requested || QuestionIntake.enabled(scope) else { return }
@@ -276,7 +277,8 @@ extension TutorMistakeStore {
         }
     }
 
-    private func scanInk(_ drawing: PKDrawing, book: UUID, scope: String, recognize: Bool) async throws {
+    private func scanInk(_ drawing: PKDrawing, notebook: Notebook, scope: String, recognize: Bool) async throws {
+        let book = notebook.id
         if recognize, !drawing.strokes.isEmpty {
             let worker = BoardSearchIndex.shared
             let rows = try await worker.lines(drawing, key: "practice-" + scope + "-" + book.uuidString)
@@ -286,7 +288,7 @@ extension TutorMistakeStore {
                 if try ledger(scope).seen(key) != nil { continue }
                 try await LocalWorkScheduler.shared.checkpoint(.practice)
                 let ink = PKDrawing(strokes: row.strokes)
-                let text = try await worker.transcribe(ink, rect: row.bounds)
+                let text = try await worker.transcribe(ink, rect: row.bounds, book: notebook)
                 let source = QuestionSource(book: book, bounds: row.bounds)
                 let events = QuestionIntake.fromText(text, source: source, uncertain: true)
                 if !events.isEmpty {

@@ -21,6 +21,11 @@ static void report(NSError **outError, const std::exception &e) {
 }
 
 - (instancetype)initWithPath:(NSString *)path preferCoreML:(BOOL)preferCoreML error:(NSError **)error {
+    return [self initWithPath:path coreMLWidth:preferCoreML ? 320 : 0 error:error];
+}
+
+- (instancetype)initWithPath:(NSString *)path coreMLWidth:(NSInteger)width error:(NSError **)error {
+    BOOL preferCoreML = width > 0;
     self = [super init];
     if (!self) return nil;
     try {
@@ -34,10 +39,10 @@ static void report(NSError **outError, const std::exception &e) {
             auto providers = Ort::GetAvailableProviders();
             if (std::find(providers.begin(), providers.end(), "CoreMLExecutionProvider") == providers.end())
                 throw std::runtime_error("Core ML unavailable");
-            // The verified small recognizer already zero-pads shorter lines to 320.
+            // Both recognizers use fixed batches and zero-padded widths.
             // Resolve its symbolic dimensions before partitioning the graph.
             options.AddFreeDimensionOverrideByName("DynamicDimension.0", 1);
-            options.AddFreeDimensionOverrideByName("DynamicDimension.1", 320);
+            options.AddFreeDimensionOverrideByName("DynamicDimension.1", width);
             // Keep the GPU available for handwriting. ORT runs unsupported graph partitions on CPU.
             options.AppendExecutionProvider("CoreML", {{"ModelFormat", "MLProgram"},
                                                         {"MLComputeUnits", "CPUAndNeuralEngine"},
@@ -46,7 +51,7 @@ static void report(NSError **outError, const std::exception &e) {
         _session = std::make_unique<Ort::Session>(env, path.fileSystemRepresentation, options);
         if (preferCoreML) {
             const auto shape = _session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
-            if (shape != std::vector<int64_t>{1, 3, 48, 320})
+            if (shape != std::vector<int64_t>{1, 3, 48, width})
                 throw std::runtime_error("Core ML input shape mismatch");
         }
         return self;

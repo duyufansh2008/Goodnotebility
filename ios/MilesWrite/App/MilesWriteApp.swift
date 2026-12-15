@@ -235,9 +235,9 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
-                if library.current.id == book.id { board.endReading(pending) }
+                if library.current.id == book.id { board.finishReading(pending) }
             }) {
-                DocumentReader(block: $pending, drawing: board.drawing,
+                DocumentReader(block: $pending, drawing: PKDrawing(),
                                reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
                                commitMarkup: { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
@@ -294,7 +294,7 @@ struct WritingDesk: View {
             .task(id: indexRevision, priority: .utility) {
                 guard indexRevision > 0 else { return }
                 do {
-                    try await Task.sleep(for: .seconds(1))
+                    try await Task.sleep(for: .seconds(InkOptions.interval))
                     guard phase == .active && localOCR && !lowPower && !account.workspaceLocked else { return }
                     let scope = library.workspace
                     let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil

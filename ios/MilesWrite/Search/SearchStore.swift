@@ -69,6 +69,16 @@ final class SearchStore {
         }
     }
 
+    func payload(_ key: String, fingerprint: String) throws -> [Entry] {
+        var entries = [Entry]()
+        try run("SELECT payload FROM parts WHERE book=? AND fingerprint=?", [key, fingerprint]) { stmt in
+            guard let bytes = sqlite3_column_blob(stmt, 0) else { throw StorageIssue.database }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+            entries = try PropertyListDecoder().decode([Entry].self, from: data)
+        }
+        return entries
+    }
+
     func center(_ key: String, revision: String) throws -> CGPoint? {
         var point: CGPoint?
         try run("SELECT x,y FROM books WHERE k=? AND revision=?", [key, revision]) {

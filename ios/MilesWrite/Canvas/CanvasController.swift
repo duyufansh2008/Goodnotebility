@@ -14,6 +14,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         manager.levelsOfUndo = 100
         return manager
     }
+    private var readerSnapshot: BoardBlock?
+    private var writingSnapshot = false
+    private var needsSnapshot = false
     private var history = CanvasController.makeHistory()
     override var undoManager: UndoManager? { history }
     let canvas = PKCanvasView()
@@ -290,12 +293,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         let merged = scene
         let edited = history.canUndo
+        var original = focus.original
+        let index = focus.blockIndex
+        if original.blocks[index].supportsMarkup, original.blocks[index].mode == merged.blocks[index].mode,
+           original.blocks[index].page != merged.blocks[index].page {
+            var anchored = original.blocks[index]
+            do {
+                try Documents.collectPageInk(&anchored, drawing: &original.drawing)
+                anchored.page = merged.blocks[index].page
+                if anchored.kind == .pdf { anchored.updatePDFFrame() }
+                try Documents.restorePageInk(&anchored, drawing: &original.drawing)
+                original.blocks[index] = anchored
+            } catch { issue = error.localizedDescription; return }
+            if !anchored.continuousPDF { focus.boardHistory.removeAllActions() }
+        }
         history = focus.boardHistory
         self.focus = nil
         confirmFocusExit = false
         setContents(merged.blocks, drawing: merged.drawing)
         if edited {
-            history.registerUndo(withTarget: self) { [original = focus.original] in $0.restoreContents(original) }
+            history.registerUndo(withTarget: self) { [original] in $0.restoreContents(original) }
             updateHistory()
             changed()
         }
@@ -1495,6 +1512,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
         if let focus, incoming.id != focus.id,
            focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
+        if incoming.supportsMarkup { captureNativeChanges() }
         var block = incoming
         let existing = blocks.first { $0.id == block.id }
         if block.kind == .pdf {
@@ -1534,7 +1552,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     try Documents.collectPageInk(&old, drawing: &drawing)
                     block.markupInk = old.markupInk
                     try Documents.restorePageInk(&block, drawing: &drawing)
-                    change(block.id, to: block, drawing: drawing)
+                    let navigation = current.page != incoming.page && current.mode == incoming.mode
+                        && current.data == incoming.data && current.rotation == incoming.rotation
+                    change(block.id, to: block, drawing: drawing, navigation: navigation)
                 } else {
                     change(block.id, to: block)
                 }
@@ -1562,32 +1582,38 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         var current = input
         var drawing = self.drawing
-        if try Documents.collectPageInk(&current, drawing: &drawing), current.kind != .pdf {
-            change(current.id, to: current, drawing: drawing)
-        }
+        try Documents.collectPageInk(&current, drawing: &drawing)
+        readerSnapshot = current
         return current
     }
 
     func endReading(_ input: BoardBlock) {
         guard input.supportsMarkup else { apply(input, centerNew: false); return }
+        guard var before = blocks.first(where: { $0.id == input.id }) else { return }
         var current = input
-        var drawing = self.drawing
         do {
-            if current.kind == .pdf, var before = blocks.first(where: { $0.id == input.id }) {
-                // The reader owns a snapshot. Commit only once so Undo restores live ink.
-                try Documents.collectPageInk(&before, drawing: &drawing)
-                if current.mode != before.mode { current.rotation = 0 }
-                current.updatePDFFrame()
-                if current == before {
-                    if let index = blocks.firstIndex(where: { $0.id == current.id }) {
-                        blocks[index].page = current.page
-                    }
-                    go(to: current.focusCenter, animated: false)
-                    return
-                }
+            // The reader owns page-local ink. Commit navigation first so the
+            // inverse of a note or markup edit always targets the visible page.
+            if before.mode == input.mode, before.page != input.page {
+                before.page = input.page
+                apply(before, centerNew: false)
+                guard let visible = blocks.first(where: { $0.id == input.id }), visible.page == input.page else { return }
+                before = visible
             }
-            try Documents.restorePageInk(&current, drawing: &drawing)
-            change(current.id, to: current, drawing: drawing)
+            var baseline = readerSnapshot
+            baseline?.page = input.page
+            if baseline != input {
+                var drawing = self.drawing
+                try Documents.collectPageInk(&before, drawing: &drawing)
+                if current.kind == .pdf {
+                    if current.mode != before.mode { current.rotation = 0 }
+                    current.updatePDFFrame()
+                }
+                try Documents.restorePageInk(&current, drawing: &drawing)
+                guard current.valid else { issue = "无法保存超出限制的对象"; return }
+                change(current.id, to: current, drawing: drawing)
+                readerSnapshot = input
+            } else { current = before }
             if current.pdfSizes != nil {
                 setZoom(FilePanelLayout.scale(item: current, viewport: canvas.bounds.size))
                 go(to: current.focusCenter, animated: false)
@@ -1595,8 +1621,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         } catch { issue = error.localizedDescription }
     }
 
-    func change(_ id: String, to block: BoardBlock?, drawing: PKDrawing? = nil) {
+    func finishReading(_ input: BoardBlock) {
+        defer { readerSnapshot = nil }
+        endReading(input)
+    }
+
+    func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false) {
         guard ready else { return }
+        var block = incoming
+        if history.isUndoing || history.isRedoing, let visible = blocks.first(where: { $0.id == id }),
+           visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
+            block?.page = visible.page
+        }
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
         let old = blocks.first { $0.id == id }
         guard old != block || drawing != nil else { return }
@@ -1611,7 +1647,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         let before = drawing == nil ? nil : self.drawing
         if let drawing { install(drawing) }
-        history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
+        if navigation {
+            // A paged document has swapped the active PencilKit drawing.
+            // Native undo actions retain the previous full drawing, including
+            // its hidden page. They cannot safely run on the new spread.
+            inkSelection = nil
+            history.removeAllActions()
+        } else {
+            history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
+        }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
             if let block { blocks[i] = block }
             else { blocks.remove(at: i); unload(id); selected = nil }
@@ -1706,6 +1750,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         // A new edit schedules its own save. Do not start a second writer.
         guard firstDirty == nil else { return }
+        guard !writingSnapshot else { needsSnapshot = true; return }
+        writingSnapshot = true
         let current = revision
         let destination = store
         if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
@@ -1728,7 +1774,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 return id
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.revision == current else { return }
+                guard let self else { return }
+                self.writingSnapshot = false
+                if self.needsSnapshot {
+                    self.needsSnapshot = false
+                    if self.status != .saved { self.writeSnapshot() }
+                    return
+                }
+                guard self.revision == current else { return }
                 switch result {
                 case let .success(id):
                     if let id {
@@ -1749,6 +1802,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         pendingSave?.cancel()
         pendingSave = nil
         firstDirty = nil
+        needsSnapshot = false
         revision &+= 1
         let snapshot = scene
         do {
