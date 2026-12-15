@@ -122,3 +122,11 @@ kernel void milesBuildBridges(const device InkPrimitive *tips [[buffer(0)]],
     }
     out[n] = tip;
 }
+
+// Copy exact premultiplied coverage before drawing the editable tail.
+vertex float4 milesPrefixVertex(uint id [[vertex_id]]) {
+    return float4(id == 1 ? 3.0f : -1.0f, id == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+fragment float4 milesPrefixFragment(float4 point [[position]], texture2d<float,access::read> prefix [[texture(0)]]) {
+    return prefix.read(uint2(point.xy));
+}

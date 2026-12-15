@@ -1137,6 +1137,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         DeviceEvents.record(.memoryWarning)
         strokeIndex = nil
         blockIndex = nil
+        liveInk.trimTextures()
         tiles.trim()
         tiles.position(canvas)
     }

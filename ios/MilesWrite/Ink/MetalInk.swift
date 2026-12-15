@@ -49,6 +49,7 @@ final class MetalInkResources: @unchecked Sendable {
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
     let buffers: [MTLBuffer]
+    let copyPrefix: MTLRenderPipelineState?
     let compute: MTLComputePipelineState?
     let inputs: [MTLBuffer]
     static func batch(_ count: Int, enabled: Bool) -> Bool {
@@ -79,6 +80,12 @@ final class MetalInkResources: @unchecked Sendable {
         guard let state = try? device.makeRenderPipelineState(descriptor: recipe),
               let a = device.makeBuffer(length: length, options: .storageModeShared),
               let b = device.makeBuffer(length: length, options: .storageModeShared) else { return nil }
+        let copy = MTLRenderPipelineDescriptor()
+        copy.vertexFunction = library.makeFunction(name:"milesPrefixVertex")
+        copy.fragmentFunction = library.makeFunction(name:"milesPrefixFragment")
+        copy.colorAttachments[0].pixelFormat = .bgra8Unorm
+        copyPrefix = copy.vertexFunction != nil && copy.fragmentFunction != nil
+            ? try? device.makeRenderPipelineState(descriptor:copy) : nil
         queue = commands
         pipeline = state
         buffers = [a, b]
@@ -106,7 +113,8 @@ final class MetalInkResources: @unchecked Sendable {
     }
 
     func encode(_ command: MTLCommandBuffer, slot: Int, texture: MTLTexture, view: CGRect,
-                scale: CGFloat, model: InkModel, color: SIMD4<Float>) -> Bool {
+                scale: CGFloat, model: InkModel, color: SIMD4<Float>, prefix: MTLTexture? = nil,
+                from start: Int = 0, through end: Int? = nil) -> Bool {
         let pass = MTLRenderPassDescriptor()
         let target = pass.colorAttachments[0]!
         target.texture = texture
@@ -118,13 +126,18 @@ final class MetalInkResources: @unchecked Sendable {
         var metrics = SIMD2<Float>(Float(model.zoom), Float(1 / (model.zoom * scale)))
         var tint = color
         if model.instrument == .marker { tint.w *= 0.46 }
+        if let prefix, let copyPrefix {
+            encoder.setRenderPipelineState(copyPrefix)
+            encoder.setFragmentTexture(prefix,index:0)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(buffers[slot], offset: 0, index: 0)
         encoder.setVertexBytes(&viewport, length: 16, index: 1)
         encoder.setVertexBytes(&metrics, length: 8, index: 2)
         encoder.setFragmentBuffer(buffers[slot], offset: 0, index: 0)
         encoder.setFragmentBytes(&tint, length: 16, index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 12, instanceCount: model.points.count)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 12, instanceCount: (end ?? model.points.count)-start, baseInstance:start)
         encoder.endEncoding()
         return true
     }
@@ -145,6 +158,27 @@ final class MetalInk {
     private var preparedBounds = CGRect.null
     private var strokeFrame: CGRect?
     private var batchEnabled = false
+    // At most one private render target per free frame slot (16 MiB total).
+    // Metal retains in-flight resources even when a memory warning drops our references.
+    private var pool: [MTLTexture?] = [nil,nil]
+    private var prefixes = [0,0]
+    func trimTextures() {
+        pool = [nil,nil]
+        prefixes = [0,0]
+    }
+
+    private func prefixTexture(_ target: MTLTexture, slot: Int) -> MTLTexture? {
+        guard !occupied[slot], target.width * target.height <= 2_097_152 else { return nil }
+        if let t = pool[slot], t.width == target.width, t.height == target.height,
+           t.pixelFormat == target.pixelFormat { return t }
+        prefixes[slot] = 0
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:target.pixelFormat,
+            width:target.width,height:target.height,mipmapped:false)
+        d.usage = [.renderTarget,.shaderRead]
+        d.storageMode = .private
+        pool[slot] = target.device.makeTexture(descriptor:d)
+        return pool[slot]
+    }
 
     // Keep drawable dimensions stable through a stroke. A contact that
     // outgrows this window hands the whole path back to the chunk renderer.
@@ -264,6 +298,7 @@ final class MetalInk {
     func hide() {
         epoch &+= 1
         pending = [0, 0]
+        prefixes = [0,0]
         strokeFrame = nil
         layer.isHidden = true
     }
@@ -314,8 +349,24 @@ final class MetalInk {
         pending[slot] = model.points.count
 
         let colorVector = SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
+        var prefix: MTLTexture?
+        var rendered = 0
+        for i in prefixes.indices where start < prefixes[i] { prefixes[i] = 0 }
+        if batchEnabled, model.points.count >= 256, resources.copyPrefix != nil,
+           let image = prefixTexture(drawable.texture,slot:slot) {
+            let count = ((model.points.count-32)/128)*128
+            if count != prefixes[slot] {
+                guard resources.encode(command,slot:slot,texture:image,view:frame,
+                                       scale:layer.contentsScale,model:model,color:colorVector,through:count)
+                else { hide(); return false }
+                prefixes[slot] = count
+            }
+            rendered = count
+            prefix = image
+        }
         guard resources.encode(command, slot: slot, texture: drawable.texture, view: frame,
-                               scale: layer.contentsScale, model: model, color: colorVector) else {
+                               scale: layer.contentsScale, model: model, color: colorVector,
+                               prefix:prefix,from:rendered) else {
             hide()
             return false
         }
