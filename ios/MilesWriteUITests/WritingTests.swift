@@ -60,6 +60,27 @@ final class WritingTests: XCTestCase {
         XCTAssertTrue(ink.waitForExistence(timeout: 10))
         XCTAssertEqual(Int(zoom.value as? String ?? ""), magnification)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
+
+        // Use real UIKit input at the reported 13%, in addition to tests
+        // that inject PKStroke values to exercise delegate ordering.
+        for _ in 0..<6 {
+            if zoom.value as? String == "13" { break }
+            ink.pinch(withScale: 0.3, velocity: -1.6)
+        }
+        XCTAssertEqual(zoom.value as? String, "13")
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.22))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.43))
+        left.press(forDuration: 0.1, thenDragTo: right)
+        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "2"), object: ink)
+        XCTAssertEqual(XCTWaiter.wait(for: [two], timeout: 5), .completed)
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(recent.waitForExistence(timeout: 12))
+        recent.tap()
+        XCTAssertTrue(ink.waitForExistence(timeout: 10))
+        XCTAssertEqual(zoom.value as? String, "13")
+        XCTAssertEqual(ink.value as? String, "2")
     }
 }
 

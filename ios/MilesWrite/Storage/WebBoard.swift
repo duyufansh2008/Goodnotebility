@@ -336,7 +336,7 @@ enum WebBoard {
                 let marker = stroke.ink.inkType == .marker
                 guard !stroke.path.isEmpty else { throw WebBoardError.invalid }
                 let last = CGFloat(stroke.path.count - 1)
-                let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+                let ranges = stroke.visibleCenterline
                 // A visible rim can survive without any part of its centerline.
                 if ranges.isEmpty, !stroke.renderBounds.isEmpty { throw WebBoardError.erase }
                 for range in ranges {
@@ -347,7 +347,7 @@ enum WebBoard {
                     // PencilKit can leave multiple disjoint visible fractions in one
                     // spline interval. Never round across a gap or join the pieces.
                     var samples = [PKStrokePoint]()
-                    if stroke.mask == nil {
+                    if stroke.mask == nil || stroke.path.count == 1 {
                         samples = Array(stroke.path)
                     } else {
                         samples.append(stroke.path.interpolatedPoint(at: lower))

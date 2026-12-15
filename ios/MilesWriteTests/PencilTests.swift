@@ -253,6 +253,50 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testSaveDetectsSameCountEditBeforeDrawingChangeCallback() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.replaceInk(PKDrawing(strokes: [mark(CGPoint(x: 32, y: 68), PKInk(.pen, color: .black))]))
+        c.save()
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        XCTAssertFalse(c.mayReload)
+        var moved = c.canvas.drawing
+        let t = CGAffineTransform(translationX: 256, y: -150)
+        let transform = moved.strokes[0].transform.concatenating(t)
+        moved.strokes[0].transform = transform
+        c.canvas.drawing = moved
+        c.canvasViewDidEndUsingTool(c.canvas)
+        c.save()
+        let disk = try BoardStore(url: url).load()
+        XCTAssertEqual(disk.drawing.strokes.count, 1)
+        XCTAssertEqual(disk.drawing.bounds.midX, 290.5, accuracy: 4)
+        XCTAssertEqual(disk.drawing.bounds.midY, -82, accuracy: 4)
+    }
+
+    @MainActor
+    func testOriginIncludesDistantInkAndObjectsWhenOpeningAtHome() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let point = CGPoint(x: -90_000, y: 120)
+        let stroke = mark(point, PKInk(.pen, color: .black))
+        var note = BoardBlock(kind: .text, frame: CGRect(x: 0, y: -85_000, width: 240, height: 120))
+        note.text = "North"
+        let board = Board(drawing: PKDrawing(strokes: [stroke]), zoom: 0.125, blocks: [note])
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        XCTAssertTrue(c.ready)
+        XCTAssertGreaterThan(c.canvas.drawing.bounds.minX, 0)
+        XCTAssertGreaterThan(c.inkOrigin.y + note.canvasBounds.minY, 0)
+        for target in [point, note.frame.origin, board.center] {
+            c.go(to: target, animated: false)
+            XCTAssertEqual(c.boardCenter.x, target.x, accuracy: 4)
+            XCTAssertEqual(c.boardCenter.y, target.y, accuracy: 4)
+        }
+        XCTAssertLessThan(c.drawing.bounds.minX, -89_990)
+    }
+
+    @MainActor
     func testAllBrushesStayNativeAtMinimumZoomAndAcrossRulerAutosave() async throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

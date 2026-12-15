@@ -551,6 +551,7 @@ struct QuestionBoard: View {
     }
 
     private func close() -> Bool {
+        guard !board.inkBusy else { return false }
         board.save()
         guard board.status != .failed else {
             error = String(localized: "保存失败，点按重试")

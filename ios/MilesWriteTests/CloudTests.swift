@@ -787,6 +787,8 @@ extension CloudTests {
         let snapshot = try await worker.export(book, version: version)
         let reference = try WebBoard.export(book.store.load(), visible: .zero)
         XCTAssertEqual(snapshot, reference)
+        let decoded = try WebBoard.read(reference, viewport: CGSize(width: 640, height: 480))
+        XCTAssertEqual(decoded.drawing.strokes.count, 1, "A visible dot must survive web export and import")
         XCTAssertNil(try BoardFileVersion.File.optional(checkpointURL))
         var checkpoint = CloudCheckpoint()
         checkpoint.exportedVersion = version

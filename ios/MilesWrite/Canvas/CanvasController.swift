@@ -256,7 +256,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func exitFocus() {
-        guard let focus else { return }
+        guard let focus, !inkBusy else { return }
+        captureNativeChanges()
         let merged = scene
         let edited = history.canUndo
         history = focus.boardHistory
@@ -414,7 +415,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func alignInkSurface() {
         // Insets make empty space scrollable, but only contentSize gives
         // PencilKit a drawable region. Grow outside of an active stroke.
-        if ready, !applyingViewport, !trace.trackingInput {
+        if ready, !applyingViewport, !inkBusy {
             let size = InkLayout.expandedSize(canvas.contentSize, viewport: canvas.bounds)
             if size != canvas.contentSize {
                 applyingViewport = true
@@ -469,11 +470,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     board.baseline = nil
                 }
             }
-            // Reserve left/top drawing room even for documents opened far from zero.
-            func margin(_ center: CGFloat) -> CGFloat {
-                center < -49_152 ? 49_152 + ceil(-center / 24) * 24 : 49_152
+            // The saved viewport is only one part of a board. A new stroke or
+            // document placed well above or left of it must remain reachable
+            // when the board reopens. Keep the origin fixed during editing.
+            var extent = board.drawing.bounds
+            for block in board.blocks { extent = extent.union(block.canvasBounds) }
+            let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
+                                  y: board.center.y - canvas.bounds.height / (2 * board.zoom))
+            func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
+                let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
+                return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
             }
-            inkOrigin = CGPoint(x: margin(board.center.x), y: margin(board.center.y))
+            inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
             trace.worldOrigin = inkOrigin
             canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
             paper = board.paper
@@ -587,7 +595,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func setZoom(_ scale: CGFloat) {
-        guard ready, !zoomingBoard, !usingTool else { return }
+        guard ready, !zoomingBoard, !inkBusy else { return }
         let focus = CGPoint(x: canvas.bounds.width / 2, y: canvas.bounds.height / 2)
         applyZoom(scale, anchor: boardCenter, at: focus)
     }
@@ -795,13 +803,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard bounds.intersects(stroke.renderBounds), !stroke.path.isEmpty else { continue }
             // Only visible pieces count. Sample between sparse controls without
             // bridging the gap left by a bitmap eraser.
-            let last = CGFloat(stroke.path.count - 1)
-            let pieces = stroke.mask == nil ? [CGFloat.zero...last] : stroke.maskedPathRanges
+            let pieces = stroke.visibleCenterline
             for piece in pieces {
                 let segment = CGMutablePath()
                 var t = piece.lowerBound
                 while t <= piece.upperBound {
-                    let p = stroke.path.interpolatedPoint(at: t).location.applying(stroke.transform)
+                    let sample = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: t)
+                    let p = sample.location.applying(stroke.transform)
                     if path.contains(p, using: .evenOdd) { indices.insert(i); break }
                     if t == piece.lowerBound { segment.move(to: p) } else { segment.addLine(to: p) }
                     if t == piece.upperBound { break }
@@ -1513,6 +1521,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func beginReading(_ input: BoardBlock) throws -> BoardBlock {
+        guard !inkBusy else { throw CocoaError(.userCancelled) }
+        captureNativeChanges()
         var current = input
         var drawing = self.drawing
         if try Documents.collectPageInk(&current, drawing: &drawing), current.kind != .pdf {

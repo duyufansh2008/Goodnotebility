@@ -49,6 +49,15 @@ struct InkGrid {
 }
 
 extension PKStroke {
+    // A tap has no spline interval. PencilKit may return no masked ranges
+    // even though the sole control point is inside the surviving mask.
+    var visibleCenterline: [ClosedRange<CGFloat>] {
+        guard let first = path.first else { return [] }
+        guard let mask else { return [CGFloat.zero...CGFloat(path.count - 1)] }
+        if path.count == 1 { return mask.contains(first.location) ? [CGFloat.zero...CGFloat.zero] : [] }
+        return maskedPathRanges
+    }
+
     // PencilKit can decode archived monoline as pen. Tag only
     // strokes whose masks describe the entire filled footprint, never imported masks.
     static let milesSolidSeed: UInt32 = 0x4D570501
