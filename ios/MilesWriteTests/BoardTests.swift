@@ -6,6 +6,15 @@ import UIKit
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
+    func testCaptureLimitIsAppliedBeforeWritingTheLastBuffer() {
+        let old = 82800.03
+        let frames = AudioCapture.frameBudget(existing: old)
+        XCTAssertLessThanOrEqual(old + Double(frames) / AudioCapture.rate, 86400)
+        XCTAssertGreaterThan(old + Double(frames + 1) / AudioCapture.rate, 86400)
+        XCTAssertEqual(AudioCapture.frameBudget(existing: 86400), 0)
+        XCTAssertEqual(AudioCapture.frameBudget(existing: 0), 43200 * 16000)
+    }
+
     @MainActor
     func testRecordingArchiveIsPortableAndCloudSafe() throws {
         let audio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 0x10, count: 32000)
