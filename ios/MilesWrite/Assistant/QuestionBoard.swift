@@ -617,7 +617,7 @@ private struct QuestionEditor: View {
                 }
             }
             .task(id: picked) {
-                guard let picked else { return }
+                guard let picked else { loading = false; return }
                 loading = true
                 failed = false
                 defer { if !Task.isCancelled { loading = false } }

@@ -241,6 +241,17 @@ extension TutorPracticeTests {
         XCTAssertEqual(QuestionIntake.events(typed, book: book).first?.card.attempt, "-6")
     }
 
+    func testStudentWorkStopsBeforeTutorSolution() {
+        for title in ["Solution:", "**Solution:**", "解析：", "答案："] {
+            let result = QuestionExtraction.parse("Student work: x = 1\n" + title + "\nx = 2")
+            XCTAssertEqual(result.first?.work, "x = 1")
+        }
+        for prompt in ["这题 x=2 对吗？", "请帮我解答这道题？"] {
+            let turn = TutorTurn(question: prompt, answer: "请补充题干", sources: ["PDF"], output: nil)
+            XCTAssertTrue(QuestionIntake.events(turn, book: UUID()).first?.card.needsEvidence == true)
+        }
+    }
+
     func testAmbiguousQuestionNeedsMatchingImage() async throws {
         let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
@@ -268,6 +279,9 @@ extension TutorPracticeTests {
                             transform: CGAffineTransform(translationX: 10, y: 20))
         }
         XCTAssertNil(CanvasController.firstInkPoint([]))
+        var erased = stroke(0, 10)
+        erased.mask = UIBezierPath(rect: CGRect(x: 200, y: 200, width: 10, height: 10))
+        XCTAssertEqual(CanvasController.firstInkPoint([erased, stroke(5, 100)]), CGPoint(x: 110, y: 62))
         let point = CanvasController.firstInkPoint([stroke(5, 100), stroke(1, 25)])
         XCTAssertEqual(point, CGPoint(x: 35, y: 62))
     }

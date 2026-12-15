@@ -781,10 +781,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // Native and tiled ink have separate storage orders. A moved stroke keeps its
     // creation date, but its first sample must be mapped back to canvas coordinates.
     static func firstInkPoint(_ strokes: [PKStroke]) -> CGPoint? {
-        guard let stroke = strokes.min(by: { $0.path.creationDate < $1.path.creationDate }),
-              let sample = stroke.path.first else { return nil }
-        let point = sample.location.applying(stroke.transform)
-        return point.x.isFinite && point.y.isFinite ? point : nil
+        var earliest: Date?
+        var first: CGPoint?
+        for stroke in strokes {
+            if let earliest, stroke.path.creationDate >= earliest { continue }
+            guard let sample = stroke.path.first else { continue }
+            var location = sample.location
+            if let mask = stroke.mask, !mask.contains(location) {
+                guard let start = stroke.maskedPathRanges.first?.lowerBound else { continue }
+                location = stroke.path.interpolatedPoint(at: start).location
+            }
+            let point = location.applying(stroke.transform)
+            guard point.x.isFinite, point.y.isFinite else { continue }
+            first = point
+            earliest = stroke.path.creationDate
+        }
+        return first
     }
 
     func centerOnFirstInk(animated: Bool) {
