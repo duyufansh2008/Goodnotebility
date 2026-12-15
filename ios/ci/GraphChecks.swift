@@ -30,6 +30,12 @@ import Foundation
             graph.navigate(size, anchor: anchor, to: anchor, factor: 1 / 1.7)
         }
         precondition(graph.center.distance(.init(0, 0)) < 1e-8)
+        let short = GraphLayer(kind: .segment, points: [.init(0.106, -1), .init(0.10600001, 2)])
+        precondition(GraphFunction(short, graph)!.paths(view) == [short.points])
+        let vertical = GraphLayer(kind: .line, points: [.init(2, 1), .init(2, 0)])
+        let clipped = GraphFunction(vertical, graph)!.paths(view)[0]
+        precondition(clipped == [.init(2, view.top), .init(2, view.bottom)])
+        precondition(GraphPoint(2, 0.32).distance(toSegmentFrom: clipped[0], to: clipped[1]) < 1e-10)
         let line = formula("2x")
         let curve = GraphLayer(kind: .formula, text: "y=x²+k")
         graph.layers = [line.layer, curve]

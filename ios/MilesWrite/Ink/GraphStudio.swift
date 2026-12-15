@@ -635,7 +635,7 @@ struct GraphStudio: View {
     private func accept(_ next: MathGraph, _ preserve: Bool) {
         var result = next
         if preserve {
-            for var item in graph.layers where item.kind == .sketch {
+            for var item in graph.layers where item.kind == .sketch || item.hidden {
                 item.hidden = true
                 result.layers.append(item)
             }
@@ -722,6 +722,7 @@ struct GraphStudio: View {
                 handle = nil
             }
         }
+        if tool == .point { trace = phase == .ended ? nil : p }
         if tool == .trace {
             read(p, view)
             return
@@ -784,6 +785,10 @@ struct GraphStudio: View {
         graph.layers.reversed().first { layer in
             guard !layer.hidden else { return false }
             if let f = GraphFunction(layer, graph) {
+                if layer.kind == .line || layer.kind == .segment {
+                    guard let ends = f.paths(view).first else { return false }
+                    return p.distance(toSegmentFrom: ends[0], to: ends[1]) * view.scale < 18
+                }
                 if f.rule.axis == .implicit {
                     let delta = 14 / view.scale
                     let values = [(-delta, 0.0), (delta, 0.0), (0.0, delta), (0.0, -delta)].map {
@@ -792,6 +797,11 @@ struct GraphStudio: View {
                     return (values.min() ?? 1) <= 0 && (values.max() ?? -1) >= 0
                 }
                 return f.at(f.rule.axis == .vertical ? p.y : p.x).distance(p) * view.scale < 18
+            }
+            if layer.kind == .sketch || layer.kind == .spline {
+                return zip(layer.points, layer.points.dropFirst()).contains {
+                    p.distance(toSegmentFrom: $0.0, to: $0.1) * view.scale < 18
+                }
             }
             return layer.points.contains { $0.distance(p) * view.scale < 18 }
         }

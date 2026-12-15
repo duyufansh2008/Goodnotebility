@@ -127,7 +127,7 @@ struct GraphFormulaSheet: View {
                 text = result
                 candidates = [
                     result.replacingOccurrences(of: "x2", with: "x²"),
-                    result.replacingOccurrences(of: "×", with: "x"),
+                    result.replacingOccurrences(of: "×", with: "x").replacingOccurrences(of: "\\times", with: "x"),
                 ].filter { $0 != result }
                 notice = String(localized: "请核对公式，识别有误时可以直接修改。")
             } catch { notice = error.localizedDescription }

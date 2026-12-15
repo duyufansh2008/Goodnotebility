@@ -14,8 +14,10 @@ struct GraphLaunch: Identifiable {
 enum GraphTutor {
     static func requestsGraph(_ text: String, continuing: Bool) -> Bool {
         let s = text.lowercased().filter { !$0.isWhitespace }
+            .replacingOccurrences(of: "画布", with: "").replacingOccurrences(of: "畫布", with: "")
         guard s.utf16.count < 500, !s.contains("不要画"), !s.contains("不要畫"),
-            !s.contains("don'tdraw"), !s.contains("donotdraw")
+            !["别画", "別畫", "不用画", "不用畫", "不要作图", "不要作圖", "don'tdraw", "donotdraw", "don'tplot", "donotplot"]
+                .contains(where: s.contains)
         else { return false }
         let action = ["画", "畫", "绘制", "繪製", "作图", "作圖", "plot", "draw", "graphof", "生成", "标准化", "標準化", "整理草图", "整理草圖"]
         let subject = [
@@ -35,11 +37,16 @@ enum GraphTutor {
         Supply 1-16 series. Each has either equation or kind with points, never both. Kinds: point/note (1), line/segment/parabola (2, vertex first for parabola), spline (2-24). Coordinates in math units. Include name for labels. For functions use x,y, Q=x, P=y, decimal numbers,+ - * / ^, parentheses, sqrt, abs, sin, cos, tan, ln, log, exp, pi, e, =, >, <, >=, <=. Optional minX,maxX. Parameters a,b,c,k,m,n,h. Use P,Q for price and quantity; use D, S, AD, AS etc. as names only. Preserve shifts, labels and dashed guides. Give positive tick steps, fit a 3:2 viewport with equal units. For uncertain sketches use a spline instead of claiming a precise equation. Explain all inferred scales, assumptions, requested changes and key results in the user's language in explanation. Never invent measured values.
         """
     static func context(_ graph: MathGraph) -> String {
+        var visible = graph
+        visible.layers.removeAll { $0.hidden }
+        visible.reconcile()
         var data: [String: Any] = [
             "axes": [graph.xLabel, graph.yLabel], "center": [graph.center.x, graph.center.y],
-            "width": graph.width, "values": graph.values, "degrees": graph.degrees,
+            "width": graph.width, "values": visible.values, "degrees": graph.degrees,
         ]
-        data["series"] = graph.layers.filter { !$0.hidden }.prefix(24).map { layer -> [String: Any] in
+        if let x = graph.tickX { data["tickX"] = x }
+        if let y = graph.tickY { data["tickY"] = y }
+        data["series"] = visible.layers.prefix(24).map { layer -> [String: Any] in
             var item: [String: Any] = ["name": layer.label, "dashed": layer.dashed]
             if layer.kind == .formula {
                 item["equation"] = layer.text

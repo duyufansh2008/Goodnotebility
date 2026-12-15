@@ -178,7 +178,11 @@ struct GraphDrawing {
                         let pts = branch.map(screen)
                         guard let a = pts.first, let b = pts.last else { continue }
                         stroke.addPath(path(pts))
-                        if let p = pts.last(where: { rect.insetBy(dx: 28, dy: 22).contains($0) }) { last = p }
+                        if let p = pts.last(where: { rect.insetBy(dx: 28, dy: 22).contains($0) }) {
+                            last = p
+                        } else if pts.count == 2 {
+                            last = CGPoint(x: a.x * 0.14 + b.x * 0.86, y: a.y * 0.14 + b.y * 0.86)
+                        }
                         if f.rule.shaded {
                             fill.addPath(path(pts))
                             if f.rule.axis == .vertical {
@@ -240,6 +244,8 @@ struct GraphDrawing {
         }
         if let trace {
             let p = screen(trace)
+            line(path([CGPoint(x: 0, y: p.y), CGPoint(x: size.width, y: p.y)]), ink.withAlphaComponent(0.55), 1, true)
+            line(path([CGPoint(x: p.x, y: 0), CGPoint(x: p.x, y: size.height)]), ink.withAlphaComponent(0.55), 1, true)
             mark(p, ink, radius: 5)
             labels.append(("≈" + trace.label, p, ink))
         }

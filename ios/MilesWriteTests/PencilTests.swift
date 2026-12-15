@@ -643,6 +643,12 @@ extension PencilTests {
         XCTAssertTrue(GraphTutor.requestsGraph("右移两个单位", continuing: true))
         XCTAssertFalse(GraphTutor.requestsGraph("不要画图，只解释函数", continuing: false))
         XCTAssertFalse(GraphTutor.requestsGraph("求函数的定义域", continuing: false))
+        XCTAssertFalse(GraphTutor.requestsGraph("解释画布里的供需曲线", continuing: false))
+        XCTAssertFalse(GraphTutor.requestsGraph("Don't plot y=2x, just explain it", continuing: false))
+        var privateGraph = MathGraph()
+        privateGraph.layers = [GraphLayer(kind: .formula, text: "y=k*x", hidden: true)]
+        privateGraph.reconcile()
+        XCTAssertFalse(GraphTutor.context(privateGraph).contains("k"))
         let sample = #"{"axes":["Q","P"],"series":[{"name":"需求","equation":"P=10-Q"},{"name":"供给","equation":"P=Q"}]}"#
         let (draft, _) = try GraphProposal.read(sample, base: MathGraph())
         XCTAssertTrue(draft.valid && draft.guides)

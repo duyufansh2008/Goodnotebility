@@ -16,6 +16,13 @@ struct GraphPoint: Codable, Equatable {
     var valid: Bool { abs(x) <= 1e9 && abs(y) <= 1e9 && (xInput?.utf8.count ?? 0) <= 64 && (yInput?.utf8.count ?? 0) <= 64 }
     var label: String { "(\(xInput ?? graphNumber(x)), \(yInput ?? graphNumber(y)))" }
     func distance(_ b: Self) -> Double { hypot(x - b.x, y - b.y) }
+    func distance(toSegmentFrom start: Self, to end: Self) -> Double {
+        let dx = end.x - start.x, dy = end.y - start.y
+        guard dx != 0 || dy != 0 else { return distance(start) }
+        let projection = ((x - start.x) * dx + (y - start.y) * dy) / (dx * dx + dy * dy)
+        let t = min(1, max(0, projection))
+        return hypot(x - start.x - t * dx, y - start.y - t * dy)
+    }
 }
 
 struct GraphViewport {
@@ -247,7 +254,37 @@ struct GraphFunction {
         return line.valid ? line : nil
     }
 
+    // Clip against both dimensions in the original two-point parameterization.
+    // Sampling y(x) can skip a short or near-vertical segment altogether.
+    private func straightPath(_ view: GraphViewport) -> [[GraphPoint]] {
+        let a = layer.points[0], b = layer.points[1]
+        let dx = b.x - a.x, dy = b.y - a.y
+        var lo = layer.kind == .segment ? 0.0 : -Double.infinity
+        var hi = layer.kind == .segment ? 1.0 : Double.infinity
+        func clip(_ origin: Double, _ delta: Double, _ minValue: Double, _ maxValue: Double) -> Bool {
+            guard minValue < maxValue else { return false }
+            if delta == 0 { return origin >= minValue && origin <= maxValue }
+            let u = (minValue - origin) / delta, v = (maxValue - origin) / delta
+            lo = max(lo, min(u, v))
+            hi = min(hi, max(u, v))
+            return lo < hi
+        }
+        let vertical = dx == 0
+        let lower = layer.lower ?? -.infinity, upper = layer.upper ?? .infinity
+        guard dx != 0 || dy != 0,
+            clip(a.x, dx, vertical ? view.left : max(view.left, lower), vertical ? view.right : min(view.right, upper)),
+            clip(a.y, dy, vertical ? max(view.bottom, lower) : view.bottom, vertical ? min(view.top, upper) : view.top)
+        else { return [] }
+        func point(_ t: Double) -> GraphPoint {
+            if t == 0 { return a }
+            if t == 1 { return b }
+            return GraphPoint(a.x.addingProduct(t, dx), a.y.addingProduct(t, dy))
+        }
+        return [[point(lo), point(hi)]]
+    }
+
     func paths(_ view: GraphViewport) -> [[GraphPoint]] {
+        if layer.kind == .line || layer.kind == .segment { return straightPath(view) }
         let vertical = rule.axis == .vertical
         let lo = max(vertical ? view.bottom : view.left, layer.lower ?? -1e10)
         let hi = min(vertical ? view.top : view.right, layer.upper ?? 1e10)

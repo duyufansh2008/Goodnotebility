@@ -284,6 +284,9 @@ final class MetalInk {
         let token = epoch
         occupied[slot] = true
         reserved = nil
+        // Simulator drawables have no presentation timestamp. GPU completion
+        // cannot be counted as an actual display presentation.
+        #if !targetEnvironment(simulator)
         if let meter, meter.enabled {
             let epoch = meter.sampleEpoch
             let submitted = CACurrentMediaTime()
@@ -293,6 +296,7 @@ final class MetalInk {
                 Task { @MainActor [weak meter] in meter?.presentedMetalFrame(after: elapsed, epoch: epoch) }
             }
         }
+        #endif
         command.present(drawable)
         command.addCompletedHandler { [weak self] completed in
             let ok = completed.status == .completed
