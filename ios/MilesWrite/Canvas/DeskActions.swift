@@ -50,26 +50,42 @@ extension WritingDesk {
     }
 
     func navigate(_ target: Destination) {
-        if board.isFocused && !board.blocks.contains(where: { $0.id == target.block }) {
+        if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
         }
-        if target.reviewInk, let bounds = target.bounds {
-            if board.isFocused { board.exitFocus() }
-            board.go(to: target.point)
-            board.highlightSearch(bounds)
-            if !board.voice.reviewInk(in: bounds) {
+        // Switching a document page restores its ink into world coordinates.
+        // Always read the actual block again after apply, including flip mode.
+        if let id = target.block, var source = board.blocks.first(where: { $0.id == id }),
+           let page = target.page, (0..<Documents.pageCount(source)).contains(page), source.page != page {
+            source.page = page
+            board.apply(source, centerNew: false)
+        }
+        let source = target.block.flatMap { id in board.blocks.first(where: { $0.id == id }) }
+        if let bounds = target.bounds, target.reviewInk || target.pageCoordinates {
+            let world: CGRect
+            if target.pageCoordinates {
+                guard let source, let page = target.page, source.page == page,
+                      let converted = Documents.annotationBounds(bounds, page: page, in: source) else {
+                    board.issue = String(localized: "无法定位原批注，请检查原文档和页码。")
+                    return
+                }
+                world = converted
+                if !target.reviewInk {
+                    board.instrument = .move
+                    board.selected = source.id
+                }
+            } else { world = bounds }
+            board.go(to: CGPoint(x: world.midX, y: world.midY), animated: false)
+            board.highlightSearch(world)
+            if target.reviewInk && !board.voice.reviewInk(in: world) {
                 board.issue = String(localized: "无法确定对应录音，已定位到原题。")
             }
             return
         }
-        guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
+        guard let id = target.block, let item = source else {
             board.go(to: target.point)
             if let bounds = target.bounds { board.highlightSearch(bounds) }
             return
-        }
-        if let page = target.page, (0..<Documents.pageCount(item)).contains(page), item.page != page {
-            item.page = page
-            board.apply(item, centerNew: false)
         }
         board.instrument = .move
         board.selected = id
@@ -83,7 +99,7 @@ extension WritingDesk {
             let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
             let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
             board.go(to: destination, animated: false)
-        } else { board.go(to: target.point) }
+        } else { board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY)) }
     }
 
     func editNew(_ kind: BlockKind) {
@@ -140,6 +156,18 @@ extension WritingDesk {
                     Button("向左旋转 15°") { rotate(item, -.pi/12) }
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
+                }
+                if item.kind == .image || item.kind == .pdf {
+                    Button("实况文本与翻译", systemImage: "text.viewfinder") {
+                        pending = item
+                        panel = .excerpt
+                    }
+                }
+                if #available(iOS 26, *), item.kind == .image, item.mathArchive == nil, item.diagram == nil {
+                    Button("图片批注", systemImage: "pencil.tip.crop.circle") {
+                        pending = item
+                        panel = .paperMarkup
+                    }
                 }
                 if let graph = item.mathGraph {
                     Button("编辑坐标系",systemImage:"chart.xyaxis.line") { graphLaunch = GraphLaunch(target:item) }
@@ -308,8 +336,9 @@ extension WritingDesk {
                 if ["mwpk", "mileswrite", "json"].contains(ext) {
                     let viewport = board.canvas.bounds.size
                     let new = try await Task.detached(priority: .userInitiated) {
-                        let scope = url.startAccessingSecurityScopedResource()
-                        defer { if scope { url.stopAccessingSecurityScopedResource() } }
+                        let copy = try Documents.importCopy(url, limit: 2 * 1024 * 1024 * 1024)
+                        defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
+                        let url = copy ?? url
                         let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true, info.isSymbolicLink != true,
                               let size = info.fileSize, size <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }

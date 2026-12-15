@@ -1,3 +1,9 @@
+Google ML Kit Digital Ink Recognition 8.0.0 (device workspace)
+Copyright 2025 Google LLC
+https://developers.google.com/ml-kit/terms
+https://developers.google.com/ml-kit/ios-data-disclosure
+Device packages include the SDK notices below.
+
 mgriebling/SwiftMath
 https://github.com/mgriebling/SwiftMath/tree/cd11ac420d1f064cea4b76378c82a9733d830da0
 

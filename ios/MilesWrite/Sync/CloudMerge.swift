@@ -144,8 +144,12 @@ struct CloudMerge {
             var merged = board.blocks[i]
             // A legacy peer moving the same preview may strip unknown fields.
             if merged.mathArchive == nil, previous.mathArchive != nil,
-               merged.kind == .image, merged.diagram == nil, merged.data == previous.data {
+               merged.kind == .image, merged.diagram == nil, merged.milesPaper == nil, merged.data == previous.data {
                 merged.mathArchive = previous.mathArchive
+            }
+            if merged.milesPaper == nil, previous.milesPaper != nil, merged.kind == .image,
+               merged.diagram == nil, merged.mathArchive == nil, merged.data == previous.data {
+                merged.milesPaper = previous.milesPaper
             }
             if !incoming.contains(id) {
                 let pages = merged.pageInk

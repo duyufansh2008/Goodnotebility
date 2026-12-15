@@ -6,6 +6,7 @@ import SwiftUI
 
 struct DocumentReader: View {
     @Binding var block: BoardBlock
+    var book: Notebook?
     var initialSeconds: Double? = nil
     var drawing = PKDrawing()
     var reference: ((BoardBlock) -> Void)?
@@ -28,6 +29,7 @@ struct DocumentReader: View {
     @State private var navigator = false
     @State private var previousPage: Int?
     @State private var pdfPosition = ReaderPosition()
+    @State private var mark: ReaderMark?
     @AppStorage("readerFontSize") private var readerFontSize = 19.0
     private var count: Int { pdf?.pageCount ?? block.webPages?.count ?? chapters.count }
     private var paired: Bool { Documents.paired(block.mode) }
@@ -40,7 +42,7 @@ struct DocumentReader: View {
         NavigationStack {
             Group {
                 if let pdf {
-                    PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:], position: pdfPosition)
+                    PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:], position: pdfPosition, mark: mark)
                         .id(block.mode + revision.uuidString)
                 } else if let player {
                     DocumentVideo(player: player)
@@ -131,13 +133,19 @@ struct DocumentReader: View {
                 if count > 1 && !showOriginal { rail }
             }
             .sheet(isPresented: $navigator) {
-                DocumentNavigator(block: $block, count: count, chapters: chapters) { index in
+                DocumentNavigator(block: $block, book: book, count: count, chapters: chapters) { index, bounds in
+                    mark = bounds.map { ReaderMark(page: index, bounds: $0) }
                     if index != block.page {
                         previousPage = block.page
                         pdfPosition.capture()
                         block.page = index
                     }
                 }
+            }
+            .task(id: mark) {
+                guard mark != nil else { return }
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                mark = nil
             }
             .sheet(isPresented: $takingNote) {
                 NavigationStack {
@@ -353,17 +361,52 @@ private final class ReaderPosition {
     }
 }
 
+private struct ReaderMark: Equatable {
+    let page: Int
+    let bounds: CGRect
+}
+
 private struct PDFReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var page: Int
     let mode: String
     let ink: [Int: Data]
     let position: ReaderPosition
+    let mark: ReaderMark?
 
     final class Coordinator: NSObject, PDFPageOverlayViewProvider {
         let selection: Binding<Int>
         let ink: [Int: Data]
         var updating = false
+        private var mark: ReaderMark?
+        private var overlays: [Int: (image: WeakImage, size: CGSize)] = [:]
+        private final class WeakImage {
+            weak var view: UIImageView?
+            init(_ view: UIImageView) { self.view = view }
+        }
+
+        func select(_ value: ReaderMark?) {
+            guard value != mark else { return }
+            mark = value
+            overlays = overlays.filter { $0.value.image.view != nil }
+            for (page, overlay) in overlays {
+                if let view = overlay.image.view { highlight(view, at: page, size: overlay.size) }
+            }
+        }
+
+        private func highlight(_ view: UIImageView, at index: Int, size: CGSize) {
+            view.viewWithTag(4137)?.removeFromSuperview()
+            guard let mark, mark.page == index, size.width > 0, size.height > 0 else { return }
+            let rect = mark.bounds.insetBy(dx: -4, dy: -3).intersection(CGRect(origin: .zero, size: size))
+            guard !rect.isNull, !rect.isEmpty else { return }
+            let highlight = UIView(frame: rect.applying(.init(scaleX: view.bounds.width / size.width, y: view.bounds.height / size.height)))
+            highlight.tag = 4137
+            highlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.32)
+            highlight.layer.cornerRadius = 4
+            highlight.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin,
+                                          .flexibleRightMargin, .flexibleWidth, .flexibleHeight]
+            view.addSubview(highlight)
+        }
 
         @objc func turn(_ gesture: UISwipeGestureRecognizer) {
             guard let view = gesture.view as? PDFView, let document = view.document,
@@ -386,6 +429,9 @@ private struct PDFReader: UIViewRepresentable {
             let image = drawing.image(from: CGRect(origin: .zero, size: size), scale: density)
             let overlay = UIImageView(image: image)
             overlay.isUserInteractionEnabled = false
+            let index = document.index(for: page)
+            overlays[index] = (WeakImage(overlay), size)
+            highlight(overlay, at: index, size: size)
             return overlay
         }
         @objc func changed(_ notification: Notification) {
@@ -422,6 +468,7 @@ private struct PDFReader: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
+        context.coordinator.select(mark)
         if view.document !== document { view.document = document }
         guard (0..<document.pageCount).contains(page) else { return }
         let start = mode == "flip" ? page - page % 2 : page
@@ -654,9 +701,11 @@ private struct DocumentVideo: View {
 
 private struct DocumentNavigator: View {
     @Binding var block: BoardBlock
+    let book: Notebook?
     let count: Int
     let chapters: [String]
-    let jump: (Int) -> Void
+    let jump: (Int, CGRect?) -> Void
+    @State private var markedBounds = [Int: CGRect]()
     @AppStorage("readerThumbnails") private var thumbnails = true
     @State private var summaries = ReaderSummaries()
     @Environment(\.dismiss) private var dismiss
@@ -727,7 +776,7 @@ private struct DocumentNavigator: View {
     }
 
     private func select(_ index: Int) {
-        jump(index)
+        jump(index, markedBounds[index])
         dismiss()
     }
 
@@ -744,16 +793,29 @@ private struct DocumentNavigator: View {
             Spacer()
             if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
             if block.bookmarks?.contains(index) == true { Image(systemName: "bookmark.fill") }
+            if markedBounds[index] != nil { Image(systemName: "pencil.tip").accessibilityLabel("手写批注") }
             if block.page == index { Image(systemName: "checkmark") }
         }
     }
 
     private func search() async {
         let term = query.tutorTrim
+        markedBounds = [:]
         guard !term.isEmpty else { hits = nil; searching = false; return }
         searching = true
         do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
         let source = block
+        var marked = Set<Int>()
+        if InkOptions.enabled, let book {
+            let rows = try? await BoardSearchIndex.shared.search(book, query: BoardSearchIndex.fold(term), recognize: true,
+                                                                limit: 2000, cachedOnly: true, source: .annotation, block: source.id)
+            guard !Task.isCancelled else { return }
+            for hit in rows ?? [] {
+                guard let page = hit.page, let bounds = hit.bounds else { continue }
+                if marked.insert(page).inserted { markedBounds[page] = bounds }
+            }
+        }
+        let annotations = marked
         let text = chapters
         let count = count
         let task = Task.detached(priority: .userInitiated) { () -> [Int] in
@@ -767,7 +829,7 @@ private struct DocumentNavigator: View {
                         source.notes[index]?.localizedStandardContains(term) == true ||
                         source.chapterNames?[index]?.localizedStandardContains(term) == true
                 }
-                if found { results.append(index) }
+                if found || annotations.contains(index) { results.append(index) }
             }
             return results
         }
@@ -883,24 +945,26 @@ struct ReferenceWindow: View {
     }
     private var valid: Bool { snapshot.map(authorized) == true }
 
+    private func pageControls(count: Int) -> some View {
+        let selection = Binding<Double>(get: { Double(page) }, set: { page = Int($0) })
+        return HStack {
+            Text("只读快照").foregroundStyle(.secondary)
+            if count > 1 {
+                Slider(value: selection, in: 0...Double(count - 1), step: 1)
+                    .accessibilityLabel("页码")
+            }
+            Text("\(page + 1) / \(count)").monospacedDigit()
+        }.padding().background(.regularMaterial)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if valid, let snapshot, let pdf {
                     PDFReader(document: pdf, page: $page, mode: "single",
-                              ink: snapshot.item.pageInk ?? [:], position: position)
+                              ink: snapshot.item.pageInk ?? [:], position: position, mark: nil)
                         .navigationTitle(snapshot.item.title)
-                        .safeAreaInset(edge: .bottom) {
-                            HStack {
-                                Text("只读快照").foregroundStyle(.secondary)
-                                if pdf.pageCount > 1 {
-                                    Slider(value: Binding(get: { Double(page) }, set: { page = Int($0) }),
-                                           in: 0...Double(pdf.pageCount - 1), step: 1)
-                                    .accessibilityLabel("页码")
-                                }
-                                Text("\(page + 1) / \(pdf.pageCount)").monospacedDigit()
-                            }.padding().background(.regularMaterial)
-                        }
+                        .safeAreaInset(edge: .bottom) { pageControls(count: pdf.pageCount) }
                 } else if loading { ProgressView() }
                 else { ContentUnavailableView("请从画板重新打开参考资料", systemImage: "doc") }
             }

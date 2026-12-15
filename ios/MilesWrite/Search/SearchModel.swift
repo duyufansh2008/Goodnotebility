@@ -29,7 +29,7 @@ enum SearchModel: String, CaseIterable {
     static func checkPower() throws {
         try Task.checkCancellation()
         let process = ProcessInfo.processInfo
-        guard !process.isLowPowerModeEnabled, ![.serious, .critical].contains(process.thermalState) else {
+        guard !UserDefaults.standard.bool(forKey: "lowPower"), !process.isLowPowerModeEnabled, ![.serious, .critical].contains(process.thermalState) else {
             throw CancellationError()
         }
     }
@@ -216,11 +216,12 @@ struct SearchAsset {
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
     }
 
-    static func download(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
+    static func download(_ model: SearchModel, recognitionOnly: Bool = false, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard model != .vision else { return }
         progress(SearchTransfer(phase: .checking))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let files = try suite(model).filter { try !$0.verified($0.url) }
+        let assets = suite(model).enumerated().compactMap { recognitionOnly && $0.offset == 1 ? nil : $0.element }
+        let files = try assets.filter { try !$0.verified($0.url) }
         var total = files.reduce(0) { $0 + ($1.upstream?.bytes ?? $1.bytes) }
         var base = 0
         for file in files {
@@ -367,7 +368,7 @@ final class DocumentOCR: ObservableObject {
         transfer = SearchTransfer(phase: .checking)
         defer { if id == request { transfer = nil } }
         do {
-            try await BoardSearchIndex.shared.prepare(.initial) { value in
+            try await BoardSearchIndex.shared.prepare(InkOptions.model) { value in
                 Task { @MainActor in
                     if self.request == id && self.transfer != nil { self.transfer = value }
                 }
@@ -384,12 +385,20 @@ struct DocumentOCRStatus: View {
     @ObservedObject private var model = DocumentOCR.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if #available(iOS 27.0, *) {
-                Label("Apple PencilKit", systemImage: "pencil.and.scribble")
-            } else {
-                Label("Apple Vision", systemImage: "pencil.and.scribble")
+            if InkOptions.enabled {
+                if #available(iOS 27.0, *) {
+                    Label("Apple PencilKit", systemImage: "pencil.and.scribble")
+                } else {
+                    Label("Apple Vision", systemImage: "pencil.and.scribble")
+                }
+                if InkOptions.mode == "google" {
+                    Label("Google ML Kit Digital Ink", systemImage: "character.textbox")
+                }
             }
-            Label("PaddleOCR · 26 MB", systemImage: model.ready ? "checkmark.circle" : "doc.viewfinder")
+            if InkOptions.model != .vision {
+                let title = InkOptions.images ? InkOptions.model.title : "PP-OCRv6 " + InkOptions.model.rawValue.capitalized
+                Label(title, systemImage: model.ready ? "checkmark.circle" : "doc.viewfinder")
+            }
             if let transfer = model.transfer { SearchTransferView(transfer: transfer) }
             if let issue = model.error {
                 Text(issue).foregroundStyle(.secondary)
@@ -406,29 +415,39 @@ struct LocalSearchMaintenance: ViewModifier {
     @AppStorage("localOCR") private var enabled = false
     @AppStorage("lowPower") private var lowPower = false
     @ObservedObject private var model = DocumentOCR.shared
-    @AppStorage("ocrCoreML") private var coreML = false
+    @AppStorage("ocrCoreML") private var coreML = true
+    @AppStorage("inkEngine") private var mode = "pencil"
+    @AppStorage("imageOCR") private var images = false
+    @AppStorage("inkInterval") private var interval = 30
+    @AppStorage("inkPackRevision") private var packs = ""
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
-    @State private var restricted = (try? SearchModel.checkPower()) == nil
+    private static var systemRestricted: Bool {
+        let info = ProcessInfo.processInfo
+        return info.isLowPowerModeEnabled || [.critical, .serious].contains(info.thermalState)
+    }
+    @State private var restricted = Self.systemRestricted
 
     private struct Request: Equatable {
         let enabled, active, suspended, coreML: Bool
         let retry: Int
+        let mode: String, images: Bool, interval: Int, packs: String
     }
 
     func body(content: Content) -> some View {
-        let request = Request(enabled: enabled, active: phase == .active && !locked,
-                              suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry)
+        let request = Request(enabled: enabled || images, active: phase == .active && !locked,
+                              suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry,
+                              mode: mode + (enabled ? "-ink" : ""), images: images, interval: interval, packs: packs)
         content
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 scheduler.memoryWarning()
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                restricted = (try? SearchModel.checkPower()) == nil
+                restricted = Self.systemRestricted
             }
             .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
-                restricted = (try? SearchModel.checkPower()) == nil
+                restricted = Self.systemRestricted
             }
-            .onChange(of: enabled) { _, on in
+            .onChange(of: enabled || images) { _, on in
                 if !on {
                     model.stop()
                     Task {
@@ -443,14 +462,18 @@ struct LocalSearchMaintenance: ViewModifier {
                     await BoardSearchIndex.shared.retireEngine()
                     return
                 }
-                guard request.active && request.enabled else { return }
+                guard request.active && (request.enabled || mode == "small" || mode == "medium") else {
+                    await BoardSearchIndex.shared.retireEngine()
+                    return
+                }
                 await model.start()
             }
             .task(id: Job(request: request, books: books, ready: model.ready || model.error != nil), priority: .utility) {
                 let worker = BoardSearchIndex.shared
                 guard request.active else { return }
-                try? await worker.prune(books, includeInk: enabled)
+                try? await worker.prune(books, includeInk: enabled || images)
                 guard request.enabled && !request.suspended && (model.ready || model.error != nil) else { return }
+                do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
                 for book in books where !book.archived {
                     guard !Task.isCancelled else { return }
                     await worker.warm(book)

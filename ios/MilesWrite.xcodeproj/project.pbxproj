@@ -46,6 +46,9 @@
 		58D16406C6B0799C9723F39C /* CanvasSpatialIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2D5CD254FD85163A2BC95A /* CanvasSpatialIndex.swift */; };
 		5A53315F740045B402BD5D3A /* CanvasPDFPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD4DCF33708C0000B6CCD28 /* CanvasPDFPages.swift */; };
 		61732D6119EDEDF24FB90870 /* SearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AC7A158112ED2350BD98AB /* SearchModel.swift */; };
+		D6E900FFE000000000000002 /* InkPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E900FFE000000000000012 /* InkPreferences.swift */; };
+		D6E900FFE000000000000001 /* Handwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E900FFE000000000000011 /* Handwriting.swift */; };
+		D6E900FFE000000000000000 /* DigitalInkReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E900FFE000000000000010 /* DigitalInkReader.swift */; };
 		638F24B2D02C4D9A4B7B3A3E /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D86FD07A0656386DC7CEA2A5 /* PrivacyInfo.xcprivacy */; };
 		67990D06E8CA09353FB98EC3 /* CloudMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD559ACDE513B739E9CC1FED /* CloudMerge.swift */; };
 		693117AE4041D94A3AD53AC5 /* BoardBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065F3B943BF051C722E2C4C1 /* BoardBlock.swift */; };
@@ -75,6 +78,9 @@
 		74D1D7D0B280435B843FDDD0 /* DiagnosticSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B835B1E04654D07B5613A98 /* DiagnosticSamples.swift */; };
 		9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */; };
 		71E629BA1F1B67DF5155F8F8 /* StudyAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B42D5AEFF78FB77071812835 /* StudyAccess.swift */; };
+		4F750A0FFFE52F587C0188CF /* SpeechAssetDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 663673D2E9DE1750AC22F8C6 /* SpeechAssetDownload.swift */; };
+		C14DE04C80E519201167A908 /* PictureMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669F1A64583F917E530968EC /* PictureMarkup.swift */; };
+		6F8792ACA6837E071D7DF458 /* StudyPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 489D954A1D164ECD2DA91942 /* StudyPage.swift */; };
 		989754A068FDAE36F1938C9D /* NoteOCR in Frameworks */ = {isa = PBXBuildFile; productRef = CB2094850AD4AED05515CF78 /* NoteOCR */; };
 		9AFDE8B4E061069958D6BC97 /* SearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A9C00DB0BF26B724B71AB5 /* SearchTests.swift */; };
 		9C4E5D25DB125C6D39E6EBC2 /* DrivePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D2ECC86BBFE70229018CE8 /* DrivePreferences.swift */; };
@@ -231,6 +237,9 @@
 		687EBB5536B044CF1B90B080 /* BrushPalette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrushPalette.swift; sourceTree = "<group>"; };
 		69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MilesWriteApp.swift; sourceTree = "<group>"; };
 		B42D5AEFF78FB77071812835 /* StudyAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudyAccess.swift; sourceTree = "<group>"; };
+		663673D2E9DE1750AC22F8C6 /* SpeechAssetDownload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechAssetDownload.swift; sourceTree = "<group>"; };
+		669F1A64583F917E530968EC /* PictureMarkup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PictureMarkup.swift; sourceTree = "<group>"; };
+		489D954A1D164ECD2DA91942 /* StudyPage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudyPage.swift; sourceTree = "<group>"; };
 		6B3A3AC6E2A514AFC7EE145C /* DocsReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DocsReader.swift; sourceTree = "<group>"; };
 		6B6F43337D82F5B6E9660A93 /* HomeCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeCopy.swift; sourceTree = "<group>"; };
 		6D53415B3FF9CF7A445B0F79 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -295,6 +304,9 @@
 		E680B2177E100C3B2D6FA07B /* SearchPaddle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchPaddle.swift; sourceTree = "<group>"; };
 		E77F519107625D673E99591E /* MilesWriteUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilesWriteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E7AC7A158112ED2350BD98AB /* SearchModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchModel.swift; sourceTree = "<group>"; };
+		D6E900FFE000000000000012 /* InkPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkPreferences.swift; sourceTree = "<group>"; };
+		D6E900FFE000000000000011 /* Handwriting.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Handwriting.swift; sourceTree = "<group>"; };
+		D6E900FFE000000000000010 /* DigitalInkReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DigitalInkReader.swift; sourceTree = "<group>"; };
 		E82EF51BB7B5E065D628EF0C /* Instrument.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Instrument.swift; sourceTree = "<group>"; };
 		E8605632A437F68E75CA684C /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		E88A8074E9D068E72EBEE1CC /* JournalReleases.json */ = {isa = PBXFileReference; includeInIndex = 1; path = JournalReleases.json; sourceTree = "<group>"; };
@@ -578,6 +590,9 @@
 				71C07ADE0F375C451108FF02 /* NotabilityButton.swift */,
 				69C5BBE36A470DCDDD393413 /* MilesWriteApp.swift */,
 				B42D5AEFF78FB77071812835 /* StudyAccess.swift */,
+				663673D2E9DE1750AC22F8C6 /* SpeechAssetDownload.swift */,
+				669F1A64583F917E530968EC /* PictureMarkup.swift */,
+				489D954A1D164ECD2DA91942 /* StudyPage.swift */,
 				4F8AB4E2EDF63EBFF769D8DD /* LocalWorkScheduler.swift */,
 			);
 			name = App;
@@ -612,6 +627,9 @@
 				DCF7929C4913EDA31AF88AF9 /* SearchIndex.swift */,
 				F4D339803BE98C6F618413DE /* SemanticSearch.swift */,
 				E7AC7A158112ED2350BD98AB /* SearchModel.swift */,
+				D6E900FFE000000000000012 /* InkPreferences.swift */,
+				D6E900FFE000000000000011 /* Handwriting.swift */,
+				D6E900FFE000000000000010 /* DigitalInkReader.swift */,
 				E680B2177E100C3B2D6FA07B /* SearchPaddle.swift */,
 				E18F331C2AB2CD061F7C5349 /* SearchStore.swift */,
 				A267E50D73D1013D9D1F316A /* SearchView.swift */,
@@ -859,6 +877,9 @@
 				C5DB06191170450FD3C5A460 /* CanvasController.swift in Sources */,
 				9843B893C012323732C3C91A /* MilesWriteApp.swift in Sources */,
 				71E629BA1F1B67DF5155F8F8 /* StudyAccess.swift in Sources */,
+				4F750A0FFFE52F587C0188CF /* SpeechAssetDownload.swift in Sources */,
+				C14DE04C80E519201167A908 /* PictureMarkup.swift in Sources */,
+				6F8792ACA6837E071D7DF458 /* StudyPage.swift in Sources */,
 				153735C5B0D40E589187E893 /* LocalWorkScheduler.swift in Sources */,
 				693117AE4041D94A3AD53AC5 /* BoardBlock.swift in Sources */,
 				4B35693AC97A52B50A2FE51B /* PencilTrace.swift in Sources */,
@@ -913,6 +934,9 @@
 				F013E7FF323576E8D5CD1849 /* JournalModel.swift in Sources */,
 				EDF8B862EF92F56298A50BB8 /* JournalView.swift in Sources */,
 				61732D6119EDEDF24FB90870 /* SearchModel.swift in Sources */,
+				D6E900FFE000000000000002 /* InkPreferences.swift in Sources */,
+				D6E900FFE000000000000001 /* Handwriting.swift in Sources */,
+				D6E900FFE000000000000000 /* DigitalInkReader.swift in Sources */,
 				1065209AC5C065FA3C9896B7 /* SearchPaddle.swift in Sources */,
 				B486F10DA69317551D12EC48 /* SettingsScreen.swift in Sources */,
 				96F9C046EE4216F977FD3048 /* PerformanceDiagnostics.swift in Sources */,
@@ -985,7 +1009,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1070,7 +1094,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1153,7 +1177,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1173,7 +1197,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1191,7 +1215,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1211,7 +1235,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1232,7 +1256,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1262,7 +1286,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.7;
+				MARKETING_VERSION = 1.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

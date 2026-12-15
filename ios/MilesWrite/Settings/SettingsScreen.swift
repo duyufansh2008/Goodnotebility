@@ -17,9 +17,13 @@ extension WritingDesk {
 }
 
 private enum PreferencePage: String, CaseIterable {
-    case paper = "纸张", performance = "性能", boards = "画板", search = "搜索", account = "账户"
+    case paper = "纸张", writing = "书写", search = "识别与搜索", boards = "画板"
+    case voice = "录音", performance = "性能", account = "账户", about = "关于"
     var symbol: String {
         switch self {
+        case .writing: return "pencil.tip"
+        case .voice: return "waveform"
+        case .about: return "info.circle"
         case .paper: return "circle.lefthalf.filled"
         case .performance: return "gauge.with.dots.needle.67percent"
         case .boards: return "book.closed"
@@ -90,8 +94,8 @@ private struct NativeSettings: View {
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("hover") private var hover = true
     @AppStorage("shareLocalPDF") private var shareLocalPDF = false
-    @AppStorage("ocrCoreML") private var coreML = false
-    @AppStorage("ocrCoreMLRegistered") private var coreMLRegistered = false
+    @AppStorage("imageOCR") private var images = false
+    @AppStorage("inkEngine") private var inkEngine = "pencil"
     @AppStorage("localOCR") private var ocr = false
     @ObservedObject private var documents = DocumentOCR.shared
     @AppStorage("meter") private var meter = false
@@ -291,6 +295,9 @@ private struct NativeSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 switch section {
+                case .writing: writingSettings
+                case .voice: SettingsCard { VoicePreferences(voice: board.voice) }
+                case .about: aboutSettings
                 case .paper: paperSettings
                 case .performance: performanceSettings
                 case .boards: boardSettings
@@ -331,6 +338,9 @@ private struct NativeSettings: View {
             }
             SettingsPaperPreview(paper: board.paper, scheme: scheme).frame(height: 90)
         }
+    }
+
+    @ViewBuilder private var writingSettings: some View {
         card("书写与移动") {
             selection("双击笔身", pencilTap.rawValue) {
                 ForEach(PencilChoice.allCases, id: \.self) { item in
@@ -352,6 +362,10 @@ private struct NativeSettings: View {
             toggle("提示进入专注模式", $focusMode).accessibilityIdentifier("settings-focus")
             note("文件居中停留 20 秒后，轻点「专注」隐藏画板上的其他内容。画笔、橡皮和套索仍可使用。轻点「退出专注」或双指大幅捏合即可返回。")
         }
+    }
+
+    @ViewBuilder private var aboutSettings: some View {
+        VersionSettings()
         card("使用帮助") {
             row("在这里可以重新打开使用教程。", action: "查看使用教程", id: "settings-tutorial") { tutorial = true }
         }
@@ -373,9 +387,6 @@ private struct NativeSettings: View {
             action("采样与笔迹追踪") { showTrace = true }
             toggle("显示性能诊断", $showDiagnostics)
                 .accessibilityIdentifier("performance-toggle")
-        }
-        SettingsCard {
-            VoicePreferences(voice: board.voice)
         }
         card(showDiagnostics ? "性能诊断" : "屏幕刷新率采样") {
             note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")
@@ -421,7 +432,7 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
-        SettingsCard(String(localized: "系统集成")) { SystemPreferences() }
+        SettingsCard(String(localized: "系统集成")) { SystemPreferences(book: library.current) }
         card("画板") {
             toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
             note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
@@ -492,24 +503,18 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var searchSettings: some View {
-        card("手写识别与全局搜索") {
-            toggle("识别手写和图片", $ocr)
-                .onChange(of: ocr) { _, enabled in
-                    stopRebuilding()
-                    scanStatus = ""
-                }
-            if ocr {
+        InkPreferences(book: library.current, paused: lowPower || energyRestricted)
+            .id(library.current.id)
+            .disabled(rebuilding != nil)
+        card("全局搜索") {
+            toggle("手写搜索", $ocr)
+                .onChange(of: ocr) { _, _ in stopRebuilding(); scanStatus = "" }
+            toggle("识别图片与扫描件", $images)
+                .onChange(of: images) { _, _ in stopRebuilding(); scanStatus = "" }
+            if images { note("按需下载 PaddleOCR 与检测器。识别和索引均在本机完成。") }
+            if ocr || images {
                 DocumentOCRStatus()
-                toggle("试用 Core ML 文字识别", $coreML)
-                    .disabled(rebuilding != nil)
-                if coreML {
-                    note("仅试用于图片与扫描件中的短行。系统分配 CPU 和神经网络引擎。长行或识别失败时使用 CPU。")
-                    if documents.ready {
-                        note(coreMLRegistered ? "已注册 Core ML，实际分配由系统决定。" : "本次识别使用 CPU。")
-                    }
-                }
-                note("手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。")
-                if lowPower || energyRestricted { note("省电模式或设备过热时仅搜索文字内容。") }
+                if lowPower || energyRestricted { note("识别已暂停，仍可查找已有索引。") }
                 if rebuilding != nil {
                     ProgressView(value: scanProgress)
                     action("停止") { stopRebuilding() }
@@ -537,6 +542,8 @@ private struct NativeSettings: View {
                     .confirmationDialog(settingText("删除已下载的模型和识别缓存？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
                         Button(settingText("删除识别文件"), role: .destructive) {
                             ocr = false
+                            images = false
+                            if ["small", "medium"].contains(inkEngine) { inkEngine = "pencil" }
                             Task {
                                 do {
                                     try await BoardSearchIndex.shared.removeModels()
@@ -546,19 +553,21 @@ private struct NativeSettings: View {
                     }
             }
         }
-        card("旧版手写样本") {
-            note("此版本已停止采样。清除旧版纠错和书写节奏不会删除笔迹。")
-            Button(settingText("清除本机手写样本"), role: .destructive) { clearSamples = true }
-                .frame(minHeight: 44)
-                .disabled(clearingSamples || rebuilding != nil)
-                .accessibilityIdentifier("settings-clear-ink-samples")
-                .confirmationDialog(settingText("清除当前空间的自动学习样本和手动纠错记录？"),
-                                    isPresented: $clearSamples, titleVisibility: .visible) {
-                    Button(settingText("清除本机手写样本"), role: .destructive) { resetInkSamples() }
-                    Button(settingText("取消"), role: .cancel) {}
-                }
-            if clearingSamples { ProgressView() }
-            else if samplesCleared { note("已清除本机手写样本，画板内容保持不变。") }
+        SettingsCard {
+            DisclosureGroup(settingText("旧版手写样本")) {
+                note("此版本已停止采样。清除旧版纠错和书写节奏不会删除笔迹。")
+                Button(settingText("清除本机手写样本"), role: .destructive) { clearSamples = true }
+                    .frame(minHeight: 44)
+                    .disabled(clearingSamples || rebuilding != nil)
+                    .accessibilityIdentifier("settings-clear-ink-samples")
+                    .confirmationDialog(settingText("清除当前空间的自动学习样本和手动纠错记录？"),
+                                        isPresented: $clearSamples, titleVisibility: .visible) {
+                        Button(settingText("清除本机手写样本"), role: .destructive) { resetInkSamples() }
+                        Button(settingText("取消"), role: .cancel) {}
+                    }
+                if clearingSamples { ProgressView() }
+                else if samplesCleared { note("已清除本机手写样本，画板内容保持不变。") }
+            }
         }
     }
 
@@ -577,7 +586,7 @@ private struct NativeSettings: View {
 
     private func rebuild() {
         guard save() else { error = board.issue ?? settingText("保存失败"); return }
-        guard ocr, !lowPower, !energyRestricted, rebuilding == nil else { return }
+        guard ocr || images, !lowPower, !energyRestricted, rebuilding == nil else { return }
         let items = candidates
         scanProgress = 0
         scanStatus = ""

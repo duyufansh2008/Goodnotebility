@@ -60,6 +60,7 @@ extension TutorMistake {
         if tag?.isEmpty != false { tag = incoming.tag }
         if incoming.isCard { isCard = true }
         if incoming.starred == true { starred = true }
+        if incoming.confirmedQuestion == true { confirmedQuestion = true }
         if incoming.locked == true { locked = true }
         if incoming.wasWrong { previouslyWrong = true }
         if extractedProblem == nil { extractedProblem = incoming.extractedProblem }

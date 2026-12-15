@@ -490,7 +490,7 @@ final class Library: ObservableObject {
         Task { await BoardSearchIndex.shared.closeWorkspace() }
     }
 
-    private static func index(at directory: URL) throws -> [Notebook] {
+    nonisolated static func index(at directory: URL) throws -> [Notebook] {
         let data = try Data(contentsOf: directory.appending(path: "Library.json"))
         var result = try JSONDecoder().decode([Notebook].self, from: data)
         guard Set(result.map(\.id)).count == result.count,

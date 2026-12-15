@@ -54,6 +54,11 @@ struct AssistantPanel: View {
     @State private var share: TutorShare?
     @AppStorage("tutorSearchWorkspace") private var inspect = false
     @AppStorage("localOCR") private var localOCR = false
+    @AppStorage("imageOCR") private var imageOCR = false
+    @State private var reviewedSelection: UUID?
+    @State private var includeReading = false
+    @State private var selectionText = ""
+    @State private var readingSelection = false
     @AppStorage("lowPower") private var lowPower = false
     @State private var delivery = TutorDelivery()
     @State private var draftID = ""
@@ -112,7 +117,10 @@ struct AssistantPanel: View {
                     .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
             }.padding(.horizontal, 14).padding(.top, 6).foregroundStyle(.primary)
             Divider()
-            if focus != nil { focusActions }
+            if focus != nil {
+                focusActions
+                if localOCR && !textOnly { selectionReview }
+            }
             if openGraph != nil {
                 Button {
                     let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
@@ -329,6 +337,38 @@ struct AssistantPanel: View {
                 }
             }.navigationTitle("本次提问").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("完成") { showCapture = false } }
+        }
+    }
+
+    private var selectionReview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if readingSelection { ProgressView().controlSize(.small) }
+                Toggle("附上校对后的文字", isOn: $includeReading).font(.subheadline)
+                    .disabled(readingSelection)
+            }
+            if includeReading {
+                TextField("核对圈选文字", text: $selectionText, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...4).autocorrectionDisabled()
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .disabled(request != nil)
+        .task(id: focus?.id) {
+            guard let selection = focus, selection.id != reviewedSelection else { return }
+            reviewedSelection = selection.id
+            selectionText = ""
+            includeReading = false
+            readingSelection = false
+            guard !lowPower, !selection.ink.strokes.isEmpty else { return }
+            readingSelection = true
+            defer { if reviewedSelection == selection.id { readingSelection = false } }
+            let worker = BoardSearchIndex.shared
+            if let text = try? await worker.transcribe(selection.ink, rect: selection.ink.bounds, book: library.current),
+               !Task.isCancelled, focus?.id == selection.id, !text.isEmpty, TutorWorkspace.safe(text) {
+                selectionText = text.tutorLimit(1600)
+                includeReading = true
+            }
         }
     }
 
@@ -797,6 +837,8 @@ struct AssistantPanel: View {
         guard delivery.begin(outgoing) else { return }
         let question = outgoing.question
         let selection = focus
+        let reviewed = includeReading && selection?.id == reviewedSelection && !textOnly && localOCR
+            ? selectionText.tutorTrim.tutorLimit(1600) : ""
         let searchEnabled = includeBoard && !textOnly && selection == nil
         let workspaceSearch = searchEnabled && inspect
         interrupted = ""
@@ -883,15 +925,7 @@ struct AssistantPanel: View {
                 partial = ""
                 return
             }
-            var recognition = ""
-            if let selection, localOCR, !lowPower {
-                do {
-                    let worker = BoardSearchIndex.shared
-                    let text = try await worker.transcribe(selection.ink, rect: selection.ink.bounds)
-                    if !text.isEmpty && TutorWorkspace.safe(text) { recognition = "圈选识别（请核对）" + text.tutorLimit(1600) }
-                } catch is CancellationError { throw CancellationError() }
-                catch { errorText = String(localized: "本机识别暂不可用，本次仅使用圈选图像。") }
-            }
+            let recognition = !reviewed.isEmpty && TutorWorkspace.safe(reviewed) ? "圈选识别（请核对）" + reviewed : ""
             let useHistory = includeHistory
             let memory = try TutorMemory.load(route.memoryKey)
             let early = useHistory && memory.recall ? thread.recall(question, provider: route.providerID) : ""
@@ -913,7 +947,7 @@ struct AssistantPanel: View {
             }) : nil
             var catalog = TutorCatalog(files, question: question, visible: viewport(), selectedID: selectedID, adaptive: true)
             catalog.attachmentBytes = outgoing.pages.reduce(picture?.utf8.count ?? 0) { $0 + $1.utf8.count }
-            catalog.recognize = localOCR && !lowPower
+            catalog.recognize = imageOCR && !lowPower
             catalog.semantic = semanticSearch && !lowPower
             if outgoing.pages.isEmpty && !files.isEmpty {
                 status = "正在查看资料"
@@ -922,7 +956,7 @@ struct AssistantPanel: View {
             if workspaceSearch && TutorSources.requestedPages(question).isEmpty {
                 status = "正在查看资料"
                 let snippets = try await TutorWorkspace.lookup(question, books: books, current: current, blocks: available,
-                    recognize: localOCR && !lowPower, limit: 2, semantic: semanticSearch && !lowPower, includeCurrent: false)
+                    recognize: (localOCR || imageOCR) && !lowPower, limit: 2, semantic: semanticSearch && !lowPower, includeCurrent: false)
                 try Task.checkCancellation()
                 try route.check(account)
                 catalog.include(snippets)

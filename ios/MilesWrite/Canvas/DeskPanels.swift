@@ -27,7 +27,7 @@ extension WritingDesk {
             }
         case .equation:
             if let ink = board.inkSelection {
-                EquationSheet(ink: ink, explain: {
+                EquationSheet(ink: ink, book: book, explain: {
                     if let focus = TutorFocus(ink) { showTutor(auto: false, focus: focus) }
                 }, insert: { source in
                     let box = ink.bounds
@@ -41,7 +41,7 @@ extension WritingDesk {
         case .recognition:
             if let selected = board.inkSelection {
                 let box = selected.bounds
-                InkRecognition(drawing: selected, rect: box, title: { suggestedTitle = $0 }) { text in
+                InkRecognition(book: book, drawing: selected, rect: box, title: { suggestedTitle = $0 }) { text in
                     let rect = CGRect(x: box.minX, y: box.maxY + 14,
                                       width: max(220, min(760, box.width)), height: max(60, box.height))
                     board.apply(BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
@@ -50,7 +50,7 @@ extension WritingDesk {
                 }
             }
         case .search:
-            BoardSearch(books: library.books, navigate: { book, destination in
+            BoardSearch(books: library.books, current: book, document: board.activeBlock, navigate: { book, destination in
                 searchSelection = (book, destination)
             }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery)
         case .editor:
@@ -79,6 +79,26 @@ extension WritingDesk {
                 panel = nil
                 if let url { load(url, importedCopy: true) }
             }.ignoresSafeArea()
+        case .excerpt:
+            StudyPage(source: pending) { text in
+                guard !account.workspaceLocked, board.ready, book.id == library.current.id,
+                      board.blocks.contains(pending) else { return }
+                let rect = CGRect(x: pending.frame.maxX + 24, y: pending.frame.minY,
+                                  width: 380, height: min(1200, max(110, 65 + 28 * CGFloat(text.count / 16))))
+                let excerpt = BoardBlock(kind: .text, title: String(text.prefix(32)), frame: rect,
+                                         text: text, color: board.tools.textColor ?? "#282828", size: board.tools.textSize ?? 20)
+                board.apply(excerpt, centerNew: false)
+                board.go(to: excerpt.focusCenter)
+            }
+        case .paperMarkup:
+            if #available(iOS 26, *) {
+                PictureMarkup(source: pending) { output in
+                    guard !account.workspaceLocked, book.id == library.current.id, board.ready,
+                          board.blocks.contains(pending) else { throw DocumentError.invalid }
+                    board.apply(output, centerNew: false)
+                    board.go(to: output.focusCenter)
+                }
+            }
         case .scanner:
             ScanCamera { result in
                 panel = nil
@@ -103,6 +123,11 @@ extension WritingDesk {
         guard let selection = searchSelection else { return }
         searchSelection = nil
         guard !account.workspaceLocked else { return }
+        if book.id == selection.book.id {
+            let id = selection.destination.block
+            let previous = board.blocks.first { $0.id == id }
+            searchOrigin = (board.boardCenter, board.canvas.zoomScale, previous?.id, previous?.page)
+        }
         openResult(selection.book, selection.destination)
     }
 

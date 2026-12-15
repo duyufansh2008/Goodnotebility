@@ -41,12 +41,30 @@ enum XASR {
             try Task.checkCancellation()
             let url = directory.appending(path: name)
             if !verified(url, bytes, hash) {
-                let transfer = DownloadProgress(before: offset, total: total, progress: progress)
-                let (tmp, response) = try await URLSession.shared.download(from: URL(string: base + name)!, delegate: transfer)
-                defer { try? FileManager.default.removeItem(at: tmp) }
-                guard (response as? HTTPURLResponse)?.statusCode == 200, verified(tmp, bytes, hash) else {
-                    throw RecordingError("语音包下载或校验失败，请重试。")
+                let remote = URL(string: base + name)!
+                let tmp: URL
+                let group = "group.bar.miles.MilesWrite"
+                let prior = offset
+                var asset: URL?
+                if bytes >= 8 * 1024 * 1024,
+                   FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil {
+                    asset = try? await SpeechAssetDownload.shared.fetch(remote, bytes: bytes, group: group) { received in
+                        progress(min(1, (Double(prior) + Double(received)) / total))
+                    }
                 }
+                if let asset { tmp = asset }
+                else {
+                    try Task.checkCancellation()
+                    let transfer = DownloadProgress(before: offset, total: total, progress: progress)
+                    let (download, response) = try await URLSession.shared.download(from: remote, delegate: transfer)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        try? FileManager.default.removeItem(at: download)
+                        throw RecordingError("语音包下载或校验失败，请重试。")
+                    }
+                    tmp = download
+                }
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard verified(tmp, bytes, hash) else { throw RecordingError("语音包下载或校验失败，请重试。") }
                 try Task.checkCancellation()
                 try Data(contentsOf: tmp, options: .mappedIfSafe).write(to: url, options: .atomic)
             }

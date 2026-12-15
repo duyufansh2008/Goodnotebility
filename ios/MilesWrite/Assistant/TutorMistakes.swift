@@ -40,6 +40,7 @@ struct TutorMistake: Codable, Equatable, Identifiable {
     var tag: String?
     var provider: String?
     var locked: Bool?
+    var confirmedQuestion: Bool?
     var created: Date?
     var hasPicture: Bool?
     var extractedProblem: String?
@@ -366,6 +367,7 @@ private struct TutorMistakeEditor: View {
                 Button("保存") {
                     var card = TutorMistake(id: turn.id, book: book, bounds: turn.anchor, prompt: prompt.tutorTrim,
                                             reason: flashcard ? "" : reason.tutorTrim, solution: solution.tutorTrim)
+                    card.confirmedQuestion = true
                     card.topic = topic.tutorTrim
                     card.attempt = attempt.tutorTrim
                     let extraction = QuestionExtraction.parse(turn.answer).first
@@ -416,6 +418,10 @@ struct TutorCardReview: View {
             Section("题目") {
                 if card.extractedProblem == card.prompt {
                     Label("AI 原题提取", systemImage: "text.viewfinder").font(.caption).foregroundStyle(.secondary)
+                }
+                if card.state == .check {
+                    Label("识别结果待核对", systemImage: "text.magnifyingglass")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 TutorMarkdown(source: card.prompt)
                 if let problem = card.extractedProblem, problem != card.prompt {

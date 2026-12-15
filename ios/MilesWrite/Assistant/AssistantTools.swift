@@ -733,15 +733,14 @@ enum TutorWorkspace {
             }
         }
         if recognize && ranking.count < limit && !tokens.isEmpty {
-            // Supplemental recognition must not discard usable excerpts.
-            do { try await BoardSearchIndex.shared.prepareForTutor() }
-            catch { try Task.checkCancellation() }
+            // A tutor query may consult valid local text. It never schedules
+            // a second workspace OCR pass while the user is writing.
             for book in candidates {
                 try Task.checkCancellation()
                 guard (try? SearchModel.checkPower()) != nil else { break }
                 do {
                     for token in tokens {
-                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, includeRecordings: false)
+                        let hits = try await BoardSearchIndex.shared.search(book, query: token, recognize: true, limit: 2, includeRecordings: false, cachedOnly: true)
                         for hit in hits where !hit.approximate {
                             append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page, score: 8)
                         }

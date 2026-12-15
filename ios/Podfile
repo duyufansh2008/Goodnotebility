@@ -1,0 +1,39 @@
+platform :ios, '17.0'
+install! 'cocoapods', :deterministic_uuids => true
+project 'MilesWrite.xcodeproj'
+
+target 'MilesWrite' do
+  use_modular_headers!
+  pod 'MLKitDigitalInkRecognition', '8.0.0'
+  pod 'GoogleSignIn', '10.1.0'
+end
+
+# The app normally links Sign-In via SwiftPM. In the temporary device
+# workspace both Google SDKs must share one GTMSessionFetcher and one
+# GoogleUtilities. Never edit the source project's package graph.
+pre_install do |installer|
+  raise 'Use ios/ci/package.sh for the device workspace' unless ENV['MILES_DEVICE_COPY'] == '1'
+  installer.aggregate_targets.map(&:user_project).compact.uniq.each do |project|
+    project.targets.each do |target|
+      next unless target.name == 'MilesWrite'
+      products = target.package_product_dependencies.select { |p| p.product_name == 'GoogleSignIn' }
+      products.each do |product|
+        target.frameworks_build_phase.files.select { |file| file.product_ref == product }.each(&:remove_from_project)
+        package = product.package
+        product.remove_from_project
+        package.remove_from_project if package
+      end
+    end
+    project.save
+  end
+end
+
+# Match the app target. Xcode 27 rejects older deployment targets in the
+# transitive dependencies, including the privacy manifest resource bundles.
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+    end
+  end
+end

@@ -1,7 +1,16 @@
 import SwiftUI
+import Combine
 
 struct BoardSearch: View {
     let books: [Notebook]
+    var current: Notebook?
+    var document: BoardBlock?
+    @State private var area = 0
+    @State private var source = BoardSearchIndex.Source.all
+    @State private var missingInk = [Notebook]()
+    private var pendingInk: Bool { !missingInk.isEmpty }
+    @AppStorage("imageOCR") private var images = false
+    @AppStorage("inkEngine") private var engine = "pencil"
     let navigate: (Notebook, Destination) -> Void
     var ask: (() -> Void)? = nil
     var initialQuery: String = ""
@@ -35,16 +44,37 @@ struct BoardSearch: View {
         let paused: Bool
         let revision: Int
         let ready: Bool
+        let area: Int
+        let source: BoardSearchIndex.Source
+        let images: Bool
     }
     private var request: Request {
         Request(text: query, semantic: semantic, recognize: recognize, active: phase == .active,
-                paused: restricted || lowPower || scheduler.busy, revision: revision, ready: recognize && documents.ready)
+                paused: restricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
+                area: area, source: source, images: images)
     }
-    private var enabled: Bool { recognize && !restricted && !lowPower }
+    private var enabled: Bool { (recognize || images) && !restricted && !lowPower }
 
     var body: some View {
         NavigationStack {
             List {
+                HStack {
+                    Picker("范围", selection: $area) {
+                        Text("所有画板").tag(0)
+                        if current != nil { Text("当前画板").tag(1) }
+                        if document?.supportsMarkup == true { Text("当前页").tag(2) }
+                    }
+                    Spacer()
+                    Picker("来源", selection: $source) {
+                        ForEach(BoardSearchIndex.Source.allCases, id: \.self) { item in
+                            Text(LocalizedStringKey(item.rawValue)).tag(item)
+                        }
+                    }
+                }.pickerStyle(.menu).labelsHidden().buttonStyle(.borderless)
+                if pendingInk {
+                    Text(LocalizedStringKey(request.paused ? "识别已暂停，当前仅显示有效索引。" : "手写或图片索引将在空闲时更新。"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     actions
                 }
@@ -65,7 +95,7 @@ struct BoardSearch: View {
                     } header: {
                         Text(hits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", hits.count))
                     }
-                } else if progress.isEmpty && !incomplete {
+                } else if progress.isEmpty && !incomplete && !pendingInk {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
                                                description: Text("可查找名称、文字、表格、笔记和文档内容。"))
@@ -95,16 +125,27 @@ struct BoardSearch: View {
                 guard let opening, let row = hits.first(where: { $0.id == opening }) else { return }
                 let key = request
                 var bounds = row.bounds
-                if #available(iOS 27.0, *), row.relevance == nil, bounds != nil {
+                if #available(iOS 27.0, *), !key.paused, row.relevance == nil, bounds != nil {
                     bounds = await BoardSearchIndex.refine(row, query: query) ?? bounds
                 }
                 guard !Task.isCancelled, self.opening == opening, key == request else { return }
-                let point = bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point
+                let point = row.block == nil ? (bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point) : row.point
                 navigate(row.book, Destination(point: point, block: row.block, page: row.page,
-                                               bounds: bounds, recording: row.recording))
+                                               bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil, recording: row.recording))
                 dismiss()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .inkIndexReady).receive(on: RunLoop.main)) { notice in
+                if let id = notice.object as? UUID, !query.isEmpty, books.contains(where: { $0.id == id }) { revision += 1 }
+            }
             .task(id: request) { await run(request) }
+            .task(id: missingInk, priority: .utility) {
+                guard !missingInk.isEmpty, !request.paused, request.active else { return }
+                do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
+                for book in missingInk {
+                    guard !Task.isCancelled else { return }
+                    await BoardSearchIndex.shared.warm(book)
+                }
+            }
         }
     }
 
@@ -134,9 +175,10 @@ struct BoardSearch: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Toggle(isOn: $recognize) {
-                Label("本机手写与图片识别", systemImage: "text.viewfinder")
+                Label("手写搜索", systemImage: "text.viewfinder")
             }
-            if recognize {
+            Toggle("识别图片与扫描件", isOn: $images)
+            if recognize || images {
                 DocumentOCRStatus()
                 Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
                     confirmRemoval = true
@@ -144,6 +186,8 @@ struct BoardSearch: View {
                 .confirmationDialog(searchText("删除识别文件？"), isPresented: $confirmRemoval, titleVisibility: .visible) {
                     Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
                         recognize = false
+                        images = false
+                        if ["small", "medium"].contains(engine) { engine = "pencil" }
                         Task {
                             do { try await BoardSearchIndex.shared.removeModels() }
                             catch { engineError = error.localizedDescription }
@@ -152,15 +196,15 @@ struct BoardSearch: View {
                 }
             }
         } footer: {
-            if !recognize {
-                Text(searchText("当前只搜索已有文字。识别关闭时不会下载模型。"))
+            if !recognize && !images {
+                Text(settingText("关闭后仍可查找画板名称、文字和文档内容。"))
                 if let issue = documents.error { Text(issue) }
             } else if scheduler.busy {
                 Text("录音转写或内存紧张时暂停识别。仍可搜索已有文字。")
             } else if !enabled {
                 Text("低电量、省电模式或设备过热时暂停识别。仍可搜索画板中的文字。")
             } else {
-                Text(searchText("手写由系统在本机识别。开启后下载 PaddleOCR 识别图片和扫描件，索引仅保存在这台设备上。"))
+                Text("默认由系统识别手写。图片与扫描件需另行下载 PaddleOCR。")
             }
             if let engineError { Text(engineError) }
         }
@@ -172,43 +216,55 @@ struct BoardSearch: View {
         opening = nil
         hits.removeAll()
         incomplete = false
+        missingInk = []
         engineError = nil
         progress = ""
         let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
         guard !text.isEmpty, key.active else { return }
         progress = searchText("正在搜索")
         do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
-        let active = books.filter { !$0.archived }
+        var active = books.filter { !$0.archived && (key.area == 0 || $0.id == current?.id) }
+        if let i = active.firstIndex(where: { $0.id == current?.id }) { active.swapAt(0, i) }
         let term = BoardSearchIndex.fold(text)
-        let modes = SearchModel.passes(enabled: key.recognize, paused: key.paused)
+        let modes = key.recognize || key.images ? [false, true] : [false]
         let worker = BoardSearchIndex.shared
-        for ink in modes {
-            for (index, book) in active.enumerated() {
-                guard !Task.isCancelled else { return }
-                let limit = BoardSearchIndex.resultLimit - hits.lazy.filter { !$0.approximate }.count
-                if limit == 0 { break }
-                let title = ink ? searchText("正在本机识别") : searchText("正在搜索")
-                progress = "\(title) · \(index + 1)/\(active.count)  \(book.name)"
-                do {
-                    let rows = try await worker.search(book, query: term, recognize: ink, limit: limit)
-                    guard !Task.isCancelled else { return }
-                    if !rows.isEmpty {
-                        hits = SearchHit.ranked(hits, adding: rows, limit: BoardSearchIndex.resultLimit)
-                    }
-                } catch is CancellationError {
-                    if !Task.isCancelled {
-                        restricted = Self.restrictedByOS
+        var direct = [SearchHit](), recognized = [SearchHit]()
+        var missing = [Notebook]()
+        func publish(_ rows: [SearchHit], ink: Bool) {
+            let maxCount = BoardSearchIndex.resultLimit
+            if ink { recognized = SearchHit.ranked(recognized, adding: rows, limit: maxCount) }
+            else { direct = SearchHit.ranked(direct, adding: rows, limit: maxCount) }
+            // Reserve places for both sources even if a single PDF fills the list.
+            let first = max(maxCount / 2, maxCount - recognized.count)
+            let front = Array(direct.prefix(first)) + recognized + Array(direct.dropFirst(first))
+            hits = SearchHit.ranked([], adding: front, limit: maxCount)
+        }
+        for cached in [true, false] {
+            let queue = cached ? active : missing
+            for (index, book) in queue.enumerated() {
+                for ink in (cached ? modes : [false]) {
+                    guard !Task.isCancelled, key == request else { return }
+                    if ink && [.body, .voice].contains(key.source) { continue }
+                    if !ink && [.ink, .image].contains(key.source) { continue }
+                    do {
+                        if cached, try await worker.cached(book, ink: ink) == false {
+                            if ink { missingInk.append(book) } else { missing.append(book) }
+                            continue
+                        }
+                        if !cached { progress = "\(searchText("正在搜索")) · \(index + 1)/\(queue.count)  \(book.name)" }
+                        let rows = try await worker.search(book, query: term, recognize: ink, limit: BoardSearchIndex.resultLimit,
+                                                           cachedOnly: cached, source: key.source, block: key.area == 2 ? document?.id : nil,
+                                                           page: key.area == 2 ? document?.page : nil)
+                        guard !Task.isCancelled && key == request else { return }
+                        if !rows.isEmpty { publish(rows, ink: ink) }
+                    } catch {
+                        guard !Task.isCancelled else { return }
                         incomplete = true
-                        progress = ""
                     }
-                    return
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    incomplete = true
                 }
             }
         }
-        if key.semantic && !key.paused && text.count >= 2 && hits.count < BoardSearchIndex.resultLimit {
+        if key.semantic && key.source == .all && key.area != 2 && !key.paused && text.count >= 2 && hits.count < BoardSearchIndex.resultLimit {
             progress = String(localized: "正在查找相关内容")
             for ink in modes {
                 for book in active {

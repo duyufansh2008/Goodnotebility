@@ -39,8 +39,14 @@ struct PerformanceDiagnostics: View {
 
     private var handwriting: String {
         guard recognition else { return settingText("已关闭") }
-        if #available(iOS 27.0, *) { return "PKStrokeRecognizer / Vision" }
-        return "Vision"
+        let system: String
+        if #available(iOS 27.0, *) { system = "PencilKit" } else { system = "Vision" }
+        switch InkOptions.mode {
+        case "google": return system + " + ML Kit"
+        case "small", "medium": return system + " + PP-OCRv6 " + InkOptions.mode
+        case "vision" where system == "PencilKit": return system + " + Vision"
+        default: return system
+        }
     }
 
     private var speech: String {
@@ -69,6 +75,14 @@ struct PerformanceDiagnostics: View {
                         metric("输入处理 P95", input.frames > 0 ? String(format: "%.2f", input.p95 * 1000) : nil, "ms")
                     }
                     LabeledContent(settingText("热状态"), value: thermal)
+                    if let timing = board.lastSnapshotMS {
+                        LabeledContent("最近完整自动保存 · 准备 / 写入",
+                                       value: String(format: "%.2f / %.2f ms", timing.prepare, timing.write))
+                    }
+                    if let values = UserDefaults.standard.array(forKey: "lastMetricTotals") as? [Double], values.count == 2 {
+                        LabeledContent("最近系统报告 · CPU 时间 / 逻辑写入",
+                                       value: String(format: "%.1f s / %.1f MB", values[0], values[1]))
+                    }
                 }
             }
             if !recent.isEmpty {

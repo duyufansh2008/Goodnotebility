@@ -1,4 +1,5 @@
 import Foundation
+import Accelerate
 
 // Fits use points in mathematical units, independent of zoom, sampling speed
 // and the screen's downward Y axis. The input remains a separate editable layer.
@@ -189,7 +190,12 @@ enum GraphSketch {
     }
 
     private static func rms(_ values: [Double]) -> Double {
-        sqrt(values.reduce(0) { $0 + $1*$1 } / Double(values.count))
+        if values.count >= 64 {
+            var rms = 0.0
+            vDSP_rmsqvD(values, 1, &rms, vDSP_Length(values.count))
+            return rms
+        }
+        return sqrt(values.reduce(0) { $0 + $1*$1 } / Double(values.count))
     }
 
     private static func oval(_ pts: [GraphPoint], _ source: GraphLayer, center: GraphPoint,

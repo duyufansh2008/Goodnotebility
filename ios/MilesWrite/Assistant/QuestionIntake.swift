@@ -19,10 +19,42 @@ enum QuestionIntake {
             previous.data != block.data || previous.notes != block.notes
     }
 
+    // Require an actual task. A source, topic, mathematical operator, label
+    // or question mark alone says nothing about whether this is an exercise.
     static func problem(_ text: String) -> Bool {
-        let q = text.tutorTrim
-        guard q.count >= 2, !privateText(q) else { return false }
-        return q.range(of: #"(?i)[?？]|(?:^|[，。\s])(?:求|证明|證明|解方程|计算|計算|判断|判斷|化简|化簡|选择|選擇|填空|解释|解釋|为什么|為什麼|如何|已知|试述|試述|若)|(?:^|\s)(?:why|how|what|prove|calculate|find|solve|evaluate|explain|determine|simplify)\b|[0-9a-z)]\s*[+×÷=−*/^]\s*[-+0-9a-z(]"#, options: .regularExpression) != nil
+        let q = display(text).replacingOccurrences(
+            of: #"^(?:[0-9]{1,4}[.、．)）:：](?![0-9])|第\s*\d{1,4}\s*[题題])\s*"#,
+            with: "", options: .regularExpression)
+        guard q.count >= 3, !privateText(q), !conversation(q) else { return false }
+        let task = #"(?i)(?:^|[\s,，。:：;；、）)！？?]+)(?:(?:请|請|试|試|並|并|帮我|幫我)\s*)?(?:求(?!助|职|職|学|學)|证明|證明|解方程|解下列|计算|計算|判断|判斷|化简|化簡|选择|選擇|填空|试述|試述|推导|推導|写出|寫出|列出|比较|比較|画出|畫出|解释下列|解釋下列|分析下列|下列|哪一项|哪一項|若.{1,120}则|若.{1,120}則).+"#
+        let en = #"(?i)(?:^|\s)(?:please\s+)?(?:prove|calculate|find|solve|evaluate|explain|determine|simplify|derive|compare|which of|what is|why does|how many|how much)\b\s+\S+"#
+        let explicit = #"(?:多少|哪[个個种種项項]|是否成立|有几|有幾|为[何几]|為[何幾]|怎么[求算解]|怎麼[求算解]).{0,30}[?？]?$|[=＝]\s*(?:[?？]|_+|[（(]\s*[）)])\s*$"#
+        let context = #"(?i)(?:为什么|為什麼|如何|怎么|怎麼|什么|什麼|解释|解釋)"#
+        if q.range(of: context, options: .regularExpression) != nil,
+           (StudyConcept.find(q) != nil || q.range(of: #"[0-9a-zA-Z][+÷=/^×−-]|定理|推论|推論|现象|現象|方程|函数|函數"#, options: .regularExpression) != nil) {
+            return true
+        }
+        return [task, en, explicit].contains { q.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    static func conversation(_ q: String) -> Bool {
+        q.range(of: #"(?i)^(?:知识点|知識點|答案|解析|思路|订正|訂正|解答如下|solution|answer|topic)\s*[:：]|(?:请看|帮我改|幫我改|如何设置|如何設置|帮我总结|幫我總結|猜一猜|给我\s*(?:一个|一個|function|公式|函数)|給我\s*(?:一個|function|公式|函數)|帮我画|幫我畫|画图工具|作图工具|作圖工具|不能用单个|不能用單個|请补充题干|請補充題幹|继续回答|重新生成|总结一下|總結一下|生成图片|如何使用.{0,10}(?:软件|工具|app))"#, options: .regularExpression) != nil
+    }
+
+    static func display(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?m)^\s*#{1,6}\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: #"\${1,2}([^$\n]+)\${1,2}"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "\u{60}", with: "")
+            .replacingOccurrences(of: #"\^2(?![0-9.])"#, with: "²", options: .regularExpression)
+            .replacingOccurrences(of: #"\^3(?![0-9.])"#, with: "³", options: .regularExpression).tutorTrim
+    }
+
+    static func needsScreening(_ card: TutorMistake) -> Bool {
+        guard card.source != nil, card.confirmedQuestion != true, card.starred != true, card.locked != true,
+              !card.isCard, !card.wasWrong, card.reviews == 0, card.reason.isEmpty,
+              [.unanswered, .check, .studying].contains(card.state) else { return false }
+        return !problem(card.prompt)
     }
 
     static func split(_ value: String) -> [String] {
@@ -71,15 +103,20 @@ enum QuestionIntake {
         let follow = prior != nil && text.range(of: #"(?i)^(?:然后呢|然後呢|再解释|再解釋|下一步|继续|繼續|还是不懂|還是不懂|为什么这样|為什麼這樣|你刚才|这是我订正|这是我的答案|why\??$|continue|next step|explain that|i still)"#, options: .regularExpression) != nil
         let variant = text.contains("变式题") || text.contains("變式題") || text.localizedCaseInsensitiveContains("variant problem")
         let candidate = original ?? (variant && !answer.isEmpty ? answer : text)
-        guard follow || checking || original != nil || extracts.first?.topic != nil || turn.sourceFocusID != nil ||
-            problem(candidate) || text.contains("题") || text.contains("題") || !turn.sources.isEmpty else { return [] }
+        let request = text.range(of: #"(?i)(?:解答|解这|解這|这道题|這道題|这题|這題|这两道题|這兩道題|解题|解題|solve this|check my)"#, options: .regularExpression) != nil
+        let checkingTask = checking && text.range(of: #"(?i)答案|解法|作答|答题|答題|我做的|写的|寫的|批改|订正|訂正|[0-9=]|check my|my (answer|work|solution)"#,
+                                                    options: .regularExpression) != nil
+        guard follow || (!conversation(display(text)) && (problem(text) || checkingTask || request ||
+              (original != nil && problem(candidate)) || split(text).contains(where: problem))) else { return [] }
         let originals = split(text)
         let questions = originals.count > extracts.count ? originals :
             extracts.count > 1 ? extracts.compactMap(\.problem) : split(candidate)
         let typed = questions.count == 1 ? typedWork(text) : ""
         let success = checking && answer.range(of: #"(?i)(?:你的(?:答案|解法|作答)(?:是|完全)?(?:正确|正確)|your (?:answer|solution) is correct\b)"#, options: .regularExpression) != nil
         return questions.enumerated().compactMap { index, value in
-            guard !value.isEmpty, !privateText(value) else { return nil }
+            guard !value.isEmpty, !privateText(value), follow || (!conversation(display(value)) &&
+                (problem(value) || (questions.count == 1 && (checking || request || problem(text))) ||
+                (original != nil && (request || checking) && value.range(of: #"[0-9].*[+*/×÷=−-]"#, options: .regularExpression) != nil))) else { return nil }
             // Never distribute the feedback for a single labelled question across a list.
             let part = questions.count == extracts.count ? extracts[index] : QuestionExtraction()
             let reason = part.reason ?? ""
@@ -96,6 +133,7 @@ enum QuestionIntake {
             let solution = questions.count > 1 ? (fix ?? part.solution ?? "") : verified ? (fix ?? answer) : answer
             var card = TutorMistake(id: id, book: book, bounds: turn.anchor, prompt: value.tutorLimit(1800),
                                     reason: verified ? reason.tutorLimit(800) : "", solution: solution)
+            card.confirmedQuestion = problem(value) || problem(text) || (original != nil && (request || checkingTask))
             card.topic = part.topic ?? ""
             card.extractedProblem = part.problem
             card.extractedWork = work.isEmpty ? nil : work
@@ -129,9 +167,10 @@ enum QuestionIntake {
         let lines = fragments.count > 1 ? fragments : text.components(separatedBy: .newlines)
         return lines.enumerated().compactMap { index, part in
             let q = part.tutorTrim
-            guard !q.isEmpty, !privateText(q), problem(q) || fragments.count > 1 else { return nil }
+            guard !q.isEmpty, !privateText(q), problem(q) else { return nil }
             var card = TutorMistake(id: UUID(), book: source.book, bounds: source.bounds,
                                     prompt: q.tutorLimit(1800), reason: "", solution: "")
+            card.confirmedQuestion = true
             card.source = source
             card.created = .now
             card.outcome = uncertain ? .check : .unanswered
@@ -156,9 +195,12 @@ extension TutorMistakeStore {
                 pictures: [QuestionPicture] = [], visible: BoardBlock? = nil) throws {
         guard QuestionIntake.enabled(scope) else { return }
         var events = QuestionIntake.events(turn, book: book, prior: prior, memory: useMemory)
+        if pictures.isEmpty {
+            events.removeAll { $0.follows == nil && $0.card.confirmedQuestion != true && !$0.card.wasWrong }
+        }
         if let visible {
             for i in events.indices where events[i].card.origin.block == nil {
-                events[i].card.source = QuestionSource(book: book, block: visible.id, page: visible.page,
+                events[i].card.source = QuestionSource(book: book, block: visible.id, page: visible.supportsMarkup ? visible.page : nil,
                                                        bounds: turn.anchor ?? visible.frame, turn: turn.id)
             }
         }
@@ -189,17 +231,19 @@ extension TutorMistakeStore {
         guard !book.archived else { return }
         try await LocalWorkScheduler.shared.checkpoint(.practice)
         guard let version = try? BoardFileVersion(book) else { return }
-        let token = "scan-" + book.id.uuidString + (recognize ? "-ocr" : "")
+        let token = "scan2-" + book.id.uuidString + (recognize && InkOptions.enabled ? "-ink" : "")
+            + (recognize && InkOptions.images ? "-images" : "")
         let stamp = SearchStore.hash(try PropertyListEncoder().encode(version))
         if try ledger(scope).seen(token + stamp) != nil { return }
         let scene = try book.store.load()
         try await scanBlocks(scene.blocks, book: book.id, scope: scope, recognize: recognize, requested: true)
-        try await scanInk(scene.drawing, book: book.id, scope: scope, recognize: recognize)
+        try await scanInk(scene.drawing, notebook: book, scope: scope, recognize: recognize && InkOptions.enabled)
         guard try BoardFileVersion(book) == version else { throw SearchModelError.changed }
         try ledger(scope).mark(token + stamp, id: nil)
     }
 
     func scanBlocks(_ blocks: [BoardBlock], book: UUID, scope: String, recognize: Bool, requested: Bool = false) async throws {
+        let allowImages = recognize && InkOptions.images
         for block in blocks where block.kind != .recording && block.kind != .video {
             try await LocalWorkScheduler.shared.checkpoint(.practice)
             guard requested || QuestionIntake.enabled(scope) else { return }
@@ -210,7 +254,7 @@ extension TutorMistakeStore {
             content.documentInk = nil
             content.pdfSizes = nil
             content.rotation = 0
-            let key = "object-" + book.uuidString + block.id + (recognize ? "-ocr-" : "-text-") +
+            let key = "object-" + book.uuidString + block.id + (allowImages ? "-ocr-" : "-text-") +
                 SearchStore.hash(try PropertyListEncoder().encode(content))
             if try ledger(scope).seen(key) != nil { continue }
             func collectText(_ text: String, _ page: Int?, uncertain: Bool = false, pdf: PDFDocument? = nil) throws {
@@ -229,12 +273,12 @@ extension TutorMistakeStore {
                     if try ledger(scope).seen(pageKey) != nil { continue }
                     guard let leaf = pdf.page(at: page) else { continue }
                     if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page, pdf: pdf) }
-                    else if recognize, let image = leaf.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage {
+                    else if allowImages, let image = leaf.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage {
                         try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true, pdf: pdf)
                     }
                     try ledger(scope).mark(pageKey, id: nil)
                 }
-            } else if block.kind == .image, recognize, let data = block.data,
+            } else if block.kind == .image, allowImages, let data = block.data,
                       let image = Documents.thumbnail(data, maxPixel: 1800)?.cgImage {
                 try collectText(BoardSearchIndex.tutorText(image), nil, uncertain: true)
             } else if block.kind == .text {
@@ -248,7 +292,8 @@ extension TutorMistakeStore {
         }
     }
 
-    private func scanInk(_ drawing: PKDrawing, book: UUID, scope: String, recognize: Bool) async throws {
+    private func scanInk(_ drawing: PKDrawing, notebook: Notebook, scope: String, recognize: Bool) async throws {
+        let book = notebook.id
         if recognize, !drawing.strokes.isEmpty {
             let worker = BoardSearchIndex.shared
             let rows = try await worker.lines(drawing, key: "practice-" + scope + "-" + book.uuidString)
@@ -258,7 +303,7 @@ extension TutorMistakeStore {
                 if try ledger(scope).seen(key) != nil { continue }
                 try await LocalWorkScheduler.shared.checkpoint(.practice)
                 let ink = PKDrawing(strokes: row.strokes)
-                let text = try await worker.transcribe(ink, rect: row.bounds)
+                let text = try await worker.transcribe(ink, rect: row.bounds, book: notebook)
                 let source = QuestionSource(book: book, bounds: row.bounds)
                 let events = QuestionIntake.fromText(text, source: source, uncertain: true)
                 if !events.isEmpty {

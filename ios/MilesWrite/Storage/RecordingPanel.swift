@@ -424,7 +424,7 @@ private struct RecordingDocument: View {
     }
     private func revisionEditor(_ row: Recording.Cue) -> some View {
         NavigationStack {
-            TextEditor(text: $revision).padding().navigationTitle(Recording.clock(row.time))
+            TextEditor(text: $revision).studyWritingTools().padding().navigationTitle(Recording.clock(row.time))
                 .toolbar {
                     Button("取消") { editing = nil }
                     Button("保存") { revise(row, to: revision); editing = nil }.disabled(revision.isEmpty || voice.locked)

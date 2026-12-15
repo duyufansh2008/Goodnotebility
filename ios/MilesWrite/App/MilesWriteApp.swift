@@ -1,4 +1,5 @@
 import MetricKit
+import TipKit
 import PencilKit
 import SwiftUI
 import PhotosUI
@@ -16,6 +17,8 @@ struct MilesWriteApp: App {
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
+        OfflineMaintenance.register()
+        try? Tips.configure()
     }
 
     var body: some Scene {
@@ -35,6 +38,7 @@ struct MilesWriteApp: App {
             .modifier(StudyIndexing(library: library, account: account))
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, _ in
+                OfflineMaintenance.cancel()
                 target = nil
                 showLibrary = true
             }
@@ -84,6 +88,7 @@ struct Destination {
     let block: String?
     let page: Int?
     var bounds: CGRect?
+    var pageCoordinates = false
     var recording: RecordingLocation?
     var reviewInk = false
 }
@@ -109,7 +114,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot
+    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
@@ -143,6 +148,7 @@ struct WritingDesk: View {
     @AppStorage("lowPower") var lowPower = false
     @AppStorage("hover") var hover = true
     @AppStorage("localOCR") var localOCR = false
+    @AppStorage("imageOCR") var imageOCR = false
     @State private var indexRevision = 0
     @AppStorage("meter") var meter = false
     @AppStorage("holdToSendScreenshot") var gesture = false
@@ -154,6 +160,7 @@ struct WritingDesk: View {
     @Binding var destination: Destination?
     @StateObject var board: CanvasController
     @State var panel: DeskPanel?
+    @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
     @State var searchSelection: (book: Notebook, destination: Destination)?
     @State var pending = BoardBlock(kind: .text)
     @State var confirmLessonExport = false
@@ -204,11 +211,30 @@ struct WritingDesk: View {
             }
             .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)
+            .overlay(alignment: .bottomLeading) {
+                if let origin = searchOrigin, !editorBusy, !showLibrary {
+                    HStack {
+                        Button("返回原处", systemImage: "arrow.uturn.backward") {
+                            if let page = origin.page, var item = board.blocks.first(where: { $0.id == origin.block }),
+                               item.supportsMarkup, item.page != page, page < Documents.pageCount(item) {
+                                item.page = page
+                                board.apply(item, centerNew: false)
+                            }
+                            board.setZoom(origin.zoom)
+                            board.go(to: origin.point, animated: false)
+                            searchOrigin = nil
+                        }
+                        Button("关闭", systemImage: "xmark") { searchOrigin = nil }.labelStyle(.iconOnly)
+                    }.buttonStyle(.bordered).padding(6).background(.regularMaterial, in: Capsule())
+                        .padding(.leading, 16).padding(.bottom, 96)
+                }
+            }
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil
@@ -235,9 +261,9 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
-                if library.current.id == book.id { board.endReading(pending) }
+                if library.current.id == book.id { board.finishReading(pending) }
             }) {
-                DocumentReader(block: $pending, drawing: board.drawing,
+                DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
                                reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
                                commitMarkup: { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
@@ -277,8 +303,9 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next == .active { board.synchronizeAppearance() }
+                if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
                 else { board.voice.interrupt(); board.inkAssist.cancel(); board.save() }
+                if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
                       initial: true) { _, visible in
@@ -294,8 +321,11 @@ struct WritingDesk: View {
             .task(id: indexRevision, priority: .utility) {
                 guard indexRevision > 0 else { return }
                 do {
-                    try await Task.sleep(for: .seconds(1))
-                    guard phase == .active && localOCR && !lowPower && !account.workspaceLocked else { return }
+                    try await Task.sleep(for: .seconds(InkOptions.interval))
+                    if phase == .active && spotlightTitles && !account.workspaceLocked {
+                        NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
+                    }
+                    guard phase == .active && (localOCR || imageOCR) && !lowPower && !account.workspaceLocked else { return }
                     let scope = library.workspace
                     let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil
                     await BoardSearchIndex.shared.warm(book, intake: intake)
@@ -328,7 +358,7 @@ struct WritingDesk: View {
         let id = book.id
         board.onSavedBlocks = { [weak board, weak library, weak account] changed in
             guard let account, !account.workspaceLocked, scope == library?.workspace, QuestionIntake.enabled(scope) else { return }
-            let recognize = UserDefaults.standard.bool(forKey: "localOCR") && !UserDefaults.standard.bool(forKey: "lowPower")
+            let recognize = InkOptions.images && !UserDefaults.standard.bool(forKey: "lowPower")
             Task(priority: .utility) { [weak board] in
                 do { try await TutorMistakeStore.shared.scanBlocks(changed, book: id, scope: scope, recognize: recognize) }
                 catch is CancellationError {}

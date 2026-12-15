@@ -1,14 +1,20 @@
 import PencilKit
+import CoreHaptics
 import SwiftUI
 
 // A gesture belongs to the surface on which it began, even if the fingers
 // leave its bounds. Apple Pencil wins over additional palm contacts.
 private struct GraphInput: UIViewRepresentable {
     var bounds: CGRect
+    var target: GraphSnap.Target?
     var stroke: (CGPoint, UITouch.Phase) -> Void
     var zoom: (Bool, CGPoint, CGPoint, Double, UITouch.Phase) -> Void
     func makeUIView(context: Context) -> Surface { Surface(self) }
-    func updateUIView(_ view: Surface, context: Context) { view.owner = self }
+    func updateUIView(_ view: Surface, context: Context) {
+        let previous = view.owner.target
+        view.owner = self
+        if let target, previous != target { view.aligned() }
+    }
     final class Surface: UIView {
         var owner: GraphInput
         var touches = [UITouch]()
@@ -16,6 +22,23 @@ private struct GraphInput: UIViewRepresentable {
         var distance = 1.0
         var inside = false
         var pinch = false
+        private var lastFeedback = 0.0
+        private var canvasFeedback: AnyObject?
+        private let phoneFeedback = UISelectionFeedbackGenerator()
+        func aligned() {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let touch = touches.first, touches.count == 1, now - lastFeedback > 0.15,
+                  UserDefaults.standard.object(forKey: "pencilFeedback") as? Bool != false else { return }
+            lastFeedback = now
+            if touch.type == .pencil {
+                if #available(iOS 17.5, *) {
+                    if canvasFeedback == nil { canvasFeedback = UICanvasFeedbackGenerator(view: self) }
+                    (canvasFeedback as? UICanvasFeedbackGenerator)?.alignmentOccurred(at: touch.location(in: self))
+                }
+            } else if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+                phoneFeedback.selectionChanged()
+            }
+        }
         init(_ owner: GraphInput) {
             self.owner = owner
             super.init(frame: .zero)
@@ -206,7 +229,7 @@ struct GraphStudio: View {
                     picture(box)
                 }
                 GraphInput(
-                    bounds: box,
+                    bounds: box, target: hit?.target,
                     stroke: { point, phase in
                         stroke(point, phase, box: box, size: size)
                     },

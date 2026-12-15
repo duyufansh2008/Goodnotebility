@@ -245,6 +245,13 @@ extension Documents {
         }
     }
 
+    static func annotationBounds(_ bounds: CGRect, page: Int, in item: BoardBlock) -> CGRect? {
+        guard let layout = try? PageLayout(item), let frame = layout.frames.first(where: { $0.index == page }),
+              let transform = try? layout.worldToPage(page, frame.rect) else { return nil }
+        let rect = bounds.applying(transform.inverted())
+        return rect.midX.isFinite && rect.midY.isFinite && !rect.isEmpty ? rect : nil
+    }
+
     /// Match annotation export for rotated pages, continuous PDFs and page gutters.
     static func focusInk(_ block: BoardBlock, in drawing: PKDrawing, contains: (CGPoint) -> Bool) -> IndexSet {
         // The canvas already has an indexed PDF strip and knows which file is on top.

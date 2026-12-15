@@ -661,3 +661,51 @@ extension DocsTests {
         XCTAssertNotEqual(before, rendered(rows))
     }
 }
+
+extension DocsTests {
+    @MainActor
+    func testNavigationDoesNotBecomeAnEditOrMoveInkBetweenPages() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rect = CGRect(x: 0, y: 0, width: 360, height: 480)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for _ in 0..<4 { context.beginPage() }
+        }
+        for kind in [BlockKind.epub, .word, .presentation, .pdf] {
+            let canvas = CanvasController(store: BoardStore(url: folder.appending(path: kind.rawValue + ".mwpk")))
+            canvas.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+            canvas.view.layoutIfNeeded()
+            if !canvas.ready { canvas.restore() }
+            canvas.apply(BoardBlock(kind: kind, frame: rect, text: "one\u{c}two",
+                                    data: kind == .pdf ? bytes : nil, mode: kind == .pdf ? "flip" : "single"))
+            var first = try XCTUnwrap(canvas.activeBlock)
+            let points = (0..<4).map { i in
+                PKStrokePoint(location: CGPoint(x: first.frame.minX + 100 + CGFloat(i), y: first.frame.midY),
+                              timeOffset: Double(i) / 60, size: CGSize(width: 3, height: 3),
+                              opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            canvas.appendInk(PKStroke(ink: PKInk(.pen, color: .black),
+                                      path: PKStrokePath(controlPoints: points, creationDate: Date())))
+            let next = kind == .pdf ? 2 : 1
+            var reader = try canvas.beginReading(first)
+            reader.page = next
+            canvas.finishReading(reader)
+            canvas.undo()
+            XCTAssertEqual(canvas.activeBlock?.page, next)
+            XCTAssertTrue(canvas.drawing.strokes.isEmpty)
+            XCTAssertNotNil(canvas.activeBlock?.markupInk?[0])
+            var edited = try canvas.beginReading(XCTUnwrap(canvas.activeBlock))
+            edited.notes[next] = "note"
+            canvas.finishReading(edited)
+            canvas.undo()
+            XCTAssertEqual(canvas.activeBlock?.page, next)
+            XCTAssertNil(canvas.activeBlock?.notes[next])
+            first = try XCTUnwrap(canvas.activeBlock)
+            first.page = 0
+            canvas.apply(first, centerNew: false)
+            XCTAssertEqual(canvas.drawing.strokes.count, 1)
+            canvas.save()
+        }
+    }
+}

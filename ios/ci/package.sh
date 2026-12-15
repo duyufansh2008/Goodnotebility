@@ -10,7 +10,21 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
 out="$PWD/build/MilesWrite-$mode.ipa"
 trap 'rm -rf "$work"' EXIT
-build=(xcodebuild -project MilesWrite.xcodeproj -scheme MilesWrite -configuration Release
+# Integrate the device SDK in a disposable copy. Keep the SPM-only project
+# usable on Apple Silicon simulators, which Google does not ship a slice for.
+mkdir "$work/device"
+for item in Podfile MilesWrite.xcodeproj MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
+  ditto "$item" "$work/device/$item"
+done
+if [[ -f Podfile.lock ]]; then cp Podfile.lock "$work/device/"; fi
+(cd "$work/device" && MILES_DEVICE_COPY=1 COCOAPODS_DISABLE_STATS=true pod install)
+# Keep all bundled binary notices with the device app.
+for sdk in MLKitCommon MLKitDigitalInkRecognition MLKitMDD; do
+  if [[ -f "$work/device/Pods/$sdk/NOTICES" ]]; then
+    cat "$work/device/Pods/$sdk/NOTICES" >> "$work/device/MilesWrite/ThirdPartyNotices.txt"
+  fi
+done
+build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release
        -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
        CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}")
 if [[ $mode == unsigned ]]; then
@@ -27,6 +41,7 @@ fi
 unzip -q "$work/package.ipa" -d "$work/inspect"
 app="$work/inspect/Payload/MilesWrite.app"
 plutil -lint "$app/Info.plist"
+[[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]]
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == bar.miles.MilesWrite ]]
 [[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]]
 xcrun lipo "$app/MilesWrite" -verify_arch arm64
