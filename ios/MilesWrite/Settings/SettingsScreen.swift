@@ -100,6 +100,7 @@ private struct NativeSettings: View {
     @AppStorage("showPerformanceDiagnostics") private var showDiagnostics = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("summonAssistant") private var summon = true
+    @AppStorage("metalBatchInk") private var batchInk = false
     @AppStorage("metalInk") private var metal = false
     @AppStorage("autoName") private var autoName = true
     @State private var error = ""
@@ -382,6 +383,10 @@ private struct NativeSettings: View {
             note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
             note("笔迹追踪只用本机采样预测短暂的笔尖位置，不会修改已保存的笔迹。")
             toggle("Metal 实时笔迹", $metal).disabled(lowPower)
+            if metal {
+                toggle("实验性批量笔迹计算", $batchInk).disabled(lowPower)
+                note("仅加速长笔画的批量处理。短笔画保留原路径，若显示异常可随时关闭。")
+            }
             note("设备不支持时自动使用系统图层。省电模式下暂停 Metal。")
             action("采样与笔迹追踪") { showTrace = true }
             toggle("显示性能诊断", $showDiagnostics)

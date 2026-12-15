@@ -87,3 +87,38 @@ fragment float4 milesInkFragment(InkVertex in [[stage_in]],
     const float alpha = tint.a * coverage;
     return float4(tint.rgb * alpha, alpha);
 }
+
+// Raw tips and output stamps live in separate per-frame buffers. A dirty
+// range includes its predecessor in the input, never in the output.
+static float2 ellipseSupport(InkPrimitive tip, float2 normal) {
+    float2 u = tip.pose.xy;
+    float2 v = float2(-u.y,u.x);
+    float2 axes = tip.centerRadii.zw;
+    float2 local = float2(dot(normal,u), dot(normal,v)) * axes;
+    float2 offset = axes * local / max(length(local), 1e-12f);
+    return u * offset.x + v * offset.y;
+}
+
+kernel void milesBuildBridges(const device InkPrimitive *tips [[buffer(0)]],
+                              device InkPrimitive *out [[buffer(1)]],
+                              constant uint2 &range [[buffer(2)]],
+                              uint i [[thread_position_in_grid]]) {
+    uint n = range.x + i;
+    if (n >= range.y) return;
+    InkPrimitive tip = tips[n];
+    if (n > 0) {
+        InkPrimitive prior = tips[n - 1];
+        float2 p = tip.centerRadii.xy, q = prior.centerRadii.xy;
+        float2 delta = p - q;
+        float distance = length(delta);
+        if (distance > 0.0f) {
+            float2 normal = float2(-delta.y,delta.x) / distance;
+            float2 a = ellipseSupport(prior,normal);
+            float2 b = ellipseSupport(tip,normal);
+            tip.ab = float4(q+a,q-a);
+            tip.cd = float4(p-b,p+b);
+            tip.pose.z = 1.0f;
+        }
+    }
+    out[n] = tip;
+}

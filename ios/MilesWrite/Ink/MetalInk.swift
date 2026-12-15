@@ -49,6 +49,11 @@ final class MetalInkResources: @unchecked Sendable {
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
     let buffers: [MTLBuffer]
+    let compute: MTLComputePipelineState?
+    let inputs: [MTLBuffer]
+    static func batch(_ count: Int, enabled: Bool) -> Bool {
+        enabled && count >= 32 && count <= capacity
+    }
     static let capacity = 8192
 
     init?(_ device: MTLDevice) {
@@ -77,9 +82,27 @@ final class MetalInkResources: @unchecked Sendable {
         queue = commands
         pipeline = state
         buffers = [a, b]
+        let shader = library.makeFunction(name:"milesBuildBridges")
+        compute = shader.flatMap { try? device.makeComputePipelineState(function:$0) }
+        inputs = (0..<2).compactMap { _ in device.makeBuffer(length:length,options:.storageModeShared) }
+        for input in inputs { _ = input.contents().bindMemory(to:MetalInkPrimitive.self, capacity:Self.capacity) }
         for buffer in buffers {
             _ = buffer.contents().bindMemory(to: MetalInkPrimitive.self, capacity: Self.capacity)
         }
+    }
+
+    func bridges(_ command: MTLCommandBuffer, slot:Int, start:Int, count:Int) -> Bool {
+        guard let compute, let pass = command.makeComputeCommandEncoder() else { return false }
+        var range = SIMD2(UInt32(start),UInt32(count))
+        pass.setComputePipelineState(compute)
+        pass.setBuffer(inputs[slot],offset:0,index:0)
+        pass.setBuffer(buffers[slot],offset:0,index:1)
+        pass.setBytes(&range,length:MemoryLayout.size(ofValue:range),index:2)
+        let w = compute.threadExecutionWidth
+        pass.dispatchThreadgroups(.init(width:(count-start+w-1)/w,height:1,depth:1),
+                                  threadsPerThreadgroup:.init(width:w,height:1,depth:1))
+        pass.endEncoding()
+        return true
     }
 
     func encode(_ command: MTLCommandBuffer, slot: Int, texture: MTLTexture, view: CGRect,
@@ -121,6 +144,7 @@ final class MetalInk {
     private var epoch = 0
     private var preparedBounds = CGRect.null
     private var strokeFrame: CGRect?
+    private var batchEnabled = false
 
     // Keep drawable dimensions stable through a stroke. A contact that
     // outgrows this window hands the whole path back to the chunk renderer.
@@ -261,6 +285,8 @@ final class MetalInk {
             guard contact.x.isFinite, contact.y.isFinite else { hide(); return false }
             let region = Self.region(in: canvas.bounds, around: contact, pad: UIDevice.current.userInterfaceIdiom == .pad)
             guard region.size == layer.frame.size else { hide(); return false }
+            batchEnabled = UserDefaults.standard.bool(forKey:"metalBatchInk") &&
+                !ProcessInfo.processInfo.isLowPowerModeEnabled && resources.compute != nil && resources.inputs.count == 2
             strokeFrame = region
             layer.frame = region
         }
@@ -268,16 +294,22 @@ final class MetalInk {
         // Each in-flight buffer tracks its own earliest outstanding correction.
         let start = min(model.points.count, max(0, dirty))
         for i in pending.indices { pending[i] = min(pending[i], start) }
-        let buffer = resources.buffers[slot]
+        let first = pending[slot]
+        let batch = MetalInkResources.batch(model.points.count-first,enabled:batchEnabled)
+        let buffer = batch ? resources.inputs[slot] : resources.buffers[slot]
         let entries = buffer.contents().assumingMemoryBound(to: MetalInkPrimitive.self)
         var prior: InkModel.Nib?
-        for i in pending[slot]..<model.points.count {
+        for i in (batch ? max(0,first-1) : first)..<model.points.count {
             let nib = model.nib(model.points[i])
-            guard let primitive = MetalInkPrimitive(model, index: i, previousNib: prior, currentNib: nib),
+            guard let primitive = MetalInkPrimitive(model, index: i, previousNib: prior, currentNib: nib, tipOnly:batch),
                   Self.contains(primitive, zoom: model.zoom, frame: frame, viewport: canvas.bounds)
             else { hide(); return false }
             entries[i] = primitive
             prior = nib
+        }
+        if batch && !resources.bridges(command,slot:slot,start:first,count:model.points.count) {
+            hide()
+            return false
         }
         pending[slot] = model.points.count
 
