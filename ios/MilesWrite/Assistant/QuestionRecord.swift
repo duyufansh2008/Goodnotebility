@@ -46,8 +46,7 @@ extension TutorMistake {
     var needsEvidence: Bool {
         let text = comparisonText
         if text.isEmpty || prompt.utf16.count >= 1800 { return true }
-        if text.range(of: #"(?i)^(?:我(?:的答案|做的|写的|算的)?(?:是|做得)?对|这|這|看图|看圖|如图|如圖|图中|圖中|帮我|幫我|请总结附件|原题照片|原題照片|original photo|problem photo|圈选笔迹|圈選筆跡|selected ink|check my|is (this|my)|what about this|please summarize the attachment)"#, options: .regularExpression) != nil,
-           text.range(of: #"[=+×÷*/^]"#, options: .regularExpression) == nil { return true }
+        if text.range(of: #"(?i)^(?:(?:请|請)(?:你)?(?:帮我|幫我|解答|看看)|please (?:help|solve this|check)|我(?:的答案|做的|写的|算的)?(?:是|做得)?对|这|這|看图|看圖|如图|如圖|图中|圖中|帮我|幫我|请总结附件|原题照片|原題照片|original photo|problem photo|圈选笔迹|圈選筆跡|selected ink|check my|is (this|my)|what about this|please summarize the attachment)"#, options: .regularExpression) != nil { return true }
         return text.count < 5 && text.range(of: #"[0-9=+×÷*/^]"#, options: .regularExpression) == nil
     }
 
@@ -142,7 +141,8 @@ struct QuestionExtraction {
         ["手写提取","手寫提取","我的解答","学生作答","學生作答","学生解答","學生解答","student work","student's work","student answer","handwriting","your work"],
         ["错因","錯因","错在哪里","錯在哪裡","mistake","error","cause"],
         ["订正","訂正","correction","correct solution"],
-        ["知识点","知識點","topic","concept"]
+        ["知识点","知識點","topic","concept"],
+        ["solution","explanation","answer","解答","解析","答案","解题过程","解題過程","讲解","講解"]
     ]
 
     static func parse(_ answer: String) -> [Self] {
@@ -176,6 +176,7 @@ struct QuestionExtraction {
                 }) else { continue }
                 finish()
                 if index == 0 && record.problem != nil { records.append(record); record = Self() }
+                if index == 5 { field = nil; matched = true; break }
                 field = index
                 let value = String(heading.dropFirst(name.count)).trimmingCharacters(in: trim)
                 if !value.isEmpty { lines.append(value) }

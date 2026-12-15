@@ -759,7 +759,7 @@ extension TutorProvider {
            ["inspect", "search", "read_pages", "edit", "text", "sheet", "diagram", "previous"].contains(kind) {
             return try operation(kind, object)
         }
-        return try TutorStream.external(text: text)
+        return try TutorStream.external(text: answer)
     }
 
     static func respond(_ profile: TutorProfile, naming: Bool, body: TutorJSON,

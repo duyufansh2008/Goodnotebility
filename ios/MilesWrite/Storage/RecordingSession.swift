@@ -100,6 +100,7 @@ final class RecordingSession: ObservableObject {
     private var targetID = ""
     private var appendID: String?
     private var durationBefore = 0.0
+    private var captureStarted = Date.distantFuture
     private var previousPartial = false
     private var lastInk: String?
     private var index: RecordingInkMap?
@@ -277,7 +278,7 @@ final class RecordingSession: ObservableObject {
     private func start(append: Bool, board: CanvasController, anchor: URL) {
         let old = append ? item : nil
         close()
-        let capture = AudioCapture(directory: anchor)
+        let capture = AudioCapture(directory: anchor, existing: old?.recording?.duration ?? 0)
         targetID = UUID().uuidString
         let token = targetID
         startPoint = board.boardCenter
@@ -316,6 +317,7 @@ final class RecordingSession: ObservableObject {
                 recognize(.microphone(samples), liveID: token)
             }
             audio = capture
+            captureStarted = Date()
             try capture.start()
             capturing = true; paused = false
             if let old {
@@ -342,7 +344,7 @@ final class RecordingSession: ObservableObject {
     func togglePause() {
         guard let audio else { return }
         do {
-            if paused { try AVAudioSession.sharedInstance().setActive(true); try audio.resume() }
+            if paused { try AVAudioSession.sharedInstance().setActive(true); try audio.resume(); captureStarted = Date() }
             else { audio.pause(); try? checkpoint() }
             paused.toggle()
         } catch { self.error = error.localizedDescription }
@@ -354,7 +356,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func wrote(_ stroke: PKStroke) {
-        guard capturing, !paused else { return }
+        guard capturing, !paused, stroke.path.creationDate >= captureStarted else { return }
         let time = max(0, elapsed - (stroke.path.last?.timeOffset ?? 0))
         if ink[stroke.groupKey] == nil { ink[stroke.groupKey] = time }
     }
@@ -420,7 +422,14 @@ final class RecordingSession: ObservableObject {
         let pending = PendingTranscription(id: item.id, take: targetID, firstClip: recording.clips.count,
                                            previousPartial: previousPartial)
         recording.take = targetID
-        recording.clips += clips
+        // AAC padding, or a draft written by an older version, can cross midnight.
+        var end = offset
+        for clip in clips {
+            let length = min(clip.duration, 86400 - end)
+            guard length > 0 else { break }
+            recording.clips.append(length == clip.duration ? clip : .init(duration: length, audio: clip.audio))
+            end += length
+        }
         recording.peaks += peaks
         let total = recording.duration
         recording.ink.merge(ink.mapValues { min(total, $0 + offset) }) { old, _ in old }

@@ -1,10 +1,21 @@
 import type {PageFrame} from './documents';
-import {comparePaint,drawStroke,type Stroke,type BookAnchor} from '../ink/ink';
-import {rotatePoint} from '../canvas/rotation';
+import {comparePaint,drawStroke,strokeBounds,type Stroke,type BookAnchor} from '../ink/ink';
+import {rotatePoint,rotatedBounds} from '../canvas/rotation';
 
 export function pdfAnchor(frame:PageFrame):BookAnchor{
   const {doc,rect,index,page}=frame;
   return {id:doc.id,page:index+1,...rotatePoint(doc,rect.x,rect.y),rotation:doc.rotation??0,scale:page.width/640};
+}
+
+// Match the scale and rotation used to draw the original page-local annotation.
+export function annotationBounds(stroke:Stroke,target:Pick<BookAnchor,'x'|'y'|'rotation'|'scale'>){
+  const from=stroke.book;
+  if(!from || !(from.scale>0))return;
+  const box=strokeBounds(stroke),k=target.scale/from.scale;
+  return rotatedBounds({...target,rotation:target.rotation-from.rotation},{
+    x:target.x+(box.x-from.x)*k,y:target.y+(box.y-from.y)*k,
+    right:target.x+(box.right-from.x)*k,bottom:target.y+(box.bottom-from.y)*k
+  });
 }
 
 export function pageMarks(strokes:Iterable<Stroke>){

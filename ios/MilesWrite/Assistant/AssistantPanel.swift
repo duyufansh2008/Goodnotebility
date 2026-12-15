@@ -78,6 +78,7 @@ struct AssistantPanel: View {
     @State private var confirmFormula = false
     @State private var following = true
     @State private var interrupted = ""
+    @State private var partialCitations = TutorCitationHistory()
     @State private var mediaSeconds: Double?
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
@@ -798,6 +799,8 @@ struct AssistantPanel: View {
         let searchEnabled = includeBoard && !textOnly && selection == nil
         let workspaceSearch = searchEnabled && inspect
         interrupted = ""
+        let retained = outgoing.previousAnswer.isEmpty ? TutorCitationHistory() : partialCitations
+        partialCitations = retained
         partial = outgoing.previousAnswer
         edit = nil
         if input == nil {
@@ -900,6 +903,7 @@ struct AssistantPanel: View {
                 summary = memory.guidance(patterns ?? [], question: question)
             }
             let contextNotes = [includeMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
+            try retained.validate(blocks())
             let available = searchEnabled ? blocks() : []
             let area = viewport()
             let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: area)
@@ -948,10 +952,14 @@ struct AssistantPanel: View {
                 if !study.isEmpty { body["study"] = study }
                 if !catalog.items.isEmpty || !catalog.excerpts.isEmpty { body["board"] = catalog.json }
                 if answerFromReads { body["answerFromReads"] = true }
+                var combined = retained
+                let labels = try combined.merge(catalog)
+                let citations = combined
                 let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
                     if !Task.isCancelled && delivery.pending?.id == outgoing.id {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
-                        let visible = catalog.citedAnswer(TutorFocus.clean(progress))
+                        let visible = catalog.citedAnswer(TutorFocus.clean(progress), labels: labels)
+                        partialCitations = citations
                         partial = outgoing.joined(visible).tutorLimit(64_000)
                         status = "回答中"
                     }
@@ -1008,7 +1016,8 @@ struct AssistantPanel: View {
                         }
                     }
                 }
-                if reply.proposal == nil { answer = catalog.citedAnswer(answer) }
+                try retained.validate(blocks())
+                if reply.proposal == nil { answer = catalog.citedAnswer(answer, labels: labels) }
                 let marked = selection?.correction(in: answer)
                 if selection != nil { answer = TutorFocus.clean(answer) }
                 guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
@@ -1021,8 +1030,8 @@ struct AssistantPanel: View {
                     diagram = try JSONDecoder().decode(TutorDiagram.self, from: JSONSerialization.data(withJSONObject: paths))
                 } else if reply.proposal?["kind"] as? String == "previous" { diagram = thread.turns.last?.diagram }
                 let turn = TutorTurn(id: outgoing.id, question: question, answer: answer,
-                                     sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + catalog.sources, output: output,
-                                     references: catalog.references, isEdit: edit != nil, providerID: route.providerID,
+                                     sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + citations.references.map(\.label), output: output,
+                                     references: citations.references, isEdit: edit != nil, providerID: route.providerID,
                                      snippets: catalog.excerpts, anchor: marked ?? selection?.ink.bounds, diagram: diagram,
                                      sourceFocusID: selection?.id,
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),
