@@ -328,6 +328,8 @@ private struct BoardHistoryPanel: View {
     @ObservedObject var account: CloudAccount
     @State private var history: [Library.History] = []
     @State private var selected: Library.History?
+    @State private var preview: Library.Preview?
+    @State private var previewFailed = false
     @State private var confirming = false
     @State private var notice = ""
     @Environment(\.dismiss) private var dismiss
@@ -350,7 +352,6 @@ private struct BoardHistoryPanel: View {
             ForEach(history) { entry in
                 Button {
                     selected = entry
-                    confirming = true
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(entry.created.formatted(date: .abbreviated, time: .standard))
@@ -362,14 +363,57 @@ private struct BoardHistoryPanel: View {
         }
         .navigationTitle("历史版本")
         .onAppear { load() }
-        .onChange(of: account.generation) { _, _ in history.removeAll(); dismiss() }
-        .confirmationDialog("另存到当前空间？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("恢复为本机副本") {
-                guard let selected else { return }
-                do { try account.restore(selected); notice = account.message }
-                catch { notice = error.localizedDescription }
+        .onChange(of: account.generation) { _, _ in
+            preview = nil
+            selected = nil
+            history.removeAll()
+            dismiss()
+        }
+        .sheet(item: $selected, onDismiss: { preview = nil; previewFailed = false }) { entry in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(entry.created.formatted(date: .abbreviated, time: .standard)).font(.headline)
+                        Text(reason(entry.reason)).foregroundStyle(.secondary)
+                        if let preview {
+                            Image(uiImage: preview.image).resizable().scaledToFit()
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25)))
+                                .accessibilityLabel("保存位置的笔迹预览")
+                            Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {
+                                GridRow { Text("版本"); Text("笔画"); Text("对象") }.foregroundStyle(.secondary)
+                                GridRow { Text("所选版本"); Text(String(preview.ink)); Text(String(preview.objects)) }
+                                if let ink = preview.savedInk, let objects = preview.savedObjects {
+                                    GridRow { Text("当前已保存"); Text(String(ink)); Text(String(objects)) }
+                                }
+                            }.monospacedDigit()
+                            Text("仅预览保存位置附近的内容。恢复会新建本机副本。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if previewFailed {
+                            ContentUnavailableView("无法预览这个版本", systemImage: "doc.badge.ellipsis")
+                        } else { ProgressView() }
+                    }.padding()
+                }
+                .navigationTitle("版本预览").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { selected = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("恢复为本机副本") { confirming = true }.disabled(preview == nil)
+                    }
+                }
+                .confirmationDialog("另存到当前空间？", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("恢复为本机副本") {
+                        do { try account.restore(entry); notice = account.message }
+                        catch { notice = error.localizedDescription }
+                        selected = nil
+                    }
+                    Button("取消", role: .cancel) {}
+                }
+                .task(id: entry.id) {
+                    do { preview = try await account.preview(entry) }
+                    catch { if !Task.isCancelled { previewFailed = true } }
+                }
             }
-            Button("取消", role: .cancel) {}
         }
     }
 

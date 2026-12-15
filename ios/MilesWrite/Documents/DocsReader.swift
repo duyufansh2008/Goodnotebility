@@ -8,6 +8,7 @@ struct DocumentReader: View {
     @Binding var block: BoardBlock
     var initialSeconds: Double? = nil
     var drawing = PKDrawing()
+    var reference: ((BoardBlock) -> Void)?
     var commitMarkup: ((BoardBlock) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
@@ -25,6 +26,8 @@ struct DocumentReader: View {
 
     @State private var showOriginal = false
     @State private var navigator = false
+    @State private var previousPage: Int?
+    @State private var pdfPosition = ReaderPosition()
     @AppStorage("readerFontSize") private var readerFontSize = 19.0
     private var count: Int { pdf?.pageCount ?? block.webPages?.count ?? chapters.count }
     private var paired: Bool { Documents.paired(block.mode) }
@@ -37,7 +40,7 @@ struct DocumentReader: View {
         NavigationStack {
             Group {
                 if let pdf {
-                    PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:])
+                    PDFReader(document: pdf, page: $block.page, mode: block.mode, ink: block.pageInk ?? [:], position: pdfPosition)
                         .id(block.mode + revision.uuidString)
                 } else if let player {
                     DocumentVideo(player: player)
@@ -79,6 +82,11 @@ struct DocumentReader: View {
                     if block.supportsMarkup && count > 0 && !showOriginal {
                         Button { beginMarkup(at: block.page) } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
                         Menu {
+                            if block.kind == .pdf, let reference {
+                                Button("在参考窗口打开", systemImage: "rectangle.on.rectangle") {
+                                    reference(block)
+                                }
+                            }
                             Picker("阅读方式", selection: $block.mode) {
                                 Text("单页").tag("single")
                                 Text("双页").tag("double")
@@ -123,7 +131,13 @@ struct DocumentReader: View {
                 if count > 1 && !showOriginal { rail }
             }
             .sheet(isPresented: $navigator) {
-                DocumentNavigator(block: $block, count: count, chapters: chapters, pdf: pdf)
+                DocumentNavigator(block: $block, count: count, chapters: chapters) { index in
+                    if index != block.page {
+                        previousPage = block.page
+                        pdfPosition.capture()
+                        block.page = index
+                    }
+                }
             }
             .sheet(isPresented: $takingNote) {
                 NavigationStack {
@@ -177,6 +191,13 @@ struct DocumentReader: View {
 
     private var rail: some View {
         HStack(spacing: 12) {
+            if let previousPage, (0..<count).contains(previousPage) {
+                Button {
+                    block.page = previousPage
+                    self.previousPage = nil
+                    pdfPosition.restore()
+                } label: { Label("返回跳转前的位置", systemImage: "arrow.uturn.backward.circle.fill") }
+            }
             Button { navigator = true } label: { Label("目录", systemImage: "list.bullet") }
             Button {
                 var bookmarks = block.bookmarks ?? []
@@ -314,11 +335,30 @@ private struct QuickReader: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
 }
 
+@MainActor
+private final class ReaderPosition {
+    weak var view: PDFView?
+    private var destination: PDFDestination?
+    private var scale: CGFloat = 0
+    func capture() {
+        destination = view?.currentDestination
+        scale = view?.scaleFactor ?? 0
+    }
+    func restore() {
+        defer { destination = nil }
+        guard let view, let destination, let page = destination.page,
+              page.document === view.document, scale > 0 else { return }
+        view.scaleFactor = scale
+        view.go(to: destination)
+    }
+}
+
 private struct PDFReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var page: Int
     let mode: String
     let ink: [Int: Data]
+    let position: ReaderPosition
 
     final class Coordinator: NSObject, PDFPageOverlayViewProvider {
         let selection: Binding<Int>
@@ -361,6 +401,7 @@ private struct PDFReader: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator($page, ink) }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
+        position.view = view
         view.displayMode = mode == "double" ? .twoUpContinuous : mode == "flip" ? .twoUp : .singlePageContinuous
         view.displaysAsBook = false
         view.pageOverlayViewProvider = context.coordinator
@@ -610,7 +651,9 @@ private struct DocumentNavigator: View {
     @Binding var block: BoardBlock
     let count: Int
     let chapters: [String]
-    let pdf: PDFDocument?
+    let jump: (Int) -> Void
+    @AppStorage("readerThumbnails") private var thumbnails = true
+    @State private var summaries = ReaderSummaries()
     @Environment(\.dismiss) private var dismiss
     @State private var filter = 0
     @State private var query = ""
@@ -627,40 +670,76 @@ private struct DocumentNavigator: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            VStack(spacing: 8) {
                 Picker("目录", selection: $filter) {
                     Text("页码").tag(0)
                     Text("书签").tag(1)
                     Text("批注").tag(2)
                     if block.chapterNames?.isEmpty == false { Text("章节").tag(3) }
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.segmented).padding(.horizontal)
                 if searching { ProgressView() }
-                ForEach(indices, id: \.self) { index in
-                    Button {
-                        block.page = index
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text("第 \(index + 1) 页").monospacedDigit()
-                            if let title = block.chapterNames?[index] { Text(title).fontWeight(.medium).lineLimit(1) }
-                            else if let note = block.notes[index], !note.isEmpty { Text(note).foregroundStyle(.secondary).lineLimit(1) }
-                            else if chapters.indices.contains(index), !chapters[index].hasPrefix("\u{2}") {
-                                Text(String(chapters[index].prefix(90))).foregroundStyle(.secondary).lineLimit(1)
-                            } else if let page = pdf?.page(at: index) {
-                                Text(String((page.string ?? "").prefix(90))).foregroundStyle(.secondary).lineLimit(1)
+                if indices.isEmpty && !searching {
+                    ContentUnavailableView("没有符合条件的页面", systemImage: "doc.text.magnifyingglass")
+                } else {
+                    ScrollViewReader { proxy in
+                        Group {
+                            if block.kind == .pdf && thumbnails {
+                                ScrollView {
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 210), spacing: 16)],
+                                              spacing: 20) {
+                                        ForEach(indices, id: \.self) { index in
+                                            Button { select(index) } label: {
+                                                ReaderThumbnail(block: block, index: index)
+                                            }.buttonStyle(.plain).id(index)
+                                        }
+                                    }.padding()
+                                }.background(Color(uiColor: .systemGroupedBackground))
+                            } else {
+                                List(indices, id: \.self) { index in
+                                    Button { select(index) } label: { row(index) }.id(index)
+                                }
                             }
-                            Spacer()
-                            if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
-                            if block.bookmarks?.contains(index) == true { Image(systemName: "bookmark.fill") }
-                            if block.page == index { Image(systemName: "checkmark") }
-                        }
+                        }.onAppear { proxy.scrollTo(block.page, anchor: .center) }
+                         .onChange(of: thumbnails) { _, _ in proxy.scrollTo(block.page, anchor: .center) }
                     }
                 }
             }
             .navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar {
+                if block.kind == .pdf {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { thumbnails.toggle() } label: {
+                            if thumbnails { Label("文字列表", systemImage: "list.bullet") }
+                            else { Label("缩略图", systemImage: "square.grid.2x2") }
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
             .searchable(text: $query, prompt: "搜索")
             .task(id: query) { await search() }
+        }
+    }
+
+    private func select(_ index: Int) {
+        jump(index)
+        dismiss()
+    }
+
+    private func row(_ index: Int) -> some View {
+        HStack {
+            Text("第 \(index + 1) 页").monospacedDigit()
+            if let title = block.chapterNames?[index] { Text(title).fontWeight(.medium).lineLimit(1) }
+            else if let note = block.notes[index], !note.isEmpty { Text(note).foregroundStyle(.secondary).lineLimit(1) }
+            else if chapters.indices.contains(index), !chapters[index].hasPrefix("\u{2}") {
+                Text(String(chapters[index].prefix(90))).foregroundStyle(.secondary).lineLimit(1)
+            } else if block.kind == .pdf {
+                PageSummary(source: summaries, bytes: block.data, index: index)
+            }
+            Spacer()
+            if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
+            if block.bookmarks?.contains(index) == true { Image(systemName: "bookmark.fill") }
+            if block.page == index { Image(systemName: "checkmark") }
         }
     }
 
@@ -689,5 +768,151 @@ private struct DocumentNavigator: View {
         }
         let results = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if !Task.isCancelled { hits = results; searching = false }
+    }
+}
+
+// One short-lived document for text previews. PDFKit views never share their
+// mutable PDFDocument with the background reader.
+private actor ReaderSummaries {
+    private var document: PDFDocument?
+    private var values = [Int: String]()
+    func summary(_ index: Int, bytes: Data?) -> String {
+        if let value = values[index] { return value }
+        guard !Task.isCancelled else { return "" }
+        if document == nil { document = try? Documents.document(bytes) }
+        let value = String((document?.page(at: index)?.string ?? "").prefix(90))
+        values[index] = value
+        return value
+    }
+}
+
+private struct PageSummary: View {
+    let source: ReaderSummaries
+    let bytes: Data?
+    let index: Int
+    @State private var value = ""
+    var body: some View {
+        Text(value).foregroundStyle(.secondary).lineLimit(1)
+            .task(id: index) {
+                let text = await source.summary(index, bytes: bytes)
+                if !Task.isCancelled { value = text }
+            }
+    }
+}
+
+private struct ReaderThumbnail: View {
+    let block: BoardBlock
+    let index: Int
+    @State private var image: UIImage?
+    @State private var failed = false
+    private var current: Bool { index == block.page }
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                Color.white
+                if let image { Image(uiImage: image).resizable().scaledToFit() }
+                else if failed { Image(systemName: "doc.badge.ellipsis").foregroundStyle(.gray) }
+                else { ProgressView().tint(.gray) }
+            }
+            .aspectRatio(0.74, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(current ? Color.accentColor : .secondary.opacity(0.22), lineWidth: current ? 3 : 1))
+            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+            HStack(spacing: 5) {
+                Text("第 \(index + 1) 页").monospacedDigit().lineLimit(1)
+                if block.pageInk?[index] != nil { Image(systemName: "pencil.tip").accessibilityLabel("批注") }
+                if block.bookmarks?.contains(index) == true { Image(systemName: "bookmark.fill").accessibilityLabel("书签") }
+            }.font(.subheadline).foregroundStyle(current ? Color.accentColor : Color.primary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .task(id: index) {
+            guard image == nil else { return }
+            do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+            var leaf = block
+            leaf.page = index
+            leaf.mode = "single"
+            let result = await DocumentRasterizer.shared.image(leaf, preferredEdge: 320)
+            guard !Task.isCancelled else { return }
+            failed = result == nil
+            image = result
+        }
+        .onDisappear { image = nil }
+    }
+}
+
+/// The scene restoration payload is a random ticket only. A reference cannot
+/// re-open a private file on launch or write page changes back to the original.
+@MainActor
+struct ReferenceWindow: View {
+    private struct Snapshot {
+        let item: BoardBlock
+        let book: UUID
+        let workspace: String
+        let generation: UInt64
+    }
+    private static var waiting: [UUID: Snapshot] = [:]
+    static func offer(_ item: BoardBlock, book: UUID, workspace: String, generation: UInt64) -> UUID {
+        let id = UUID()
+        waiting[id] = Snapshot(item: item, book: book, workspace: workspace, generation: generation)
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            waiting[id] = nil
+        }
+        return id
+    }
+
+    let ticket: UUID?
+    @ObservedObject var library: Library
+    @ObservedObject var account: CloudAccount
+    @State private var snapshot: Snapshot?
+    @State private var pdf: PDFDocument?
+    @State private var page = 0
+    @State private var position = ReaderPosition()
+    @State private var loading = true
+    @Environment(\.dismiss) private var dismiss
+
+    private func authorized(_ value: Snapshot) -> Bool {
+        !account.workspaceLocked && value.workspace == library.workspace &&
+        value.generation == account.generation && library.books.contains { $0.id == value.book && !$0.archived }
+    }
+    private var valid: Bool { snapshot.map(authorized) == true }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if valid, let snapshot, let pdf {
+                    PDFReader(document: pdf, page: $page, mode: "single",
+                              ink: snapshot.item.pageInk ?? [:], position: position)
+                        .navigationTitle(snapshot.item.title)
+                        .safeAreaInset(edge: .bottom) {
+                            HStack {
+                                Text("只读快照").foregroundStyle(.secondary)
+                                if pdf.pageCount > 1 {
+                                    Slider(value: Binding(get: { Double(page) }, set: { page = Int($0) }),
+                                           in: 0...Double(pdf.pageCount - 1), step: 1)
+                                    .accessibilityLabel("页码")
+                                }
+                                Text("\(page + 1) / \(pdf.pageCount)").monospacedDigit()
+                            }.padding().background(.regularMaterial)
+                        }
+                } else if loading { ProgressView() }
+                else { ContentUnavailableView("请从画板重新打开参考资料", systemImage: "doc") }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { dismiss() } }
+        }
+        .privacySensitive()
+        .task(id: ticket) {
+            defer { loading = false }
+            guard let ticket, let value = Self.waiting.removeValue(forKey: ticket), authorized(value),
+                  let document = try? Documents.document(value.item.data) else { return }
+            page = min(max(value.item.page, 0), document.pageCount - 1)
+            snapshot = value
+            pdf = document
+        }
+        .onChange(of: valid) { _, allowed in
+            if !allowed { snapshot = nil; pdf = nil; dismiss() }
+        }
     }
 }

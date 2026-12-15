@@ -100,7 +100,7 @@ struct Recording: Codable, Equatable {
 struct RecordingError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
+    var errorDescription: String? { NSLocalizedString(message, comment: "") }
 }
 
 /// The input tap only copies a buffer. Conversion, AAC and file I/O run on the
@@ -145,13 +145,13 @@ final class AudioCapture: @unchecked Sendable {
         node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) { [weak self] buffer, _ in
             guard let self else { return }
             guard self.pending.wait(timeout: .now()) == .success else {
-                self.queue.async { self.fail("录音写入跟不上，已保留已录部分。") }
+                self.queue.async { self.fail(String(localized: "录音写入跟不上，已保留已录部分。")) }
                 return
             }
             guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
                   let input = buffer.floatChannelData, let output = copy.floatChannelData else {
                 self.pending.signal()
-                self.queue.async { self.fail("无法读取麦克风") }
+                self.queue.async { self.fail(String(localized: "无法读取麦克风")) }
                 return
             }
             copy.frameLength = buffer.frameLength

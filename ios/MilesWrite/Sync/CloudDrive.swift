@@ -65,7 +65,10 @@ struct CloudDrive {
         switch http.statusCode {
         case 200..<300: break
         case 308 where contentRange != nil: break // Drive Resume Incomplete, never follow as a redirect
-        case 410: throw CloudFailure.conflict
+        case 404, 410:
+            if contentRange != nil { throw ResumeError.expired }
+            if http.statusCode == 410 { throw CloudFailure.conflict }
+            throw CloudFailure.invalid
         case 408, 429, 500...599: throw CloudFailure.transient
         case 401, 403: throw CloudFailure.service(String(localized: "Google Drive 拒绝访问，请检查授权或可用空间。"))
         default: throw CloudFailure.service(String(localized: "Google Drive 请求失败，请检查授权、存储空间或网络连接"))
@@ -170,35 +173,95 @@ struct CloudDrive {
             let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id")!
             data = try await transfer(url, method: "POST", data: body, type: "multipart/related; boundary=" + boundary).0
         } else {
-            let url = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
-            let (_, response) = try await transfer(url, method: "POST", data: description, contentSize: pack.count)
-            guard let value = response.value(forHTTPHeaderField: "Location"), let destination = URL(string: value),
-                  destination.path == "/upload/drive/v3/files" else { throw CloudFailure.invalid }
-            // Google requires 256 KiB multiples before the last chunk. A
-            // stalled PUT therefore holds at most one MiB and has a short
-            // independent deadline. Do not advance on partial acknowledgments.
-            var offset = 0
-            while true {
-                try Task.checkCancellation()
-                let end = min(offset + 1024 * 1024, pack.count)
-                let range = "bytes \(offset)-\(end - 1)/\(pack.count)"
-                let (reply, response) = try await transfer(destination, method: "PUT",
-                    data: pack.subdata(in: offset..<end), contentRange: range)
-                if end == pack.count {
-                    guard response.statusCode != 308 else { throw CloudFailure.transient }
-                    data = reply
-                    break
-                }
-                guard response.statusCode == 308,
-                      response.value(forHTTPHeaderField: "Range") == "bytes=0-\(end - 1)" else {
-                    throw CloudFailure.transient
-                }
-                offset = end
-                await progress?(end * 100 / pack.count)
-            }
+            data = try await resumable(pack, metadata: description, progress: progress)
         }
+        try Self.requireFileID(data)
+    }
+
+    private enum ResumeError: Error { case expired }
+
+    private static func requireFileID(_ data: Data) throws {
         guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = file["id"] as? String, !id.isEmpty else { throw CloudFailure.invalid }
+    }
+
+    static func sessionURL(_ value: String) -> URL? {
+        guard let url = URL(string: value), url.scheme == "https", url.host == "www.googleapis.com",
+              url.port == nil, url.user == nil, url.password == nil, url.fragment == nil,
+              url.path == "/upload/drive/v3/files", url.query?.isEmpty == false else { return nil }
+        return url
+    }
+
+    static func received(_ range: String?, total: Int) throws -> Int {
+        guard let range else { return 0 }
+        guard range.hasPrefix("bytes=0-"), let last = Int(range.dropFirst(8)),
+              last >= 0, last < total - 1, range == "bytes=0-\(last)" else { throw CloudFailure.invalid }
+        return last + 1
+    }
+
+    // Session URLs are short-lived capabilities. Store only under file protection
+    // in a non-backed-up cache, scoped by account and the exact serialized batch.
+    private func resumable(_ pack: Data, metadata: Data, progress: (@MainActor (Int) -> Void)?) async throws -> Data {
+        func hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        let dir = URL.cachesDirectory.appending(path: "DriveSessions/" + hex(Data(grant.subject.utf8)), directoryHint: .isDirectory)
+        let record = dir.appending(path: hex(pack))
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let expiry = Date().addingTimeInterval(-6 * 86400)
+        if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            for file in files {
+                if let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                   date < expiry { try? fm.removeItem(at: file) }
+            }
+        }
+        let saved = (try? String(contentsOf: record, encoding: .utf8)).flatMap(Self.sessionURL)
+        let start = URL(string: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id")!
+        for attempt in 0...1 {
+            do {
+                let destination: URL
+                var offset = 0
+                if attempt == 0, let saved {
+                    destination = saved
+                    let (body, response) = try await transfer(saved, method: "PUT", data: Data(),
+                                                            contentRange: "bytes */\(pack.count)")
+                    if response.statusCode != 308 {
+                        try Self.requireFileID(body)
+                        try? fm.removeItem(at: record)
+                        return body
+                    }
+                    offset = try Self.received(response.value(forHTTPHeaderField: "Range"), total: pack.count)
+                    await progress?(offset * 100 / pack.count)
+                } else {
+                    let (_, response) = try await transfer(start, method: "POST", data: metadata, contentSize: pack.count)
+                    guard let value = response.value(forHTTPHeaderField: "Location"), let url = Self.sessionURL(value)
+                    else { throw CloudFailure.invalid }
+                    destination = url
+                    try? Data(value.utf8).write(to: record, options: [.atomic, .completeFileProtection])
+                }
+                while offset < pack.count {
+                    try Task.checkCancellation()
+                    let end = min(offset + 1024 * 1024, pack.count)
+                    let (reply, response) = try await transfer(destination, method: "PUT",
+                        data: pack.subdata(in: offset..<end), contentRange: "bytes \(offset)-\(end - 1)/\(pack.count)")
+                    if response.statusCode != 308 {
+                        guard end == pack.count else { throw CloudFailure.invalid }
+                        try Self.requireFileID(reply)
+                        try? fm.removeItem(at: record)
+                        return reply
+                    }
+                    let next = try Self.received(response.value(forHTTPHeaderField: "Range"), total: pack.count)
+                    guard next == end else { throw CloudFailure.transient }
+                    offset = next
+                    await progress?(offset * 100 / pack.count)
+                }
+            } catch ResumeError.expired {
+                try? fm.removeItem(at: record)
+            } catch CloudFailure.invalid {
+                try? fm.removeItem(at: record)
+                throw CloudFailure.invalid
+            }
+        }
+        throw CloudFailure.transient
     }
 
     func upload(_ packs: [Data], progress: (@MainActor (Int) -> Void)? = nil) async throws {

@@ -72,12 +72,13 @@ struct QuestionTile: View {
 }
 
 private enum QuestionSheet: Identifiable {
-    case edit(TutorMistake, Bool), review(TutorMistake), index, settings, note(BoardBlock)
+    case edit(TutorMistake, Bool), review(TutorMistake), index, concepts, settings, note(BoardBlock)
     var id: String {
         switch self {
         case .edit(let card, _): "edit-" + card.faceID
         case .review(let card): card.faceID
         case .index: "index"
+        case .concepts: "concepts"
         case .settings: "settings"
         case .note(let block): block.id
         }
@@ -241,6 +242,7 @@ struct QuestionBoard: View {
                 .accessibilityIdentifier("questions-add").disabled(!loaded)
             Menu {
                 Button("添加文字", systemImage: "textformat") { sheet = .note(BoardBlock(kind: .text)) }
+                Button("知识点关联图", systemImage: "point.3.connected.trianglepath.dotted") { sheet = .concepts }
                 Button("收录与历史", systemImage: "clock.arrow.circlepath") { sheet = .settings }
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await reload() } }
             } label: { Label("更多", systemImage: "ellipsis.circle") }.disabled(!loaded)
@@ -347,12 +349,19 @@ struct QuestionBoard: View {
                 Group {
                     switch page {
                     case .index: catalog
+                    case .concepts:
+                        ConceptMap(cards: matches, locate: { item in
+                            sheet = nil
+                            focus(item)
+                        }, ask: { prompt in
+                            if close() { compose(prompt) }
+                        })
                     case .settings: settings
                     case .review(let card):
                         TutorCardReview(card: card, workspace: scope, locate: { go(card.origin) }, variation: {
                             if close() { compose(card.variant) }
                         }, save: { revised in save(previous: card, next: revised) },
-                        remove: { save(previous: card, next: nil) }, sourceAction: go)
+                        remove: { save(previous: card, next: nil) }, sourceAction: { go($0) }, listen: { go(card.origin, listen: true) })
                     default: EmptyView()
                     }
                 }
@@ -534,13 +543,13 @@ struct QuestionBoard: View {
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY), animated: !reduceMotion)
     }
 
-    private func go(_ source: QuestionSource) {
+    private func go(_ source: QuestionSource, listen: Bool = false) {
         guard let item = library.books.first(where: { $0.id == source.book && !$0.archived }) else {
             error = String(localized: "原画板已移走或已归档。")
             return
         }
         let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds)) }
+        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, reviewInk: listen)) }
     }
 
     private func close() -> Bool {
@@ -651,6 +660,116 @@ private struct QuestionNote: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { commit(block) }.disabled(block.text.tutorTrim.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+/// Local evidence only. A link means the two subjects occur in the same
+/// exercise; the app never infers a prerequisite or sends question text.
+struct QuestionLinks {
+    private(set) var members = [String: [Int]]()
+    private(set) var edges = [String: [String: Int]]()
+    init(_ cards: [TutorMistake]) {
+        for (index, card) in cards.enumerated() {
+            if Task.isCancelled { return }
+            let text = [card.topic, card.tag ?? "", card.prompt.tutorLimit(320), card.reason.tutorLimit(120)].joined(separator: " ")
+            var names = Set(StudyConcept.allCases.compactMap { concept in
+                concept.terms.contains(where: { text.localizedCaseInsensitiveContains($0) }) ? concept.rawValue : nil
+            })
+            for value in [card.topic, card.tag ?? ""] {
+                let name = value.tutorTrim
+                guard !name.isEmpty, name.count <= 32 else { continue }
+                names.insert(StudyConcept.find(name)?.rawValue ?? name)
+            }
+            for name in names {
+                members[name, default: []].append(index)
+                for other in names where other != name { edges[name, default: [:]][other, default: 0] += 1 }
+            }
+        }
+    }
+    var topics: [String] {
+        members.keys.sorted {
+            let a = members[$0]?.count ?? 0, b = members[$1]?.count ?? 0
+            return a == b ? $0 < $1 : a > b
+        }
+    }
+    func neighbors(_ topic: String) -> [String] {
+        let counts = edges[topic] ?? [:]
+        return counts.keys.sorted {
+            let a = counts[$0] ?? 0, b = counts[$1] ?? 0
+            return a == b ? $0 < $1 : a > b
+        }
+    }
+}
+
+private struct ConceptMap: View {
+    let cards: [TutorMistake]
+    let locate: (TutorMistake) -> Void
+    let ask: (String) -> Void
+    @State private var graph: QuestionLinks?
+    @State private var selection = ""
+    @State private var related: String?
+    @State private var snapshot = [TutorMistake]()
+
+    var body: some View {
+        Group {
+            if let graph {
+                if graph.members.isEmpty {
+                    ContentUnavailableView("暂无知识点", systemImage: "point.3.connected.trianglepath.dotted",
+                                           description: Text("给题目添加知识点或标签后再试。"))
+                } else { links(graph) }
+            } else { ProgressView() }
+        }
+        .navigationTitle("知识点关联图")
+        .task(id: cards.map(\.id)) {
+            let source = cards
+            let worker = Task.detached(priority: .userInitiated) { QuestionLinks(source) }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            snapshot = source
+            selection = result.topics.first ?? ""
+            related = nil
+            graph = result
+        }
+    }
+
+    private func links(_ graph: QuestionLinks) -> some View {
+        let neighbors = graph.neighbors(selection)
+        let intersection = Set(graph.members[related ?? ""] ?? [])
+        let rows = (graph.members[selection] ?? []).filter { related == nil || intersection.contains($0) }
+        return List {
+            Section {
+                Picker("知识点", selection: $selection) {
+                    ForEach(graph.topics, id: \.self) { name in Text(verbatim: name).tag(name) }
+                }.onChange(of: selection) { _, _ in related = nil }
+                ForEach(neighbors, id: \.self) { name in
+                    Button { related = related == name ? nil : name } label: {
+                        HStack {
+                            Text(verbatim: selection).fontWeight(.medium)
+                            Rectangle().fill(Color.accentColor.opacity(0.45)).frame(minWidth: 14, maxWidth: 80, maxHeight: 2)
+                            Text(verbatim: name)
+                            Spacer()
+                            Text(String(graph.edges[selection]?[name] ?? 0)).monospacedDigit()
+                            if name == related { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                if let related {
+                    Button("请助教讲解这两个知识点", systemImage: "bubble.left.and.text.bubble.right") {
+                        ask(String(localized: "请解释以下两个知识点的联系，举一个例子并出一道练习题。") +
+                            "\n" + selection + " · " + related)
+                    }
+                }
+            } footer: {
+                Text("按当前筛选范围在本机整理。连线数字表示共同出现的题数，点按可查看原题。")
+            }
+            Section("题目") {
+                ForEach(rows, id: \.self) { index in
+                    Button { locate(snapshot[index]) } label: {
+                        Text(verbatim: snapshot[index].prompt).lineLimit(3).foregroundStyle(.primary)
+                    }
                 }
             }
         }

@@ -429,7 +429,10 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         case "/drive/v3/files/mock":
             json = [:]
         case "/upload/drive/v3/files":
-            if let range = request.value(forHTTPHeaderField: "Content-Range") {
+            if request.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes */") == true {
+                responseCode = 308
+                headers["Range"] = "bytes=0-1048575"
+            } else if let range = request.value(forHTTPHeaderField: "Content-Range") {
                 let parts = range.split(whereSeparator: { " -/".contains($0) })
                 guard parts.count == 4, let end = Int(parts[2]), let size = Int(parts[3]) else {
                     client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -445,7 +448,7 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                     client?.urlProtocol(self, didFailWithError: URLError(.badURL))
                     return
                 }
-            } else { headers["Location"] = "https://www.googleapis.com/upload/drive/v3/files" }
+            } else { headers["Location"] = "https://www.googleapis.com/upload/drive/v3/files?upload_id=fixture" }
             json = ["id": "test-id"]
         default:
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
@@ -727,6 +730,7 @@ extension CloudTests {
         try await withDriveFixture { account, _, _ in
             let client = try await account.driveClient()
             var pack = Data(repeating: 32, count: 4 * 1024 * 1024)
+            pack.replaceSubrange(0..<36, with: UUID().uuidString.utf8)
             pack.append(Data("{}".utf8))
             var percentages = [Int]()
             try await client.upload([pack]) { percentages.append($0) }
@@ -742,6 +746,11 @@ extension CloudTests {
                 XCTFail("A partial acknowledgement must never advance to another chunk.")
             } catch CloudFailure.transient {}
             XCTAssertEqual(DriveSessionStub.transfers.methods.count, 2)
+            DriveSessionStub.update(nil, offline: false)
+            try await client.upload([pack])
+            let resumed = DriveSessionStub.transfers.methods
+            XCTAssertEqual(resumed.first, "bytes */4194306")
+            XCTAssertEqual(resumed.dropFirst().first, "bytes 1048576-2097151/4194306")
         }
     }
 }
@@ -802,5 +811,53 @@ extension CloudTests {
         cache.remember(book, board: checkpoint.board, local: version, checkpoint: stamp)
         cache.advance(changed: [], current: book.id)
         XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: stamp))
+    }
+}
+
+extension CloudTests {
+    func testImmutablePendingPDFAndResumeValidation() throws {
+        var state = CloudCheckpoint()
+        func document(_ text: String) throws -> Data {
+            let file: [String: Any] = ["format": "miles-write", "version": 4,
+                "strokes": [["id": "pdf", "tool": "document", "text": text]]]
+            let bytes = try JSONSerialization.data(withJSONObject: file)
+            return try XCTUnwrap(CloudArchive.delta(title: "Title", board: bytes, checkpoint: &state).last)
+        }
+        let first = try document("original")
+        state.pending.remove("")
+        XCTAssertEqual(try document("original"), first)
+        XCTAssertNotEqual(try document("edited"), first)
+        XCTAssertEqual(try CloudDrive.received(nil, total: 33), 0)
+        XCTAssertEqual(try CloudDrive.received("bytes=0-7", total: 33), 8)
+        for malformed in ["bytes=5-8", "bytes=0--1", "bytes=0-32", "bytes=0-99999999999999999999"] {
+            XCTAssertThrowsError(try CloudDrive.received(malformed, total: 33))
+        }
+        XCTAssertNil(CloudDrive.sessionURL("https://invalid.example/upload/drive/v3/files?upload_id=1"))
+        XCTAssertNil(CloudDrive.sessionURL("https://www.googleapis.com/drive/v3/files?upload_id=1"))
+    }
+
+    func testLocalPDFPoolAndPortableCopy() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let one = BoardStore(url: dir.appending(path: "one.mwpk"), bookID: UUID())
+        let two = BoardStore(url: dir.appending(path: "two.mwpk"), bookID: UUID())
+        let blob = Data(repeating: 18, count: 1_100_000)
+        var file = BoardBlock(kind: .pdf, data: blob)
+        file.mode = "single"
+        file.pdfSizes = [CGSize(width: 72, height: 100)]
+        let scene = Board(blocks: [file])
+        try one.save(scene, sharePDF: true)
+        try two.save(scene, sharePDF: true)
+        let urls = try FileManager.default.contentsOfDirectory(at: one.assetFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(urls.count, 1)
+        XCTAssertEqual(try two.load().blocks.first?.data, blob)
+        XCTAssertThrowsError(try BoardStore.decode(Data(contentsOf: one.url)))
+        let standalone = try BoardStore.encode(one.load())
+        let shared = try XCTUnwrap(urls.first)
+        try Data(repeating: 42, count: blob.count).write(to: shared, options: .atomic)
+        XCTAssertThrowsError(try one.load())
+        XCTAssertEqual(try BoardStore.decode(standalone).blocks.first?.data, blob)
+        try two.save(scene, sharePDF: false)
+        XCTAssertEqual(try BoardStore.decode(Data(contentsOf: two.url)).blocks.first?.data, blob)
     }
 }

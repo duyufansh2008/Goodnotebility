@@ -51,6 +51,15 @@ extension WritingDesk {
         if board.isFocused && !board.blocks.contains(where: { $0.id == target.block }) {
             board.exitFocus()
         }
+        if target.reviewInk, let bounds = target.bounds {
+            if board.isFocused { board.exitFocus() }
+            board.go(to: target.point)
+            board.highlightSearch(bounds)
+            if !board.voice.reviewInk(in: bounds) {
+                board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+            }
+            return
+        }
         guard let id = target.block, var item = board.blocks.first(where: { $0.id == id }) else {
             board.go(to: target.point)
             if let bounds = target.bounds { board.highlightSearch(bounds) }

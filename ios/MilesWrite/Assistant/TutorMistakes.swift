@@ -403,6 +403,7 @@ struct TutorCardReview: View {
     let save: (TutorMistake) -> Void
     let remove: () -> Void
     var sourceAction: ((QuestionSource) -> Void)?
+    var listen: (() -> Void)?
 
     @State private var revealed = false
     @State private var scratch = PKCanvasView()
@@ -424,6 +425,9 @@ struct TutorCardReview: View {
                     QuestionImageRow(photo: photo) { zoomed = photo }
                 }
                 if let locate { Button("回到原题", systemImage: "arrow.up.right.square", action: locate) }
+                if let listen, card.origin.bounds != nil {
+                    Button("回听这道题", systemImage: "waveform", action: listen)
+                }
                 if let sourceAction, let links = card.otherSources, !links.isEmpty {
                     Menu("其他来源") {
                         ForEach(links.indices, id: \.self) { index in

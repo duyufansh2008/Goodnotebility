@@ -301,6 +301,13 @@ final class FrameMonitor: NSObject, ObservableObject {
     var onDisplay: ((TimeInterval) -> Void)?
     var driving: Bool { link != nil }
     private(set) var metalSubmissions = 0
+    private var presentationLog = TimingSeries()
+    private(set) var sampleEpoch = 0
+    var presentationSamples: [TimeInterval] { presentationLog.values }
+    func presentedMetalFrame(after elapsed: TimeInterval, epoch: Int) {
+        guard enabled, epoch == sampleEpoch, elapsed > 0 else { return }
+        presentationLog.add(elapsed)
+    }
     private var frameLog = TimingSeries()
     private var inputLog = TimingSeries()
     private var callbackLog = TimingSeries()
@@ -382,6 +389,8 @@ final class FrameMonitor: NSObject, ObservableObject {
     func reset(clearArchive: Bool = false) {
         needsCheckpoint = false
         stop()
+        sampleEpoch &+= 1
+        presentationLog = TimingSeries()
         frameLog = TimingSeries()
         inputLog = TimingSeries()
         callbackLog = TimingSeries()
@@ -395,6 +404,7 @@ final class FrameMonitor: NSObject, ObservableObject {
     }
 
     private func prepareSamples() {
+        presentationLog.prepare()
         frameLog.prepare()
         inputLog.prepare()
         callbackLog.prepare()
@@ -405,6 +415,7 @@ final class FrameMonitor: NSObject, ObservableObject {
     var enabled = false {
         didSet {
             guard oldValue != enabled else { return }
+            sampleEpoch &+= 1
             previous = 0
             previousCallback = 0
             if enabled { prepareSamples() }

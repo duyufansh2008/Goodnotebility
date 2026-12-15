@@ -211,3 +211,27 @@ extension SettingsTests {
         catch is CancellationError {}
     }
 }
+
+extension SettingsTests {
+    func testCoreMLOnlyAcceptsExistingShortLinePadding() {
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 0))
+        XCTAssertTrue(PaddleSearch.canUseCoreML(width: 1))
+        XCTAssertTrue(PaddleSearch.canUseCoreML(width: 320))
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 321))
+        XCTAssertFalse(PaddleSearch.canUseCoreML(width: 1280))
+    }
+
+    @MainActor
+    func testResumePriorityAndDelayedPresentationAfterReset() {
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .thumbnail), LocalWorkScheduler.delay(for: .indexing))
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .recognition), LocalWorkScheduler.delay(for: .practice))
+        let monitor = FrameMonitor()
+        monitor.enabled = true
+        let epoch = monitor.sampleEpoch
+        monitor.presentedMetalFrame(after: 0.012, epoch: epoch)
+        XCTAssertEqual(monitor.presentationSamples, [0.012])
+        monitor.reset()
+        monitor.presentedMetalFrame(after: 0.020, epoch: epoch)
+        XCTAssertTrue(monitor.presentationSamples.isEmpty)
+    }
+}

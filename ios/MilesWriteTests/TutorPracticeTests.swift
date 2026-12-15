@@ -286,3 +286,16 @@ extension TutorPracticeTests {
         XCTAssertEqual(point, CGPoint(x: 35, y: 62))
     }
 }
+
+extension TutorPracticeTests {
+    func testLocalKnowledgeLinksCountEachQuestionOnce() {
+        var a = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "函数与导数", reason: "函数", solution: "")
+        a.topic = "函数"
+        var b = TutorMistake(id: UUID(), book: a.book, bounds: nil, prompt: "function", reason: "", solution: "")
+        b.tag = "导数"
+        let graph = QuestionLinks([a, b])
+        XCTAssertEqual(graph.edges["函数"]?["导数"], 2)
+        XCTAssertEqual(graph.members["函数"], [0, 1])
+        XCTAssertNil(graph.edges["函数"]?["函数"])
+    }
+}

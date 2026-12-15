@@ -171,7 +171,7 @@ enum SpeechNotes {
             let progress = request.progress
             let meter = Task {
                 while !Task.isCancelled {
-                    caption("安装系统语音资源 · " + progress.fractionCompleted.formatted(.percent))
+                    caption(String(localized: "安装系统语音资源 · ") + progress.fractionCompleted.formatted(.percent))
                     do { try await Task.sleep(for: .milliseconds(300)) } catch { break }
                 }
             }

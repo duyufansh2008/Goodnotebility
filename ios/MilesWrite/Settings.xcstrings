@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "试用 Core ML 文字识别": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Core ML for text recognition"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試用 Core ML 文字辨識"
+          }
+        }
+      }
+    },
+    "仅试用于图片与扫描件中的短行。系统分配 CPU 和神经网络引擎。长行或识别失败时使用 CPU。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For short lines in images and scans. The system chooses between the CPU and Neural Engine. Long lines and retries use the CPU."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅試用於圖片與掃描件中的短行。系統分配 CPU 和神經網路引擎。長行或辨識失敗時使用 CPU。"
+          }
+        }
+      }
+    },
+    "已注册 Core ML，实际分配由系统决定。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Core ML registered. The system selects the hardware."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已註冊 Core ML，實際分配由系統決定。"
+          }
+        }
+      }
+    },
+    "本次识别使用 CPU。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using the CPU for this session."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次辨識使用 CPU。"
+          }
+        }
+      }
+    },
+    "Apple Pencil 操作触觉反馈": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haptics for Apple Pencil actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Pencil 操作觸覺回饋"
+          }
+        }
+      }
+    },
+    "Metal 提交至呈现 P95": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal submission to presentation P95"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal 提交至呈現 P95"
+          }
+        }
+      }
+    },
+    "在本机合并相同的 PDF 原件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share identical PDF originals on this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在本機合併相同的 PDF 原件"
+          }
+        }
+      }
+    },
+    "完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full saves share identical PDFs of at least 1 MiB within each workspace. Native exports include originals. Export a backup before downgrading."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整儲存時，同一空間內相同的 1 MiB 以上 PDF 共用原件。原生匯出仍包含原件。降級前請匯出備份。"
+          }
+        }
+      }
+    },
     "本机崩溃摘要": {
       "extractionState": "manual",
       "localizations": {

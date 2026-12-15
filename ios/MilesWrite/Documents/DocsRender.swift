@@ -536,6 +536,8 @@ actor DocumentRasterizer {
         let ink = block.pageInk?[block.page]
         if eligible, let hit = pages.image(page: block.page, edge: edge, ink: ink) { return hit }
         guard !Task.isCancelled else { return nil }
+        let interval = BoardSignposts.begin("Render document page")
+        defer { BoardSignposts.end("Render document page", interval) }
         let image = autoreleasepool {
             Documents.preview(block, maxSize: CGSize(width: edge, height: edge), cachedPDF: pdf)
         }

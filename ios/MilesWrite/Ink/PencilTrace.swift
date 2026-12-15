@@ -246,6 +246,7 @@ final class PencilCursor: NSObject, UIPencilInteractionDelegate {
     }
 
     func confirmShape(at point: CGPoint) {
+        guard UserDefaults.standard.object(forKey: "pencilFeedback") as? Bool != false else { return }
         if #available(iOS 17.5, *) {
             (feedback as? UICanvasFeedbackGenerator)?.pathCompleted(at: point)
         }

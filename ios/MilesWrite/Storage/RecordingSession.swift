@@ -2,6 +2,58 @@ import SwiftUI
 import AVFoundation
 import PencilKit
 
+/// Only index the recorded groups on the current revision. Several surviving
+/// pieces of an erased stroke can share an anchor.
+struct RecordingInkMap {
+    private var positions = [String: CGRect]()
+    private var hits = [(key: String, rect: CGRect)]()
+    private var grid = InkGrid()
+    private var events = [(time: Double, key: String)]()
+
+    init(_ strokes: [PKStroke], times: [String: Double]) {
+        guard !times.isEmpty else { return }
+        for stroke in strokes {
+            let key = stroke.groupKey
+            guard let time = times[key], time.isFinite else { continue }
+            let rect = stroke.renderBounds
+            if positions[key] == nil { events.append((time, key)) }
+            positions[key] = positions[key]?.union(rect) ?? rect
+            grid.insert(rect)
+            hits.append((key, rect))
+        }
+        events.sort { ($0.time, $0.key) < ($1.time, $1.key) }
+    }
+
+    func latest(at time: Double) -> (String, CGRect)? {
+        let i = upperBound(time)
+        guard i > 0, time - events[i - 1].time < 0.5,
+              let rect = positions[events[i - 1].key] else { return nil }
+        return (events[i - 1].key, rect)
+    }
+    private func upperBound(_ time: Double) -> Int {
+        var lo = 0, hi = events.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if events[mid].time <= time { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+    func nearest(to time: Double) -> CGRect? {
+        let i = upperBound(time)
+        guard let best = [i-1, i].filter({ events.indices.contains($0) })
+            .min(by: { abs(events[$0].time - time) < abs(events[$1].time - time) }),
+              abs(events[best].time - time) < 12 else { return nil }
+        return positions[events[best].key]
+    }
+    func key(at point: CGPoint, margin: CGFloat) -> String? {
+        let query = CGRect(origin: point, size: .zero).insetBy(dx: -margin, dy: -margin)
+        for i in grid.visible(query).reversed() where hits[i].rect.insetBy(dx: -margin, dy: -margin).contains(point) {
+            return hits[i].key
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -51,7 +103,33 @@ final class RecordingSession: ObservableObject {
     private var captureStarted = Date.distantFuture
     private var previousPartial = false
     private var lastInk: String?
-    private var timeline: [(key: String, value: Double)] = []
+    private var index: RecordingInkMap?
+    func invalidateInk() { index = nil; lastInk = nil }
+    private func inkMap(_ board: CanvasController, _ note: Recording) -> RecordingInkMap {
+        if let index { return index }
+        let map = RecordingInkMap(board.drawing.strokes, times: note.ink)
+        index = map
+        return map
+    }
+
+    /// An explicit question action may play only one unambiguous recording.
+    func reviewInk(in bounds: CGRect) -> Bool {
+        guard let board, !locked, !bounds.isEmpty else { return false }
+        let notes = board.blocks.filter { $0.recording?.ink.isEmpty == false }
+        guard !notes.isEmpty else { return false }
+        let keys = Set(board.drawing.strokes.lazy.filter { bounds.intersects($0.renderBounds) }.map(\.groupKey))
+        guard !keys.isEmpty else { return false }
+        var match: (BoardBlock, Double)?
+        for item in notes {
+            guard let note = item.recording, let start = keys.compactMap({ note.ink[$0] }).min() else { continue }
+            guard match == nil else { return false }
+            match = (item, start)
+        }
+        guard let (item, time) = match, selectForReview(item) else { return false }
+        followInk = true
+        seek(max(0, time - 3), start: true)
+        return true
+    }
     private var anchor: URL?
     private var transcriptionURL: URL?
     private struct PendingTranscription: Codable {
@@ -169,17 +247,17 @@ final class RecordingSession: ObservableObject {
                 if board.status == .saved {
                     try Self.retireDraft(anchor, complete: AudioCapture.clips(in: anchor).count)
                 }
-                else { self.error = "请先保存画板，再开始录音。" }
+                else { self.error = String(localized: "请先保存画板，再开始录音。") }
                 return
             }
             try commit(recovery: true)
-        } catch { self.error = "录音草稿恢复失败，文件已保留。 " + error.localizedDescription }
+        } catch { self.error = String(localized: "录音草稿恢复失败，文件已保留。 ") + error.localizedDescription }
     }
 
     func begin(append: Bool = false) {
         guard !locked, let board, board.ready, let anchor else { return }
         if append, let data = note, data.duration >= 86398 {
-            error = "当前录音已达上限，请开始新录音。"
+            error = String(localized: "当前录音已达上限，请开始新录音。")
             return
         }
         if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
@@ -190,7 +268,7 @@ final class RecordingSession: ObservableObject {
             let granted = await AVAudioApplication.requestRecordPermission()
             guard let self, let board, request == self.recordingRequest else { return }
             defer { self.preparing = false }
-            guard granted else { self.error = "请在系统设置中允许 Goodnotebility 使用麦克风。"; return }
+            guard granted else { self.error = String(localized: "请在系统设置中允许 Goodnotebility 使用麦克风。"); return }
             if UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(350)) }
             guard request == self.recordingRequest, board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
             self.start(append: append, board: board, anchor: anchor)
@@ -294,7 +372,7 @@ final class RecordingSession: ObservableObject {
             try commit(recovery: false)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { cancelTask() }
-        } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
+        } catch { self.error = String(localized: "录音未能写入画板，草稿已保留。 ") + error.localizedDescription }
     }
 
     // A failed finalization must not block another session or discard the last container.
@@ -333,7 +411,7 @@ final class RecordingSession: ObservableObject {
             return
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
-            title: "录音 · " + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
+            title: String(localized: "录音 · ") + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
         if item.id == targetID {
             if let placement { item.frame = placement; item.rotation = angle }
             else { item.center(at: startPoint) }
@@ -364,10 +442,10 @@ final class RecordingSession: ObservableObject {
         board.change(item.id, to: item)
         board.save()
         if board.status == .saved { try Self.retireDraft(anchor, complete: clips.count) }
-        else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
+        else { error = String(localized: "本机保存失败，录音草稿仍保留。请检查剩余空间。") }
         itemID = item.id; elapsed = offset
-        timeline = recording.ink.sorted { $0.value < $1.value }
-        if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
+        invalidateInk()
+        if recovery && board.status == .saved { error = String(localized: "已恢复上次中断前的完整片段。") }
         if let url = transcriptionURL, let bytes = try? PropertyListEncoder().encode(pending) {
             try? bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }
@@ -377,7 +455,7 @@ final class RecordingSession: ObservableObject {
     func update(_ edit: (inout Recording) -> Void) {
         guard var item, var data = item.recording else { return }
         edit(&data)
-        guard data.valid else { error = "录音数据超出限制"; return }
+        guard data.valid else { error = String(localized: "录音数据超出限制"); return }
         item.recording = data
         board?.change(item.id, to: item)
     }
@@ -441,7 +519,7 @@ final class RecordingSession: ObservableObject {
 
     func summarize(using account: CloudAccount, local: Bool = false, refresh: Bool = false) {
         guard !locked, let data = note, !data.transcript.isEmpty else { return }
-        if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
+        if data.partial { error = String(localized: "续录后文稿不完整。请先重新转写全部录音，再生成总结。"); return }
         let id = itemID
         error = ""
         expanded = true; tab = 1
@@ -487,14 +565,14 @@ final class RecordingSession: ObservableObject {
 
     func open(_ item: BoardBlock, at time: Double = 0, play: Bool = false) {
         guard !locked, let note = item.recording else { return }
-        if item.id != itemID { close(); itemID = item.id; timeline = note.ink.sorted { $0.value < $1.value } }
+        if item.id != itemID { close(); itemID = item.id; invalidateInk() }
         if play { seek(time, start: true) }
         else if !playing { elapsed = min(note.duration, max(0, time)) }
     }
 
     func close() {
         guard !capturing else { return }
-        stopTask(); pause(); player = nil; itemID = nil; elapsed = 0; lastInk = nil
+        stopTask(); pause(); player = nil; itemID = nil; elapsed = 0; invalidateInk()
         expanded = false; tab = 0
     }
     func leave() {
@@ -564,34 +642,24 @@ final class RecordingSession: ObservableObject {
             if Double(j-i)/scale > 0.9 { seek(Double(j)/scale - 0.12) }
         }
         guard followInk, let board else { return }
-        var lo = 0, hi = timeline.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if timeline[mid].value <= elapsed { lo = mid + 1 } else { hi = mid }
-        }
-        if lo > 0, elapsed - timeline[lo-1].value < 0.5, lastInk != timeline[lo-1].key {
-            let key = timeline[lo-1].key
+        if let (key, rect) = inkMap(board, note).latest(at: elapsed), lastInk != key {
             lastInk = key
-            if let stroke = board.drawing.strokes.first(where: { $0.groupKey == key }) { board.highlightSearch(stroke.renderBounds) }
+            board.highlightSearch(rect)
         }
     }
 
     func tapInk(_ location: CGPoint) -> Bool {
-        guard let board, let note, followInk, !capturing else { return false }
-        let margin = 12 / board.canvas.zoomScale
-        for stroke in board.drawing.strokes.reversed() where stroke.renderBounds.insetBy(dx: -margin, dy: -margin).contains(location) {
-            if let time = note.ink[stroke.groupKey] { seek(time - 3, start: true); return true }
-        }
-        return false
+        guard let board, let note, followInk, !capturing, !note.ink.isEmpty else { return false }
+        guard let key = inkMap(board, note).key(at: location, margin: 12 / board.canvas.zoomScale),
+              let time = note.ink[key] else { return false }
+        seek(max(0, time - 3), start: true)
+        return true
     }
 
     func reveal(_ time: Double) {
         guard let board, let note else { return }
-        let candidates = note.ink.filter { abs($0.value - time) < 12 }
-        guard let stroke = board.drawing.strokes.filter({ candidates[$0.groupKey] != nil })
-            .min(by: { abs(candidates[$0.groupKey]! - time) < abs(candidates[$1.groupKey]! - time) })
-        else { error = "附近没有关联的笔迹。"; return }
-        let bounds = stroke.renderBounds
+        guard let bounds = inkMap(board, note).nearest(to: time)
+        else { error = String(localized: "附近没有关联的笔迹。"); return }
         board.go(to: CGPoint(x: bounds.midX, y: bounds.midY), animated: false)
         board.highlightSearch(bounds)
         expanded = false

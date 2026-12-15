@@ -325,7 +325,7 @@ final class LiveInk {
         // A submitted GPU command may not have produced a visible frame yet.
         // Show the contact immediately, including taps and short strokes.
         if !immediate && drawingOnMetal && model.points.count > 1 {
-            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color) == true
+            drawingOnMetal = metal?.draw(model, dirty: dirty, color: color, meter: meter) == true
             if drawingOnMetal { meter.submittedMetalFrame() }
         }
         if !drawingOnMetal || metal?.hasVisibleFrame != true {

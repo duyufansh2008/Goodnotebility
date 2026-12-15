@@ -81,7 +81,7 @@ actor BoardSearchIndex {
             engine = nil
             return
         }
-        if engine?.model == model { return }
+        if engine?.model == model, engine?.matchesPreference == true { return }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let attempt = preparation
         engine = nil
@@ -98,7 +98,7 @@ actor BoardSearchIndex {
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let model = SearchModel.initial
         try SearchModel.checkPower()
-        if engine?.model == model { return }
+        if engine?.model == model, engine?.matchesPreference == true { return }
         let files = SearchAsset.suite(model)
         guard !files.isEmpty, try files.allSatisfy({ try $0.verified($0.url) }) else { return }
         try Task.checkCancellation()
