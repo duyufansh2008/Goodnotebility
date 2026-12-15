@@ -54,7 +54,7 @@ struct RecordingBlock: View {
                         }
                     }
                     if voice.caption.isEmpty {
-                        AudioWave(peaks: voice.peaks, live: true).frame(height: 38)
+                        AudioWave(peaks: voice.livePeaks, live: true).frame(height: 38)
                     } else {
                         Text(voice.caption).font(.caption).lineLimit(2)
                             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)

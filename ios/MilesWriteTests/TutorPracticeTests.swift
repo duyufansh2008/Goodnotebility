@@ -85,4 +85,100 @@ final class TutorPracticeTests: XCTestCase {
         let removed = try await store.picture("one", id: original.id)
         XCTAssertNil(removed)
     }
+
+    func testQuestionSignalsAndConsent() throws {
+        let book = UUID()
+        let prompt = "1. 计算 -2 + 4\n2. 计算 2 + 4"
+        let answer = "原题：计算 -2 + 4\n知识点：负号\n错因：丢了负号\n订正：2"
+        var turn = TutorTurn(question: prompt, answer: answer, sources: [], output: nil)
+        let questions = QuestionIntake.events(turn, book: book)
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertNotEqual(questions[0].card.fingerprint, questions[1].card.fingerprint)
+        XCTAssertTrue(questions.allSatisfy { $0.card.state == .studying })
+        turn.excludeFromPractice = true
+        XCTAssertTrue(QuestionIntake.events(turn, book: book).isEmpty)
+        let checked = TutorTurn(question: "我的答案是 6，帮我批改", answer: answer, sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(checked, book: book).first?.card.state, .wrong)
+        let privateTurn = TutorTurn(question: "如何联系 user@example.org？", answer: "", sources: [], output: nil)
+        XCTAssertTrue(QuestionIntake.events(privateTurn, book: book).isEmpty)
+        let ref = TutorReference(blockID: "file", page: 5, label: "PDF")
+        let cited = TutorTurn(question: "求导数", answer: "原题：求导数", sources: [], output: nil, references: [ref])
+        XCTAssertEqual(QuestionIntake.events(cited, book: book).first?.card.origin.page, 5)
+        let unchanged = BoardBlock(kind: .text, text: "求导数")
+        var moved = unchanged
+        moved.frame.origin.x += 120
+        XCTAssertFalse(QuestionIntake.changed(from: unchanged, to: moved))
+        XCTAssertTrue(QuestionIntake.changed(from: nil, to: moved))
+        moved.text += "？"
+        XCTAssertTrue(QuestionIntake.changed(from: unchanged, to: moved))
+    }
+
+    func testQuestionReceiptsAndLearningMemory() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        let first = TutorTurn(question: "求导数 x^2", answer: "2x", sources: [], output: nil, providerID: "a")
+        let follow = TutorTurn(question: "下一步呢？", answer: "代入", sources: [], output: nil, providerID: "a")
+        let second = TutorTurn(question: "求导数 x^3", answer: "3x^2", sources: [], output: nil, providerID: "a")
+        let pending = TutorTurn(id: first.id, question: first.question, answer: "", sources: [], output: nil)
+        try await store.pending(pending, in: scope, book: book, prior: nil)
+        let awaiting = try await store.read(scope)
+        XCTAssertEqual(awaiting.first?.state, .unanswered)
+        for _ in 0..<2 {
+            try await store.pending(pending, in: scope, book: book, prior: nil)
+            try await store.intake(first, in: scope, book: book, prior: nil, useMemory: true)
+            try await store.intake(follow, in: scope, book: book, prior: first.id, useMemory: true)
+            try await store.intake(second, in: scope, book: book, prior: nil, useMemory: true)
+        }
+        let cards = try await store.read(scope)
+        XCTAssertEqual(cards.count, 2)
+        let firstCard = try XCTUnwrap(cards.first { $0.id == first.id })
+        XCTAssertEqual(firstCard.followups, ["代入"])
+        let faces = try await store.previews(scope)
+        XCTAssertEqual(faces.count, 2)
+        XCTAssertTrue(faces.allSatisfy { $0.solution.isEmpty && $0.attempts == nil && $0.followups == nil })
+        let summary = try await store.patterns(scope, provider: "a", since: nil)
+        XCTAssertEqual(summary.first?.studied, 2)
+        let other = try await store.patterns(scope, provider: "b", since: nil)
+        XCTAssertTrue(other.isEmpty)
+        var memory = TutorMemory()
+        memory.learn("我希望以后先给提示")
+        XCTAssertTrue(memory.guidance(summary, question: "求导数").contains("导数"))
+        XCTAssertFalse(memory.guidance(summary, question: "求概率").contains("导数"))
+        memory.enabled = false
+        XCTAssertTrue(memory.guidance(summary, question: "求导数").isEmpty)
+        try await store.change(scope, previous: firstCard, new: nil)
+        try await store.importThread(TutorThread(turns: [first,follow,second]), book: book, scope: scope)
+        let after = try await store.read(scope)
+        XCTAssertEqual(after.map(\.id), [second.id])
+        let cleared = try await store.patterns(scope, provider: "a", since: nil)
+        XCTAssertTrue(cleared.isEmpty)
+    }
+
+    func testLegacyCardsAndPracticeGeometry() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let card = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "求 3+2", reason: "漏项", solution: "5")
+        let folder = store.folder("test")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try PropertyListEncoder().encode([card]).write(to: folder.appending(path: "Cards.plist"))
+        let imported = try await store.read("test")
+        XCTAssertEqual(imported, [card])
+        var corrected = card
+        corrected.grade(.correct, attempt: "5")
+        XCTAssertTrue(QuestionFilter.past.includes(corrected, at: .now))
+        XCTAssertFalse(QuestionFilter.wrong.includes(corrected, at: .now))
+        var blocks = [BoardBlock]()
+        QuestionLayout.place(imported, into: &blocks, drawing: PKDrawing())
+        let layout = try XCTUnwrap(blocks.first)
+        XCTAssertTrue(layout.valid)
+        XCTAssertEqual(layout.id, card.faceID)
+        let roundtrip = try BoardStore.encode(Board(blocks: blocks))
+        XCTAssertFalse(roundtrip.isEmpty)
+        try await store.change("test", previous: card, new: nil)
+        let reopened = try await TutorMistakeStore(root: base).read("test")
+        XCTAssertTrue(reopened.isEmpty)
+    }
 }

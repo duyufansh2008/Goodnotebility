@@ -4,9 +4,14 @@ struct BlockLayer: View {
     let item: BoardBlock
     let selected: Bool
     var voice: RecordingSession?
+    var question: TutorMistake?
+    var scope: String?
+    var dimmed = false
     var body: some View {
         Group {
-            if item.kind == .recording, let voice { RecordingBlock(item: item, voice: voice) }
+            if let question {
+                QuestionTile(card: question, scope: scope).opacity(dimmed ? 0.28 : 1)
+            } else if item.kind == .recording, let voice { RecordingBlock(item: item, voice: voice) }
             else if item.kind == .text || item.kind == .sheet { BlockContent(block: item) }
             else if let diagram = item.diagram {
                 DiagramLayer(diagram: diagram).accessibilityLabel(item.title)

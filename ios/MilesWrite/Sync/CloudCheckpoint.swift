@@ -9,6 +9,8 @@ struct CloudCheckpoint: Codable {
     var writer = UUID().uuidString.lowercased()
     var clock = 0
     var cursor: String?
+    // Only valid when pending is empty. A mismatch always rechecks the content.
+    var exportedVersion: BoardFileVersion?
     var hashes: [String: Data] = [:]
     var pending: Set<String> = []
     // Web ink uses persistent UUIDs, while PencilKit exports stable hashes.
@@ -125,5 +127,89 @@ extension CloudCheckpoint {
         let change: CloudArchive.Object = ["key": [board, ""], "stamp": stamp, "value": record]
         let pack: CloudArchive.Object = ["format": "miles-write-drive", "version": 1, "changes": [change]]
         return try JSONSerialization.data(withJSONObject: pack)
+    }
+}
+
+/// A hint only. The per-board cursor and pending receipts remain authoritative.
+/// Both the base and the cumulative journal are replaced atomically.
+struct BoardFileVersion: Equatable, Codable {
+    struct File: Equatable, Codable {
+        let inode: UInt64
+        let modified: Date
+        let size: UInt64
+        init(_ url: URL) throws {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let id = attrs[.systemFileNumber] as? NSNumber,
+                  let date = attrs[.modificationDate] as? Date,
+                  let bytes = attrs[.size] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+            inode = id.uint64Value
+            modified = date
+            size = bytes.uint64Value
+        }
+
+        static func optional(_ url: URL) throws -> Self? {
+            do { return try Self(url) }
+            catch CocoaError.fileReadNoSuchFile { return nil }
+            catch CocoaError.fileNoSuchFile { return nil }
+        }
+    }
+
+    let base: File
+    let suffix: File?
+    let titleDigest: Data
+
+    init(_ book: Notebook) throws {
+        let file = book.store.url
+        base = try File(file)
+        suffix = try File.optional(file.appendingPathExtension("ink"))
+        titleDigest = Data(SHA256.hash(data: Data(book.name.utf8)))
+    }
+}
+
+/// Only successful, fully acknowledged inspections enter this session cache.
+/// When the account feed advances, evict affected boards *before* doing any
+/// cancellable work. A failed merge will retry from its durable board cursor.
+struct ShelfInspection {
+    struct Entry {
+        let board: String
+        let local: BoardFileVersion
+        let checkpoint: BoardFileVersion.File
+    }
+    private var clean = [UUID: Entry]()
+
+    mutating func advance(changed: Set<String>, current: UUID) {
+        clean[current] = nil
+        if !changed.isEmpty { clean = clean.filter { !changed.contains($0.value.board) } }
+    }
+
+    mutating func remember(_ book: Notebook, board: String, local: BoardFileVersion, checkpoint: BoardFileVersion.File) {
+        clean[book.id] = Entry(board: board, local: local, checkpoint: checkpoint)
+    }
+
+    func canSkip(_ book: Notebook, local: BoardFileVersion, checkpoint: BoardFileVersion.File?) -> Bool {
+        guard let prior = clean[book.id] else { return false }
+        return prior.local == local && prior.checkpoint == checkpoint
+    }
+}
+
+/// Serializes the two automatic exporters. No UIKit view or live drawing
+/// crosses the actor boundary, only an immutable saved notebook and its stamp.
+actor DriveSnapshotWorker {
+    func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) async throws -> Data? {
+        let interval = BoardSignposts.begin("Drive snapshot")
+        defer { BoardSignposts.end("Drive snapshot", interval) }
+        try Task.checkCancellation()
+        guard try BoardFileVersion(book) == version else { return nil }
+        let scene = try book.store.load()
+        try Task.checkCancellation()
+        let result: Data
+        if scene.blocks.contains(where: { $0.kind == .sheet && $0.webPages?.first == nil }) {
+            result = try await WebBoard.export(scene, visible: visible)
+        } else {
+            result = try WebBoard.encode(scene, visible: visible) { _ in throw WebBoardError.unsupported }
+        }
+        try Task.checkCancellation()
+        guard try BoardFileVersion(book) == version else { return nil }
+        return result
     }
 }

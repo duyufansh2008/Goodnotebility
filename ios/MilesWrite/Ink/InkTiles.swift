@@ -47,7 +47,15 @@ struct InkGrid {
 final class InkTiles {
     private let layer = CALayer()
     private var grid = InkGrid()
-    private var cache = [InkGrid.Cell: CALayer]()
+    private final class Bitmap {
+        let layer = CALayer()
+        var image: CGImage? { didSet { layer.contents = image } }
+    }
+    private var cache = [InkGrid.Cell: Bitmap]()
+    // A cached bitmap already contains the prefix in paint order. Only
+    // append touches can reuse it. A mask edit, undo or paper change cannot.
+    private var appends = [InkGrid.Cell: [Int]]()
+    private(set) var lastPaintCount = 0
     private var empty = Set<InkGrid.Cell>()
     private var viewport = CGRect.null
     var needsLayout: Bool { viewport.isNull && !strokes.isEmpty }
@@ -75,11 +83,16 @@ final class InkTiles {
         return CGRect(x: CGFloat(cell.x) * side, y: CGFloat(cell.y) * side, width: side, height: side)
     }
 
-    private func invalidate(_ region: CGRect) {
+    private func invalidate(_ region: CGRect, appending index: Int? = nil) {
         dirty = dirty.union(region)
         empty = empty.filter { !tile($0).intersects(region) }
         for key in Array(cache.keys) where tile(key).intersects(region) {
-            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+            if let index, preview.isEmpty {
+                appends[key, default: []].append(index)
+            } else {
+                appends[key] = nil
+                cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
+            }
         }
     }
 
@@ -135,7 +148,8 @@ final class InkTiles {
         underPressure = true
         empty.removeAll()
         for key in Array(cache.keys) where !tile(key).intersects(viewport) {
-            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+            cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
+            appends[key] = nil
         }
         viewport = .null
     }
@@ -143,8 +157,9 @@ final class InkTiles {
     private func clearBitmaps() {
         viewport = .null
         empty.removeAll(keepingCapacity: true)
-        cache.values.forEach { $0.removeFromSuperlayer() }
+        cache.values.forEach { $0.layer.removeFromSuperlayer() }
         cache.removeAll(keepingCapacity: true)
+        appends.removeAll(keepingCapacity: true)
     }
 
     func reset() {
@@ -161,7 +176,7 @@ final class InkTiles {
         let rect = mask.bounds.applying(stroke.transform).insetBy(dx: -0.5, dy: -0.5)
         grid.insert(rect)
         strokes.append(stroke)
-        invalidate(rect)
+        invalidate(rect, appending: strokes.count - 1)
     }
 
     func pop() -> PKStroke? {
@@ -184,6 +199,7 @@ final class InkTiles {
     }
 
     func position(_ canvas: PKCanvasView) {
+        lastPaintCount = 0
         guard !strokes.isEmpty, !canvas.bounds.isEmpty else { return }
         let z = canvas.zoomScale
         guard Board.magnification.contains(z), canvas.bounds.width <= 16384, canvas.bounds.height <= 16384 else { return }
@@ -217,27 +233,40 @@ final class InkTiles {
         }
         dirty = .null
         guard !refresh.isNull else { return }
+        let interval = BoardSignposts.begin("Ink tiles")
+        defer { BoardSignposts.end("Ink tiles", interval) }
         InkLayout.position(layer, in: canvas.bounds, zoom: z)
         let retained = rect.insetBy(dx: -side, dy: -side)
         empty = empty.filter { retained.intersects(tile($0)) }
         for key in Array(cache.keys) where !retained.intersects(tile(key)) {
-            cache.removeValue(forKey: key)?.removeFromSuperlayer()
+            cache.removeValue(forKey: key)?.layer.removeFromSuperlayer()
+            appends[key] = nil
         }
         for y in Int(floor(refresh.minY / side))...Int(floor(refresh.maxY / side)) {
             for x in Int(floor(refresh.minX / side))...Int(floor(refresh.maxX / side)) {
                 let key = InkGrid.Cell(x: x, y: y)
-                guard cache[key] == nil, !empty.contains(key) else { continue }
+                let existing = cache[key]
+                let extra = appends.removeValue(forKey: key)
+                guard existing == nil || extra != nil, !empty.contains(key) else { continue }
                 let frame = tile(key)
-                let indices = grid.visible(frame)
+                // A new level or style always goes through a complete repaint.
+                let indices = extra ?? grid.visible(frame)
                 guard !indices.isEmpty else { empty.insert(key); continue }
-                let piece = CALayer()
-                piece.frame = frame
+                lastPaintCount += indices.count
+                let piece = existing ?? Bitmap()
+                piece.layer.frame = frame
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = pixels / side
                 format.preferredRange = .standard
                 autoreleasepool {
-                    piece.contents = UIGraphicsImageRenderer(size: frame.size, format: format).image { output in
+                    let prior = piece.image
+                    piece.image = UIGraphicsImageRenderer(size: frame.size, format: format).image { output in
                         let g = output.cgContext
+                        if let prior {
+                            g.interpolationQuality = .none
+                            UIImage(cgImage: prior).draw(in: CGRect(origin: .zero, size: frame.size),
+                                                        blendMode: .copy, alpha: 1)
+                        }
                         g.translateBy(x: -frame.minX, y: -frame.minY)
                         for i in indices {
                             let stroke = strokes[i]
@@ -253,8 +282,10 @@ final class InkTiles {
                         }
                     }.cgImage
                 }
-                cache[key] = piece
-                layer.addSublayer(piece)
+                if existing == nil {
+                    cache[key] = piece
+                    layer.addSublayer(piece.layer)
+                }
             }
         }
     }

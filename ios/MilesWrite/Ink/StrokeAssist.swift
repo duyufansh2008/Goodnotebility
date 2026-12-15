@@ -100,7 +100,6 @@ final class LiveInk {
     }()
     private var hold: Timer?
     private var expiry: Timer?
-    private let stride = 64
     private var color = UIColor.black
     private var sourceColor = UIColor.black
 
@@ -314,29 +313,22 @@ final class LiveInk {
         if !drawingOnMetal || metal?.hasVisibleFrame != true {
             renderLayers(model, dirty: dirty)
         }
-        expiry?.invalidate()
         if !model.predicted.isEmpty, model.predictionExpiry > ProcessInfo.processInfo.systemUptime,
            !(drawingOnMetal && model.instrument == .marker) {
             forecast.path = model.path(Array(model.points.suffix(1)) + model.predicted)
-            expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
-        } else { forecast.path = nil }
+            if let expiry, expiry.isValid {
+                expiry.fireDate = Date(timeIntervalSinceNow: max(0, model.predictionExpiry - ProcessInfo.processInfo.systemUptime))
+            } else {
+                expiry = schedule(model.predictionExpiry) { live in live.forecast.path = nil }
+            }
+        } else {
+            expiry?.invalidate()
+            forecast.path = nil
+        }
     }
 
     private func renderLayers(_ model: InkModel, dirty: Int) {
-        let count = (model.points.count + stride - 1) / stride
-        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
-        let start = min(chunks.count, dirty / stride)
-        for index in start..<count {
-            if index == chunks.count {
-                let layer = CAShapeLayer()
-                layer.fillColor = color.cgColor
-                group.addSublayer(layer)
-                chunks.append(layer)
-            }
-            let lower = max(0, index * stride - 1)
-            let upper = min((index + 1) * stride, model.points.count)
-            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index])
-        }
+        InkChunks.draw(model, in: group, layers: &chunks, color: color, dirty: dirty)
     }
 
     private func moved(_ p: CGPoint, _ q: CGPoint, zoom: CGFloat) -> Bool {
@@ -404,18 +396,47 @@ final class LiveInk {
     }
 }
 
+@MainActor
+private enum InkChunks {
+    static func draw(_ model: InkModel, in group: CALayer, layers chunks: inout [CAShapeLayer],
+                     color: UIColor, dirty: Int) {
+        let stride = 64
+        let count = (model.points.count + stride - 1) / stride
+        while chunks.count > count { chunks.removeLast().removeFromSuperlayer() }
+        let start = min(chunks.count, dirty / stride)
+        for index in start..<count {
+            if index == chunks.count {
+                let layer = CAShapeLayer()
+                group.addSublayer(layer)
+                chunks.append(layer)
+            }
+            chunks[index].fillColor = color.cgColor
+            let lower = max(0, index * stride - 1)
+            let upper = min((index + 1) * stride, model.points.count)
+            InkLayout.draw(model.path(model.points[lower..<upper]), in: chunks[index])
+        }
+    }
+}
+
 /// One input adapter for the demo canvas and the document reader. Eraser,
 /// selection and ruler continue to operate on editable PKDrawing data.
 @MainActor
 final class EmbeddedInk {
     private let trace = PencilTrace()
-    private let preview = CAShapeLayer()
+    private let preview = CALayer()
+    private var chunks = [CAShapeLayer]()
+    private func clearPreview() {
+        chunks.forEach { $0.removeFromSuperlayer() }
+        chunks.removeAll(keepingCapacity: true)
+        model = nil
+    }
     private weak var canvas: PKCanvasView?
     private var tool: PKInkingTool?
     private var model: InkModel?
 
     func configure(_ view: PKCanvasView) {
         if canvas !== view {
+            clearPreview()
             canvas?.removeGestureRecognizer(trace)
             canvas = view
             view.addGestureRecognizer(trace)
@@ -424,46 +445,40 @@ final class EmbeddedInk {
             trace.onEnd = { [weak self] trace, _ in self?.draw(trace, ending: true) }
         }
         let next = view.isRulerActive ? nil : view.tool as? PKInkingTool
-        if next?.inkType != tool?.inkType || next?.width != tool?.width {
-            preview.path = nil
-            model = nil
+        if next?.inkType != tool?.inkType || next?.width != tool?.width || next?.color != tool?.color {
+            clearPreview()
         }
         tool = next
         trace.includeFinger = view.drawingPolicy == .anyInput
         trace.zoom = max(0.01, view.zoomScale)
-        let defaults = UserDefaults.standard
-        let lowPower = defaults.bool(forKey: "lowPower")
-        trace.observePredictions = defaults.object(forKey: "prediction") as? Bool != false && !lowPower
-        trace.pressureCurve = PencilPressure(rawValue: defaults.string(forKey: "pencilPressure") ?? "") ?? .standard
+        trace.needsPredictions = false
+        trace.pressureCurve = PencilPressure(rawValue: UserDefaults.standard.string(forKey: "pencilPressure") ?? "") ?? .standard
         if #available(iOS 18.0, *) { view.isDrawingEnabled = next == nil }
         else { view.drawingGestureRecognizer.isEnabled = next == nil }
     }
 
     private func draw(_ packet: StrokeTrace, ending: Bool) {
-        guard let view = canvas, let tool, !packet.samples.isEmpty else { preview.path = nil; model = nil; return }
+        guard let view = canvas, let tool, !packet.samples.isEmpty else { clearPreview(); return }
         if model == nil {
             let instrument: Instrument = tool.inkType == .marker ? .marker : .pen
             model = InkModel(zoom: trace.zoom, size: tool.width, angle: 0, instrument: instrument)
             model?.frameDuration = 1 / Double(view.window?.screen.maximumFramesPerSecond ?? 60)
         }
-        model?.update(packet.samples, predictions: packet.preview, ending: ending,
-                      changedFrom: packet.dirtyIndex, presentationTime: trace.estimatedPresentationTime)
-        guard let model else { return }
+        guard let dirty = model?.update(packet.samples, ending: ending, changedFrom: packet.dirtyIndex),
+              let model else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if ending {
-            self.model = nil
-            preview.path = nil
+            clearPreview()
             guard let stroke = model.stroke(color: tool.color) else { return }
             var drawing = view.drawing
             drawing.strokes.append(stroke)
             replace(view, with: drawing)
         } else {
-            preview.setAffineTransform(.init(scaleX: model.zoom, y: model.zoom))
-            preview.fillColor = tool.color.cgColor
+            InkLayout.position(preview, in: view.bounds, zoom: model.zoom)
             preview.opacity = model.instrument == .marker ? 0.46 : 1
-            preview.path = model.path(model.points)
+            InkChunks.draw(model, in: preview, layers: &chunks, color: tool.color, dirty: dirty)
         }
     }
 

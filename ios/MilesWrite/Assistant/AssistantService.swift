@@ -113,6 +113,7 @@ struct TutorTurn: Identifiable, Codable {
     var firstTextMS: Int?
     var requests: Int?
     var inputBytes: Int?
+    var excludeFromPractice: Bool?
 }
 
 struct TutorThread: Identifiable, Codable {

@@ -47,7 +47,7 @@ struct Destination {
     var recording: RecordingLocation?
 }
 
-private struct Canvas: UIViewControllerRepresentable {
+struct DeskCanvas: UIViewControllerRepresentable {
     let controller: CanvasController
     @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
     @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
@@ -87,6 +87,8 @@ struct WritingDesk: View {
     @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
     @Binding var showLibrary: Bool
+    @State var showQuestions = false
+    @State var questionSeed: TutorFocus?
     @State var tutorVisible = false
     @State var tutorAuto = false
     @State var tutorFocus: TutorFocus?
@@ -146,7 +148,7 @@ struct WritingDesk: View {
     }
 
     private var editorBusy: Bool {
-        panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
+        showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
@@ -163,6 +165,7 @@ struct WritingDesk: View {
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    showQuestions = false
                     searchSelection = nil
                     board.voice.leave()
                     panel = nil
@@ -172,6 +175,17 @@ struct WritingDesk: View {
                     pickingPhoto = false
                     photo = nil
                 }
+            }
+            .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil }) {
+                QuestionBoard(library: library, account: account, seed: questionSeed, locate: { item, target in
+                    tutorVisible = false
+                    openResult(item, target)
+                }, compose: { prompt in
+                    let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
+                    TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
+                    showLibrary = false
+                    showTutor(auto: false)
+                })
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
@@ -219,12 +233,12 @@ struct WritingDesk: View {
                 if next == .active { board.synchronizeAppearance() }
                 else { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
             }
-            .onChange(of: phase == .active && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
+            .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
                       initial: true) { _, visible in
                 board.meter.setActive(visible)
             }
-            .onChange(of: board.status) { _, next in
-                if next == .saved && book.id == library.current.id {
+            .onChange(of: board.savedContentRevision) { _, _ in
+                if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
                     indexRevision += 1
@@ -235,7 +249,9 @@ struct WritingDesk: View {
                 do {
                     try await Task.sleep(for: .seconds(1))
                     guard phase == .active && localOCR && !lowPower && !account.workspaceLocked else { return }
-                    await BoardSearchIndex.shared.warm(book)
+                    let scope = library.workspace
+                    let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil
+                    await BoardSearchIndex.shared.warm(book, intake: intake)
                 } catch {}
             }
             .onChange(of: book.name) { _, _ in bindSync() }
@@ -250,6 +266,7 @@ struct WritingDesk: View {
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
             }
             .task {
+                observeLocalEdits()
                 bindSync()
                 if let destination {
                     self.destination = nil
@@ -259,8 +276,22 @@ struct WritingDesk: View {
             }
     }
 
+    private func observeLocalEdits() {
+        let scope = library.workspace
+        let id = book.id
+        board.onSavedBlocks = { [weak board, weak library, weak account] changed in
+            guard let account, !account.workspaceLocked, scope == library?.workspace, QuestionIntake.enabled(scope) else { return }
+            let recognize = UserDefaults.standard.bool(forKey: "localOCR") && !UserDefaults.standard.bool(forKey: "lowPower")
+            Task(priority: .utility) { [weak board] in
+                do { try await TutorMistakeStore.shared.scanBlocks(changed, book: id, scope: scope, recognize: recognize) }
+                catch is CancellationError {}
+                catch { board?.issue = error.localizedDescription }
+            }
+        }
+    }
+
     private var desk: some View {
-        Canvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
+        DeskCanvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
                hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
         .ignoresSafeArea()
         .overlay { deskControls }

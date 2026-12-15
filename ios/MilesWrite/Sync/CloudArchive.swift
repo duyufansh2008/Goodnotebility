@@ -46,6 +46,7 @@ struct CloudArchive {
     }
     private var values: [String: [String: Entry]] = [:]
     private var deleted = Set<String>()
+    var preferencesChanged = false
     static let limit = 256 * 1024 * 1024
 
     static func packs(title: String, board: Data) throws -> [Data] {
@@ -94,6 +95,7 @@ struct CloudArchive {
 
     static func delta(title: String, board: Data, checkpoint: inout CloudCheckpoint) throws -> [Data] {
         var next = checkpoint
+        next.exportedVersion = nil
         let packs = try stage(title: title, board: board, checkpoint: &next)
         checkpoint = next
         return packs
@@ -290,6 +292,7 @@ struct CloudArchive {
     }
 
     var boardIDs: Set<String> { Set(values.keys) }
+    var affectedIDs: Set<String> { boardIDs.union(deleted) }
 
     func copies() throws -> [CloudCopy] {
         try values.keys.sorted().map { try copy(id: $0) }

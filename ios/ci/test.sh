@@ -19,9 +19,16 @@ bundle="build/Tests-$(uuidgen).xcresult"
 checks=()
 if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
   checks=(
+    -only-testing:MilesWriteTests/TutorPracticeTests
+    -only-testing:MilesWriteTests/TutorContextTests
     -only-testing:MilesWriteTests/PencilTests
+    -only-testing:MilesWriteTests/BoardTests
+    -only-testing:MilesWriteTests/CloudTests
+    -only-testing:MilesWriteTests/SettingsTests
+    -only-testing:MilesWriteTests/SearchTests/testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex
+    -only-testing:MilesWriteTests/InteropTests
+    -only-testing:MilesWriteTests/SearchTests/testGroupingMatchesFreshAfterAppendMoveAndErase
     -only-testing:MilesWriteTests/WebInkTests
-    -only-testing:MilesWriteTests/CloudTests/testLinkedDrawingDoesNotReuploadConvertedInkAndKeepsRemoteKeys
     -only-testing:MilesWriteTests/InkModelTests
     -only-testing:MilesWriteTests/AssistantTests/testDirectTutorStreamsAndRejectsTruncatedTools
     -only-testing:MilesWriteTests/AssistantTests/testLessonNotesIsolatedAndBounded
@@ -35,13 +42,7 @@ if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
     -only-testing:MilesWriteTests/AssistantTests/testDeliveryClaimsQuestionOnceRetainsRetryAndKeepsNewDraft
     -only-testing:MilesWriteTests/AssistantTests/testWorkspaceLookupRespectsDirectoryAndArchiveBoundaries
     -only-testing:MilesWriteTests/DocsTests
-    -only-testing:MilesWriteTests/CloudTests/testSilentDriveTokenAndUploadReleaseSettingsAndPermitRetry
-    -only-testing:MilesWriteTests/CloudTests/testCancelManualAndAutomaticTransfersPreservesDriveCheckpoint
-    -only-testing:MilesWriteTests/CloudTests/testStaleDriveGrantDoesNotLeaveUserWaitingOrSendPayload
-    -only-testing:MilesWriteTests/CloudTests/testLargeUploadHonorsChunkAcknowledgements
-    -only-testing:MilesWriteTests/BoardTests/testCategoriesPersistAndCannotCrossWorkspaces
-    -only-testing:MilesWriteTests/SettingsTests/testTutorPlacementResetsToCurrentViewportAfterZoom
-    -only-testing:MilesWriteTests/BoardTests/testAutomaticLocalTitleRespectsManualTitlesAndWorkspace
+    -only-testing:MilesWriteUITests/WritingTests
     -only-testing:MilesWriteUITests/HomeTests
     -only-testing:MilesWriteUITests/SettingsNavigationTests
   )

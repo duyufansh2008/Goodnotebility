@@ -116,6 +116,31 @@ final class MetalInk {
     private var reserved: CAMetalDrawable?
     private var acquiring = false
     private var epoch = 0
+    private var preparedBounds = CGRect.null
+    private var strokeFrame: CGRect?
+
+    // Keep drawable dimensions stable through a stroke. A contact that
+    // outgrows this window hands the whole path back to the chunk renderer.
+    static func region(in bounds: CGRect, around point: CGPoint, pad: Bool) -> CGRect {
+        guard pad else { return bounds }
+        let w = min(512, bounds.width), h = min(512, bounds.height)
+        let x = max(bounds.minX, min(bounds.maxX - w, floor(point.x - w / 2)))
+        let y = max(bounds.minY, min(bounds.maxY - h, floor(point.y - h / 2)))
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    static func contains(_ primitive: MetalInkPrimitive, zoom: CGFloat, frame: CGRect, viewport: CGRect) -> Bool {
+        // Both ends of every bridge are contained in the two tip envelopes.
+        let tip = primitive.centerRadii
+        let radius = CGFloat(max(tip.z, tip.w)) * zoom + 2
+        let box = CGRect(x: CGFloat(tip.x) * zoom - radius, y: CGFloat(tip.y) * zoom - radius,
+                         width: 2 * radius, height: 2 * radius)
+        return (frame.minX <= viewport.minX || box.minX >= frame.minX) &&
+            (frame.minY <= viewport.minY || box.minY >= frame.minY) &&
+            (frame.maxX >= viewport.maxX || box.maxX <= frame.maxX) &&
+            (frame.maxY >= viewport.maxY || box.maxY <= frame.maxY)
+    }
+
     var hasVisibleFrame: Bool { !layer.isHidden }
     var onFirstFrame: ((MetalInk) -> Void)?
 
@@ -153,13 +178,19 @@ final class MetalInk {
     // Never wait on compilation or drawable acquisition for a new stroke.
     func canStartStroke() -> Bool {
         prepare()
-        return resources != nil && reserved != nil && canvas?.bounds == layer.frame
+        return resources != nil && reserved != nil && canvas?.bounds == preparedBounds
     }
 
     func prepare() {
         guard resources != nil, let canvas, !canvas.bounds.isEmpty,
               canvas.window?.windowScene?.activationState == .foregroundActive else { return }
-        let rect = canvas.bounds
+        if preparedBounds == canvas.bounds, layer.contentsScale == canvas.window?.screen.scale {
+            requestDrawable()
+            return
+        }
+        guard strokeFrame == nil else { return }
+        let rect = Self.region(in: canvas.bounds, around: canvas.bounds.origin,
+                               pad: UIDevice.current.userInterfaceIdiom == .pad)
         let scale = min(canvas.window?.screen.scale ?? 2, sqrt(4_194_304 / (rect.width * rect.height)))
         guard scale > 0, scale.isFinite, rect.minX.isFinite, rect.minY.isFinite else { return }
         let size = CGSize(width: ceil(rect.width * scale), height: ceil(rect.height * scale))
@@ -167,10 +198,11 @@ final class MetalInk {
               size == layer.drawableSize || (!acquiring && !occupied.contains(true)) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        preparedBounds = canvas.bounds
         if layer.frame != rect { layer.frame = rect }
+        layer.contentsScale = scale
         if layer.drawableSize != size {
             reserved = nil
-            layer.contentsScale = scale
             layer.drawableSize = size
         }
         CATransaction.commit()
@@ -205,13 +237,14 @@ final class MetalInk {
     func hide() {
         epoch &+= 1
         pending = [0, 0]
+        strokeFrame = nil
         layer.isHidden = true
     }
 
     func draw(_ model: InkModel, dirty: Int, color: UIColor) -> Bool {
         prepare()
         guard let canvas, let resources, let drawable = reserved, !canvas.bounds.isEmpty,
-              canvas.bounds == layer.frame, canvas.window?.windowScene?.activationState == .foregroundActive,
+              canvas.bounds == preparedBounds, canvas.window?.windowScene?.activationState == .foregroundActive,
               !model.points.isEmpty,
               model.points.count <= MetalInkResources.capacity, let slot = occupied.firstIndex(of: false),
               let command = resources.queue.makeCommandBuffer() else { hide(); return false }
@@ -219,19 +252,31 @@ final class MetalInk {
         guard color.resolvedColor(with: canvas.traitCollection).getRed(&r, green: &g, blue: &b, alpha: &a)
         else { hide(); return false }
 
+        if strokeFrame == nil {
+            let start = model.points[0].point
+            let contact = CGPoint(x: start.x * model.zoom, y: start.y * model.zoom)
+            guard contact.x.isFinite, contact.y.isFinite else { hide(); return false }
+            let region = Self.region(in: canvas.bounds, around: contact, pad: UIDevice.current.userInterfaceIdiom == .pad)
+            guard region.size == layer.frame.size else { hide(); return false }
+            strokeFrame = region
+            layer.frame = region
+        }
+        guard let frame = strokeFrame else { hide(); return false }
         // Each in-flight buffer tracks its own earliest outstanding correction.
         let start = min(model.points.count, max(0, dirty))
         for i in pending.indices { pending[i] = min(pending[i], start) }
         let buffer = resources.buffers[slot]
         let entries = buffer.contents().assumingMemoryBound(to: MetalInkPrimitive.self)
         for i in pending[slot]..<model.points.count {
-            guard let primitive = MetalInkPrimitive(model, index: i) else { hide(); return false }
+            guard let primitive = MetalInkPrimitive(model, index: i),
+                  Self.contains(primitive, zoom: model.zoom, frame: frame, viewport: canvas.bounds)
+            else { hide(); return false }
             entries[i] = primitive
         }
         pending[slot] = model.points.count
 
         let colorVector = SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
-        guard resources.encode(command, slot: slot, texture: drawable.texture, view: canvas.bounds,
+        guard resources.encode(command, slot: slot, texture: drawable.texture, view: frame,
                                scale: layer.contentsScale, model: model, color: colorVector) else {
             hide()
             return false

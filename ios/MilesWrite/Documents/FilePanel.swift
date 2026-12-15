@@ -80,6 +80,11 @@ extension WritingDesk {
                 pickingPhoto = true
             }
             .accessibilityIdentifier("photo-import")
+            fileAction("题目本", "book.pages") {
+                filesOpen = false
+                if saveCurrent() { showQuestions = true }
+            }
+            .accessibilityIdentifier("file-questions")
 
             if let pdf {
                 Divider().padding(.horizontal, 6)

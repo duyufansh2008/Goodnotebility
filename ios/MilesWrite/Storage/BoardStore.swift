@@ -30,6 +30,10 @@ struct Board {
 struct BoardStore {
     let url: URL
     var bookID: UUID?
+    // Only the local practice document has many lightweight, geometry-only faces.
+    // Keep imported files and ordinary documents on their original validation path.
+    var practiceLayout = false
+    private var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     private struct File: Codable {
         let version: Int
@@ -84,14 +88,14 @@ struct BoardStore {
     fileprivate func decodeLocal(_ data: Data) throws -> Board {
         let decoder = PropertyListDecoder()
         decoder.userInfo[Recording.Clip.folderKey] = audioFolder
-        return try Self.decode(data, decoder: decoder)
+        return try Self.decode(data, decoder: decoder, blockLimit: blockLimit)
     }
 
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
 
-    private static func decode(_ data: Data, decoder: PropertyListDecoder) throws -> Board {
+    private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000) throws -> Board {
         let file = try decoder.decode(File.self, from: data)
         guard (1...2).contains(file.version), Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
@@ -99,7 +103,7 @@ struct BoardStore {
         var blocks = file.blocks ?? []
         let groups = file.inkGroups ?? [:]
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
-              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= 10000,
+              Set(blocks.map(\.id)).count == blocks.count, blocks.count <= blockLimit,
               blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
         var drawing = try PKDrawing(data: file.strokes)
         if let indices = file.solidIndices {
@@ -145,6 +149,46 @@ struct BoardStore {
     // binds it to exactly one checkpoint even after a crash between two renames.
     private var journal: URL { url.appendingPathExtension("ink") }
 
+    // PencilKit gives a reconstructed PKDrawing its own identity. Compare
+    // actual stroke contents, taking the cheap path for shared immutable
+    // PencilKit storage. Changed transforms, masks or corrections reject append.
+    static func hasPrefix(_ strokes: [PKStroke], _ prefix: PKDrawing) -> Bool {
+        let prior = prefix.strokes
+        guard prior.count <= strokes.count else { return false }
+        for i in prior.indices.reversed() {
+            let a = prior[i], b = strokes[i]
+            if (a as AnyObject) === (b as AnyObject) { continue }
+            guard a.transform == b.transform, a.randomSeed == b.randomSeed,
+                  a.ink.inkType == b.ink.inkType, a.ink.color.isEqual(b.ink.color),
+                  a.mask?.cgPath == b.mask?.cgPath,
+                  a.mask?.usesEvenOddFillRule == b.mask?.usesEvenOddFillRule else { return false }
+            if #available(iOS 27, *), a.renderState != b.renderState || a.renderGroupID != b.renderGroupID { return false }
+            let first = a.path, second = b.path
+            if (first as AnyObject) === (second as AnyObject) { continue }
+            guard first.creationDate == second.creationDate, first.count == second.count else { return false }
+            for j in first.indices {
+                let x = first[j], y = second[j]
+                guard x.location == y.location, x.timeOffset == y.timeOffset,
+                      x.size == y.size, x.opacity == y.opacity, x.force == y.force,
+                      x.azimuth == y.azimuth, x.altitude == y.altitude,
+                      x.secondaryScale == y.secondaryScale else { return false }
+                if #available(iOS 26, *), x.threshold != y.threshold { return false }
+                if #available(iOS 27, *), x.lateralJitter != y.lateralJitter { return false }
+            }
+        }
+        return true
+    }
+
+    // PencilKit may report edits after the gesture ends. Verify the complete
+    // stored prefix on the writer queue before journaling any native strokes.
+    static func verifiedAppend(_ drawing: PKDrawing, after prefix: PKDrawing) -> [PKStroke]? {
+        let count = prefix.strokes.count
+        let strokes = drawing.strokes
+        guard (1...128).contains(strokes.count - count),
+              hasPrefix(strokes, prefix) else { return nil }
+        return Array(strokes.dropFirst(count))
+    }
+
     func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID) throws {
         guard strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
@@ -162,7 +206,7 @@ struct BoardStore {
     @discardableResult
     func save(_ board: Board) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
-              abs(board.center.y) < 1e8, board.blocks.count <= 10_000, board.blocks.allSatisfy(\.valid),
+              abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base)

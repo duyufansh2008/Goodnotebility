@@ -15,13 +15,13 @@ extension WritingDesk {
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return board.canLeaveAfterLoad }
-        let dirty = board.status != .saved
+        let prior = board.savedContentRevision
         board.save()
         if board.status == .failed {
             board.issue = "画板还没有保存，已取消切换。请检查设备剩余空间。"
             return false
         }
-        if dirty { account.didSave() }
+        if prior != board.savedContentRevision { account.didSave() }
         return true
     }
 
@@ -31,7 +31,10 @@ extension WritingDesk {
             guard let board else { return false }
             if board.status != .saved { board.save() }
             return board.status == .saved || board.status == .unreadable
-        }, mayReload: { [weak board] in board?.mayReload == true }) { [weak board, weak library] in
+        }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
+            guard let board, board.ready, board.status == .saved else { return nil }
+            return board.visible
+        }) { [weak board, weak library] in
             guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene

@@ -560,6 +560,7 @@ final class PDFPageTile: UIImageView {
         let next = tier >= edge && tier < 2.2 * edge ? tier
             : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
         guard tier != next || ink != file.pageInk?[page] else { return }
+        let resolutionOnly = ink == file.pageInk?[page]
         cancel()
         tier = next
         ink = file.pageInk?[page]
@@ -574,7 +575,10 @@ final class PDFPageTile: UIImageView {
             // Keep a visible page in place while writing. Yield only higher
             // resolution replacements; a missing page should appear right away.
             if self?.image != nil {
-                do { try await LocalWorkScheduler.shared.checkpoint(.thumbnail) }
+                do {
+                    if resolutionOnly { try await Task.sleep(for: .milliseconds(100)) }
+                    try await LocalWorkScheduler.shared.checkpoint(.thumbnail)
+                }
                 catch { return }
             }
             guard !Task.isCancelled else { return }

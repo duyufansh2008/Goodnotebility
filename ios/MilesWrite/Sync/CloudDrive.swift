@@ -15,9 +15,23 @@ struct CloudDrive {
     var notes = false
     private let root = URL(string: "https://www.googleapis.com/drive/v3/files")!
 
+    func refreshedForImport() async throws -> CloudDrive {
+        guard notes, grant.expires <= (Date().timeIntervalSince1970 + 60) * 1000 else { return self }
+        try Task.checkCancellation()
+        guard await account.acceptsDrive(subject: grant.subject, generation: generation, notes: true),
+              let renewed = try await account.googleGrant(notes: true),
+              renewed.subject == grant.subject,
+              await account.acceptsDrive(subject: renewed.subject, generation: generation, notes: true)
+        else { throw CloudFailure.identity }
+        return CloudDrive(account: account, grant: renewed, generation: generation,
+                          interactive: interactive, notes: true)
+    }
+
     private func transfer(_ url: URL, method: String = "GET", data: Data? = nil,
                           type: String = "application/json", contentSize: Int? = nil,
                           downloadSize: Int = 0, contentRange: String? = nil) async throws -> (Data, HTTPURLResponse) {
+        // A folder traversal alone can outlive the original authorization.
+        let grant = try await refreshedForImport().grant
         guard !notes || method == "GET", url.scheme == "https", url.host == "www.googleapis.com", url.port == nil,
               url.user == nil, url.password == nil, !grant.token.isEmpty,
               grant.expires > Date().timeIntervalSince1970 * 1000,
@@ -272,6 +286,7 @@ extension CloudDrive {
             let page = try JSONDecoder().decode(Page.self, from: data)
             for event in page.changes {
                 guard event.removed != true, let file = event.file else { throw CloudFailure.conflict }
+                if file.name == Self.preferencesName { archive.preferencesChanged = true; continue }
                 guard file.name.hasPrefix("miles-write-v1-") else { continue }
                 guard file.trashed != true else { throw CloudFailure.conflict }
                 guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,

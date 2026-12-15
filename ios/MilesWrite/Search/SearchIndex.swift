@@ -63,12 +63,14 @@ actor BoardSearchIndex {
     private var engine: PaddleSearch?
     private var preparation = 0
     func retireEngine() {
+        grouping = nil
         preparation += 1
         engine = nil
     }
 
     func closeWorkspace() {
         epoch += 1
+        grouping = nil
         semantic = nil
         index = nil
     }
@@ -167,12 +169,25 @@ actor BoardSearchIndex {
         }
     }
 
-    func warm(_ book: Notebook) async {
+    private var warming = Set<String>()
+    func warm(_ book: Notebook, intake: (scope: String, since: Date)? = nil) async {
         do {
             try SearchModel.checkPower()
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            try await update(book, ink: false, background: true)
-            try await update(book, ink: true, background: true)
+            // Share one immutable decode across text and ink, but never
+            // stamp an older scene with a newer revision after an await.
+            guard !book.archived else { return }
+            let initial = try revision(book, ink: false)
+            let request = key(book, ink: true) + ":" + initial + ":" + String(preparation) + ":" + String(epoch)
+            guard warming.insert(request).inserted else { return }
+            defer { warming.remove(request) }
+            if try store.center(key(book, ink: false), revision: initial) != nil {
+                try await update(book, ink: true, background: true, intake: intake)
+                return
+            }
+            let snapshot = (version: initial, board: try book.store.load())
+            try await update(book, ink: false, background: true, snapshot: snapshot)
+            try await update(book, ink: true, background: true, snapshot: snapshot, intake: intake)
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
@@ -186,6 +201,7 @@ actor BoardSearchIndex {
 
     func clearIndex() throws {
         epoch += 1
+        grouping = nil
         semantic = nil
         index = nil
         let folder = SearchStore.folder
@@ -239,7 +255,8 @@ actor BoardSearchIndex {
     }
 
     @discardableResult
-    func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false) async throws -> CGPoint {
+    func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false,
+                snapshot: (version: String, board: Board)? = nil, intake: (scope: String, since: Date)? = nil) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
@@ -248,10 +265,13 @@ actor BoardSearchIndex {
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
-        let board = try book.store.load()
-        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id))
+        if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
+        let board = try snapshot?.board ?? book.store.load()
+        let interval = BoardSignposts.begin("Index update")
+        defer { BoardSignposts.end("Index update", interval) }
+        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id), since: intake?.since)
         if ink {
-            try await recognizeBoard(board, into: &parts)
+            try await recognizeBoard(board, key: refresh ? nil : id, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
                 try Task.checkCancellation()
@@ -277,6 +297,13 @@ actor BoardSearchIndex {
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
+        if let intake, !parts.newRows.isEmpty, QuestionIntake.enabled(intake.scope) {
+            let events = parts.newRows.flatMap { row -> [QuestionEvent] in
+                let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds)
+                return QuestionIntake.fromText(row.text, source: source, uncertain: true)
+            }
+            try await TutorMistakeStore.shared.collect(events, scope: intake.scope)
+        }
         return board.center
     }
 
@@ -426,11 +453,70 @@ actor BoardSearchIndex {
         var bounds: CGRect
         var strokes: [PKStroke]
         var last: TimeInterval
+        var digest: String?
     }
 
-    private func lines(_ drawing: PKDrawing) async throws -> [Line] {
+    // Keep at most one bounded, workspace-scoped grouping in insertion order.
+    // Only a verified append can extend it. New strokes may still join ANY
+    // previous line, invalidating its digest before the recognition lookup.
+    private struct Grouping {
+        let key: String
+        let drawing: PKDrawing
+        let rows: [Line]
+        let points: Int
+    }
+    private var grouping: Grouping?
+
+    // A PKDrawing archive contains document identity and is not a stable
+    // fingerprint for the same line. Hash geometry and the visible ink.
+    private static func lineDigest(_ strokes: [PKStroke]) -> String {
+        var buffer = Data()
+        func add(_ value: Double) {
+            var bits = value.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { buffer.append(contentsOf: $0) }
+        }
+        for stroke in strokes {
+            buffer.append(contentsOf: String(describing: stroke.ink.inkType).utf8)
+            buffer.append(0)
+            let t = stroke.transform
+            for n in [t.a, t.b, t.c, t.d, t.tx, t.ty] { add(Double(n)) }
+            add(Double(stroke.randomSeed))
+            add(stroke.path.creationDate.timeIntervalSinceReferenceDate)
+            add(Double(stroke.path.count))
+            for point in stroke.path {
+                add(Double(point.location.x))
+                add(Double(point.location.y))
+                add(Double(point.size.width))
+                add(Double(point.size.height))
+                add(Double(point.opacity))
+                add(Double(point.force))
+                add(Double(point.azimuth))
+                add(Double(point.altitude))
+                add(point.timeOffset)
+            }
+            let spans = stroke.mask == nil ? [] : stroke.maskedPathRanges
+            add(Double(spans.count))
+            for span in spans {
+                add(Double(span.lowerBound))
+                add(Double(span.upperBound))
+            }
+        }
+        return SearchStore.hash(buffer)
+    }
+
+    func lines(_ drawing: PKDrawing, key: String?) async throws -> [Line] {
+        let generation = epoch, model = preparation
+        let strokes = drawing.strokes
         var rows = [Line]()
-        for (index, stroke) in drawing.strokes.enumerated() {
+        var offset = 0, points = 0
+        if let key, let prior = grouping, prior.key == key, BoardStore.hasPrefix(strokes, prior.drawing) {
+            rows = prior.rows
+            offset = prior.drawing.strokes.count
+            points = prior.points
+        }
+        for index in offset..<strokes.count {
+            let stroke = strokes[index]
+            points += stroke.path.count
             if index.isMultiple(of: 64) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try SearchModel.checkPower()
             let b = stroke.renderBounds
@@ -457,9 +543,19 @@ actor BoardSearchIndex {
                 rows[i].bounds = rows[i].bounds.union(b)
                 rows[i].strokes.append(stroke)
                 rows[i].last = last
+                rows[i].digest = nil
             } else {
                 rows.append(Line(bounds: b, strokes: [stroke], last: last))
             }
+        }
+        for index in rows.indices where rows[index].digest == nil {
+            if index.isMultiple(of: 32) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
+            try Task.checkCancellation()
+            rows[index].digest = Self.lineDigest(rows[index].strokes)
+        }
+        if let key, generation == epoch, model == preparation {
+            grouping = strokes.count <= 8192 && points <= 120_000
+                ? Grouping(key: key, drawing: drawing, rows: rows, points: points) : nil
         }
         // Partition rows into horizontal bands before ordering expressions
         // inside a band from left to right (ascenders may differ).
@@ -478,6 +574,8 @@ actor BoardSearchIndex {
 
     private struct Parts {
         let previous: Set<String>
+        var since: Date?
+        var newRows = [Entry]()
         var keep = Set<String>()
         var changes = [String: [Entry]]()
         mutating func reuse(_ id: String) -> Bool {
@@ -486,16 +584,17 @@ actor BoardSearchIndex {
         }
     }
 
-    private func handwriting(_ drawing: PKDrawing, block: BoardBlock? = nil, page: Int? = nil,
+    private func handwriting(_ drawing: PKDrawing, key: String? = nil, block: BoardBlock? = nil, page: Int? = nil,
                              into parts: inout Parts) async throws {
         let version = inkVersion + Locale.preferredLanguages.joined(separator: ",")
-        for row in try await lines(drawing) {
+        for row in try await lines(drawing, key: key) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()
-            let line = PKDrawing(strokes: row.strokes)
+            guard let digest = row.digest else { throw SearchModelError.changed }
             let id = "\(version):\(block?.id ?? ""):\(page ?? -1):\(String(describing: block?.frame)):" +
-                SearchStore.hash(line.dataRepresentation())
+                digest
             if parts.reuse(id) { continue }
+            let line = PKDrawing(strokes: row.strokes)
             let frame = block?.frame ?? row.bounds
             let point = CGPoint(x: frame.midX, y: frame.midY)
             var results = [Entry]()
@@ -513,13 +612,18 @@ actor BoardSearchIndex {
                 results = results.map { Entry(text: $0.text, label: searchText("手写批注"), point: point,
                                              block: block.id, page: page, alternatives: $0.alternatives) }
             }
+            // Only consume fresh local handwriting. A cold index must never
+            // import a user's old notebook as a side effect of a new stroke.
+            if let since = parts.since, row.strokes.allSatisfy({ $0.path.creationDate >= since }) {
+                parts.newRows.append(contentsOf: results)
+            }
             parts.changes[id] = results
             await Task.yield()
         }
     }
 
-    private func recognizeBoard(_ board: Board, into parts: inout Parts) async throws {
-        try await handwriting(board.drawing, into: &parts)
+    private func recognizeBoard(_ board: Board, key: String?, into parts: inout Parts) async throws {
+        try await handwriting(board.drawing, key: key, into: &parts)
         for item in board.blocks {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             try SearchModel.checkPower()

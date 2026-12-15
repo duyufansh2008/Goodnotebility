@@ -17,7 +17,7 @@ extension WritingDesk {
                 }, settings: { accountPage in
                     accountSettings = accountPage
                     showSettings = true
-                }, search: { panel = .search })
+                }, search: { panel = .search }, questions: { if saveCurrent() { showQuestions = true } })
             } else {
                 PublicHome(account: account, start: {
                     showingIntro = false
@@ -549,6 +549,7 @@ private struct PersonalShelf: View {
     let intro: () -> Void
     let settings: (Bool) -> Void
     let search: () -> Void
+    let questions: () -> Void
     @State private var filter: String?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
@@ -580,6 +581,14 @@ private struct PersonalShelf: View {
                     shelfHeading(compact: compact)
                         .padding(.top, compact ? 24 : min(64, max(32, frame.size.height * 0.06)))
                         .padding(.bottom, 16)
+                    Button(action: questions) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "book.pages").foregroundStyle(accent)
+                            Text("题目本").font(.headline)
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(muted)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
+                        .accessibilityIdentifier("library-questions")
                     if !categories.isEmpty {
                         filters(categories).padding(.bottom, 20)
                     }

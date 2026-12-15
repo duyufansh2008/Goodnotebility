@@ -172,9 +172,11 @@ extension SettingsTests {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
         state.writing = true
+        XCTAssertTrue(state.shouldWait(.shelf))
         XCTAssertTrue(state.shouldWait(.thumbnail))
         XCTAssertTrue(state.shouldWait(.recordedSpeech))
         XCTAssertTrue(state.shouldWait(.indexing))
+        XCTAssertTrue(state.shouldWait(.practice))
         XCTAssertTrue(state.shouldWait(.summary))
         XCTAssertTrue(state.shouldWait(.recognition))
         state.writing = false
@@ -189,6 +191,9 @@ extension SettingsTests {
         XCTAssertTrue(state.suspendOCR)
         state.lowPower = false
         state.hot = true
+        XCTAssertTrue(state.shouldWait(.shelf))
+        XCTAssertTrue(state.shouldWait(.recordedSpeech))
+        XCTAssertTrue(state.shouldWait(.summary))
         XCTAssertTrue(state.suspendOCR)
         state.hot = false
         state.recovering = true

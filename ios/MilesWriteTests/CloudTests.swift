@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 @testable import MilesWrite
 
@@ -44,6 +45,7 @@ final class CloudTests: XCTestCase {
         try archive.apply(JSONSerialization.data(withJSONObject: pack))
         try archive.apply(packs[0])
         XCTAssertTrue(try archive.copies().isEmpty)
+        XCTAssertTrue(archive.affectedIDs.contains(copy.id))
     }
 
     func testCloudCopiesRejectDuplicateKeysAndUnknownVersions() throws {
@@ -755,5 +757,50 @@ extension CloudTests {
         let login = NativeGoogle(workspace: "local", session: 42)
         XCTAssertFalse(login.drive)
         XCTAssertFalse(login.notes)
+    }
+}
+
+extension CloudTests {
+    @MainActor
+    func testShelfSkipsOnlyUnchangedReceiptedFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = Notebook(id: UUID(), name: "original", filename: "one", directory: root)
+        let checkpointURL = root.appending(path: "checkpoint")
+        var scene = Board()
+        var ink = InkModel(zoom: 1, size: 3, angle: 0, instrument: .pen)
+        ink.update([InkSample(point: CGPoint(x: 12, y: 24), time: 1, force: 0.6,
+                              altitude: 1, azimuth: 0, roll: 0)], ending: true)
+        scene.drawing.strokes.append(try XCTUnwrap(ink.stroke(color: .black)))
+        let base = try book.store.save(scene)
+        let version = try BoardFileVersion(book)
+        let worker = DriveSnapshotWorker()
+        let snapshot = try await worker.export(book, version: version)
+        let reference = try WebBoard.export(book.store.load(), visible: .zero)
+        XCTAssertEqual(snapshot, reference)
+        XCTAssertNil(try BoardFileVersion.File.optional(checkpointURL))
+        var checkpoint = CloudCheckpoint()
+        checkpoint.exportedVersion = version
+        try PropertyListEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
+        let stamp = try BoardFileVersion.File(checkpointURL)
+        var cache = ShelfInspection()
+        cache.remember(book, board: checkpoint.board, local: version, checkpoint: stamp)
+        let saved = try PropertyListDecoder().decode(CloudCheckpoint.self, from: Data(contentsOf: checkpointURL))
+        XCTAssertEqual(saved.exportedVersion, version)
+        cache.advance(changed: ["unrelated"], current: UUID())
+        XCTAssertTrue(cache.canSkip(book, local: version, checkpoint: stamp))
+        book.name = "new title"
+        let stale = try await worker.export(book, version: version)
+        XCTAssertNil(stale)
+        XCTAssertFalse(cache.canSkip(book, local: try BoardFileVersion(book), checkpoint: stamp))
+        book.name = "original"
+        try book.store.saveSuffix([], zoom: 2, center: .zero, base: base)
+        XCTAssertFalse(cache.canSkip(book, local: try BoardFileVersion(book), checkpoint: stamp))
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: nil))
+        cache.advance(changed: [checkpoint.board], current: UUID())
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: stamp))
+        cache.remember(book, board: checkpoint.board, local: version, checkpoint: stamp)
+        cache.advance(changed: [], current: book.id)
+        XCTAssertFalse(cache.canSkip(book, local: version, checkpoint: stamp))
     }
 }
