@@ -247,17 +247,17 @@ final class RecordingSession: ObservableObject {
                 if board.status == .saved {
                     try Self.retireDraft(anchor, complete: AudioCapture.clips(in: anchor).count)
                 }
-                else { self.error = "请先保存画板，再开始录音。" }
+                else { self.error = String(localized: "请先保存画板，再开始录音。") }
                 return
             }
             try commit(recovery: true)
-        } catch { self.error = "录音草稿恢复失败，文件已保留。 " + error.localizedDescription }
+        } catch { self.error = String(localized: "录音草稿恢复失败，文件已保留。 ") + error.localizedDescription }
     }
 
     func begin(append: Bool = false) {
         guard !locked, let board, board.ready, let anchor else { return }
         if append, let data = note, data.duration >= 86398 {
-            error = "当前录音已达上限，请开始新录音。"
+            error = String(localized: "当前录音已达上限，请开始新录音。")
             return
         }
         if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
@@ -268,7 +268,7 @@ final class RecordingSession: ObservableObject {
             let granted = await AVAudioApplication.requestRecordPermission()
             guard let self, let board, request == self.recordingRequest else { return }
             defer { self.preparing = false }
-            guard granted else { self.error = "请在系统设置中允许 Goodnotebility 使用麦克风。"; return }
+            guard granted else { self.error = String(localized: "请在系统设置中允许 Goodnotebility 使用麦克风。"); return }
             if UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(350)) }
             guard request == self.recordingRequest, board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
             self.start(append: append, board: board, anchor: anchor)
@@ -372,7 +372,7 @@ final class RecordingSession: ObservableObject {
             try commit(recovery: false)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { cancelTask() }
-        } catch { self.error = "录音未能写入画板，草稿已保留。 " + error.localizedDescription }
+        } catch { self.error = String(localized: "录音未能写入画板，草稿已保留。 ") + error.localizedDescription }
     }
 
     // A failed finalization must not block another session or discard the last container.
@@ -411,7 +411,7 @@ final class RecordingSession: ObservableObject {
             return
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
-            title: "录音 · " + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
+            title: String(localized: "录音 · ") + Date().formatted(date: .abbreviated, time: .shortened), frame: CGRect(x: 0, y: 0, width: 340, height: 126))
         if item.id == targetID {
             if let placement { item.frame = placement; item.rotation = angle }
             else { item.center(at: startPoint) }
@@ -442,10 +442,10 @@ final class RecordingSession: ObservableObject {
         board.change(item.id, to: item)
         board.save()
         if board.status == .saved { try Self.retireDraft(anchor, complete: clips.count) }
-        else { error = "本机保存失败，录音草稿仍保留。请检查剩余空间。" }
+        else { error = String(localized: "本机保存失败，录音草稿仍保留。请检查剩余空间。") }
         itemID = item.id; elapsed = offset
         invalidateInk()
-        if recovery && board.status == .saved { error = "已恢复上次中断前的完整片段。" }
+        if recovery && board.status == .saved { error = String(localized: "已恢复上次中断前的完整片段。") }
         if let url = transcriptionURL, let bytes = try? PropertyListEncoder().encode(pending) {
             try? bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }
@@ -455,7 +455,7 @@ final class RecordingSession: ObservableObject {
     func update(_ edit: (inout Recording) -> Void) {
         guard var item, var data = item.recording else { return }
         edit(&data)
-        guard data.valid else { error = "录音数据超出限制"; return }
+        guard data.valid else { error = String(localized: "录音数据超出限制"); return }
         item.recording = data
         board?.change(item.id, to: item)
     }
@@ -519,7 +519,7 @@ final class RecordingSession: ObservableObject {
 
     func summarize(using account: CloudAccount, local: Bool = false, refresh: Bool = false) {
         guard !locked, let data = note, !data.transcript.isEmpty else { return }
-        if data.partial { error = "续录后文稿不完整。请先重新转写全部录音，再生成总结。"; return }
+        if data.partial { error = String(localized: "续录后文稿不完整。请先重新转写全部录音，再生成总结。"); return }
         let id = itemID
         error = ""
         expanded = true; tab = 1
@@ -659,7 +659,7 @@ final class RecordingSession: ObservableObject {
     func reveal(_ time: Double) {
         guard let board, let note else { return }
         guard let bounds = inkMap(board, note).nearest(to: time)
-        else { error = "附近没有关联的笔迹。"; return }
+        else { error = String(localized: "附近没有关联的笔迹。"); return }
         board.go(to: CGPoint(x: bounds.midX, y: bounds.midY), animated: false)
         board.highlightSearch(bounds)
         expanded = false
