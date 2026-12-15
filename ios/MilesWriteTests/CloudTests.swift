@@ -861,3 +861,30 @@ extension CloudTests {
         XCTAssertEqual(try BoardStore.decode(Data(contentsOf: two.url)).blocks.first?.data, blob)
     }
 }
+
+extension CloudTests {
+    func testMerkleCheckpointKeepsRetriesAndDeletionEquivalent() throws {
+        func board(_ names:[String]) throws -> Data {
+            let chunks = names.map { Data("[{\"id\":\"\($0)\",\"tool\":\"text\"}]".utf8) }
+            let header = try JSONSerialization.data(withJSONObject: ["sizes":chunks.map(\.count)])
+            return Data(("MilesWrite/5\n"+String(format:"%08d",header.count)).utf8) + header + chunks.reduce(Data(),+)
+        }
+        var a = CloudCheckpoint()
+        let first = try board(["a","b","c"])
+        _ = try CloudArchive.delta(title:"X",board:first,checkpoint:&a)
+        let original = try XCTUnwrap(a.merkle?.root)
+        a.pending = []
+        XCTAssertTrue(try CloudArchive.delta(title:"X",board:first,checkpoint:&a).isEmpty)
+        XCTAssertEqual(original,a.merkle?.root)
+        a.pending = ["a"]
+        var b = a
+        b.merkle = nil
+        let changed = try board(["a","z","c"])
+        let fast = try CloudArchive.delta(title:"X",board:changed,checkpoint:&a)
+        let baseline = try CloudArchive.delta(title:"X",board:changed,checkpoint:&b)
+        XCTAssertEqual(fast,baseline)
+        XCTAssertEqual(a.pending,Set(["a","z","b"]))
+        XCTAssertNotEqual(a.merkle?.root,original)
+        XCTAssertEqual(a.merkle?.root,b.merkle?.root)
+    }
+}

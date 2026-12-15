@@ -57,17 +57,31 @@ struct CloudArchive {
     // The portable v5 envelope contains length-delimited arrays (including
     // single-document arrays). Stream these into Drive's independent batches.
     static func enumerate(_ data: Data, consume: ([Object]) throws -> Void) throws {
+        try chunks(data) { chunk, legacy in
+            let rows = try decodeChunk(chunk, legacy: legacy)
+            try consume(rows)
+            return rows.count
+        }
+    }
+
+    private static func decodeChunk(_ data: Data, legacy: Bool) throws -> [Object] {
+        if !legacy {
+            guard let items = try JSONSerialization.jsonObject(with: data) as? [Object],
+                  !items.isEmpty, items.count <= 100_000 else { throw CloudFailure.invalid }
+            return items
+        }
+        guard let file = try JSONSerialization.jsonObject(with: data) as? Object,
+              file["format"] as? String == "miles-write", (1...4).contains(file["version"] as? Int ?? 0),
+              let rows = file["strokes"] as? [Object], rows.count <= 100_000 else { throw CloudFailure.invalid }
+        return rows
+    }
+
+    private static func chunks(_ data: Data, visit: (Data,Bool) throws -> Int) throws {
         let signature = Data("MilesWrite/5\n".utf8)
         guard data.count <= 2_147_483_648 else { throw CloudFailure.exceeded }
         if !data.starts(with: signature) {
             guard data.count <= limit else { throw CloudFailure.exceeded }
-            guard let file = try JSONSerialization.jsonObject(with: data) as? Object,
-                  file["format"] as? String == "miles-write",
-                  (1...4).contains(file["version"] as? Int ?? 0),
-                  let records = file["strokes"] as? [Object], records.count <= 100_000 else {
-                throw CloudFailure.invalid
-            }
-            try consume(records)
+            _ = try visit(data,true)
             return
         }
         let start = signature.count + 8
@@ -82,11 +96,8 @@ struct CloudArchive {
             guard CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(size),
                   (3...limit).contains(size), size <= data.count - offset else { throw CloudFailure.invalid }
             try autoreleasepool {
-                guard let records = try JSONSerialization.jsonObject(with: data[offset..<(offset + size)]) as? [Object],
-                      !records.isEmpty, records.count <= 100_000 else { throw CloudFailure.invalid }
-                count += records.count
+                count += try visit(data[offset..<(offset + size)],false)
                 guard count <= 500_000 else { throw CloudFailure.exceeded }
-                try consume(records)
             }
             offset += size
         }
@@ -141,15 +152,43 @@ struct CloudArchive {
             if isDocument { try flush() }
         }
         try add("", header)
-        try enumerate(board) { items in
+        let mapping = try JSONSerialization.data(withJSONObject:checkpoint.aliases ?? [:],options:[.sortedKeys])
+        let identity = Data(SHA256.hash(data:mapping))
+        let previous = checkpoint.merkle?.aliases == identity ? checkpoint.merkle : nil
+        var tree = CloudMerkle(aliases:identity)
+        try chunks(board) { data, legacy in
+            try Task.checkCancellation()
+            let digest = Data(SHA256.hash(data:data))
+            let i = tree.leaves.count
+            if let previous, previous.leaves.indices.contains(i) {
+                let leaf = previous.leaves[i]
+                if leaf.digest == digest, leaf.keys.count <= 100_000,
+                   checkpoint.pending.isDisjoint(with:leaf.keys),
+                   CloudMerkle.Leaf.bind(digest,leaf.keys,hashes:checkpoint.hashes) == leaf.binding {
+                    for key in leaf.keys {
+                        guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
+                        hashes[key] = checkpoint.hashes[key]
+                    }
+                    tree.leaves.append(leaf)
+                    return leaf.keys.count
+                }
+            }
+            let items = try decodeChunk(data,legacy:legacy)
+            var keys = [String]()
             for var item in items {
                 guard let local = item["id"] as? String, validKey(local) else { throw CloudFailure.invalid }
                 let key = checkpoint.key(for: local, tool: item["tool"] as? String)
                 guard validKey(key), hashes[key] == nil else { throw CloudFailure.invalid }
                 item["id"] = key
                 try add(key, item)
+                keys.append(key)
             }
+            guard let binding = CloudMerkle.Leaf.bind(digest,keys,hashes:hashes) else { throw CloudFailure.invalid }
+            tree.leaves.append(.init(digest:digest,keys:keys,binding:binding))
+            return items.count
         }
+        tree.finish(reusing:previous)
+        checkpoint.merkle = tree
         // Replay deletions too, including an interrupted insert removed locally since.
         for key in Set(checkpoint.hashes.keys).union(checkpoint.pending).subtracting(hashes.keys).sorted() {
             if changes.count == 48 { try flush() }

@@ -11,6 +11,7 @@ struct CloudCheckpoint: Codable {
     var cursor: String?
     // Only valid when pending is empty. A mismatch always rechecks the content.
     var exportedVersion: BoardFileVersion?
+    var merkle: CloudMerkle?
     var hashes: [String: Data] = [:]
     var pending: Set<String> = []
     // Web ink uses persistent UUIDs, while PencilKit exports stable hashes.
@@ -204,12 +205,59 @@ actor DriveSnapshotWorker {
         try Task.checkCancellation()
         let result: Data
         if scene.blocks.contains(where: { $0.kind == .sheet && $0.webPages?.first == nil }) {
-            result = try await WebBoard.export(scene, visible: visible)
+            result = try await WebBoard.export(scene, visible: visible, forceVersion5: true)
         } else {
-            result = try WebBoard.encode(scene, visible: visible) { _ in throw WebBoardError.unsupported }
+            result = try WebBoard.encode(scene, visible: visible, forceVersion5: true) { _ in throw WebBoardError.unsupported }
         }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
         return result
+    }
+}
+
+// Optional local acceleration only. The Drive v1 protocol, clocks and object
+// digests remain authoritative. Never retain raw chunks in a checkpoint.
+struct CloudMerkle: Codable {
+    struct Leaf: Codable {
+        let digest: Data
+        let keys: [String]
+        let binding: Data
+        static func bind(_ digest: Data, _ keys: [String], hashes: [String:Data]) -> Data? {
+            var proof = digest
+            for key in keys {
+                guard let h = hashes[key], h.count == 32, key.utf8.count <= 96 else { return nil }
+                proof.append(UInt8(key.utf8.count))
+                proof.append(contentsOf: key.utf8)
+                proof.append(h)
+            }
+            return Data(SHA256.hash(data:proof))
+        }
+    }
+    let aliases: Data
+    var leaves = [Leaf]()
+    var levels = [[Data]]()
+    var root: Data? { levels.last?.first ?? leaves.first?.digest }
+    mutating func finish(reusing old: CloudMerkle?) {
+        var row = leaves.map(\.digest)
+        var prior = old?.leaves.map(\.digest) ?? []
+        while row.count > 1 {
+            let index = levels.count
+            let oldParents = (old?.levels.indices.contains(index) == true) ? old?.levels[index] ?? [] : []
+            var parents = [Data]()
+            for i in stride(from:0,to:row.count,by:2) {
+                let j = min(i+1,row.count-1)
+                if prior.indices.contains(j), prior[i] == row[i], prior[j] == row[j],
+                   (i == j) == (i+1 == prior.count), oldParents.indices.contains(i/2) {
+                    parents.append(oldParents[i/2])
+                } else {
+                    var pair = Data([i == j ? 1 : 2])
+                    pair.append(row[i]); pair.append(row[j])
+                    parents.append(Data(SHA256.hash(data:pair)))
+                }
+            }
+            levels.append(parents)
+            prior = oldParents
+            row = parents
+        }
     }
 }
