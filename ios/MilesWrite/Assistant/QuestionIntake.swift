@@ -93,7 +93,7 @@ enum QuestionIntake {
             let reference = turn.references?.first
             let id = index == 0 ? turn.id : UUID()
             // Do not copy a shared answer with several problems into each solution.
-            let solution = questions.count > 1 ? (fix ?? "") : verified ? (fix ?? answer) : answer
+            let solution = questions.count > 1 ? (fix ?? part.solution ?? "") : verified ? (fix ?? answer) : answer
             var card = TutorMistake(id: id, book: book, bounds: turn.anchor, prompt: value.tutorLimit(1800),
                                     reason: verified ? reason.tutorLimit(800) : "", solution: solution)
             card.topic = part.topic ?? ""
