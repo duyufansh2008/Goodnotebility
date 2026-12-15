@@ -853,6 +853,7 @@ struct AssistantPanel: View {
                 .filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
             var calls = 0, sentBytes = 0
             var retriedPhotos = false
+            var answerFromReads = false
             while true {
                 try Task.checkCancellation()
                 try route.check(account)
@@ -871,6 +872,7 @@ struct AssistantPanel: View {
                 else { body["textOnly"] = true }
                 if !study.isEmpty { body["study"] = study }
                 if !catalog.items.isEmpty || !catalog.excerpts.isEmpty { body["board"] = catalog.json }
+                if answerFromReads { body["answerFromReads"] = true }
                 let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
                     if !Task.isCancelled && delivery.pending?.id == outgoing.id {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
@@ -885,7 +887,7 @@ struct AssistantPanel: View {
                 calls += reply.requestCount
                 sentBytes += reply.requestBytes
                 if !catalog.references.isEmpty { try catalog.check(current: blocks()) }
-                if reply.proposal == nil, !retriedPhotos, outgoing.pages.isEmpty,
+                if reply.proposal == nil, !answerFromReads, !retriedPhotos, outgoing.pages.isEmpty,
                    TutorSources.requestedPages(question).isEmpty, TutorPhotos.insufficient(reply.answer) {
                     retriedPhotos = true
                     if try await catalog.readPhotos(current: blocks(), missingEvidence: true) {
@@ -897,18 +899,25 @@ struct AssistantPanel: View {
                 var answer = reply.answer
                 var output: BoardBlock?
                 if let value = reply.proposal {
+                    guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
                     switch value["kind"] as? String {
                     case "search":
-                        partial = outgoing.previousAnswer
                         status = "正在检索相关页"
                         try await catalog.searchRequested(value, current: blocks())
                         try catalog.check(current: blocks())
+                        partial = outgoing.previousAnswer
                         continue
                     case "inspect", "read_pages":
-                        partial = outgoing.previousAnswer
                         status = "正在查看资料"
-                        try await catalog.inspectBatch([value] + reply.additionalReads, current: blocks())
+                        let added = try await catalog.inspectBatch([value] + reply.additionalReads, current: blocks())
                         try catalog.check(current: blocks())
+                        // A previous group read can already satisfy the entire request.
+                        // Finish with the same evidence and no tools, at most once.
+                        if !added {
+                            guard route.personal != nil else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                            answerFromReads = true
+                        }
+                        partial = outgoing.previousAnswer
                         continue
                     case "edit":
                         edit = try catalog.edit(value, current: blocks())

@@ -170,16 +170,23 @@ extension TutorSourcesTests {
         XCTAssertEqual(single.references.map(\.blockID), [photos[1].id])
         var byTool = TutorCatalog(photos, visible: screen, adaptive: true)
         let requests: [TutorJSON] = (1...4).map { ["kind": "inspect", "ref": $0, "page": 1] }
-        try await byTool.inspectBatch(requests, current: photos)
+        let added = try await byTool.inspectBatch(requests, current: photos)
+        XCTAssertTrue(added)
         XCTAssertEqual(byTool.references.count, 4)
         XCTAssertEqual(byTool.citedAnswer("[[cite:4:1]] [[cite:1:1]] [[cite:5:1]]"), "〔1〕 〔4〕 ")
-        do {
-            try await byTool.inspectBatch(requests, current: photos)
-            XCTFail("Repeated calls must not start another round")
-        } catch { XCTAssertEqual(byTool.reads.count, 4) }
+        let repeated = try await byTool.inspectBatch(requests, current: photos)
+        XCTAssertFalse(repeated)
+        XCTAssertEqual(byTool.reads.count, 4)
+        var followup = body
+        followup["answerFromReads"] = true
+        let final = try TutorProvider.payload(profile, naming: false, body: followup)
+        XCTAssertNil(final["tools"])
+        let messagesAfter = try XCTUnwrap(final["messages"] as? [TutorJSON])
+        let supplied = try XCTUnwrap(messagesAfter.last?["content"] as? [TutorJSON])
+        XCTAssertEqual(supplied.filter { $0["type"] as? String == "image_url" }.count, 5)
         var invalid = TutorCatalog(photos, visible: screen, adaptive: true)
         do {
-            try await invalid.inspectBatch(requests + [["kind": "inspect", "ref": 99, "page": 1]], current: photos)
+            _ = try await invalid.inspectBatch(requests + [["kind": "inspect", "ref": 99, "page": 1]], current: photos)
             XCTFail("A bad source invalidates the whole batch")
         } catch { XCTAssertTrue(invalid.reads.isEmpty) }
         XCTAssertThrowsError(try byTool.check(current: Array(photos.dropFirst())))
