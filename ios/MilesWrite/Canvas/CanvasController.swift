@@ -14,6 +14,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         manager.levelsOfUndo = 100
         return manager
     }
+    // Retain one return path across a read-only page visit. Any intervening
+    // board edit invalidates it before a native full-drawing undo can run.
+    private var parkedHistory: (document: String, page: Int, manager: UndoManager)?
     private var readerSnapshot: BoardBlock?
     private var writingSnapshot = false
     private var needsSnapshot = false
@@ -277,6 +280,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready, !isFocused, !inkBusy, !zoomingBoard,
               canvas.drawingGestureRecognizer.state == .possible, moving == nil, transformSource == nil,
               let index = blocks.firstIndex(where: { $0.id == file.id }) else { return }
+        parkedHistory = nil
         let original = scene
         let item = blocks[index]
         let indices = Documents.focusInk(item, in: original.drawing) { point in
@@ -292,10 +296,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard let focus, !inkBusy else { return }
         captureNativeChanges()
         let merged = scene
-        let edited = history.canUndo
+        let edited = history.canUndo || parkedHistory?.manager.canUndo == true
+        parkedHistory = nil
         var original = focus.original
         let index = focus.blockIndex
-        if original.blocks[index].supportsMarkup, original.blocks[index].mode == merged.blocks[index].mode,
+        if merged.blocks.indices.contains(index), merged.blocks[index].id == focus.id,
+           original.blocks[index].supportsMarkup, original.blocks[index].mode == merged.blocks[index].mode,
            original.blocks[index].page != merged.blocks[index].page {
             var anchored = original.blocks[index]
             do {
@@ -1512,7 +1518,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
         if let focus, incoming.id != focus.id,
            focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
-        if incoming.supportsMarkup { captureNativeChanges() }
+        if incoming.supportsMarkup {
+            guard !inkBusy else { return }
+            captureNativeChanges()
+        }
         var block = incoming
         let existing = blocks.first { $0.id == block.id }
         if block.kind == .pdf {
@@ -1537,7 +1546,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            let index = blocks.firstIndex(where: { $0.id == block.id }) {
             // Navigation doesn't move any ink or consume undo history in a continuous layout.
             blocks[index].page = block.page
-            changed()
+            changed(navigation: true)
         } else if let current = existing, current.continuousPDF, current.mode != block.mode,
                   let index = blocks.firstIndex(where: { $0.id == block.id }),
                   let reflowed = Documents.reflowPDF(from: current, to: block, drawing: drawing,
@@ -1647,12 +1656,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         let before = drawing == nil ? nil : self.drawing
         if let drawing { install(drawing) }
-        if navigation {
+        if navigation, let old, let block {
             // A paged document has swapped the active PencilKit drawing.
             // Native undo actions retain the previous full drawing, including
             // its hidden page. They cannot safely run on the new spread.
             inkSelection = nil
-            history.removeAllActions()
+            if let parkedHistory, parkedHistory.document == id, parkedHistory.page == block.page {
+                history = parkedHistory.manager
+                self.parkedHistory = nil
+            } else {
+                if parkedHistory?.document != id { parkedHistory = nil }
+                if history.canUndo || history.canRedo { parkedHistory = (id, old.page, history) }
+                history = Self.makeHistory()
+            }
         } else {
             history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
         }
@@ -1663,7 +1679,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if block == nil && focus?.id == id { exitFocus() }
         refresh(id)
         positionObjects()
-        changed()
+        changed(navigation: navigation)
         updateHistory()
     }
 
@@ -1695,8 +1711,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    private func changed(incremental: Bool = false, viewportOnly: Bool = false) {
+    private func changed(incremental: Bool = false, viewportOnly: Bool = false, navigation: Bool = false) {
         guard ready else { return }
+        if !viewportOnly && !navigation { parkedHistory = nil }
         if !viewportOnly { contentRevision &+= 1; voice.invalidateInk() }
         if !incremental || isFocused {
             baseline = nil

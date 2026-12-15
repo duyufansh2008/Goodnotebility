@@ -24,7 +24,7 @@ enum QuestionFilter: String, CaseIterable {
         let uncertain = QuestionIntake.needsScreening(card)
         if self == .screened { return uncertain }
         guard !uncertain else { return false }
-        switch self {
+        return switch self {
         case .all: true
         case .wrong: card.state == .wrong
         case .starred: card.starred == true
@@ -67,7 +67,8 @@ struct QuestionTile: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .overlay(Rectangle().stroke(Color(uiColor: .separator), lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .task(id: card.id.uuidString + String(describing: card.hasPicture) + card.prompt) {
+        .task(id: card.id.uuidString + String(describing: card.hasPicture) + card.prompt + String(card.reviews)) {
+            picture = nil
             guard let scope, card.hasPicture == true else { picture = nil; return }
             if let bytes = try? await TutorMistakeStore.shared.picture(scope, id: card.id), !Task.isCancelled {
                 let decoded = await Task.detached(priority: .utility) { Documents.thumbnail(bytes, maxPixel: 700) }.value
@@ -105,8 +106,10 @@ struct QuestionBoard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("localOCR") private var localOCR = false
+    @AppStorage("imageOCR") private var imageOCR = false
     @AppStorage("hover") private var hover = true
     @AppStorage("shapeAssist") private var shapes = true
+    @AppStorage("questionGrid") private var compactGrid = false
     @AppStorage("practiceFinger") private var finger = false
     @State private var cards = [TutorMistake]()
     @State private var lookup = [String: TutorMistake]()
@@ -190,7 +193,9 @@ struct QuestionBoard: View {
             ZStack {
                 DeskCanvas(controller: board, fingerDrawing: finger, hover: hover, lowPower: lowPower,
                            meter: false, shapes: shapes, gesture: false, summon: false)
-                    .allowsHitTesting(loaded)
+                    .allowsHitTesting(loaded && !compactGrid)
+                    .accessibilityHidden(compactGrid)
+                if compactGrid && loaded { questionGrid }
                 if board.status == .unreadable {
                     ContentUnavailableView("无法读取画板，原文件已保留", systemImage: "exclamationmark.triangle")
                 } else if !loaded {
@@ -209,8 +214,7 @@ struct QuestionBoard: View {
             if board.status == .failed {
                 Button("保存失败，点按重试") { board.save() }.foregroundStyle(QuestionText.error)
             }
-            Divider()
-            tools.disabled(!loaded)
+            if !compactGrid { Divider(); tools.disabled(!loaded) }
         }
         .task(id: board.ready) {
             guard board.ready, !loaded else { return }
@@ -237,17 +241,55 @@ struct QuestionBoard: View {
         }
     }
 
+    private var questionGrid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280, maximum: 480), spacing: 16)], spacing: 16) {
+                ForEach(matches) { card in
+                    Button {
+                        board.selected = card.faceID
+                        presentCard(card)
+                    } label: {
+                        QuestionTile(card: card, scope: scope)
+                            .frame(height: 252)
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .foregroundStyle(QuestionText.accent).frame(width: 44, height: 44)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if filter == .screened { Button("保留题目") { confirm(card) } }
+                        Button("编辑") { board.selected = card.faceID; presentCard(card, edit: true) }
+                        Button("在画板中查看") { compactGrid = false; focus(card) }
+                    }
+                }
+            }.padding(16)
+        }
+        .id(filter)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
     @ToolbarContentBuilder private var actions: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             Button("返回", systemImage: "chevron.backward") { _ = close() }.accessibilityIdentifier("questions-close")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                compactGrid.toggle()
+                if !compactGrid, let selected { focus(selected) }
+            } label: {
+                if compactGrid { Label("手写画板", systemImage: "pencil.and.scribble") }
+                else { Label("紧凑网格", systemImage: "square.grid.2x2") }
+            }.disabled(!loaded)
             Button("查找题目", systemImage: "magnifyingglass") { query = ""; sheet = .index }
                 .accessibilityIdentifier("questions-index").disabled(!loaded)
             Button("加入题目", systemImage: "plus") { add(seed: nil) }
                 .accessibilityIdentifier("questions-add").disabled(!loaded)
             Menu {
-                Button("添加文字", systemImage: "textformat") { sheet = .note(BoardBlock(kind: .text)) }
+                Button("添加文字", systemImage: "textformat") { compactGrid = false; sheet = .note(BoardBlock(kind: .text)) }
                 Button("知识点关联图", systemImage: "point.3.connected.trianglepath.dotted") { sheet = .concepts }
                 Button("收录与历史", systemImage: "clock.arrow.circlepath") { sheet = .settings }
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await reload() } }
@@ -393,13 +435,14 @@ struct QuestionBoard: View {
                 HStack {
                     Button {
                         sheet = nil
+                        compactGrid = false
                         focus(card)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: card.prompt).lineLimit(3).foregroundStyle(Color(uiColor: .label))
+                            Text(verbatim: QuestionIntake.display(card.prompt)).lineLimit(3).foregroundStyle(Color(uiColor: .label))
                             HStack {
                                 Text(LocalizedStringKey(card.state.rawValue))
-                                Text(verbatim: card.topic)
+                                Text(verbatim: QuestionIntake.display(card.topic))
                                 Spacer()
                                 Image(systemName: "scope")
                             }.font(.footnote).foregroundStyle(QuestionText.accent)
@@ -433,7 +476,7 @@ struct QuestionBoard: View {
                 if total > 0 { Text("已整理 \(completed) / \(total) 个画板") }
             } footer: {
                 Text("仅在点按后分批读取本机画板和对话，跳过已归档画板。可随时停止，已收录的题目会保留。")
-                if !localOCR || lowPower { Text("本次只整理文字和对话。开启本机识别并关闭低电量模式后可补充手写和图片。") }
+                if (!localOCR && !imageOCR) || lowPower { Text("本次只整理文字和对话。开启本机识别并关闭低电量模式后可补充手写和图片。") }
             }
         }.navigationTitle("收录与历史")
     }
@@ -452,7 +495,7 @@ struct QuestionBoard: View {
                 guard !Task.isCancelled, library.workspace == scope, !account.workspaceLocked,
                       generation == account.generation, phase == .active else { break }
                 do {
-                    try await store.importHistory(book, workspace: scope, owner: owner, recognize: localOCR && !lowPower)
+                    try await store.importHistory(book, workspace: scope, owner: owner, recognize: (localOCR || imageOCR) && !lowPower)
                     completed += 1
                 } catch is CancellationError { break }
                 catch { failure = error.localizedDescription }
@@ -521,7 +564,7 @@ struct QuestionBoard: View {
                                                    image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true)
                 guard leased, scope == library.workspace else { return }
                 sheet = nil
-                let nextFilter: QuestionFilter = previous == nil ? .all : filter
+                let nextFilter: QuestionFilter = previous == nil || (filter == .screened && card != nil) ? .all : filter
                 filter = nextFilter
                 update(list, filter: nextFilter)
                 if let card {
@@ -537,8 +580,9 @@ struct QuestionBoard: View {
             let list = try await store.previews(scope)
             guard leased && library.workspace == scope else { return }
             update(list, filter: filter)
+            let visible = Set(matches.map(\.faceID))
             if !loaded, let first = matches.first, !board.blocks.contains(where: {
-                $0.frame.intersects(board.visible) && lookup[$0.id]?.id != nil && lookup[$0.id].map({ filter.includes($0, at: Date()) }) == true
+                visible.contains($0.id) && $0.frame.intersects(board.visible)
             }) { focus(first) }
             loaded = true
         } catch { self.error = error.localizedDescription }
@@ -565,6 +609,7 @@ struct QuestionBoard: View {
     private func focus(_ card: TutorMistake) {
         guard let block = board.blocks.first(where: { $0.id == card.faceID }) else { return }
         board.selected = card.faceID
+        if board.canvas.zoomScale < 0.85 { board.setZoom(1) }
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY), animated: !reduceMotion)
     }
 
@@ -574,7 +619,7 @@ struct QuestionBoard: View {
             return
         }
         let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, reviewInk: listen)) }
+        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, pageCoordinates: source.pageCoordinates == true, reviewInk: listen)) }
     }
 
     private func close() -> Bool {

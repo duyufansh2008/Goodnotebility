@@ -78,12 +78,18 @@ extension WritingDesk {
             openRecording(item, location: target.recording)
             return
         }
+        if target.pageCoordinates, let bounds = target.bounds, let page = target.page, let actual = board.activeBlock,
+           let world = Documents.annotationBounds(bounds, page: page, in: actual) {
+            board.go(to: CGPoint(x: world.midX, y: world.midY), animated: false)
+            board.highlightSearch(world)
+            return
+        }
         if item.pdfSizes != nil, let actual = board.activeBlock {
             board.tools.selectedPDF = item.id
             let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
             let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
             board.go(to: destination, animated: false)
-        } else { board.go(to: target.point) }
+        } else { board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY)) }
     }
 
     func editNew(_ kind: BlockKind) {

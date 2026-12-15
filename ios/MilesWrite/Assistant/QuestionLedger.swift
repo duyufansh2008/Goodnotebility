@@ -21,6 +21,7 @@ struct QuestionSource: Codable, Equatable {
     var page: Int?
     var bounds: CGRect?
     var turn: UUID?
+    var pageCoordinates: Bool?
 }
 
 extension TutorMistake {

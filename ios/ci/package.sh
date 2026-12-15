@@ -17,7 +17,13 @@ for item in Podfile MilesWrite.xcodeproj MilesWrite MilesWriteTests MilesWriteUI
   ditto "$item" "$work/device/$item"
 done
 if [[ -f Podfile.lock ]]; then cp Podfile.lock "$work/device/"; fi
-(cd "$work/device" && COCOAPODS_DISABLE_STATS=true pod install)
+(cd "$work/device" && MILES_DEVICE_COPY=1 COCOAPODS_DISABLE_STATS=true pod install)
+# Keep all bundled binary notices with the device app.
+for sdk in MLKitCommon MLKitDigitalInkRecognition MLKitMDD; do
+  if [[ -f "$work/device/Pods/$sdk/NOTICES" ]]; then
+    cat "$work/device/Pods/$sdk/NOTICES" >> "$work/device/MilesWrite/ThirdPartyNotices.txt"
+  fi
+done
 build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release
        -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
        CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}")

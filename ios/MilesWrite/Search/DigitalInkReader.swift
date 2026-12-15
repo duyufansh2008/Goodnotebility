@@ -84,3 +84,43 @@ enum DigitalInkReader {
     static func read(_ drawing: PKDrawing, tag: String) async throws -> [String] { [] }
     #endif
 }
+
+import SwiftUI
+
+@MainActor
+final class InkPack: ObservableObject {
+    static let shared = InkPack()
+    @Published var progress: Progress?
+    @Published var issue: String?
+    @Published var activeTag: String?
+    private init() {
+        #if canImport(MLKitDigitalInkRecognition)
+        NotificationCenter.default.addObserver(self, selector: #selector(completed(_:)),
+                                               name: .mlkitModelDownloadDidSucceed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(completed(_:)),
+                                               name: .mlkitModelDownloadDidFail, object: nil)
+        #endif
+    }
+    #if canImport(MLKitDigitalInkRecognition)
+    @objc nonisolated private func completed(_ notification: Notification) {
+        let success = notification.name == .mlkitModelDownloadDidSucceed
+        Task { @MainActor in
+            guard let tag = self.activeTag else { return }
+            if success && DigitalInkReader.installed(tag) {
+                UserDefaults.standard.set(UUID().uuidString, forKey: "inkPackRevision")
+            } else {
+                self.issue = String(localized: "下载未完成，请检查无线局域网后重试。")
+            }
+            self.progress = nil
+            self.activeTag = nil
+        }
+    }
+    #endif
+    func start(_ tag: String) {
+        guard activeTag == nil else { return }
+        issue = nil
+        activeTag = tag
+        do { progress = try DigitalInkReader.download(tag) }
+        catch { issue = error.localizedDescription; activeTag = nil }
+    }
+}

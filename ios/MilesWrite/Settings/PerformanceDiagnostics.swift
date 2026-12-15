@@ -39,8 +39,14 @@ struct PerformanceDiagnostics: View {
 
     private var handwriting: String {
         guard recognition else { return settingText("已关闭") }
-        if #available(iOS 27.0, *) { return "PKStrokeRecognizer / Vision" }
-        return "Vision"
+        let system: String
+        if #available(iOS 27.0, *) { system = "PencilKit" } else { system = "Vision" }
+        switch InkOptions.mode {
+        case "google": return system + " + ML Kit"
+        case "small", "medium": return system + " + PP-OCRv6 " + InkOptions.mode
+        case "vision" where system == "PencilKit": return system + " + Vision"
+        default: return system
+        }
     }
 
     private var speech: String {

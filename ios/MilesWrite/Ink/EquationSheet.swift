@@ -11,32 +11,90 @@ enum InkMath {
         for (symbol, tex) in substitutions { result = result.replacingOccurrences(of: symbol, with: tex) }
         result = result.replacingOccurrences(of: #"√\s*\(([^()]+)\)"#, with: #"\\sqrt{$1}"#, options: .regularExpression)
         result = result.replacingOccurrences(of: #"√\s*([a-zA-Z0-9]+)"#, with: #"\\sqrt{$1}"#, options: .regularExpression)
+        result = result.replacingOccurrences(of: #"([a-zA-Z0-9)])([\^_])([+-]?\d+|[a-zA-Z])(?!\w)"#,
+                                             with: "$1$2{$3}", options: .regularExpression)
+        result = result.replacingOccurrences(of: #"(?<![a-zA-Z0-9])([a-zA-Z0-9])\s*/\s*([a-zA-Z0-9])(?=$|[+\-=])"#,
+                                             with: #"\\frac{$1}{$2}"#, options: .regularExpression)
         return result.replacingOccurrences(of: #"^([a-zA-Z0-9]+)\s*/\s*([a-zA-Z0-9]+)$"#,
                                            with: #"\\frac{$1}{$2}"#, options: .regularExpression)
     }
 
-    static func recognize(_ ink: PKDrawing) async throws -> String {
+    static func recognize(_ ink: PKDrawing, book: Notebook? = nil) async throws -> String {
+        try SearchModel.checkPower()
         let rect = ink.bounds
         guard !rect.isEmpty, rect.width <= 4000, rect.height <= 4000, ink.strokes.count <= 1200 else {
             throw RecordingError(String(localized: "请缩小圈选范围。"))
         }
         let reader = BoardSearchIndex.shared
-        // A separating bar with ink on both sides can be read as two smaller expressions.
-        for (index, stroke) in ink.strokes.enumerated() {
-            let bar = stroke.renderBounds
-            guard bar.width > rect.width * 0.68, bar.width > 5 * bar.height else { continue }
-            let others = ink.strokes.enumerated().filter { $0.offset != index }.map(\.element)
-            let above = others.filter { $0.renderBounds.maxY < bar.midY }
-            let below = others.filter { $0.renderBounds.minY > bar.midY }
-            guard !above.isEmpty, !below.isEmpty, above.count + below.count == others.count else { continue }
-            let a = PKDrawing(strokes: above), b = PKDrawing(strokes: below)
-            let numerator = try await reader.transcribe(a, rect: a.bounds)
-            let denominator = try await reader.transcribe(b, rect: b.bounds)
-            if !numerator.isEmpty, !denominator.isEmpty {
-                return "\\frac{\(latex(numerator))}{\(latex(denominator))}"
-            }
+        func read(_ strokes: [PKStroke]) async throws -> String {
+            guard !strokes.isEmpty else { return "" }
+            let component = PKDrawing(strokes: strokes)
+            return try await reader.transcribe(component, rect: component.bounds, book: book)
         }
-        let lines = try await reader.transcribe(ink, rect: rect).split(separator: "\n")
+        let strokes = ink.strokes
+        // Isolate the horizontal span of a local fraction. Never discard
+        // crossing strokes, and fall back to the complete expression if unsure.
+        for (index, stroke) in strokes.enumerated() {
+            let bar = stroke.renderBounds
+            guard bar.width > max(5 * bar.height, rect.height * 0.32) else { continue }
+            let others = strokes.enumerated().filter { $0.offset != index }.map(\.element)
+            let left = others.filter { $0.renderBounds.maxX < bar.minX }
+            let right = others.filter { $0.renderBounds.minX > bar.maxX }
+            let inside = others.filter { (bar.minX...bar.maxX).contains($0.renderBounds.midX) }
+            let above = inside.filter { $0.renderBounds.maxY < bar.midY }
+            let below = inside.filter { $0.renderBounds.minY > bar.midY }
+            guard !above.isEmpty, !below.isEmpty, above.count + below.count + left.count + right.count == others.count,
+                  above.contains(where: { $0.renderBounds.height > bar.height * 1.5 }),
+                  below.contains(where: { $0.renderBounds.height > bar.height * 1.5 }) else { continue }
+            let numerator = try await read(above)
+            let denominator = try await read(below)
+            let prefix = try await read(left)
+            let suffix = try await read(right)
+            if !numerator.isEmpty, !denominator.isEmpty, left.isEmpty || !prefix.isEmpty, right.isEmpty || !suffix.isEmpty {
+                return latex(prefix) + "\\frac{\(latex(numerator))}{\(latex(denominator))}" + latex(suffix)
+            }
+            break
+        }
+        // An overbar belongs to a radical only if a low checkmark rises to
+        // the left end and the enclosed term fits underneath the stroke.
+        for (index, stroke) in strokes.enumerated() where stroke.path.count >= 5 {
+            let box = stroke.renderBounds
+            guard box.width > box.height * 1.25, box.height > rect.height * 0.58,
+                  let tip = stroke.path.last?.location.applying(stroke.transform),
+                  tip.x > box.maxX - 0.15 * box.width, tip.y < box.minY + 0.22 * box.height else { continue }
+            let points = stroke.path.map { $0.location.applying(stroke.transform) }
+            guard let valley = points.max(by: { $0.y < $1.y }), valley.x < box.midX,
+                  points.contains(where: { $0.x < valley.x && $0.y < box.midY + box.height * 0.26 }),
+                  points.contains(where: { $0.x > valley.x && $0.x < box.midX && $0.y < box.minY + box.height * 0.2 }) else { continue }
+            let rest = strokes.enumerated().filter { $0.offset != index }.map(\.element)
+            let left = rest.filter { $0.renderBounds.maxX < box.minX }
+            let right = rest.filter { $0.renderBounds.minX > box.maxX }
+            let enclosed = rest.filter { box.contains($0.renderBounds) && $0.renderBounds.minX > valley.x }
+            guard !enclosed.isEmpty, left.count + right.count + enclosed.count == rest.count else { continue }
+            let term = try await read(enclosed)
+            let prefix = try await read(left)
+            let suffix = try await read(right)
+            if !term.isEmpty, left.isEmpty || !prefix.isEmpty, right.isEmpty || !suffix.isEmpty {
+                return latex(prefix) + "\\sqrt{\(latex(term))}" + latex(suffix)
+            }
+            break
+        }
+        // A small final group wholly above/below the baseline may be a script.
+        let high = strokes.filter { $0.renderBounds.maxY < rect.midY - 0.04 * rect.height }
+        let low = strokes.filter { $0.renderBounds.minY > rect.midY + 0.04 * rect.height }
+        for (group, sign) in [(high, "^"), (low, "_")] where !group.isEmpty && group.count < strokes.count {
+            let box = PKDrawing(strokes: group).bounds
+            let main = strokes.filter { $0.renderBounds.midX < box.minX }
+            guard main.count + group.count == strokes.count, !main.isEmpty,
+                  box.height < rect.height * 0.52, box.width < rect.width * 0.54,
+                  abs(PKDrawing(strokes: main).bounds.maxX - box.minX) < rect.height * 0.34 else { continue }
+            let script = try await read(group)
+            guard script.range(of: #"^[a-zA-Z0-9+-]{1,5}$"#, options: .regularExpression) != nil else { break }
+            let base = try await read(main)
+            if !base.isEmpty { return latex(base) + sign + "{" + script + "}" }
+            break
+        }
+        let lines = try await reader.transcribe(ink, rect: rect, book: book).split(separator: "\n")
         let rows = lines.map { latex(String($0)) }
         if rows.count > 1 {
             let cells = rows.map { $0.split(whereSeparator: { $0.isWhitespace || $0 == "," }) }
@@ -112,6 +170,7 @@ private struct FunctionGraph: View {
 
 struct EquationSheet: View {
     let ink: PKDrawing
+    var book: Notebook?
     let explain: () -> Void
     let insert: (String) -> Void
     var graph: ((String) -> Void)? = nil
@@ -170,8 +229,13 @@ struct EquationSheet: View {
                 original = TutorFocus(ink)?.image
                 defer { busy = false }
                 do {
-                    text = try await InkMath.recognize(ink)
+                    text = try await InkMath.recognize(ink, book: book)
+                    if ["\\frac", "\\sqrt", "^{", "_{"].contains(where: { text.contains($0) }) {
+                        notice = String(localized: "请对照原稿确认分式、根号范围和上下标。")
+                    }
                     if text.isEmpty { notice = String(localized: "未识别出公式，可手动输入 LaTeX。") }
+                } catch is CancellationError {
+                    notice = searchText("暂时停止识别，退出省电模式或待设备降温后继续。")
                 } catch { notice = String(localized: "未识别出公式，可手动输入 LaTeX。") }
             }
         }

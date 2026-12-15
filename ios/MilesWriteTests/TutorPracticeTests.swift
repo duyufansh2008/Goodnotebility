@@ -307,3 +307,24 @@ extension TutorPracticeTests {
         XCTAssertNil(graph.edges["函数"]?["函数"])
     }
 }
+
+extension TutorPracticeTests {
+    func testQuestionIntakeRequiresAnExerciseAndPreservesOldCards() {
+        let book = UUID()
+        let source = QuestionSource(book: book)
+        for text in ["f(x)=3x²+2x+1", "下面的你猜一猜给我 function",
+                     "**知识点：** 这条曲线不能用单个 $y=f(x)$ 表示", "(0.6+0.9*cos(t)-0.4*sin(t))"] {
+            XCTAssertTrue(QuestionIntake.fromText(text, source: source, uncertain: true).isEmpty)
+            let reply = TutorTurn(question: text, answer: "知识点：二次函数", sources: ["PDF"], output: nil)
+            XCTAssertTrue(QuestionIntake.events(reply, book: book).isEmpty)
+        }
+        XCTAssertEqual(QuestionIntake.fromText("1. 求函数 f(x)=3x² 的导数", source: source, uncertain: true).count, 1)
+        XCTAssertEqual(QuestionIntake.display("**$x^2+x^20$**"), "x²+x^20")
+        var old = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "x²+1", reason: "", solution: "",
+                               outcome: .check, source: source)
+        XCTAssertTrue(QuestionFilter.screened.includes(old, at: .now))
+        XCTAssertFalse(QuestionFilter.all.includes(old, at: .now))
+        old.confirmedQuestion = true
+        XCTAssertTrue(QuestionFilter.all.includes(old, at: .now))
+    }
+}

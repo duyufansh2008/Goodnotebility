@@ -419,6 +419,10 @@ struct TutorCardReview: View {
                 if card.extractedProblem == card.prompt {
                     Label("AI 原题提取", systemImage: "text.viewfinder").font(.caption).foregroundStyle(.secondary)
                 }
+                if card.state == .check {
+                    Label("识别结果待核对", systemImage: "text.magnifyingglass")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
                 TutorMarkdown(source: card.prompt)
                 if let problem = card.extractedProblem, problem != card.prompt {
                     DisclosureGroup("AI 原题提取") { TutorMarkdown(source: problem) }

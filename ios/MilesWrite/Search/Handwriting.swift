@@ -6,6 +6,7 @@ enum InkOptions {
         let value = UserDefaults.standard.integer(forKey: "inkInterval")
         return [15, 30, 60].contains(value) ? value : 30
     }
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: "localOCR") }
     static var images: Bool { UserDefaults.standard.bool(forKey: "imageOCR") }
     static var mode: String { UserDefaults.standard.string(forKey: "inkEngine") ?? "pencil" }
     static var model: SearchModel {
@@ -68,7 +69,8 @@ enum InkOptions {
             context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             drawing.image(from: rect, scale: scale).draw(at: .zero)
             UIColor.black.setFill()
-            context.fill(box, blendMode: .sourceIn)
+            context.cgContext.setBlendMode(.sourceIn)
+            context.cgContext.fill(box)
             context.cgContext.endTransparencyLayer()
         }.cgImage
     }
@@ -96,7 +98,10 @@ struct InkCorrections: Codable {
         UserDefaults.standard.set(UUID().uuidString, forKey: "inkRevision." + InkOptions.scope(book))
     }
     static func key(_ book: Notebook?, _ strokes: [PKStroke]) -> String {
-        (book?.id.uuidString ?? "") + "." + SearchStore.hash(Data(strokes.map(\.groupKey).joined(separator: "/").utf8))
+        let identities = strokes.map { stroke in
+            [stroke.groupKey, String(stroke.randomSeed), String(stroke.path.count)].joined(separator: "-")
+        }
+        return (book?.id.uuidString ?? "") + "." + SearchStore.hash(Data(identities.joined(separator: "/").utf8))
     }
     func rank(_ values: [String]) -> [String] {
         guard !terms.isEmpty else { return values }
@@ -129,7 +134,11 @@ extension BoardSearchIndex {
             await reader.updateDrawing(drawing)
             try SearchModel.checkPower()
             add(await reader.recognizedText())
-            if index, let alternatives = await reader.indexableContent { result.variants.append(alternatives) }
+            if index {
+                try SearchModel.checkPower()
+                let variants = await reader.indexableContent
+                if let variants { result.variants.append(variants) }
+            }
         }
         let mode = InkOptions.mode
         let missing = result.choices.isEmpty || (result.choices.first?.count ?? 0) * 22 < original.strokes.count
@@ -140,7 +149,7 @@ extension BoardSearchIndex {
                 candidates.forEach { add($0) }
             }
         }
-        if (mode == "small" || mode == "medium") && (review || missing || legacy),
+        if ["small", "medium"].contains(mode), review || missing || legacy,
            let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing),
            let value = try? engine.readLine(image) {
             add(value.text)
@@ -166,7 +175,8 @@ extension BoardSearchIndex {
         let language = InkOptions.language(book)
         var rows = [[String]]()
         for line in try await lines(selected, key: nil) {
-            var result = try await readLine(PKDrawing(strokes: line.strokes), language: language, index: false, review: review)
+            let drawing = PKDrawing(strokes: line.strokes)
+            var result = try await readLine(drawing, language: language, index: false, review: review)
             result.choices = hints.rank(result.choices)
             if let corrected = hints.lines[InkCorrections.key(book, line.strokes)] { result.choices.insert(corrected, at: 0) }
             rows.append(result.choices)
@@ -194,6 +204,7 @@ extension BoardSearchIndex {
             }
         }
         try hints.save(book)
+        if InkOptions.enabled { Task(priority: .utility) { await self.warm(book) } }
         return before
     }
 }

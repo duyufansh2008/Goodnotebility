@@ -385,15 +385,19 @@ struct DocumentOCRStatus: View {
     @ObservedObject private var model = DocumentOCR.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if #available(iOS 27.0, *) {
-                Label("Apple PencilKit", systemImage: "pencil.and.scribble")
-            } else {
-                Label("Apple Vision", systemImage: "pencil.and.scribble")
+            if InkOptions.enabled {
+                if #available(iOS 27.0, *) {
+                    Label("Apple PencilKit", systemImage: "pencil.and.scribble")
+                } else {
+                    Label("Apple Vision", systemImage: "pencil.and.scribble")
+                }
+                if InkOptions.mode == "google" {
+                    Label("Google ML Kit Digital Ink", systemImage: "character.textbox")
+                }
             }
             if InkOptions.model != .vision {
-                Label(InkOptions.model.title, systemImage: model.ready ? "checkmark.circle" : "doc.viewfinder")
-            } else if InkOptions.mode == "google" {
-                Label("Google ML Kit Digital Ink", systemImage: "character.textbox")
+                let title = InkOptions.images ? InkOptions.model.title : "PP-OCRv6 " + InkOptions.model.rawValue.capitalized
+                Label(title, systemImage: model.ready ? "checkmark.circle" : "doc.viewfinder")
             }
             if let transfer = model.transfer { SearchTransferView(transfer: transfer) }
             if let issue = model.error {
@@ -430,9 +434,9 @@ struct LocalSearchMaintenance: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let request = Request(enabled: enabled, active: phase == .active && !locked,
+        let request = Request(enabled: enabled || images, active: phase == .active && !locked,
                               suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry,
-                              mode: mode, images: images, interval: interval, packs: packs)
+                              mode: mode + (enabled ? "-ink" : ""), images: images, interval: interval, packs: packs)
         content
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 scheduler.memoryWarning()
@@ -443,7 +447,7 @@ struct LocalSearchMaintenance: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
                 restricted = Self.systemRestricted
             }
-            .onChange(of: enabled) { _, on in
+            .onChange(of: enabled || images) { _, on in
                 if !on {
                     model.stop()
                     Task {
@@ -458,13 +462,16 @@ struct LocalSearchMaintenance: ViewModifier {
                     await BoardSearchIndex.shared.retireEngine()
                     return
                 }
-                guard request.active && (request.enabled || mode == "small" || mode == "medium") else { return }
+                guard request.active && (request.enabled || mode == "small" || mode == "medium") else {
+                    await BoardSearchIndex.shared.retireEngine()
+                    return
+                }
                 await model.start()
             }
             .task(id: Job(request: request, books: books, ready: model.ready || model.error != nil), priority: .utility) {
                 let worker = BoardSearchIndex.shared
                 guard request.active else { return }
-                try? await worker.prune(books, includeInk: enabled)
+                try? await worker.prune(books, includeInk: enabled || images)
                 guard request.enabled && !request.suspended && (model.ready || model.error != nil) else { return }
                 do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
                 for book in books where !book.archived {

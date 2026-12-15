@@ -40,7 +40,7 @@ actor BoardSearchIndex {
     static let resultLimit = 100
     struct Entry: Codable, Equatable {
         let text: String, label: String
-        let point: CGPoint
+        var point: CGPoint
         var block: String?
         var page: Int?
         var localRecording: Bool?
@@ -63,16 +63,28 @@ actor BoardSearchIndex {
     }
     var engine: PaddleSearch?
     var manualRequests = 0
-    private var lastAttachment: (Data, String)?
+    // Bounded by retained bytes as well as count. Only exact data equality
+    // permits digest reuse after a file is imported, replaced or synchronized.
+    private var attachments = [(bytes: Data, digest: String)]()
     private func attachmentDigest(_ data: Data) -> String {
-        if let lastAttachment, lastAttachment.0 == data { return lastAttachment.1 }
+        if let i = attachments.lastIndex(where: { $0.bytes == data }) {
+            let cached = attachments.remove(at: i)
+            attachments.append(cached)
+            return cached.digest
+        }
         let digest = SearchStore.hash(data)
-        if data.count <= 32 * 1024 * 1024 { lastAttachment = (data, digest) }
+        let budget = 32 * 1024 * 1024
+        if data.count <= budget {
+            while attachments.count >= 8 || attachments.reduce(data.count, { $0 + $1.bytes.count }) > budget {
+                attachments.removeFirst()
+            }
+            attachments.append((data, digest))
+        }
         return digest
     }
     private var preparation = 0
     func retireEngine() {
-        lastAttachment = nil
+        attachments.removeAll()
         grouping = nil
         preparation += 1
         engine = nil
@@ -80,7 +92,7 @@ actor BoardSearchIndex {
 
     func closeWorkspace() {
         epoch += 1
-        lastAttachment = nil
+        attachments.removeAll()
         grouping = nil
         semantic = nil
         index = nil
@@ -102,20 +114,6 @@ actor BoardSearchIndex {
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
-        engine = try PaddleSearch(model)
-    }
-
-    /// Chat can reuse locally installed image recognition, but never downloads it.
-    func prepareForTutor() async throws {
-        guard InkOptions.images else { return }
-        try await LocalWorkScheduler.shared.checkpoint(.recognition)
-        let model = InkOptions.model
-        try SearchModel.checkPower()
-        if engine?.model == model, engine?.matchesPreference == true,
-           !InkOptions.images || engine?.includesImages == true { return }
-        let files = SearchAsset.suite(model)
-        guard !files.isEmpty, try files.allSatisfy({ try $0.verified($0.url) }) else { return }
-        try Task.checkCancellation()
         engine = try PaddleSearch(model)
     }
 
@@ -181,9 +179,9 @@ actor BoardSearchIndex {
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
             // Share one immutable decode across text and ink, but never
             // stamp an older scene with a newer revision after an await.
-            guard !book.archived else { return }
+            guard !book.archived, InkOptions.enabled || InkOptions.images else { return }
             let initial = try revision(book, ink: false)
-            let request = key(book, ink: true) + ":" + initial + ":" + String(preparation) + ":" + String(epoch)
+            let request = key(book, ink: true) + ":" + (try revision(book, ink: true)) + ":" + String(preparation) + ":" + String(epoch)
             guard warming.insert(request).inserted else { return }
             defer { warming.remove(request) }
             if try store.center(key(book, ink: false), revision: initial) != nil {
@@ -206,7 +204,7 @@ actor BoardSearchIndex {
 
     func clearIndex() throws {
         epoch += 1
-        lastAttachment = nil
+        attachments.removeAll()
         grouping = nil
         semantic = nil
         index = nil
@@ -242,7 +240,8 @@ actor BoardSearchIndex {
         }
         stamp += book.store.journalStamp
         if ink {
-            stamp += "-" + profile(book) + (InkOptions.images ? "-images" : "")
+            stamp += "-" + profile(book) + (InkOptions.enabled ? "-ink" : "")
+            if InkOptions.images { stamp += "-images" }
             stamp += UserDefaults.standard.string(forKey: "inkRevision." + scope(book)) ?? ""
         }
         if !ink { stamp += "-cue-v2" }
@@ -251,8 +250,8 @@ actor BoardSearchIndex {
 
     private func profile(_ book: Notebook) -> String {
         let language = InkOptions.language(book)
-        let pack = UserDefaults.standard.string(forKey: "inkPackRevision") ?? ""
-        return [inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
+        let pack = InkOptions.mode == "google" ? UserDefaults.standard.string(forKey: "inkPackRevision") ?? "" : ""
+        return ["layout2", inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
     }
 
     private var inkVersion: String {
@@ -275,7 +274,11 @@ actor BoardSearchIndex {
         if ink { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
+        let deferImages = ink && InkOptions.images && (engine?.includesImages != true || engine?.model != InkOptions.model)
+        let stamp = deferImages ? version + "-handwriting-only" : version
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
+        if !refresh, deferImages, let cached = try store.center(id, revision: stamp) { return cached }
+        if deferImages && !InkOptions.enabled { throw SearchModelError.unavailable }
         if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
         let board = try snapshot?.board ?? book.store.load()
         let interval = BoardSignposts.begin("Index update")
@@ -299,10 +302,32 @@ actor BoardSearchIndex {
                 let attachment = content.data.map { attachmentDigest($0) } ?? ""
                 content.data = nil
                 content.thumbnail = nil
+                // Text extraction is independent of the PDF viewport. Reuse
+                // page text on a move and update only its destination points.
+                if item.kind == .pdf {
+                    content.frame = .zero
+                    content.rotation = 0
+                    content.page = 0
+                    content.pdfSizes = nil
+                    content.mode = ""
+                    content.bookmarks = nil
+                }
                 let hash = attachment + SearchStore.hash(try PropertyListEncoder().encode(content))
                 // Refresh legacy time-as-page entries while reusing PDF and Office parts.
                 let tag = item.kind == .recording ? "cue-v2-\(Locale.preferredLanguages.first ?? "")-" + hash : hash
-                if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
+                if item.kind == .pdf {
+                    let prefix = "pdf:" + tag + ":"
+                    let positioned = prefix + String(describing: item.frame)
+                    guard !parts.reuse(positioned) else { continue }
+                    if let previous = parts.previous.first(where: { $0.hasPrefix(prefix) }) {
+                        let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
+                        parts.changes[positioned] = try store.payload(id, fingerprint: previous).map { entry in
+                            var copy = entry
+                            copy.point = point
+                            return copy
+                        }
+                    } else { parts.changes[positioned] = try Self.entries(Board(blocks: [item])) }
+                } else if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
         }
         if background { try await LocalWorkScheduler.shared.checkpoint(.indexing) }
@@ -310,13 +335,14 @@ actor BoardSearchIndex {
         guard generation == epoch, !ink || modelGeneration == preparation else { throw CancellationError() }
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
-        try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
+        try store.commit(id, revision: stamp, center: board.center, keep: parts.keep, changes: parts.changes)
+        if ink { NotificationCenter.default.post(name: .inkIndexReady, object: book.id) }
         if let intake, !parts.newRows.isEmpty, QuestionIntake.enabled(intake.scope) {
             for line in parts.newRows {
                 try Task.checkCancellation()
                 guard QuestionIntake.enabled(intake.scope) else { break }
                 let events = line.entries.flatMap { row -> [QuestionEvent] in
-                    let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds)
+                    let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds, pageCoordinates: row.block != nil)
                     return QuestionIntake.fromText(row.text, source: source, uncertain: true)
                 }
                 guard !events.isEmpty else { continue }
@@ -327,15 +353,48 @@ actor BoardSearchIndex {
         return board.center
     }
 
-    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int, includeRecordings: Bool = true) async throws -> [SearchHit] {
+    enum Source: String, CaseIterable {
+        case all = "全部来源", ink = "手写", body = "正文", annotation = "批注", image = "图片", voice = "录音"
+        func accepts(_ row: Entry, ink: Bool) -> Bool {
+            switch self {
+            case .all: return true
+            case .ink: return ink && row.bounds != nil
+            case .image: return ink && row.bounds == nil
+            case .annotation: return (ink && row.bounds != nil && row.block != nil) || row.label == searchText("笔记")
+            case .voice: return row.localRecording == true
+            case .body: return !ink && row.localRecording != true && row.label != searchText("笔记")
+            }
+        }
+    }
+
+    func cached(_ book: Notebook, ink: Bool) throws -> Bool {
+        try cachedCenter(book, ink: ink) != nil
+    }
+
+    private func cachedCenter(_ book: Notebook, ink: Bool) throws -> CGPoint? {
+        let id = key(book, ink: ink)
+        let version = try revision(book, ink: ink)
+        if let center = try store.center(id, revision: version) { return center }
+        guard ink && InkOptions.enabled && InkOptions.images else { return nil }
+        return try store.center(id, revision: version + "-handwriting-only")
+    }
+
+    func search(_ book: Notebook, query: String, recognize: Bool, limit: Int, includeRecordings: Bool = true,
+                cachedOnly: Bool = false, source: Source = .all, block: String? = nil, page: Int? = nil) async throws -> [SearchHit] {
         guard !book.archived, limit > 0, !query.isEmpty else { return [] }
-        let center = try await update(book, ink: recognize)
+        let center: CGPoint
+        if cachedOnly {
+            guard let cached = try cachedCenter(book, ink: recognize) else { return [] }
+            center = cached
+        } else { center = try await update(book, ink: recognize) }
         var hits = [SearchHit](), similar = [SearchHit]()
-        if !recognize && Self.fold(book.name).contains(query) {
+        if !recognize && block == nil && (source == .all || source == .body) && Self.fold(book.name).contains(query) {
             hits.append(SearchHit(book: book, snippet: book.name, label: searchText("画板"), point: center, block: nil, page: nil))
         }
         try store.candidates(key(book, ink: recognize), query: query, fuzzy: recognize) { rows in
             for row in rows {
+                guard source.accepts(row, ink: recognize), block == nil || row.block == block,
+                      page == nil || row.page == page else { continue }
                 if !includeRecordings && row.localRecording == true { continue }
                 if let boundary = row.boundary {
                     guard Self.fold(row.text).contains(query),
@@ -618,7 +677,23 @@ actor BoardSearchIndex {
             }
             band.append(row)
         }
-        return ordered + band.sorted { $0.bounds.minX < $1.bounds.minX }
+        ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
+        var merged = [Line]()
+        for line in ordered {
+            if let previous = merged.last {
+                let a = previous.bounds, b = line.bounds, height = max(a.height, b.height)
+                let gap = b.minX - a.maxX
+                if abs(a.midY - b.midY) < height * 0.3, gap >= -height * 0.15, gap < height * 1.18,
+                   min(a.height, b.height) > height * 0.48, a.union(b).width < height * 20 {
+                    let strokes = (previous.strokes + line.strokes).sorted { $0.path.creationDate < $1.path.creationDate }
+                    merged[merged.count - 1] = Line(bounds: a.union(b), strokes: strokes,
+                                                     last: max(previous.last, line.last), digest: Self.lineDigest(strokes))
+                    continue
+                }
+            }
+            merged.append(line)
+        }
+        return merged
     }
 
     private struct Parts {
@@ -647,15 +722,17 @@ actor BoardSearchIndex {
         for row in lines {
             try SearchModel.checkPower()
             guard let digest = row.digest else { throw SearchModelError.changed }
-            let correction = hints.lines[InkCorrections.key(book, row.strokes)]
-            let id = "\(version):\(block?.id ?? ""):\(page ?? -1):" + digest + ":" + (correction ?? "")
+            let correction = hints.lines.isEmpty ? nil : hints.lines[InkCorrections.key(book, row.strokes)]
+            let id = "\(version):\(block?.id ?? ""):\(page ?? -1):" + digest + ":" + (correction.map { SearchStore.hash(Data($0.utf8)) } ?? "")
             let frame = block?.frame ?? row.bounds
             let point = CGPoint(x: frame.midX, y: frame.midY)
             let label = searchText(block == nil ? "手写" : "手写批注")
             if !parts.reuse(id) {
                 while manualRequests > 0 { try await Task.sleep(for: .milliseconds(80)) }
                 let line = PKDrawing(strokes: row.strokes)
-                let result = try await readLine(line, language: language, index: true, review: false)
+                let result: Reading
+                if correction != nil { result = Reading() }
+                else { result = try await readLine(line, language: language, index: true, review: false) }
                 var results = [Entry]()
                 if let text = correction ?? hints.rank(result.choices).first {
                     let variants = result.choices.filter { $0 != text } + result.variants
@@ -687,24 +764,27 @@ actor BoardSearchIndex {
 
     private func recognizeBoard(_ board: Board, book: Notebook, key: String, into parts: inout Parts) async throws {
         let hints = try InkCorrections.load(book)
-        var world = board.drawing
+        var world = InkOptions.enabled ? board.drawing : PKDrawing()
         var documents = board.blocks
         for index in documents.indices.reversed() where documents[index].supportsMarkup && !world.strokes.isEmpty {
+            if !documents[index].canvasBounds.intersects(world.bounds) { continue }
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            try Documents.collectPageInk(&documents[index], drawing: &world)
+            // A broken embedded file cannot block indexing unrelated board handwriting.
+            do { try Documents.collectPageInk(&documents[index], drawing: &world) }
+            catch { continue }
         }
         try await handwriting(world, book: book, id: key, hints: hints, into: &parts)
         for item in documents {
             try SearchModel.checkPower()
-            if let annotations = item.markupInk {
+            if InkOptions.enabled, let annotations = item.markupInk {
                 for (page, bytes) in annotations where (0..<1000).contains(page) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
                     try await handwriting(drawing, book: book, id: key, hints: hints, block: item, page: page, into: &parts)
                 }
             }
-            guard InkOptions.images, let engine, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
-            let key = "\(engine.model.rawValue):\(item.id):" + attachmentDigest(data)
-            if parts.reuse(key) { continue }
+            guard InkOptions.images, let engine, engine.includesImages, engine.model == InkOptions.model, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
+            let imageKey = "\(engine.model.rawValue):\(item.id):" + attachmentDigest(data)
+            if parts.reuse(imageKey) { continue }
             var rows = [Entry]()
             if item.kind == .image {
                 if let image = autoreleasepool(invoking: { Documents.thumbnail(data, maxPixel: 1800)?.cgImage }) {
@@ -731,7 +811,7 @@ actor BoardSearchIndex {
                     await Task.yield()
                 }
             }
-            parts.changes[key] = rows
+            parts.changes[imageKey] = rows
         }
     }
 
@@ -805,4 +885,8 @@ actor BoardSearchIndex {
                                         width: box.width * frame.width, height: box.height * frame.height))
         }
     }
+}
+
+extension Notification.Name {
+    static let inkIndexReady = Notification.Name("bar.miles.inkIndexReady")
 }

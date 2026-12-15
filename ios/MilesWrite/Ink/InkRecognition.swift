@@ -2,6 +2,7 @@ import PencilKit
 import SwiftUI
 
 struct InkRecognition: View {
+    let book: Notebook
     let drawing: PKDrawing
     let rect: CGRect
     let title: (String) -> Void
@@ -17,6 +18,12 @@ struct InkRecognition: View {
     @State private var error: String?
     @State private var text = ""
     @State private var retry = 0
+    @State private var completedRetry = -1
+    @State private var original: UIImage?
+    @State private var candidates = [String]()
+    @State private var undo: InkCorrections?
+    @State private var saving = false
+    @State private var status: String?
 
     private struct Request: Equatable {
         let retry: Int
@@ -34,7 +41,22 @@ struct InkRecognition: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
+                if let original {
+                    Image(uiImage: original).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 90).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel("原笔迹")
+                }
                 if prepared {
+                    if candidates.count > 1 {
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach(candidates, id: \.self) { value in
+                                    Button { text = value } label: { Text(value).lineLimit(1).truncationMode(.tail).frame(maxWidth: 260) }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                    }
                     TextEditor(text: $text)
                         .font(.body).autocorrectionDisabled()
                         .accessibilityLabel(searchText("识别结果"))
@@ -45,7 +67,25 @@ struct InkRecognition: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(text.utf16.count > 16000 ? Color.red : .secondary)
                         Spacer()
+                        if busy || saving { ProgressView().controlSize(.small) }
+                        Menu("校对") {
+                            Button("仅修正此处") { correct(remember: false) }.disabled(trimmed.isEmpty)
+                            Button("修正并记为本机术语") { correct(remember: true) }
+                                .disabled(trimmed.isEmpty || trimmed.count > 48)
+                            if let undo {
+                                Button("撤销校对") {
+                                    do {
+                                        try undo.save(book)
+                                        self.undo = nil
+                                        Task { if InkOptions.enabled { await BoardSearchIndex.shared.warm(book) } }
+                                        status = String(localized: "已撤销校对")
+                                    } catch { status = error.localizedDescription }
+                                }
+                            }
+                            Button("重新识别") { retry += 1 }
+                        }.disabled(saving || busy || !request.canStart || text.utf16.count > 16000)
                     }
+                    if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
                     HStack(spacing: 6) {
                         Button("用作标题") {
                             let name = String((trimmed.split(whereSeparator: \.isNewline).first ?? "").prefix(100))
@@ -84,7 +124,7 @@ struct InkRecognition: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             restricted = Self.energyRestricted
         }
@@ -95,23 +135,43 @@ struct InkRecognition: View {
     }
 
     @MainActor
+    private func correct(remember: Bool) {
+        saving = true
+        let value = trimmed
+        Task {
+            defer { saving = false }
+            do {
+                undo = try await BoardSearchIndex.shared.correct(book, drawing: drawing, rect: rect, text: value, remember: remember)
+                status = String(localized: "已在本机修正，原稿不变")
+            } catch SearchModelError.changed {
+                status = String(localized: "请保留原来的行数，或一次圈选一行。")
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    @MainActor
     private func read(_ key: Request) async {
-        guard !prepared, key.canStart else { return }
+        guard key.canStart, key.retry != completedRetry else { busy = false; return }
         busy = true
         error = nil
         defer { if !Task.isCancelled { busy = false } }
         do {
             let worker = BoardSearchIndex.shared
-            let result = try await worker.transcribe(drawing, rect: rect)
-            guard request == key, !Task.isCancelled else { return }
-            if result.isEmpty {
-                error = searchText("没有识别到文字")
-            } else {
-                text = result
-                prepared = true
+            if original == nil {
+                let sample = drawing
+                let image = await Task.detached { InkOptions.bitmap(sample) }.value
+                if let image { original = UIImage(cgImage: image) }
             }
+            let result = try await worker.readings(drawing, rect: rect, book: book)
+            guard request == key, !Task.isCancelled else { return }
+            completedRetry = key.retry
+            if !prepared { text = result.first ?? "" }
+            candidates = result
+            if prepared && !result.contains(text) { candidates.insert(text, at: 0) }
+            status = result.isEmpty ? searchText("没有识别到文字") : nil
+            prepared = true
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { self.error = error.localizedDescription; status = error.localizedDescription }
         }
     }
 }
