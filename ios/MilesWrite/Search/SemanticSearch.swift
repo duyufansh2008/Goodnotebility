@@ -78,7 +78,7 @@ actor SemanticSearch {
         guard let raw = model.vector(for: text) else { return nil }
         let length = sqrt(Self.dot(raw, raw))
         guard length.isFinite, length > 0 else { return nil }
-        let unit = raw.map { $0 / length }
+        let unit = raw.count >= 64 ? vDSP.divide(raw, length) : raw.map { $0 / length }
         vectors.setObject(Vector(unit), forKey: key, cost: unit.count * 8 + text.utf8.count)
         return unit
     }

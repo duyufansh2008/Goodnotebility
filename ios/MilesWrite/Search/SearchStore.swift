@@ -173,6 +173,20 @@ final class SearchStore {
         try visitRows(stmt, visit: visit)
     }
 
+    func spotlightText(_ key: String) throws -> String {
+        let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
+        var text = ""
+        try visitRows(stmt) { entries in
+            for entry in entries where entry.localRecording != true && entry.recording == nil && entry.boundary == nil {
+                try Task.checkCancellation()
+                text += String(entry.text.prefix(1024)) + " "
+                if text.utf8.count >= 12000 { return false }
+            }
+            return true
+        }
+        return text
+    }
+
     func passages(_ key: String, excluding query: String, recordings: Bool = true) throws -> [Entry] {
         let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
         var result = [Entry]()

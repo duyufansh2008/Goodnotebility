@@ -128,6 +128,14 @@ final class CrashSummaries: NSObject, MXMetricManagerSubscriber {
         next.incidents = Array(next.incidents.sorted { $0.period < $1.period }.suffix(8))
         for payload in metrics {
             let period = Int(payload.timeStampEnd.timeIntervalSince1970)
+            // Local aggregates only. Keep the upload schema and consent unchanged.
+            if period > UserDefaults.standard.integer(forKey: "lastMetricPeriod"),
+               let cpu = payload.cpuMetrics, let disk = payload.diskIOMetrics {
+                let totals = [cpu.cumulativeCPUTime.converted(to: .seconds).value,
+                              disk.cumulativeLogicalWrites.converted(to: .megabytes).value]
+                UserDefaults.standard.set(totals, forKey: "lastMetricTotals")
+                UserDefaults.standard.set(period, forKey: "lastMetricPeriod")
+            }
             guard let exits = payload.applicationExitMetrics, period > (next.exits?.period ?? 0) else { continue }
             let fg = exits.foregroundExitData, bg = exits.backgroundExitData
             next.exits = .init(period: period, version: Self.numericVersion(payload.latestApplicationVersion),

@@ -259,6 +259,21 @@ actor BoardSearchIndex {
         return "vision-black-\(VNRecognizeTextRequest.defaultRevision)"
     }
 
+    func spotlightText(_ book: Notebook) async -> String {
+        do {
+            // Only text extraction here. Recognition requires its own opt-in.
+            try await update(book, ink: false, background: true)
+            var output = try store.spotlightText(key(book, ink: false))
+            if InkOptions.enabled || InkOptions.images {
+                let id = key(book, ink: true)
+                if try store.center(id, revision: revision(book, ink: true)) != nil {
+                    output += try store.spotlightText(id)
+                }
+            }
+            return output
+        } catch { return "" }
+    }
+
     func rebuild(_ book: Notebook) async throws {
         guard !book.archived else { return }
         for ink in [false,true] { _ = try await update(book, ink: ink, refresh: true) }
@@ -336,7 +351,10 @@ actor BoardSearchIndex {
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: stamp, center: board.center, keep: parts.keep, changes: parts.changes)
-        if ink { NotificationCenter.default.post(name: .inkIndexReady, object: book.id) }
+        if ink {
+            NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
+            NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
+        }
         if let intake, !parts.newRows.isEmpty, QuestionIntake.enabled(intake.scope) {
             for line in parts.newRows {
                 try Task.checkCancellation()
@@ -888,5 +906,6 @@ actor BoardSearchIndex {
 }
 
 extension Notification.Name {
+    static let studyContentChanged = Notification.Name("bar.miles.studyContentChanged")
     static let inkIndexReady = Notification.Name("bar.miles.inkIndexReady")
 }

@@ -316,6 +316,9 @@ struct WritingDesk: View {
                 guard indexRevision > 0 else { return }
                 do {
                     try await Task.sleep(for: .seconds(InkOptions.interval))
+                    if phase == .active && spotlightTitles && !account.workspaceLocked {
+                        NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
+                    }
                     guard phase == .active && (localOCR || imageOCR) && !lowPower && !account.workspaceLocked else { return }
                     let scope = library.workspace
                     let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil

@@ -155,8 +155,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var applyingInkAppearance = false
 
     private var nativeDrawing: PKDrawing {
-        let native = canvas.drawing.transformed(
-            using: CGAffineTransform(translationX: -inkOrigin.x, y: -inkOrigin.y))
+        Self.canonicalInk(canvas.drawing, origin: inkOrigin, originalInk: originalInk)
+    }
+
+    private nonisolated static func canonicalInk(_ drawing: PKDrawing, origin: CGPoint,
+                                                  originalInk: [InkIdentity: PKInk]) -> PKDrawing {
+        let native = origin == .zero ? drawing : drawing.transformed(
+            using: CGAffineTransform(translationX: -origin.x, y: -origin.y))
         guard !originalInk.isEmpty else { return native }
         var strokes = native.strokes
         for i in strokes.indices {
@@ -1763,6 +1768,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    private(set) var lastSnapshotMS: (prepare: Double, write: Double)?
+
     private func writeSnapshot() {
         captureNativeChanges()
         // A new edit schedules its own save. Do not start a second writer.
@@ -1774,24 +1781,42 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
         let base = baseline
         let prepare = BoardSignposts.begin("Prepare autosave")
-        let snapshot = base == nil ? scene : nil
-        BoardSignposts.end("Prepare autosave", prepare)
+        // Freeze the drawing, origin and original colors together. Never read a
+        // live view from the writer. Focus mode still merges the original layers.
         let zoom = canvas.zoomScale, center = boardCenter
+        let start = ProcessInfo.processInfo.systemUptime
+        let deferred = base == nil && !isFocused
+        let origin = inkOrigin
+        let palette = deferred ? originalInk : [:]
+        let snapshot: Board? = base != nil ? nil : deferred
+            ? Board(drawing: canvas.drawing, zoom: zoom, center: center, blocks: blocks,
+                    paper: paper, tools: tools, inkGroups: inkGroups)
+            : scene
+        let preparation = ProcessInfo.processInfo.systemUptime - start
+        BoardSignposts.end("Prepare autosave", prepare)
         writes.async { [weak self] in
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
+            let started = ProcessInfo.processInfo.systemUptime
             let result = Result<UUID?, Error> {
                 if let base {
                     try destination.saveSuffix([], zoom: zoom, center: center, base: base)
                     return nil
                 }
-                guard let snapshot else { throw CocoaError(.fileWriteUnknown) }
+                guard var snapshot else { throw CocoaError(.fileWriteUnknown) }
+                if deferred {
+                    snapshot.drawing = Self.canonicalInk(snapshot.drawing, origin: origin, originalInk: palette)
+                }
                 let id = try destination.save(snapshot)
                 try? destination.archiveAutosave()
                 return id
             }
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                if base == nil, case .success = result {
+                    self.lastSnapshotMS = (preparation * 1000, elapsed * 1000)
+                }
                 self.writingSnapshot = false
                 if self.needsSnapshot {
                     self.needsSnapshot = false

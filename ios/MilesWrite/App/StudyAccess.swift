@@ -3,6 +3,7 @@ import CoreSpotlight
 import SwiftUI
 import UniformTypeIdentifiers
 import WidgetKit
+import VisionKit
 
 @MainActor
 final class StudyAccess: ObservableObject {
@@ -11,7 +12,7 @@ final class StudyAccess: ObservableObject {
     static let handoff = "bar.miles.MilesWrite.continue"
     static let group = "group.bar.miles.MilesWrite"
     enum Action {
-        case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent, questions
+        case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent, questions, scan
     }
     struct Request: Identifiable {
         let id = UUID()
@@ -28,8 +29,17 @@ final class StudyAccess: ObservableObject {
         let title: String
     }
 
-    func update(_ books: [Item], spotlight: Bool, widget: Bool) {
-        if let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) {
+    @Published var contentKeys = Set(UserDefaults.standard.stringArray(forKey: "studyContentKeys") ?? []) {
+        didSet { UserDefaults.standard.set(Array(contentKeys), forKey: "studyContentKeys") }
+    }
+    static func contentKey(_ book: Notebook) -> String { InkOptions.scope(book) + "." + book.id.uuidString }
+    private var lastWorkspace: String?
+    private var published = [UUID: String]()
+    private var generation = 0
+
+    func update(_ books: [Item], spotlight: Bool, widget: Bool, workspace: String,
+                notebooks: [Notebook], changed: UUID? = nil) {
+        if changed == nil, let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) {
             let file = root.appending(path: "Recent.json")
             if widget, !books.isEmpty {
                 do {
@@ -39,27 +49,71 @@ final class StudyAccess: ObservableObject {
             } else { try? FileManager.default.removeItem(at: file) }
             WidgetCenter.shared.reloadTimelines(ofKind: "StudyWidget")
         }
-        // Delete the previous workspace before exposing another account's titles.
+        // Serialize writes, including an in-flight publish when switching accounts.
+        // A cancelled batch invalidates our in-memory diff before another publish.
         let previous = indexing
-        previous?.cancel()
+        if changed == nil { previous?.cancel() }
+        generation += 1
+        let token = generation
+        let selected = contentKeys
         indexing = Task {
             await previous?.value
+            defer { if self.generation == token { self.indexing = nil } }
             guard !Task.isCancelled else { return }
             let index = CSSearchableIndex.default()
             do {
-                try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
-                guard spotlight, !books.isEmpty, !Task.isCancelled else { return }
-                let records = books.map { book in
+                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty
+                if reset {
+                    try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
+                    published.removeAll()
+                    lastWorkspace = workspace
+                }
+                guard spotlight, !books.isEmpty else { return }
+                let ids = Set(books.map(\.id))
+                let stale = published.keys.filter { !ids.contains($0) }
+                if !stale.isEmpty {
+                    try await index.deleteSearchableItems(withIdentifiers: stale.map(\.uuidString))
+                    for id in stale { published[id] = nil }
+                }
+                let byID = Dictionary(uniqueKeysWithValues: notebooks.map { ($0.id, $0) })
+                var records = [CSSearchableItem]()
+                var updates = [UUID: String]()
+                for book in books {
+                    try Task.checkCancellation()
+                    guard changed == nil || reset || changed == book.id else { continue }
+                    var text = ""
+                    if let notebook = byID[book.id], selected.contains(Self.contentKey(notebook)) {
+                        text = await BoardSearchIndex.shared.spotlightText(notebook)
+                    }
+                    let digest = SearchStore.hash(Data((book.title + "\0" + text).utf8))
+                    guard published[book.id] != digest else { continue }
+                    updates[book.id] = digest
                     let attributes = CSSearchableItemAttributeSet(contentType: UTType.data)
                     attributes.title = book.title
+                    attributes.textContent = text.isEmpty ? nil : text
                     attributes.keywords = book.title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
                         .prefix(12).map(String.init)
-                    return CSSearchableItem(uniqueIdentifier: book.id.uuidString, domainIdentifier: Self.domain,
-                                            attributeSet: attributes)
+                    records.append(CSSearchableItem(uniqueIdentifier: book.id.uuidString, domainIdentifier: Self.domain,
+                                                    attributeSet: attributes))
                 }
-                try await index.indexSearchableItems(records)
-            } catch { return }
+                try Task.checkCancellation()
+                if !records.isEmpty { try await index.indexSearchableItems(records) }
+                published.merge(updates) { _, value in value }
+            } catch {
+                lastWorkspace = nil
+                published.removeAll()
+                if !Task.isCancelled { try? await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain]) }
+            }
         }
+    }
+}
+
+struct ScanStudyHandout: AppIntent {
+    static var title: LocalizedStringResource = "扫描讲义到当前画板"
+    static var openAppWhenRun: Bool { true }
+    @MainActor func perform() async throws -> some IntentResult {
+        StudyAccess.shared.send(.scan)
+        return .result()
     }
 }
 
@@ -103,6 +157,7 @@ struct ReviewStudyQuestions: AppIntent {
 
 struct StudyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ScanStudyHandout(), phrases: ["用\(.applicationName)扫描讲义"], shortTitle: "扫描讲义", systemImageName: "doc.viewfinder")
         AppShortcut(intent: ReviewStudyQuestions(), phrases: ["在\(.applicationName)复习题目"], shortTitle: "打开题目本", systemImageName: "rectangle.stack")
         AppShortcut(intent: NewStudyBoard(), phrases: ["在\(.applicationName)新建画板"], shortTitle: "新建画板", systemImageName: "square.and.pencil")
         AppShortcut(intent: FindStudyBoard(), phrases: ["在\(.applicationName)搜索画板"], shortTitle: "搜索画板", systemImageName: "magnifyingglass")
@@ -111,11 +166,23 @@ struct StudyShortcuts: AppShortcutsProvider {
 }
 
 struct SystemPreferences: View {
+    let book: Notebook
+    @ObservedObject private var access = StudyAccess.shared
     @AppStorage("studySpotlight") private var spotlight = false
     @AppStorage("studyRecent") private var recent = false
     @AppStorage("studyHandoff") private var handoff = false
     var body: some View {
         Toggle("在 Spotlight 搜索画板标题", isOn: $spotlight)
+        if spotlight {
+            let key = StudyAccess.contentKey(book)
+            Toggle("允许 Spotlight 搜索本画板正文", isOn: Binding(get: {
+                access.contentKeys.contains(key)
+            }, set: { enabled in
+                if enabled { access.contentKeys.insert(key) } else { access.contentKeys.remove(key) }
+            }))
+            Text("仅将本画板的部分文字和已识别笔迹加入系统搜索，不含录音。系统搜索可能显示这些内容。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         Toggle("小组件显示最近画板标题", isOn: $recent)
         if recent && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: StudyAccess.group) == nil {
             Text("当前签名未启用共享容器，小组件只能打开画板库。").font(.footnote).foregroundStyle(.secondary)
@@ -132,7 +199,12 @@ struct StudyIndexing: ViewModifier {
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studySpotlight") private var spotlight = false
     @AppStorage("studyRecent") private var recent = false
+    @AppStorage("localOCR") private var ink = false
+    @AppStorage("imageOCR") private var images = false
     private struct StateKey: Equatable {
+        let workspace: String
+        let content: Set<String>
+        let ink, images: Bool
         let titles: [StudyAccess.Item]
         let spotlight: Bool
         let widget: Bool
@@ -142,9 +214,16 @@ struct StudyIndexing: ViewModifier {
         let books = enabled ? library.books.filter { !$0.archived }.map {
             StudyAccess.Item(id: $0.id, title: $0.name)
         } : []
-        let key = StateKey(titles: books, spotlight: spotlight, widget: recent)
+        let key = StateKey(workspace: library.workspace, content: access.contentKeys, ink: ink, images: images, titles: books, spotlight: spotlight, widget: recent)
         content.onChange(of: key, initial: true) { _, value in
-            access.update(value.titles, spotlight: value.spotlight, widget: value.widget)
+            access.update(value.titles, spotlight: value.spotlight, widget: value.widget,
+                          workspace: value.workspace, notebooks: library.books)
+        }.onReceive(NotificationCenter.default.publisher(for: .studyContentChanged).receive(on: RunLoop.main)) { event in
+            guard spotlight, enabled, let id = event.object as? UUID,
+                  let book = library.books.first(where: { $0.id == id && !$0.archived }),
+                  access.contentKeys.contains(StudyAccess.contentKey(book)) else { return }
+            access.update(books, spotlight: spotlight, widget: recent, workspace: library.workspace,
+                          notebooks: library.books, changed: id)
         }
     }
 }
@@ -187,6 +266,13 @@ extension WritingDesk {
             shortcutQuery = text
             showLibrary = false
             panel = .search
+        case .scan:
+            guard VNDocumentCameraViewController.isSupported else {
+                library.problem = String(localized: "此设备不支持文档扫描")
+                return
+            }
+            showLibrary = false
+            panel = .scanner
         case .library: showLibrary = true
         case .questions:
             showLibrary = false
