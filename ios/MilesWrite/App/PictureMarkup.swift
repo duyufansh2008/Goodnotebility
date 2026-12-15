@@ -1,0 +1,173 @@
+import SwiftUI
+import PaperKit
+import PencilKit
+
+@available(iOS 26, *)
+private struct PictureSurface: UIViewControllerRepresentable {
+    let controller: PaperMarkupViewController
+    func makeUIViewController(context: Context) -> PaperMarkupViewController { controller }
+    func updateUIViewController(_ view: PaperMarkupViewController, context: Context) {}
+}
+
+/// An independent, bounded markup document. The first save creates a copy;
+/// subsequent saves replace only that copy via the board's regular undo stack.
+@available(iOS 26, *)
+struct PictureMarkup: View {
+    let source: BoardBlock
+    let save: (BoardBlock) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var controller: PaperMarkupViewController?
+    @State private var working = false
+    @State private var issue: String?
+    @State private var caption = ""
+    @State private var addingText = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                if let controller {
+                    PictureSurface(controller: controller)
+                        .background(Color(uiColor: .secondarySystemBackground))
+                        .onAppear {
+                            DispatchQueue.main.async {
+                                if let bounds = controller.markup?.bounds {
+                                    controller.setContentVisibleFrame(bounds, animated: false)
+                                }
+                            }
+                        }
+                    tools(controller)
+                } else if issue == nil { ProgressView() }
+                if let issue { Text(issue).foregroundStyle(.secondary).font(.footnote) }
+            }
+            .disabled(working)
+            .navigationTitle("图片批注").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(source.milesPaper == nil ? "保存副本" : "保存") {
+                        working = true
+                        Task { await commit() }
+                    }.disabled(working || controller == nil)
+                }
+            }
+            .interactiveDismissDisabled(working)
+            .alert("添加文字", isPresented: $addingText) {
+                TextField("文字", text: $caption)
+                Button("取消", role: .cancel) {}
+                Button("添加") { addLabel() }.disabled(caption.isEmpty)
+            }
+            .task { await open() }
+        }
+    }
+
+    private func tools(_ editor: PaperMarkupViewController) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 20) {
+                Button("选择", systemImage: "cursorarrow") { editor.directTouchMode = .selection }
+                Button("笔", systemImage: "pencil") {
+                    editor.directTouchMode = .drawing
+                    editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
+                }
+                Button("荧光笔", systemImage: "highlighter") {
+                    editor.directTouchMode = .drawing
+                    editor.drawingTool = PKInkingTool(.marker, color: .systemYellow, width: 22)
+                }
+                Button("橡皮", systemImage: "eraser") {
+                    editor.directTouchMode = .drawing
+                    editor.drawingTool = PKEraserTool(.bitmap)
+                }
+                Button("添加文字", systemImage: "textformat") { caption = ""; addingText = true }
+                Button("矩形", systemImage: "rectangle") { addShape(.rectangle) }
+                Button("椭圆", systemImage: "oval") { addShape(.ellipse) }
+                Button("撤销", systemImage: "arrow.uturn.backward") { editor.undoManager?.undo() }
+                Button("重做", systemImage: "arrow.uturn.forward") { editor.undoManager?.redo() }
+            }.labelStyle(.iconOnly).font(.title3).buttonStyle(.bordered).padding(.horizontal)
+        }.padding(.bottom, 8)
+    }
+
+    private func insertion(_ bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.midX - bounds.width * 0.25, y: bounds.midY - bounds.height * 0.1,
+               width: bounds.width * 0.5, height: bounds.height * 0.2)
+    }
+
+    private func addLabel() {
+        guard var page = controller?.markup else { return }
+        let rect = insertion(page.bounds)
+        let label = NSAttributedString(string: String(caption.prefix(256)), attributes: [
+            .foregroundColor: UIColor.systemRed, .font: UIFont.boldSystemFont(ofSize: min(48, max(12, rect.height / 3)))
+        ])
+        page.insertNewTextbox(attributedText: label, frame: rect, rotation: 0)
+        replace(page)
+    }
+
+    private func addShape(_ shape: ShapeConfiguration.Shape) {
+        guard var page = controller?.markup else { return }
+        let style = ShapeConfiguration(type: shape, fillColor: nil, strokeColor: UIColor.systemRed.cgColor, lineWidth: 4)
+        let rect = insertion(page.bounds)
+        page.insertNewShape(configuration: style, frame: rect, rotation: 0)
+        replace(page)
+    }
+
+    private func replace(_ page: PaperMarkup) {
+        guard let controller, let previous = controller.markup else { return }
+        controller.undoManager?.registerUndo(withTarget: controller) { editor in
+            editor.markup = previous
+        }
+        controller.markup = page
+        controller.directTouchMode = .selection
+    }
+
+    private func open() async {
+        guard controller == nil else { return }
+        do {
+            let page: PaperMarkup
+            if let raw = source.milesPaper {
+                page = try PaperMarkup(dataRepresentation: raw)
+            } else {
+                guard let preview = await DocumentRasterizer.shared.image(source, preferredEdge: 2048),
+                      let image = preview.cgImage, !Task.isCancelled else { throw DocumentError.invalid }
+                let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
+                var document = PaperMarkup(bounds: bounds)
+                document.insertNewImage(image, frame: bounds, rotation: 0)
+                page = document
+            }
+            guard page.bounds.origin == .zero, (1...2048).contains(page.bounds.width),
+                  (1...2048).contains(page.bounds.height) else { throw DocumentError.invalid }
+            let editor = PaperMarkupViewController(markup: page, supportedFeatureSet: .latest)
+            editor.isEditable = true
+            editor.directTouchMode = .selection
+            editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
+            controller = editor
+        } catch { issue = error.localizedDescription }
+    }
+
+    private func commit() async {
+        defer { working = false }
+        guard let page = controller?.markup else { return }
+        do {
+            let raw = try await page.dataRepresentation()
+            guard raw.count <= 16 * 1024 * 1024 else { throw DocumentError.large }
+            let bounds = page.bounds
+            guard bounds.origin == .zero, (1...2048).contains(bounds.width), (1...2048).contains(bounds.height),
+                  let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
+                                          bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw DocumentError.invalid }
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            await page.draw(in: context, frame: bounds, options: .init(darkUserInterfaceStyle: false, layoutRightToLeft: false))
+            guard let image = context.makeImage(), let png = UIImage(cgImage: image).pngData() else { throw DocumentError.invalid }
+            var output = source
+            if source.milesPaper == nil {
+                output.id = UUID().uuidString
+                output.frame.origin.x += output.frame.width + 24
+            }
+            output.data = png
+            output.thumbnail = nil
+            output.milesPaper = raw
+            guard output.valid else { throw DocumentError.invalid }
+            try save(output)
+            dismiss()
+        } catch { issue = error.localizedDescription }
+    }
+}

@@ -147,6 +147,18 @@ extension WritingDesk {
                     Button("向右旋转 15°") { rotate(item, .pi/12) }
                     Button("转正") { rotate(item, -item.rotation) }
                 }
+                if item.kind == .image || item.kind == .pdf {
+                    Button("实况文本与翻译", systemImage: "text.viewfinder") {
+                        pending = item
+                        panel = .excerpt
+                    }
+                }
+                if #available(iOS 26, *), item.kind == .image, item.mathArchive == nil, item.diagram == nil {
+                    Button("图片批注", systemImage: "pencil.tip.crop.circle") {
+                        pending = item
+                        panel = .paperMarkup
+                    }
+                }
                 if let graph = item.mathGraph {
                     Button("编辑坐标系",systemImage:"chart.xyaxis.line") { graphLaunch = GraphLaunch(target:item) }
                     Button("数学助教",systemImage:"sparkles") { graphLaunch = GraphLaunch(target:item,assistant:true) }

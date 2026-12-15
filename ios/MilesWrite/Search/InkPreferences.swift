@@ -6,6 +6,7 @@ struct InkPreferences: View {
     @AppStorage private var language: String
     @AppStorage("inkEngine") private var mode = "pencil"
     @AppStorage("inkInterval") private var interval = 30
+    @AppStorage("studyBackgroundIndex") private var backgroundIndex = false
     @AppStorage("imageOCR") private var images = false
     @AppStorage("ocrCoreML") private var coreML = true
     @AppStorage("inkPackRevision") private var revision = ""
@@ -55,6 +56,10 @@ struct InkPreferences: View {
                 Text("神经网络引擎由系统调度，长行或不兼容时使用 CPU。").font(.footnote).foregroundStyle(.secondary)
             }
             Divider()
+            Toggle("充电时在后台补充索引", isOn: $backgroundIndex)
+                .onChange(of: backgroundIndex) { _, on in if !on { OfflineMaintenance.cancel() } }
+            Text("由系统安排。仅在允许本机搜索且文件可读取时运行，模型下载留在前台。")
+                .font(.footnote).foregroundStyle(.secondary)
             Picker("停笔后更新索引", selection: $interval) {
                 ForEach([15, 30, 60], id: \.self) { seconds in Text("\(seconds) 秒").tag(seconds) }
             }

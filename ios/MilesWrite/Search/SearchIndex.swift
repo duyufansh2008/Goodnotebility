@@ -317,6 +317,7 @@ actor BoardSearchIndex {
                 let attachment = content.data.map { attachmentDigest($0) } ?? ""
                 content.data = nil
                 content.thumbnail = nil
+                content.milesPaper = nil
                 // Text extraction is independent of the PDF viewport. Reuse
                 // page text on a move and update only its destination points.
                 if item.kind == .pdf {

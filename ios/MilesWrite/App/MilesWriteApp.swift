@@ -1,4 +1,5 @@
 import MetricKit
+import TipKit
 import PencilKit
 import SwiftUI
 import PhotosUI
@@ -16,6 +17,8 @@ struct MilesWriteApp: App {
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
+        OfflineMaintenance.register()
+        try? Tips.configure()
     }
 
     var body: some Scene {
@@ -35,6 +38,7 @@ struct MilesWriteApp: App {
             .modifier(StudyIndexing(library: library, account: account))
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, _ in
+                OfflineMaintenance.cancel()
                 target = nil
                 showLibrary = true
             }
@@ -110,7 +114,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot
+    case importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
@@ -229,6 +233,7 @@ struct WritingDesk: View {
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
+                if locked { OfflineMaintenance.cancel() }
                 if locked {
                     graphLaunch = nil
                     showQuestions = false
@@ -298,8 +303,9 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next == .active { board.synchronizeAppearance() }
+                if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
                 else { board.voice.interrupt(); board.inkAssist.cancel(); board.save() }
+                if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
                       initial: true) { _, visible in

@@ -1,3 +1,4 @@
+import BackgroundTasks
 import SwiftUI
 import Combine
 import os
@@ -183,5 +184,80 @@ final class LocalWorkScheduler: ObservableObject {
                 try await waitForChange()
             }
         }
+    }
+}
+
+/// Only work explicitly enabled in the last unlocked workspace is eligible.
+/// The scheduler may relaunch us without a view. Never create a library, fetch
+/// credentials, download models or collect review questions in this path.
+@MainActor
+enum OfflineMaintenance {
+    static let identifier = "bar.miles.MilesWrite.index"
+    private static let key = "studyScheduledWorkspace"
+    private static var active: Task<Void, Never>?
+    private static var enabled: Bool {
+        UserDefaults.standard.bool(forKey: "studyBackgroundIndex") && (InkOptions.enabled || InkOptions.images)
+    }
+
+    static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+            let job = Task { @MainActor in
+                let ok = await process()
+                task.setTaskCompleted(success: ok && !Task.isCancelled)
+                active = nil
+            }
+            active = job
+            task.expirationHandler = { job.cancel() }
+        }
+    }
+
+    static func cancel() {
+        active?.cancel()
+        UserDefaults.standard.removeObject(forKey: key)
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+    }
+
+    static func schedule(_ workspace: String) {
+        guard enabled else { cancel(); return }
+        UserDefaults.standard.set(workspace, forKey: key)
+        let request = BGProcessingTaskRequest(identifier: identifier)
+        request.requiresExternalPower = true
+        request.requiresNetworkConnectivity = false
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 300)
+        // A refused request is harmless. The regular idle pass remains active.
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private static func process() async -> Bool {
+        guard enabled, let workspace = UserDefaults.standard.string(forKey: key),
+              workspace.isEmpty || (workspace.count == 64 && workspace.allSatisfy({ $0.isHexDigit })) else { return false }
+        func eligible() -> Bool {
+            !Task.isCancelled && enabled && UserDefaults.standard.string(forKey: key) == workspace &&
+            UIApplication.shared.isProtectedDataAvailable && UIApplication.shared.applicationState != .active &&
+            ProcessInfo.processInfo.thermalState == .nominal && !LocalWorkScheduler.shared.busy
+        }
+        guard eligible() else {
+            if !Task.isCancelled && enabled && !UIApplication.shared.isProtectedDataAvailable { schedule(workspace) }
+            return false
+        }
+        let root = URL.applicationSupportDirectory
+        let directory = workspace.isEmpty ? root : root.appending(path: "Workspaces").appending(path: workspace)
+        do {
+            try SearchModel.checkPower()
+            let books = try await Task.detached(priority: .utility) { try Library.index(at: directory) }.value
+            let worker = BoardSearchIndex.shared
+            for book in books where !book.archived {
+                guard eligible() else { return false }
+                try SearchModel.checkPower()
+                try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                try await worker.update(book, ink: false, background: true)
+                // A cold launch must not cache a degraded pass as a full
+                // Paddle result. Let the normal foreground pass load the model.
+                if eligible(), InkOptions.enabled, InkOptions.mode == "pencil" || InkOptions.mode == "vision" {
+                    try await worker.update(book, ink: true, background: true)
+                }
+            }
+            return true
+        } catch { return false }
     }
 }

@@ -57,7 +57,7 @@ struct InkRecognition: View {
                             }
                         }
                     }
-                    TextEditor(text: $text)
+                    TextEditor(text: $text).studyWritingTools()
                         .font(.body).autocorrectionDisabled()
                         .accessibilityLabel(searchText("识别结果"))
                         .scrollContentBackground(.hidden).padding(8)
@@ -68,6 +68,12 @@ struct InkRecognition: View {
                             .foregroundStyle(text.utf16.count > 16000 ? Color.red : .secondary)
                         Spacer()
                         if busy || saving { ProgressView().controlSize(.small) }
+                        if #available(iOS 18, *) {
+                            TranslateExcerpt(text: trimmed) { value in
+                                dismiss()
+                                insert(value)
+                            }
+                        }
                         Menu("校对") {
                             Button("仅修正此处") { correct(remember: false) }.disabled(trimmed.isEmpty)
                             Button("修正并记为本机术语") { correct(remember: true) }

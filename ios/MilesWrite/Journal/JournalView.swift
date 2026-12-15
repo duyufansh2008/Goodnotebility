@@ -213,7 +213,7 @@ private struct JournalEditor: View {
         NavigationStack {
             Form {
                 Section("原文") {
-                    TextEditor(text: $draft.text).frame(minHeight: 175)
+                    TextEditor(text: $draft.text).studyWritingTools().frame(minHeight: 175)
                     if draft.text.utf16.count > 16000 { Text("文字超过 16000 字符").foregroundStyle(.red) }
                 }
                 Section("排版") {
