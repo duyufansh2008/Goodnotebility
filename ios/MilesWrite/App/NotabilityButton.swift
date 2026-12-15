@@ -62,6 +62,7 @@ struct NotabilityButton: View {
 
     @MainActor
     private func sync(drive: CloudDrive, folder: String) async throws {
+        var drive = drive
         let grant = drive.grant
         account.driveProgress(String(localized: "正在检查 Google Drive 中的 Notability 备份…"))
         let files = try await drive.backups(in: folder)
@@ -78,6 +79,7 @@ struct NotabilityButton: View {
             if library.books.contains(where: { $0.notabilitySource == source }) { skipped += 1; continue }
             account.driveProgress(String(format: String(localized: "正在导入 %lld/%lld · %@"), index+1, files.count, file.name))
             do {
+                drive = try await drive.refreshedForImport()
                 let board = try await drive.downloadNote(file)
                 try Task.checkCancellation()
                 guard account.acceptsDrive(subject: grant.subject, generation: drive.generation, notes: true) else { throw CloudFailure.identity }

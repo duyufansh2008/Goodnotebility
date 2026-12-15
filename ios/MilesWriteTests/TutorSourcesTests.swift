@@ -157,6 +157,12 @@ extension TutorSourcesTests {
         XCTAssertEqual(catalog.references.map(\.blockID), photos.map(\.id))
         XCTAssertEqual(Set(catalog.references.map(\.label)).count, 4)
         XCTAssertEqual(Set(catalog.reads.compactMap { $0["image"] as? String }).count, 4)
+        var previous = TutorCitationHistory()
+        XCTAssertEqual(try previous.merge(catalog), [1, 2, 3, 4])
+        XCTAssertEqual(try previous.merge(catalog), [1, 2, 3, 4])
+        XCTAssertThrowsError(try previous.validate(Array(photos.dropLast())))
+        XCTAssertNoThrow(try previous.validate(photos))
+        XCTAssertEqual(catalog.citedAnswer("[[cite:4:1]][[cite:1:1]]", labels: [4, 3, 2, 1]), "〔4〕〔1〕")
         XCTAssertEqual(catalog.citedAnswer("[[cite:4:1]][[cite:1:1]]"), "〔1〕〔4〕")
         let profile = try TutorProfile(endpoint: "https://provider.invalid", key: UUID().uuidString,
                                        assistant: "test", naming: "test")

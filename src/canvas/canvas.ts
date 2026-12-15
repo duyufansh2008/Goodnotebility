@@ -752,6 +752,7 @@ export class Drawing {
     }
     if(event.type==='touchcancel')this.navigation.finish(false);
     this.touches=contacts;
+    if(event.type==='touchcancel' && !contacts.size && this.interactiveNavigation)this.settleNavigation();
     // Two fingers take over navigation before the provisional first stroke reaches history.
     if(this.finger && contacts.size>1)this.finish(false);
     if(passThrough){

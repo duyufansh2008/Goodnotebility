@@ -32,6 +32,8 @@ export function pageInkLayer(scene:Scene,item:DocumentItem,frame:PageFrame,strok
     if(overlay!==layer){
       const ctx=layer.getContext('2d')!;
       ctx.resetTransform();
+      ctx.globalAlpha=1;
+      ctx.globalCompositeOperation='source-over';
       ctx.drawImage(overlay,0,0,layer.width,layer.height);
       overlay.width=overlay.height=1;
     }

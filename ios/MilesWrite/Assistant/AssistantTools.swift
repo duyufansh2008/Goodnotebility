@@ -163,6 +163,36 @@ extension Tutor {
 }
 
 // The model receives transient 1-based references, never local IDs, file URLs or raw documents.
+struct TutorCitationHistory {
+    private(set) var references: [TutorReference] = []
+    private var originals: [String: BoardBlock] = [:]
+
+    func validate(_ current: [BoardBlock]) throws {
+        guard originals.values.allSatisfy({ current.contains($0) }) else {
+            throw TutorError("资料已改变，请重新提问")
+        }
+    }
+
+    // Retain source identities and labels, never the previous provider's read payload.
+    mutating func merge(_ catalog: TutorCatalog) throws -> [Int] {
+        var labels: [Int] = []
+        for ref in catalog.references {
+            guard let item = catalog.items.first(where: { $0.id == ref.blockID }) else {
+                throw TutorError("资料已改变，请重新提问")
+            }
+            if let old = originals[ref.blockID], old != item { throw TutorError("资料已改变，请重新提问") }
+            originals[ref.blockID] = item
+            if let index = references.firstIndex(where: { $0.id == ref.id }) {
+                labels.append(index + 1)
+            } else {
+                references.append(ref)
+                labels.append(references.count)
+            }
+        }
+        return labels
+    }
+}
+
 struct TutorCatalog {
     let items: [BoardBlock]
     let total: Int
@@ -285,7 +315,7 @@ struct TutorCatalog {
 
     // Match only a page (or cue) actually opened during this question.
     // An untrusted model cannot create a link to a file by inventing a reference.
-    func citedAnswer(_ text: String) -> String {
+    func citedAnswer(_ text: String, labels: [Int]? = nil) -> String {
         guard text.contains("[[cite:"),
               let regex = try? NSRegularExpression(pattern: #"\[\[cite:([0-9]+):([0-9]+)\]\]"#) else { return text }
         let original = text as NSString
@@ -295,7 +325,7 @@ struct TutorCatalog {
             let ref = Int(original.substring(with: match.range(at: 1)))
             let page = Int(original.substring(with: match.range(at: 2)))
             let index = files.firstIndex { $0["ref"] as? Int == ref && $0["page"] as? Int == page }
-            let label = index.flatMap { references.indices.contains($0) ? "〔\($0 + 1)〕" : nil }
+            let label = index.flatMap { references.indices.contains($0) ? "〔\(labels?[$0] ?? ($0 + 1))〕" : nil }
             output.replaceCharacters(in: match.range, with: label ?? "")
         }
         return output as String
