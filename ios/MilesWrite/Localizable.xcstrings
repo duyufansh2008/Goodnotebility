@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "手写工具": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting tool"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫工具"
+          }
+        }
+      }
+    },
+    "手写内容已修改，请重新识别或直接编辑下方公式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting changed. Recognize it again or edit the equation below."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫內容已修改，請重新辨識或直接編輯下方公式。"
+          }
+        }
+      }
+    },
     "已有点": {
       "extractionState": "manual",
       "localizations": {

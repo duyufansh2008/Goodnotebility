@@ -65,6 +65,50 @@ final class WritingTests: XCTestCase {
 
 extension WritingTests {
     @MainActor
+    func testFormulaPadCanEraseWithoutClearingAndSwitchBackToWriting() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        graph.tap()
+        let place = app.buttons["默认大小"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 6))
+        place.tap()
+        let formula = app.buttons["graph-formula"].firstMatch
+        XCTAssertTrue(formula.waitForExistence(timeout: 6))
+        formula.tap()
+        let pad = app.descendants(matching: .any)["formula-ink"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 8))
+        func drag(_ start: CGVector, _ end: CGVector) {
+            pad.coordinate(withNormalizedOffset: start).press(forDuration: 0.15,
+                thenDragTo: pad.coordinate(withNormalizedOffset: end))
+        }
+        func inkCount(_ n: Int) {
+            let value = NSPredicate(format: "value == %@", String(n))
+            let check = XCTNSPredicateExpectation(predicate: value, object: pad)
+            XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 5), .completed)
+        }
+        drag(.init(dx: 0.25, dy: 0.26), .init(dx: 0.25, dy: 0.74))
+        drag(.init(dx: 0.62, dy: 0.26), .init(dx: 0.62, dy: 0.74))
+        inkCount(2)
+        app.buttons["橡皮"].firstMatch.tap()
+        drag(.init(dx: 0.62, dy: 0.1), .init(dx: 0.62, dy: 0.9))
+        inkCount(1)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Handwriting eraser"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["书写"].firstMatch.tap()
+        drag(.init(dx: 0.52, dy: 0.5), .init(dx: 0.72, dy: 0.5))
+        inkCount(2)
+    }
+
+    @MainActor
     func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
         continueAfterFailure = false
         let app = XCUIApplication()

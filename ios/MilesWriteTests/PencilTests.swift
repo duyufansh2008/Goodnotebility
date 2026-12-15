@@ -638,6 +638,26 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testFormulaBitmapEraserAndPenReuseTheOriginalPad() throws {
+        let pad = PKCanvasView()
+        let point = PKStrokePoint(location: CGPoint(x: 20, y: 20), timeOffset: 0,
+                                  size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        let path = PKStrokePath(controlPoints: [point], creationDate: Date())
+        pad.drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: path)])
+        GraphFormulaPad.selectTool(on: pad, erasing: true)
+        let eraser = try XCTUnwrap(pad.tool as? PKEraserTool)
+        // PKCanvasView may bridge a width-configured bitmap tool back as
+        // fixedWidthBitmap. Both erase locally, unlike the vector tool.
+        XCTAssertTrue(eraser.eraserType == .fixedWidthBitmap || eraser.eraserType == .bitmap)
+        XCTAssertEqual(eraser.width, PKEraserTool(.bitmap, width: 16).width, accuracy: 0.01)
+        GraphFormulaPad.selectTool(on: pad, erasing: false)
+        let pen = try XCTUnwrap(pad.tool as? PKInkingTool)
+        XCTAssertEqual(pen.inkType, .pen)
+        XCTAssertEqual(pen.width, 3.5)
+        XCTAssertEqual(pad.drawing.strokes.count, 1)
+    }
+
+    @MainActor
     func testPlacedGraphUsesFullBackingThroughEveryZoomFrame() throws {
         let size = CGSize(width: 3200, height: 3430)
         var source = MathGraph()

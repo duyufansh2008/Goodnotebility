@@ -31,15 +31,46 @@ enum GraphTool: String, CaseIterable, Identifiable {
 
 struct GraphFormulaPad: UIViewRepresentable {
     let canvas: PKCanvasView
+    let erasing: Bool
+    let edited: () -> Void
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var edited: () -> Void
+        init(_ edited: @escaping () -> Void) { self.edited = edited }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            canvasView.accessibilityValue = String(canvasView.drawing.strokes.count)
+            edited()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(edited) }
+
+    static func selectTool(on canvas: PKCanvasView, erasing: Bool) {
+        if erasing {
+            if !(canvas.tool is PKEraserTool) { canvas.tool = PKEraserTool(.bitmap, width: 16) }
+        } else if !(canvas.tool is PKInkingTool) || (canvas.tool as? PKInkingTool)?.width != 3.5 {
+            canvas.tool = PKInkingTool(.pen, color: .black, width: 3.5)
+        }
+    }
+
     func makeUIView(context: Context) -> PKCanvasView {
         canvas.drawingPolicy = .anyInput
         canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .white
         canvas.tool = PKInkingTool(.pen, color: .black, width: 3.5)
         canvas.isScrollEnabled = false
+        canvas.delegate = context.coordinator
+        canvas.isAccessibilityElement = true
+        canvas.accessibilityIdentifier = "formula-ink"
+        canvas.accessibilityLabel = String(localized: "手写公式")
+        canvas.accessibilityValue = String(canvas.drawing.strokes.count)
         return canvas
     }
-    func updateUIView(_ uiView: PKCanvasView, context: Context) {}
+    func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        context.coordinator.edited = edited
+        Self.selectTool(on: uiView, erasing: erasing)
+    }
 }
 
 struct GraphFormulaSheet: View {
@@ -47,6 +78,8 @@ struct GraphFormulaSheet: View {
     @State var text: String
     let accept: (String) -> Void
     @State private var pad = PKCanvasView()
+    @State private var erasing = false
+    @State private var recognized = false
     @State private var notice = ""
     @State private var busy = false
     @State private var candidates = [String]()
@@ -55,14 +88,29 @@ struct GraphFormulaSheet: View {
         NavigationStack {
             Form {
                 Section("手写公式") {
-                    GraphFormulaPad(canvas: pad).frame(height: 138).clipShape(RoundedRectangle(cornerRadius: 10))
+                    Picker("手写工具", selection: $erasing) {
+                        Text("书写").tag(false)
+                        Text("橡皮").tag(true)
+                    }.pickerStyle(.segmented).disabled(busy).accessibilityIdentifier("formula-tools")
+                    GraphFormulaPad(canvas: pad, erasing: erasing) {
+                        if recognized {
+                            recognized = false
+                            candidates = []
+                            notice = String(localized: "手写内容已修改，请重新识别或直接编辑下方公式。")
+                        }
+                    }
+                    .frame(height: 138).clipShape(RoundedRectangle(cornerRadius: 10))
+                    .allowsHitTesting(!busy)
                     HStack {
                         Button("本机识别") { recognize() }.disabled(busy)
                         if busy { ProgressView() }
                         Spacer()
                         Button("清空") {
+                            recognized = false
+                            erasing = false
                             pad.drawing = PKDrawing()
                             candidates = []
+                            notice = ""
                         }.disabled(busy)
                     }.buttonStyle(.borderless)
                     if !notice.isEmpty { Text(verbatim: notice).font(.footnote).foregroundStyle(.secondary) }
@@ -117,6 +165,10 @@ struct GraphFormulaSheet: View {
 
     private func recognize() {
         let ink = pad.drawing
+        guard !ink.strokes.isEmpty, !ink.bounds.isEmpty else {
+            notice = String(localized: "请重新书写或手动输入。")
+            return
+        }
         busy = true
         task = Task { @MainActor in
             defer { busy = false }
@@ -125,6 +177,7 @@ struct GraphFormulaSheet: View {
                 try Task.checkCancellation()
                 guard !result.isEmpty else { throw GraphError("请重新书写或手动输入。") }
                 text = result
+                recognized = true
                 candidates = [
                     result.replacingOccurrences(of: "x2", with: "x²"),
                     result.replacingOccurrences(of: "×", with: "x").replacingOccurrences(of: "\\times", with: "x"),
