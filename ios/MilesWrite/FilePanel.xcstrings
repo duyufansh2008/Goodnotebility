@@ -340,6 +340,40 @@
           }
         }
       }
+    },
+    "新内容": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Content"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新內容"
+          }
+        }
+      }
+    },
+    "导出分页 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Notebook PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出分頁 PDF"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

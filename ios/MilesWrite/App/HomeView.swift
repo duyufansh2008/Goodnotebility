@@ -10,7 +10,7 @@ extension WritingDesk {
                     if item.id != book.id { try library.open(item) }
                     showLibrary = false
                 }, create: {
-                    try create(Board())
+                    try create(.notebook(), Board.noteTitle())
                     showLibrary = false
                 }, remove: { item in
                     guard !account.workspaceLocked, !item.archived else { throw CloudFailure.identity }

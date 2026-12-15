@@ -1,0 +1,247 @@
+import PDFKit
+import PencilKit
+import SwiftUI
+
+extension Board {
+    static func notebook() -> Board {
+        Board(center: .zero, paper: .plain, pages: NotePages())
+    }
+
+    static func noteTitle() -> String {
+        let date = Date.now.formatted(.dateTime.year().month().day())
+        return String(localized: "笔记") + " " + date
+    }
+}
+
+/// Positions are in paper units, independent of device size and zoom. The
+/// trailing writing surface is virtual until the first edit on that sheet.
+struct NotePages: Codable, Equatable {
+    struct Sheet: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var pattern = Paper.Pattern.blank
+    }
+    static let size = CGSize(width: 768, height: 1086)
+    static let pitch = size.height + 18
+    static let limit = 10_000
+    var sheets = [Sheet()]
+    var count: Int { min(Self.limit, sheets.count + 1) }
+    var valid: Bool {
+        (1...Self.limit).contains(sheets.count) && Set(sheets.map(\.id)).count == sheets.count
+    }
+
+    func frame(_ i: Int) -> CGRect {
+        CGRect(origin: CGPoint(x: 0, y: CGFloat(i) * Self.pitch), size: Self.size)
+    }
+
+    func index(_ y: CGFloat) -> Int {
+        guard y.isFinite else { return 0 }
+        return Int(max(0, min(CGFloat(count - 1), floor((y + 9) / Self.pitch))))
+    }
+
+    func pattern(_ i: Int) -> Paper.Pattern {
+        sheets.indices.contains(i) ? sheets[i].pattern : sheets.last?.pattern ?? .blank
+    }
+
+    func visible(_ rect: CGRect) -> ClosedRange<Int> { index(rect.minY)...index(rect.maxY) }
+
+    static func fit(_ size: CGSize) -> CGFloat {
+        let landscape = size.width > size.height && size.width >= 820
+        let side: CGFloat = size.width > 700 ? 84 : 20
+        let width = min(size.width - side * 2, landscape ? size.width * 0.65 : size.width)
+        return min(8, max(0.125, width / Self.size.width))
+    }
+
+    /// Move a whole page in one undo transaction. Resolve ownership before
+    /// changing any positions, so drawings cannot move twice on a swap.
+    func reordered(_ scene: Board, into updated: [Sheet]) -> Board {
+        var result = scene
+        var next = self
+        next.sheets = updated
+        let positions = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($1.id, $0) })
+        func displacement(_ y: CGFloat) -> CGFloat? {
+            let i = index(y)
+            guard sheets.indices.contains(i), let to = positions[sheets[i].id] else { return nil }
+            return CGFloat(to - i) * Self.pitch
+        }
+        result.pages = next
+        result.blocks = scene.blocks.compactMap { item in
+            guard let dy = displacement(item.frame.midY) else { return nil }
+            var copy = item
+            copy.frame = item.frame.offsetBy(dx: 0, dy: dy)
+            return copy
+        }
+        let strokes: [PKStroke] = scene.drawing.strokes.compactMap { stroke in
+            guard let dy = displacement(stroke.renderBounds.midY) else { return nil }
+            var copy = stroke
+            if dy != 0 { copy.transform = stroke.transform.concatenating(CGAffineTransform(translationX: 0, y: dy)) }
+            return copy
+        }
+        result.drawing = PKDrawing(strokes: strokes)
+        return result
+    }
+
+    /// Map the paper edge into PencilKit's local path before intersecting an
+    /// existing eraser mask. Preserve pressure, timestamps, ink and random seed.
+    func bounded(_ stroke: PKStroke) -> PKStroke? {
+        guard let first = stroke.path.first else { return nil }
+        let start = first.location.applying(stroke.transform)
+        let page = frame(index(start.y))
+        guard page.contains(start) else { return nil }
+        if page.contains(stroke.renderBounds) { return stroke }
+        var inverse = stroke.transform.inverted()
+        let edge = CGPath(rect: page, transform: &inverse)
+        let cut = stroke.mask?.cgPath.intersection(edge) ?? edge
+        guard !cut.isEmpty else { return nil }
+        var result = stroke
+        result.mask = UIBezierPath(cgPath: cut)
+        return result
+    }
+
+    func fitted(_ item: BoardBlock) -> BoardBlock {
+        var copy = item
+        let page = frame(index(item.frame.midY))
+        let rotated = CGRect(origin: .zero, size: item.frame.size)
+            .applying(CGAffineTransform(rotationAngle: item.rotation)).standardized.size
+        let ratio = min(1, page.width / max(0.01, rotated.width), page.height / max(0.01, rotated.height))
+        let x = rotated.width * ratio / 2, y = rotated.height * ratio / 2
+        copy.frame.size = CGSize(width: item.frame.width * ratio, height: item.frame.height * ratio)
+        if ratio < 1, item.kind == .text { copy.size = max(1, item.size * ratio) }
+        copy.center(at: CGPoint(x: min(page.maxX - x, max(page.minX + x, item.frame.midX)),
+                                y: min(page.maxY - y, max(page.minY + y, item.frame.midY))))
+        return copy
+    }
+
+    /// Split source pages off the main thread. Each block keeps PDF bytes so
+    /// the existing tile renderer, reader, search and document tools still work.
+    static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {
+        let pdf = try Documents.document(item.data)
+        var total = 0
+        return try (0..<pdf.pageCount).map { index -> BoardBlock in
+            try Task.checkCancellation()
+            return try autoreleasepool {
+                guard let page = pdf.page(at: index), let leaf = page.copy() as? PDFPage else { throw DocumentError.pdf }
+                let one = PDFDocument()
+                one.insert(leaf, at: 0)
+                let size = Documents.fit(Documents.pageSize(page), in: Self.size)
+                guard let bytes = one.dataRepresentation(), !bytes.isEmpty else { throw DocumentError.pdf }
+                total += bytes.count
+                guard total <= 256 * 1024 * 1024 else { throw DocumentError.large }
+                let block = BoardBlock(kind: .pdf, title: item.title + " · " + String(index + 1),
+                                       frame: CGRect(origin: .zero, size: size), data: bytes, pdfSizes: [size])
+                guard block.valid else { throw DocumentError.pdf }
+                return block
+            }
+        }
+    }
+
+    static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
+        g.fill(rect)
+        guard paper.pattern != .blank else { return }
+        g.clip(to: rect)
+        g.translateBy(x: rect.minX, y: rect.minY)
+        let scale = rect.width / size.width
+        g.scaleBy(x: scale, y: scale)
+        let mark = paper.marks.resolvedColor(with: traits).cgColor
+        g.setFillColor(mark)
+        g.setStrokeColor(mark)
+        g.setLineWidth(0.85)
+        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
+            if paper.pattern == .dots {
+                for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                    g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                }
+            } else {
+                g.move(to: CGPoint(x: 0, y: y))
+                g.addLine(to: CGPoint(x: size.width, y: y))
+            }
+        }
+        if paper.pattern == .grid {
+            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                g.move(to: CGPoint(x: x, y: 0))
+                g.addLine(to: CGPoint(x: x, y: size.height))
+            }
+        }
+        if paper.pattern == .dots { g.fillPath() } else { g.strokePath() }
+    }
+}
+
+/// Page previews and PDF export share the same coordinate transform. Only a
+/// single page image and its visible objects need to be resident at a time.
+@MainActor
+struct NoteRenderer {
+    let scene: Board
+    let pages: NotePages
+    private let strokes: [Int: [PKStroke]]
+    private let objects: [Int: [BoardBlock]]
+
+    init(_ scene: Board, pages: NotePages) {
+        self.scene = scene
+        self.pages = pages
+        strokes = Dictionary(grouping: scene.drawing.strokes) { pages.index($0.renderBounds.midY) }
+        objects = Dictionary(grouping: scene.blocks) { pages.index($0.frame.midY) }
+    }
+
+    func pdf() -> Data {
+        let bounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
+        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { output in
+            for i in pages.sheets.indices {
+                autoreleasepool {
+                    output.beginPage()
+                    draw(i, in: output.cgContext, width: bounds.width, raster: 2)
+                }
+            }
+        }
+    }
+
+    func preview(_ i: Int) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 192, height: 272), format: format).image {
+            draw(i, in: $0.cgContext, width: 192, raster: 0.25)
+        }
+    }
+
+    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat) {
+        let rect = pages.frame(i)
+        g.saveGState()
+        defer { g.restoreGState() }
+        let scale = width / rect.width
+        g.scaleBy(x: scale, y: scale)
+        g.translateBy(x: 0, y: -rect.minY)
+        g.clip(to: rect)
+        let paper = Paper(pattern: pages.pattern(i), tone: scene.paper.tone)
+        let traits = UITraitCollection(userInterfaceStyle: .light)
+        NotePages.paint(paper, in: rect, context: g, traits: traits)
+        for item in objects[i] ?? [] {
+            g.saveGState()
+            defer { g.restoreGState() }
+            let box = item.frame
+            g.translateBy(x: box.midX, y: box.midY)
+            g.rotate(by: item.rotation)
+            g.translateBy(x: -box.midX, y: -box.midY)
+            g.clip(to: box)
+            if item.kind == .pdf, let pdf = try? Documents.document(item.data), let page = pdf.page(at: item.page) {
+                let natural = Documents.pageSize(page)
+                g.translateBy(x: box.minX, y: box.maxY)
+                g.scaleBy(x: box.width / max(0.01, natural.width), y: -box.height / max(0.01, natural.height))
+                page.draw(with: .cropBox, to: g)
+            } else if item.kind == .text || item.kind == .sheet {
+                let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = raster
+                renderer.uiImage?.draw(in: box)
+            } else if let image = Documents.preview(item, maxSize: CGSize(width: box.width * raster, height: box.height * raster)) {
+                image.draw(in: box)
+            } else {
+                item.title.draw(in: box, withAttributes: [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor.label])
+            }
+        }
+        if let ink = strokes[i], !ink.isEmpty {
+            let layer = Paper.displayDrawing(PKDrawing(strokes: ink), dark: paper.isDark(in: traits))
+            traits.performAsCurrent { layer.image(from: rect, scale: raster).draw(in: rect) }
+        }
+    }
+}

@@ -12,6 +12,7 @@ struct Board {
     var center = CGPoint(x: size.width / 2, y: size.height / 2)
     var blocks: [BoardBlock] = []
     var paper = Paper.dots
+    var pages: NotePages?
     var tools: ToolSettings = ToolSettings()
     var inkGroups: [String: String] = [:]
 
@@ -42,13 +43,14 @@ struct BoardStore {
         let center: CGPoint
         var blocks: [BoardBlock]?
         var paper: Paper?
+        var pages: NotePages?
         var tools: ToolSettings?
         var inkGroups: [String: String]?
         // PencilKit can discard randomSeed on non-textured strokes. Keep the
         // classification outside its archive, alongside the original drawing.
         var solidIndices: [Int]?
         var baseline: UUID?
-        // Present exclusively on a v3 private snapshot. Portable files stay v2.
+        // Private snapshots can refer to local blobs. Shared files are self-contained.
         var assets: [String: String]?
     }
 
@@ -99,7 +101,7 @@ struct BoardStore {
 
     fileprivate static func hasSharedAssets(_ data: Data) throws -> Bool {
         struct Header: Decodable { let version: Int }
-        return try PropertyListDecoder().decode(Header.self, from: data).version == 3
+        return try [3, 5].contains(PropertyListDecoder().decode(Header.self, from: data).version)
     }
 
     private var audioFolder: URL { url.appendingPathExtension("audio") }
@@ -207,14 +209,26 @@ struct BoardStore {
         return try Self.decode(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetFolder)
     }
 
+    // External notebook imports are limited to current native archives. Older
+    // on-device files still open in place so upgrading cannot orphan a library.
+    static func readBackup(_ data: Data) throws -> Board {
+        struct Header: Decodable { let version: Int }
+        let version = try PropertyListDecoder().decode(Header.self, from: data).version
+        guard version == 2 || version == 4 else { throw DocumentError.unsupported }
+        return try decode(data)
+    }
+
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
 
     private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000, assetRoot: URL? = nil) throws -> Board {
         let file = try decoder.decode(File.self, from: data)
-        guard ((1...2).contains(file.version) && file.assets == nil) ||
-              (file.version == 3 && assetRoot != nil && file.assets?.isEmpty == false),
+        guard file.pages?.valid != false, (file.pages != nil) == (file.version >= 4) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard ([1, 2, 4].contains(file.version) && file.assets == nil) ||
+              ([3, 5].contains(file.version) && assetRoot != nil && file.assets?.isEmpty == false),
               Board.magnification.contains(file.zoom),
               file.center.x.isFinite, file.center.y.isFinite,
               abs(file.center.x) < 1e8, abs(file.center.y) < 1e8 else { throw CocoaError(.fileReadCorruptFile) }
@@ -258,7 +272,7 @@ struct BoardStore {
             try? Documents.expandPDF(&blocks[index], drawing: &drawing)
         }
         return Board(drawing: drawing, zoom: file.zoom, center: file.center,
-                     blocks: blocks, paper: file.paper ?? .plain, tools: file.tools ?? ToolSettings(), inkGroups: groups, baseline: file.baseline)
+                     blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(), inkGroups: groups, baseline: file.baseline)
     }
 
     static func encode(_ board: Board) throws -> Data {
@@ -266,6 +280,7 @@ struct BoardStore {
     }
 
     private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil, shared: URL? = nil) throws -> Data {
+        guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         var blocks = board.blocks
         var refs = [String: String]()
@@ -287,8 +302,10 @@ struct BoardStore {
                       source.path.isEmpty || !saved.path.isEmpty
                   }) else { throw CocoaError(.fileWriteUnknown) }
         }
-        let file = File(version: refs.isEmpty ? 2 : 3, strokes: inkData, zoom: board.zoom,
-                        center: board.center, blocks: blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
+        // Older apps must fail closed instead of silently flattening pagination.
+        let version = (board.pages == nil ? 2 : 4) + (refs.isEmpty ? 0 : 1)
+        let file = File(version: version, strokes: inkData, zoom: board.zoom,
+                        center: board.center, blocks: blocks, paper: board.paper, pages: board.pages, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
                         solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs)
         let encoder = PropertyListEncoder()
         if let audioFolder { encoder.userInfo[Recording.Clip.folderKey] = audioFolder }

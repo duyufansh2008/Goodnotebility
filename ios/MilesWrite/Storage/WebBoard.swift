@@ -105,7 +105,17 @@ enum WebBoard {
                 guard seen.count < 500000, let id = item["id"] as? String,
                       id.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil,
                       seen.insert(id).inserted, let tool = item["tool"] as? String else { throw WebBoardError.invalid }
-                if tool == "text" || tool == "document" {
+                if tool == "notePages" {
+                    guard scene.pages == nil, id == "gn-pages", let value = item["layout"] as? Object else {
+                        throw WebBoardError.invalid
+                    }
+                    let bytes = try JSONSerialization.data(withJSONObject: value)
+                    guard bytes.count <= 2_000_000 else { throw WebBoardError.large }
+                    let pages = try JSONDecoder().decode(NotePages.self, from: bytes)
+                    guard pages.valid else { throw WebBoardError.invalid }
+                    scene.pages = pages
+                    scene.paper = Paper(pattern: .blank, tone: Paper.Tone(rawValue: item["tone"] as? String ?? "") ?? .white)
+                } else if tool == "text" || tool == "document" {
                     let block = try readBlock(item, id: id, text: tool == "text")
                     if tool == "text" { try ink.charge(block.text.utf16.count) }
                     guard block.valid, scene.blocks.count < 10000 else { throw WebBoardError.invalid }
@@ -150,6 +160,8 @@ enum WebBoard {
             scene.zoom = try value(camera["zoom"], 0.125...8)
             scene.center = try CGPoint(x: value(camera["x"]) + viewport.width / (2 * scene.zoom),
                                        y: value(camera["y"]) + viewport.height / (2 * scene.zoom))
+        } else if scene.pages != nil {
+            scene.center = .zero
         } else if let rect = scene.blocks.first?.frame ?? scene.drawing.strokes.first?.renderBounds {
             scene.center = CGPoint(x: rect.midX, y: rect.midY)
         }
@@ -322,6 +334,13 @@ enum WebBoard {
         var writer = ArchiveWriter()
         var identifiers = Set(scene.blocks.map(\.id))
         guard scene.blocks.count == identifiers.count else { throw WebBoardError.invalid }
+        // Drive merges records, not view settings. Give the page order a stable
+        // record of its own, including when there are no strokes or documents.
+        if let pages = scene.pages {
+            guard pages.valid, identifiers.insert("gn-pages").inserted else { throw WebBoardError.invalid }
+            let layout = try JSONSerialization.jsonObject(with: JSONEncoder().encode(pages))
+            try writer.append(["id": "gn-pages", "tool": "notePages", "layout": layout, "tone": scene.paper.tone.rawValue], weight: 0)
+        }
         let snapshot = try partitionPDFInk(scene)
         let blocks = snapshot.blocks
         let drawing = snapshot.drawing

@@ -322,21 +322,21 @@ private struct NativeSettings: View {
                     choice(label, active: option == appearance) { appearance = option }
                 }
             }
-            selection("画板纹理", board.paper.pattern.rawValue) {
+            selection("画板纹理", board.currentPaper.pattern.rawValue) {
                 ForEach(Paper.Pattern.allCases, id: \.self) { option in
-                    choice(option.rawValue, active: board.paper.pattern == option) {
-                        board.paper = Paper(pattern: option, tone: board.paper.tone)
+                    choice(option.rawValue, active: board.currentPaper.pattern == option) {
+                        board.setPattern(option)
                     }
                 }
             }
             selection("画板底色", board.paper.tone.rawValue) {
                 ForEach(Paper.Tone.allCases, id: \.self) { option in
                     choice(option.rawValue, active: board.paper.tone == option) {
-                        board.paper = Paper(pattern: board.paper.pattern, tone: option)
+                        board.paper = Paper(pattern: board.currentPaper.pattern, tone: option)
                     }
                 }
             }
-            SettingsPaperPreview(paper: board.paper, scheme: scheme).frame(height: 90)
+            SettingsPaperPreview(paper: board.currentPaper, scheme: scheme).frame(height: 90)
         }
     }
 

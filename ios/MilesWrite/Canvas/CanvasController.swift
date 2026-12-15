@@ -28,6 +28,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     let viewportChanges = PassthroughSubject<Void, Never>()
     private let background = PaperView()
+    @Published private(set) var pages: NotePages? { didSet { background.pages = pages } }
+    @Published private(set) var currentPage = 0
+    @Published var showPageTools = false
+    private var pageViewport = CGSize.zero
+    private let paperMask = CAShapeLayer()
+    private let objectMask = CAShapeLayer()
+    private var checkingBounds = false
+    private var lastPageStrokeCount: Int?
     private let objects = UIView()
     // A fixed translation for the lifetime of this canvas keeps PencilKit's
     // coordinate space positive, including the left edge at minimum zoom.
@@ -278,7 +286,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     var scene: Board {
         Board(drawing: focus?.merging(drawing) ?? drawing, zoom: canvas.zoomScale, center: boardCenter,
-              blocks: allBlocks, paper: paper, tools: tools, inkGroups: inkGroups)
+              blocks: allBlocks, paper: paper, pages: pages, tools: tools, inkGroups: inkGroups)
     }
 
     func enterFocus(_ file: BoardBlock) {
@@ -473,7 +481,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func alignInkSurface() {
         // Insets make empty space scrollable, but only contentSize gives
         // PencilKit a drawable region. Grow outside of an active stroke.
-        if ready, !applyingViewport, !inkBusy {
+        if pages == nil, ready, !applyingViewport, !inkBusy {
             let size = InkLayout.expandedSize(canvas.contentSize, viewport: canvas.bounds)
             if size != canvas.contentSize {
                 applyingViewport = true
@@ -502,6 +510,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let screen = view.window?.screen { meter.screen = screen }
         alignInkSurface()
         restoreIfNeeded()
+        if ready, pages != nil, !applyingViewport, !canvas.bounds.isEmpty, pageViewport != canvas.bounds.size {
+            resizePages()
+        }
     }
 
     private func restoreIfNeeded() {
@@ -540,6 +551,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
             }
             inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
+            pages = board.pages
+            if pages != nil { inkOrigin = .zero }
             trace.worldOrigin = inkOrigin
             canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
             paper = board.paper
@@ -550,6 +563,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             blocks = board.blocks
             install(board.drawing)
             canvas.accessibilityValue = String(board.drawing.strokes.count)
+            if let pages {
+                pageViewport = canvas.bounds.size
+                canvas.showsVerticalScrollIndicator = true
+                showPageTools = board.blocks.isEmpty && board.drawing.strokes.isEmpty
+                let fit = NotePages.fit(pageViewport)
+                if board.center == .zero {
+                    board.zoom = fit
+                    board.center = CGPoint(x: NotePages.size.width / 2,
+                                           y: (pageViewport.height / 2 - topSpace) / fit)
+                } else { board.zoom = max(fit, board.zoom) }
+                canvas.minimumZoomScale = fit
+                canvas.contentSize = CGSize(width: NotePages.size.width, height: pages.frame(pages.count - 1).maxY)
+            }
             canvas.zoomScale = board.zoom
             trace.zoom = canvas.zoomScale
             updateMargins()
@@ -561,6 +587,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
                                                y: (canvas.contentOffset.y/gap).rounded()*gap)
             }
+            constrainPages()
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
             baseline = board.baseline
@@ -580,6 +607,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func updateMargins() {
+        if let pages {
+            let z = canvas.zoomScale
+            let width = NotePages.size.width * z
+            let side = max(0, (canvas.bounds.width - width) / 2)
+            let size = CGSize(width: width, height: pages.frame(pages.count - 1).maxY * z)
+            let inset = UIEdgeInsets(top: topSpace, left: side, bottom: 96, right: side)
+            if canvas.contentInset != inset { canvas.contentInset = inset }
+            if canvas.contentSize != size { canvas.contentSize = size }
+            return
+        }
         // Only the positive edges use an expanding scroll extent. Never expose negative PencilKit space.
         // Respect the same signed coordinate range as .mileswrite. Increasing
         // contentInset does not allocate a full-size drawing or background.
@@ -664,7 +701,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard scale.isFinite, scale > 0, anchor.x.isFinite, anchor.y.isFinite,
               focus.x.isFinite, focus.y.isFinite else { return }
         let range = Board.magnification
-        let z = min(range.upperBound, max(range.lowerBound, scale))
+        let z = min(range.upperBound, max(canvas.minimumZoomScale, scale))
         applyingViewport = true
         UIView.performWithoutAnimation {
             if canvas.zoomScale != z { canvas.setZoomScale(z, animated: false) }
@@ -1020,7 +1057,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func replaceInk(_ next: PKDrawing) {
         let previous = drawing
-        install(next)
+        if let pages {
+            let cleaned = next.strokes.compactMap { stroke -> PKStroke? in
+                let sheet = pages.frame(pages.index(stroke.renderBounds.midY))
+                return sheet.contains(stroke.renderBounds) ? stroke : pages.bounded(stroke)
+            }
+            install(PKDrawing(strokes: cleaned))
+            promoteReserveIfNeeded()
+        } else { install(next) }
         inkSelection = nil
         history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
         changed()
@@ -1034,6 +1078,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         toolSequence &+= 1
         nativeContact = nil
         contactCount = canvasView.drawing.strokes.count
+        if pages != nil {
+            lastPageStrokeCount = contactCount
+            if showPageTools && (instrument == .pen || instrument == .marker) { showPageTools = false }
+        }
         guard darkPaper, instrument == .pen || instrument == .marker,
               let pen = canvasView.tool as? PKInkingTool else { return }
         let source = tools.baseColor(instrument)
@@ -1084,6 +1132,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func captureNativeChanges() {
         guard ready, !applyingInkAppearance else { return }
+        if pages != nil, !usingTool, !checkingBounds { settlePageInk() }
         let priorCount = observedDrawing.strokes.count
         let modified = hasUnreportedInk
         rememberNativeInk(canvas)
@@ -1238,6 +1287,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func positionObjects() {
         guard !applyingViewport, Board.magnification.contains(canvas.zoomScale),
               canvas.bounds.midX.isFinite, canvas.bounds.midY.isFinite else { return }
+        constrainPages()
         alignInkSurface()
         if let surface = activeSurface,
            surface.id != selected || instrument != .move || (activeBlock?.kind != .video && activeBlock?.exerciseCode == nil) {
@@ -1545,6 +1595,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { block.updatePDFFrame() }
         }
         if centerNew && existing == nil { block.center(at: boardCenter) }
+        if let pages {
+            if block.kind == .pdf, let sizes = block.pdfSizes, sizes.count == 1 {
+                let fitted = Documents.fit(sizes[0], in: NotePages.size)
+                if fitted.width < sizes[0].width {
+                    block.pdfSizes = [fitted]
+                    block.updatePDFFrame()
+                }
+            }
+            block = pages.fitted(block)
+        }
         guard block.valid else { issue = "内容超过画板支持的范围"; return }
         if block.continuousPDF, let current = existing, current.mode == block.mode,
            current.frame == block.frame, current.page != block.page,
@@ -1643,6 +1703,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false) {
         guard ready else { return }
         var block = incoming
+        if let pages, let value = block { block = pages.fitted(value) }
         if history.isUndoing || history.isRedoing, let visible = blocks.first(where: { $0.id == id }),
            visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
             block?.page = visible.page
@@ -1682,6 +1743,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             else { blocks.remove(at: i); unload(id); selected = nil }
         } else if let block { blocks.append(block) }
         if block == nil && focus?.id == id { exitFocus() }
+        if let pages, let block {
+            if pages.index(block.frame.midY) == pages.sheets.count { promoteReserve() }
+            if showPageTools { showPageTools = false }
+        }
         refresh(id)
         positionObjects()
         changed(navigation: navigation)
@@ -1790,7 +1855,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let palette = deferred ? originalInk : [:]
         let snapshot: Board? = base != nil ? nil : deferred
             ? Board(drawing: canvas.drawing, zoom: zoom, center: center, blocks: blocks,
-                    paper: paper, tools: tools, inkGroups: inkGroups)
+                    paper: paper, pages: pages, tools: tools, inkGroups: inkGroups)
             : scene
         let preparation = ProcessInfo.processInfo.systemUptime - start
         BoardSignposts.end("Prepare autosave", prepare)
@@ -1860,4 +1925,185 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 extension PKStroke {
     // PencilKit preserves the creation date when a stroke is moved or archived.
     var groupKey: String { String(path.creationDate.timeIntervalSinceReferenceDate.bitPattern, radix: 16) }
+}
+
+extension CanvasController {
+    var currentPaper: Paper {
+        Paper(pattern: pages?.pattern(currentPage) ?? paper.pattern, tone: paper.tone)
+    }
+
+    private var topSpace: CGFloat {
+        max(112, min(142, canvas.bounds.height * 0.132))
+    }
+
+    private func resizePages() {
+        let old = pageViewport
+        let new = canvas.bounds.size
+        let scale = canvas.zoomScale
+        let center = CGPoint(x: (canvas.contentOffset.x + old.width / 2) / scale,
+                             y: (canvas.contentOffset.y + old.height / 2) / scale)
+        let atStart = canvas.contentOffset.y <= -canvas.contentInset.top + 1
+        pageViewport = new
+        let fit = NotePages.fit(new)
+        let adjusted = max(fit, scale / NotePages.fit(old) * fit)
+        applyingViewport = true
+        canvas.minimumZoomScale = fit
+        applyingViewport = false
+        applyZoom(adjusted, anchor: atStart ? CGPoint(x: center.x, y: 0) : center,
+                  at: CGPoint(x: new.width / 2, y: atStart ? topSpace : new.height / 2))
+    }
+
+    private func constrainPages() {
+        guard let pages, !applyingViewport, !canvas.bounds.isEmpty else { return }
+        applyingViewport = true
+        defer { applyingViewport = false }
+        updateMargins()
+        let inset = canvas.contentInset
+        let x = min(max(-inset.left, canvas.contentOffset.x),
+                    canvas.contentSize.width - canvas.bounds.width + inset.right)
+        let y = max(-inset.top, min(canvas.contentOffset.y,
+                                    canvas.contentSize.height - canvas.bounds.height + inset.bottom))
+        let offset = CGPoint(x: x, y: y)
+        if canvas.contentOffset != offset { canvas.contentOffset = offset }
+        let page = pages.index(visible.midY)
+        if currentPage != page { currentPage = page }
+        let z = canvas.zoomScale
+        let shape = CGMutablePath()
+        for i in pages.visible(visible) {
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        paperMask.frame = canvas.bounds
+        objectMask.frame = objects.bounds
+        paperMask.path = shape
+        objectMask.path = shape
+        if canvas.layer.mask !== paperMask { canvas.layer.mask = paperMask }
+        if objects.layer.mask !== objectMask { objects.layer.mask = objectMask }
+        CATransaction.commit()
+    }
+
+    func showPage(_ index: Int) {
+        guard let pages, index >= 0, index < pages.count, !inkBusy else { return }
+        let z = canvas.zoomScale
+        let top = pages.frame(index).minY * z - (index == 0 ? topSpace : 72)
+        canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: top), animated: false)
+        positionObjects()
+    }
+
+    func fitPages() {
+        guard pages != nil else { setZoom(1); return }
+        let index = currentPage
+        setZoom(NotePages.fit(canvas.bounds.size))
+        showPage(index)
+    }
+
+    private func promoteReserve() {
+        guard var next = pages, next.sheets.count < NotePages.limit else { return }
+        next.sheets.append(.init(pattern: next.pattern(next.sheets.count)))
+        pages = next
+        constrainPages()
+        changed()
+    }
+
+    private func promoteReserveIfNeeded() {
+        guard let pages, pages.count > pages.sheets.count else { return }
+        let spare = pages.frame(pages.sheets.count)
+        if canvas.drawing.strokes.contains(where: { spare.intersects($0.renderBounds) }) { promoteReserve() }
+    }
+
+    private func settlePageInk() {
+        guard let pages else { return }
+        let first = lastPageStrokeCount ?? observedDrawing.strokes.count
+        let incoming = canvas.drawing.strokes
+        guard incoming.count > first else { return }
+        checkingBounds = true
+        defer { checkingBounds = false }
+        lastPageStrokeCount = nil
+        // Interior strokes stay entirely on PencilKit's normal path.
+        let tail = incoming.dropFirst(first)
+        if tail.contains(where: { !pages.frame(pages.index($0.renderBounds.midY)).contains($0.renderBounds) }) {
+            rememberNativeInk(canvas)
+            let source = drawing.strokes
+            let changedInk = Array(source.prefix(first)) + source.dropFirst(first).compactMap { pages.bounded($0) }
+            install(PKDrawing(strokes: changedInk))
+            changed()
+            updateHistory()
+        }
+        let spare = pages.frame(pages.sheets.count)
+        if canvas.drawing.strokes.dropFirst(first).contains(where: { spare.intersects($0.renderBounds) }) {
+            promoteReserve()
+        }
+        if showPageTools { showPageTools = false }
+    }
+
+    func setPattern(_ pattern: Paper.Pattern) {
+        guard var next = pages else { paper = Paper(pattern: pattern, tone: paper.tone); return }
+        guard !inkBusy, !isFocused else { return }
+        let old = next
+        if currentPage == next.sheets.count { next.sheets.append(.init(pattern: pattern)) }
+        else { next.sheets[currentPage].pattern = pattern }
+        guard old != next else { return }
+        setSheets(next)
+    }
+
+    private func setSheets(_ next: NotePages) {
+        guard let old = pages else { return }
+        history.registerUndo(withTarget: self) { $0.setSheets(old) }
+        pages = next
+        positionObjects()
+        changed()
+        updateHistory()
+    }
+
+    private var canEditPages: Bool {
+        ready && !isFocused && !inkBusy && !voice.locked && !zoomingBoard && moving == nil && transformSource == nil
+    }
+
+    private func installPages(_ state: Board) {
+        let previous = scene
+        history.registerUndo(withTarget: self) { $0.installPages(previous) }
+        lastPageStrokeCount = nil
+        pages = state.pages
+        inkGroups = state.inkGroups
+        setContents(state.blocks, drawing: state.drawing)
+        go(to: state.center, animated: false)
+        showPageTools = state.drawing.strokes.isEmpty && state.blocks.isEmpty
+        changed()
+        updateHistory()
+    }
+
+    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) {
+        guard canEditPages, let pages else { return }
+        guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
+              Set(updated.map(\.id)).count == updated.count else {
+            issue = String(localized: "页数或对象数量超过上限。")
+            return
+        }
+        captureNativeChanges()
+        guard pages == self.pages else { return }
+        var next = pages.reordered(scene, into: updated)
+        next.blocks.append(contentsOf: additions)
+        next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
+        installPages(next)
+        showPage(index)
+    }
+
+    func insertPages(_ files: [BoardBlock]) throws {
+        guard let pages, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+        var sheets = pages.sheets
+        if sheets.count == 1, blocks.isEmpty, drawing.strokes.isEmpty { sheets.removeAll() }
+        let position = min(currentPage + 1, sheets.count)
+        guard sheets.count + files.count <= NotePages.limit, blocks.count + files.count <= 10_000 else {
+            throw DocumentError.large
+        }
+        sheets.insert(contentsOf: files.map { _ in NotePages.Sheet() }, at: position)
+        var placed = files
+        for i in placed.indices {
+            let box = pages.frame(position + i)
+            placed[i].center(at: CGPoint(x: box.midX, y: box.midY))
+        }
+        editPages(sheets, focus: position, additions: placed)
+        instrument = .pen
+    }
 }

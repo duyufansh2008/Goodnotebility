@@ -251,7 +251,7 @@ extension WritingDesk {
                         defer { busy = false; try? FileManager.default.removeItem(at: root) }
                         do {
                             let item = try await Documents.load(local)
-                            if library.current.id == book.id { staged = item }
+                            if library.current.id == book.id { try await stageDocument(item) }
                         } catch { board.issue = error.localizedDescription }
                     }
                 } catch {
@@ -282,10 +282,17 @@ extension WritingDesk {
                 }.value
                 guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
                       let first = sizes.first else { return }
-                staged = BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
-                                    data: data, pdfSizes: sizes)
+                try await stageDocument(BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
+                                                   data: data, pdfSizes: sizes))
             } catch { board.issue = error.localizedDescription }
         }
+    }
+
+    private func stageDocument(_ item: BoardBlock) async throws {
+        guard item.kind == .pdf, board.pages != nil else { staged = item; return }
+        let files = try await Task.detached(priority: .userInitiated) { try NotePages.splitPDF(item) }.value
+        guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+        try board.insertPages(files)
     }
 
     func importPhoto(_ item: PhotosPickerItem) {
@@ -323,8 +330,7 @@ extension WritingDesk {
             }
             do {
                 let ext = url.pathExtension.lowercased()
-                if ["mwpk", "mileswrite", "json"].contains(ext) {
-                    let viewport = board.canvas.bounds.size
+                if ext == "mwpk" {
                     let new = try await Task.detached(priority: .userInitiated) {
                         let copy = try Documents.importCopy(url, limit: 2 * 1024 * 1024 * 1024)
                         defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
@@ -333,26 +339,21 @@ extension WritingDesk {
                         guard info.isRegularFile == true, info.isSymbolicLink != true,
                               let size = info.fileSize, size <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }
                         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                        if ext == "mwpk" { return try BoardStore.decode(data) }
-                        return try WebBoard.read(data, viewport: viewport)
+                        return try BoardStore.readBackup(data)
                     }.value
                     guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
                     try create(new, url.deletingPathExtension().lastPathComponent)
                 } else {
                     let file = try await Documents.load(url)
                     guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
-                    staged = file
+                    try await stageDocument(file)
                 }
             } catch { board.issue = error.localizedDescription }
         }
     }
 
-    func exportWeb() throws -> Data {
-        guard board.ready else { throw WebBoardError.invalid }
-        return try WebBoard.export(board.scene, visible: board.visible)
-    }
-
     func exportPDF() throws -> Data {
+        if let pages = board.pages { return NoteRenderer(board.scene, pages: pages).pdf() }
         let files = board.blocks.filter { $0.kind == .pdf }
         if let item = board.activeBlock, item.supportsMarkup {
             return try Documents.annotatedPDF(item, drawing: board.drawing)

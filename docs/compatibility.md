@@ -3,7 +3,7 @@
 ## 需要保留的数据
 
 - 品牌名称是 Goodnotebility。保持 `/write/`、PWA id、`mileswrite` URL scheme、`bar.miles.MilesWrite` 应用标识、现有 IndexedDB 名称与本机偏好键。改名时不要对协议字面量全局替换。
-- `.mileswrite` 继续读 v1–5，旧 JSON 使用 `miles-write`，分段格式以 `MilesWrite/5` 和换行开头。跨端更改对照 `src/storage/board-file.ts`、`src/ink/ink.ts`、`ios/MilesWrite/Storage/WebBoard.swift`。测试旧文件、新文件、截断输入、带批注的 PDF 和空画板恢复视图。原生完整备份使用 `.mwpk`。
+- 网页和内部传输继续读 v1–5，旧 JSON 使用 `miles-write`，分段格式以 `MilesWrite/5` 和换行开头。跨端更改对照 `src/storage/board-file.ts`、`src/ink/ink.ts`、`ios/MilesWrite/Storage/WebBoard.swift`。测试旧文件、新文件、截断输入、带批注的 PDF 和空画板恢复视图。iOS 1.8.1 起外部可编辑笔记统一使用 `.mwpk`。分页使用 v4，私有共享资源快照使用 v5。旧的本机画板保留，iOS 不再导入或导出网页画板文件。Drive 的分页记录包含页序和纸张纹理，旧客户端无法识别时须拒绝覆盖。
 - Drive 对照 `src/sync/drive-sync.ts` 和 `ios/MilesWrite/Sync/CloudDrive.swift`。验证合并顺序、删除记录、重复拉取、断线重试、账户切换和未确认上传。旧数据需要迁移时提供可回退的读取路径。
 
 ## 修改来源后再生成

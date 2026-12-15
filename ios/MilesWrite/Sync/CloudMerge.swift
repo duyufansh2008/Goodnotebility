@@ -116,7 +116,8 @@ struct CloudMerge {
         var board = try WebBoard.read(copy.data, viewport: .zero)
         board.zoom = original.zoom
         board.center = original.center
-        board.paper = original.paper
+        guard original.pages == nil || board.pages != nil else { throw CloudFailure.unmappable }
+        if board.pages == nil { board.paper = original.paper }
         board.tools = original.tools
         board.inkGroups.merge(original.inkGroups) { _, previous in previous }
         func layer(_ record: Object) -> String? {

@@ -271,7 +271,7 @@ extension WritingDesk {
         guard saveCurrent() else { return }
         switch action {
         case .create(let title):
-            perform { try library.create(Board(), title: title); showLibrary = false }
+            perform { try library.create(.notebook(), title: title.isEmpty ? Board.noteTitle() : title); showLibrary = false }
         case .search(let text):
             shortcutQuery = text
             showLibrary = false

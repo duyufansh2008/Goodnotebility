@@ -710,3 +710,32 @@ extension PencilTests {
         }
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testPagedNotebookRoundTripAndSparePaper() throws {
+        var scene = Board.notebook()
+        var pages = try XCTUnwrap(scene.pages)
+        XCTAssertEqual(pages.count, 2)
+        XCTAssertEqual(NotePages.fit(CGSize(width: 1280, height: 960)) * NotePages.size.width, 832, accuracy: 0.01)
+        let ink = PKInk(.pen, color: .black)
+        XCTAssertNil(pages.bounded(mark(CGPoint(x: 100, y: NotePages.size.height + 5), ink)))
+        pages.sheets.append(.init(pattern: .grid))
+        scene.pages = pages
+        scene.drawing = PKDrawing(strokes: [mark(CGPoint(x: 30, y: 60 + NotePages.pitch), ink)])
+        scene.blocks = [BoardBlock(kind: .text, frame: CGRect(x: 80, y: NotePages.pitch + 120, width: 100, height: 80), text: "B")]
+        let moved = pages.reordered(scene, into: Array(pages.sheets.reversed()))
+        let loaded = try BoardStore.readBackup(BoardStore.encode(moved))
+        XCTAssertEqual(loaded.pages?.pattern(0), .grid)
+        XCTAssertEqual(loaded.blocks.first?.frame.minY, 120)
+        XCTAssertEqual(loaded.drawing.bounds.midY, scene.drawing.bounds.midY - NotePages.pitch, accuracy: 1)
+        let layout = try XCTUnwrap(loaded.pages)
+        let pdf = try Documents.document(NoteRenderer(loaded, pages: layout).pdf())
+        XCTAssertEqual(pdf.pageCount, 2)
+        XCTAssertEqual(layout.count, 3)
+        let record = try WebBoard.export(loaded, visible: .zero)
+        XCTAssertEqual(try WebBoard.read(record, viewport: .zero).pages, layout)
+        XCTAssertThrowsError(try BoardStore.readBackup(record))
+        XCTAssertNil(try BoardStore.readBackup(BoardStore.encode(Board())).pages)
+    }
+}
