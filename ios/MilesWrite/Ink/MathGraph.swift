@@ -159,6 +159,17 @@ struct GraphLayer: Codable, Identifiable, Equatable {
 }
 
 struct MathGraph: Codable, Equatable {
+    func preservingDrafts(from source: MathGraph) -> MathGraph {
+        var result = self
+        var known = Set(layers.map(\.id))
+        for var item in source.layers where item.kind == .sketch || item.hidden {
+            guard known.insert(item.id).inserted else { continue }
+            item.hidden = true
+            result.layers.append(item)
+        }
+        return result
+    }
+
     func outputSize(_ frame: CGRect) -> CGSize {
         let w = frame.width, h = frame.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return CGSize(width: 1, height: 1) }
@@ -560,6 +571,27 @@ extension GraphFunction {
                 return (GraphPoint(x, y), rule.above ? n : -n)
             }
         }
+        // An edge with a sign change can cross a singularity instead of the
+        // zero set. Require the residual to shrink relative to the edge data.
+        func zero(_ u: Vertex, _ v: Vertex) -> GraphPoint? {
+            if u.v == 0 { return u.p }
+            if v.v == 0 { return v.p }
+            var a = u, b = v
+            let tolerance = min(abs(u.v), abs(v.v)) * 1e-5
+            for step in 0..<24 {
+                let secant = a.v / (a.v - b.v)
+                let bisect = (step.isMultiple(of: 3) && step > 0) || !(0...1).contains(secant)
+                let k = bisect ? 0.5 : secant
+                let p = GraphPoint(a.p.x + k * (b.p.x - a.p.x), a.p.y + k * (b.p.y - a.p.y))
+                let raw = rule.tree.value(p.x, p.y, values, degrees)
+                guard raw.isFinite else { return nil }
+                let value = rule.above ? raw : -raw
+                if abs(value) <= tolerance { return p }
+                if (a.v < 0) == (value < 0) { a = (p, value) }
+                else { b = (p, value) }
+            }
+            return nil
+        }
         func draw(_ a: Vertex, _ b: Vertex, _ c: Vertex) {
             guard a.v.isFinite, b.v.isFinite, c.v.isFinite else { return }
             if max(a.v, b.v, c.v) < 0 { return }
@@ -572,8 +604,7 @@ extension GraphFunction {
             for (u, v) in [(a, b), (b, c), (c, a)] {
                 if u.v >= 0 { polygon.append(u.p) }
                 if (u.v < 0) != (v.v < 0) {
-                    let k = u.v / (u.v - v.v)
-                    let point = GraphPoint(u.p.x + k * (v.p.x - u.p.x), u.p.y + k * (v.p.y - u.p.y))
+                    guard let point = zero(u, v) else { return }
                     polygon.append(point)
                     boundary.append(point)
                 }
@@ -616,6 +647,8 @@ struct GraphProposal: Decodable {
         let dashed: Bool?
         let minX: Double?
         let maxX: Double?
+        let openLeft: Bool?
+        let openRight: Bool?
     }
     var axes: [String]?
     var center: [Double]?
@@ -659,10 +692,18 @@ struct GraphProposal: Decodable {
             }
             guard let kind = GraphLayer.Kind(rawValue: series.equation == nil ? (series.kind ?? "spline") : "formula")
             else { throw invalid }
+            // Older providers may copy the bounds but omit endpoint flags.
+            let matches = base.layers.filter { original in
+                !original.hidden && original.kind == kind && original.text == (series.equation ?? "") &&
+                    original.points == points && original.lower == series.minX && original.upper == series.maxX
+            }
+            let prior = matches.count == 1 ? matches.first : nil
             let layer = GraphLayer(
                 kind: kind, text: series.equation ?? "", label: series.name ?? "",
                 points: points, color: graph.layers.count % 7, dashed: series.dashed ?? false,
-                lower: series.minX, upper: series.maxX)
+                lower: series.minX, upper: series.maxX,
+                openLeft: series.openLeft ?? prior?.openLeft ?? false,
+                openRight: series.openRight ?? prior?.openRight ?? false)
             guard layer.valid else { throw invalid }
             graph.layers.append(layer)
         }

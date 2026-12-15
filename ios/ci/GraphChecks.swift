@@ -75,6 +75,17 @@ import CoreGraphics
             formula(source).contours(view) { pts, fill in if !fill { edges += max(0, pts.count - 1) } }
             precondition(edges > 5)
         }
+        for relation in ["1/(x^2+y^2-1)=0", "0.00000001/(x^2+y^2-1)=0"] {
+            var falseEdges = 0
+            formula(relation).contours(view) { _, shaded in if !shaded { falseEdges += 1 } }
+            precondition(falseEdges == 0)
+        }
+        var realEdges = 0
+        formula("(x^2+y^2-4)/(x^2+y^2-1)=0").contours(view) { points, _ in
+            for p in points { precondition(abs(p.x*p.x+p.y*p.y-4)<0.0001) }
+            realEdges += 1
+        }
+        precondition(realEdges > 50)
         let zero = formula("0")
         let touch = formula("(x-0.1)^4").crossings(zero, view: view)
         precondition(touch.count == 1 && abs(touch[0].x - 0.1) < 1e-7)
@@ -127,6 +138,20 @@ import CoreGraphics
             precondition((try? GraphProposal.read(s, base: graph)) == nil)
         }
         let sketch = GraphLayer(kind: .sketch, points: (0..<80).map { GraphPoint(Double($0), sin(Double($0) / 6)) })
+        let open = #"{"series":[{"equation":"y=x","minX":0,"maxX":1,"openLeft":true,"openRight":true}]}"#
+        let kept = try GraphProposal.read(open, base: graph).0
+        let oldFormat = #"{"series":[{"equation":"y=x","minX":0,"maxX":1}]}"#
+        let inherited = try GraphProposal.read(oldFormat, base: kept).0
+        for item in [kept.layers[0], inherited.layers[0]] {
+            precondition(!item.includes(0) && item.includes(0.5) && !item.includes(1))
+        }
+        var original = MathGraph()
+        original.layers = [sketch, GraphLayer(kind: .formula, text: "x", hidden: true)]
+        var offline = original
+        offline.layers.append(GraphLayer(kind: .formula, text: "x^2"))
+        let accepted = offline.preservingDrafts(from: original)
+        precondition(accepted.valid && accepted.layers == offline.layers)
+        precondition(kept.preservingDrafts(from: original).layers.count == 3)
         let smooth = sketch.smoothed(tolerance: 0.1)!
         precondition(smooth.valid && smooth.kind == .spline && smooth.points.count < sketch.points.count)
         precondition(smooth.points.first == sketch.points.first && smooth.points.last == sketch.points.last)

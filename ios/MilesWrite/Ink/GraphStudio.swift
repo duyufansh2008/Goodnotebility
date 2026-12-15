@@ -640,18 +640,11 @@ struct GraphStudio: View {
         guard !graph.layers.isEmpty else { return nil }
         return GraphDrawing(graph: graph, size: graph.outputSize(box)).preview()
     }
-    private func accept(_ next: MathGraph, _ preserve: Bool) {
-        var result = next
-        if preserve {
-            for var item in graph.layers where item.kind == .sketch || item.hidden {
-                item.hidden = true
-                result.layers.append(item)
-            }
-        }
-        if change(result) {
-            clear()
-            tool = .edit
-        }
+    private func accept(_ next: MathGraph, _ preserve: Bool) -> Bool {
+        guard change(preserve ? next.preservingDrafts(from: graph) : next) else { return false }
+        clear()
+        tool = .edit
+        return true
     }
     private func zoom(_ inside: Bool, _ a: CGPoint, _ b: CGPoint, _ factor: Double, _ phase: UITouch.Phase, box: CGRect) {
         if phase == .began {
