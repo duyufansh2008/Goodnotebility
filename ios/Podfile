@@ -1,0 +1,8 @@
+platform :ios, '17.0'
+install! 'cocoapods', :deterministic_uuids => true
+project 'MilesWrite.xcodeproj'
+
+target 'MilesWrite' do
+  use_modular_headers!
+  pod 'MLKitDigitalInkRecognition', '8.0.0'
+end
