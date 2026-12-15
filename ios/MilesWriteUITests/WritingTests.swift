@@ -62,3 +62,92 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
     }
 }
+
+extension WritingTests {
+    @MainActor
+    func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        graph.tap()
+        let sketch = app.buttons["草图"].firstMatch
+        XCTAssertTrue(sketch.waitForExistence(timeout: 6))
+        sketch.tap()
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.58))
+        let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.42))
+        a.press(forDuration: 0.12, thenDragTo: b)
+        let tidy = app.buttons["AI 整理草图"].firstMatch
+        XCTAssertTrue(tidy.waitForExistence(timeout: 6))
+        tidy.tap()
+        let accept = app.buttons["graph-sketch-apply"].firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 8))
+        let recognition = XCTAttachment(screenshot: app.screenshot())
+        recognition.name = "Recognized sketch"
+        recognition.lifetime = .keepAlways
+        add(recognition)
+        let trace = app.buttons["沿稿描点"].firstMatch
+        XCTAssertTrue(trace.waitForExistence(timeout: 5))
+        trace.tap()
+        XCTAssertTrue(app.buttons["24"].firstMatch.waitForExistence(timeout: 5))
+        let sampling = XCTAttachment(screenshot: app.screenshot())
+        sampling.name = "Traced sketch"
+        sampling.lifetime = .keepAlways
+        add(sampling)
+        accept.tap()
+        XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
+        app.buttons["graph-done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["undo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    }
+
+    @MainActor
+    func testGraphToolCreatesEditableBoardObject() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        graph.tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.22))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.67))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        let done = app.buttons["graph-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        let line = app.buttons["直线"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 6))
+        line.tap()
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.54))
+        let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
+        a.press(forDuration: 0.1, thenDragTo: b)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Graphs"
+        capture.lifetime = .keepAlways
+        add(capture)
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        func captureBoard(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        captureBoard("Graph on board")
+        let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 6))
+        surface.pinch(withScale: 1.45, velocity: 1.5)
+        captureBoard("Graph after zoom")
+        let undo = app.buttons["undo-action"].firstMatch
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        undo.tap()
+        XCTAssertTrue(app.buttons["redo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    }
+}

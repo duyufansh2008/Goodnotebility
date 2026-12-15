@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// File names are labels, never identities. Order photographs independently
 /// of question ranking so that "second image" stays stable across follow-ups.
@@ -19,7 +22,7 @@ struct TutorPhotos {
     private let checking: Bool
 
     init(_ entries: [Item], question: String, selected: Int? = nil) {
-        let sorted = entries.sorted { a, b in
+        let sorted = entries.sorted { (a: Item, b: Item) -> Bool in
             if a.frame.minY != b.frame.minY { return a.frame.minY < b.frame.minY }
             if a.frame.minX != b.frame.minX { return a.frame.minX < b.frame.minX }
             return a.ref < b.ref

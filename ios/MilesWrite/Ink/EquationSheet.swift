@@ -114,6 +114,7 @@ struct EquationSheet: View {
     let ink: PKDrawing
     let explain: () -> Void
     let insert: (String) -> Void
+    var graph: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var notice = ""
@@ -143,6 +144,10 @@ struct EquationSheet: View {
                             .frame(maxWidth: .infinity, minHeight: 60)
                     }
                     Button("复制 LaTeX") { UIPasteboard.general.string = source }.disabled(!valid)
+                    if let graph {
+                        Button("加入坐标系",systemImage:"chart.xyaxis.line") { dismiss(); graph(source) }
+                            .disabled(!valid || busy)
+                    }
                     Button("绘制函数图像") {
                         samples = InkMath.curve(source)
                         notice = samples.contains(where: { $0 != nil }) ? "" : String(localized: "请使用一元函数，例如 y=x^2 或 y=√(x+1)。")

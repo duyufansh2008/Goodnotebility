@@ -12,6 +12,8 @@ export type BookNote={page:number;text:string};
 export const videoTypes=['video/mp4','video/webm','video/quicktime','video/ogg'];
 export type PdfMode='single'|'double'|'flip';
 export type DocumentItem = {
+  /** Native graph payload. Preserve it while editing placement on the web. */
+  milesGraph?:string;
   pdfMode?:PdfMode;
   id:string; tool:'document'; name:string; kind:'pdf'|'image'|'word'|'presentation'|'text'|'sheet'|'video'|'epub'|'recording'; voice?:VoiceNote; rows?:Rows;
   videoType?:string; notes?:BookNote[];
@@ -61,6 +63,8 @@ const inRange=(n:number,min:number,max:number)=>Number.isFinite(n) && n>=min && 
 export function validDocument(d:DocumentItem,lazyPdf=true) {
   if(!['pdf','image','word','presentation','text','sheet','video','epub','recording'].includes(d.kind) || typeof d.name!=='string' || !d.name.length || d.name.length>255 ||
     !inRange(d.x,-1e10,1e10) || !inRange(d.y,-1e10,1e10) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length>(d.kind==='pdf'?pdfPageLimit:pageLimit))return false;
+  if(d.milesGraph!==undefined && (d.kind!=='image' || typeof d.milesGraph!=='string' ||
+    d.milesGraph.length>1398104 || d.milesGraph.length%4!==0 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(d.milesGraph)))return false;
   if(d.kind==='recording'){
     if(!d.id.startsWith(voicePrefix) || !d.original || d.pages.length!==1 || !d.voice || !validVoice(d.voice))return false;
   }else if(d.voice!==undefined || d.id?.startsWith(voicePrefix))return false;

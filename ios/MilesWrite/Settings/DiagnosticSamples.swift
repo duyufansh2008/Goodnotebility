@@ -69,7 +69,7 @@ enum PerformanceArchive {
     private static let key = "performanceCheckpoint.v1"
     private static let queue = DispatchQueue(label: "bar.miles.sampling", qos: .utility)
     static let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
-    private(set) static var previous: PerformanceCheckpoint? = {
+    @MainActor private(set) static var previous: PerformanceCheckpoint? = {
         guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(PerformanceCheckpoint.self, from: data)
     }()
@@ -164,5 +164,18 @@ struct DiagnosticHistory: Codable {
             if let children = frame["subFrames"] as? [Object] { frames.append(contentsOf: children) }
         }
         return (uuid, offsets)
+    }
+}
+
+struct SettingsSample {
+    let frames: Int
+    let fps: Int
+    let p95, p99: TimeInterval
+    init(_ intervals: [TimeInterval]) {
+        let valid = intervals.filter { $0.isFinite && $0 > 0 }.sorted()
+        frames = valid.count
+        fps = valid.isEmpty ? 0 : Int((Double(valid.count) / valid.reduce(0, +)).rounded())
+        p99 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.99)) - 1]
+        p95 = valid.isEmpty ? 0 : valid[Int(ceil(Double(valid.count) * 0.95)) - 1]
     }
 }

@@ -463,10 +463,11 @@ extension Documents {
     }
 }
 
-/// A small LRU scoped to the actor's current PDF bytes. A page with changed
+/// Shared page budget across document generations. A page with changed
 /// annotations must miss even if its document ID and resolution are unchanged.
 struct PDFRasterCache {
     private struct Entry {
+        let document: UUID?
         let page: Int
         let edge: CGFloat
         let ink: Data?
@@ -479,19 +480,19 @@ struct PDFRasterCache {
 
     init(limit: Int = 32 * 1024 * 1024) { self.limit = limit }
 
-    mutating func image(page: Int, edge: CGFloat, ink: Data?) -> UIImage? {
-        guard let index = entries.firstIndex(where: { $0.page == page && $0.edge == edge && $0.ink == ink }) else { return nil }
+    mutating func image(page: Int, edge: CGFloat, ink: Data?, document: UUID? = nil) -> UIImage? {
+        guard let index = entries.firstIndex(where: { $0.document == document && $0.page == page && $0.edge == edge && $0.ink == ink }) else { return nil }
         let entry = entries.remove(at: index)
         entries.append(entry)
         return entry.image
     }
 
-    mutating func insert(_ image: UIImage, page: Int, edge: CGFloat, ink: Data?) {
+    mutating func insert(_ image: UIImage, page: Int, edge: CGFloat, ink: Data?, document: UUID? = nil) {
         guard let bitmap = image.cgImage else { return }
         let size = bitmap.bytesPerRow * bitmap.height + (ink?.count ?? 0)
         guard size <= limit else { return }
         while entries.count >= 16 || cost + size > limit { cost -= entries.removeFirst().cost }
-        entries.append(Entry(page: page, edge: edge, ink: ink, image: image, cost: size))
+        entries.append(Entry(document: document, page: page, edge: edge, ink: ink, image: image, cost: size))
         cost += size
     }
 }
@@ -500,13 +501,19 @@ struct PDFRasterCache {
 /// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
 actor DocumentRasterizer {
     static let shared = DocumentRasterizer()
-    private var cached: (id: String, bytes: Data, pdf: PDFDocument)?
+    private struct OpenFile {
+        let token = UUID()
+        let id: String
+        let bytes: Data
+        let pdf: PDFDocument
+    }
+    private var documents = [OpenFile]()
     private var expiry: Task<Void, Never>?
 
     private var pages = PDFRasterCache()
 
     func releasePDF() {
-        cached = nil
+        documents.removeAll()
         pages = PDFRasterCache()
         expiry?.cancel()
         expiry = nil
@@ -516,15 +523,24 @@ actor DocumentRasterizer {
         guard !Task.isCancelled else { return nil }
         let edge = preferredEdge ?? min(2048, max(512, max(block.frame.width, block.frame.height) * 2.5))
         var pdf: PDFDocument?
+        var generation: UUID?
         if block.kind == .pdf, let bytes = block.data {
-            if let cached, cached.id == block.id, cached.bytes == bytes {
-                pdf = cached.pdf
+            let file: OpenFile
+            if let i = documents.firstIndex(where: { $0.id == block.id && $0.bytes == bytes }) {
+                file = documents.remove(at: i)
             } else {
                 guard let loaded = try? Documents.document(bytes) else { return nil }
-                pages = PDFRasterCache()
-                cached = (block.id, bytes, loaded)
-                pdf = loaded
+                documents.removeAll { $0.id == block.id }
+                file = OpenFile(id: block.id, bytes: bytes, pdf: loaded)
             }
+            // One large active document may stand alone; bound retained neighbours.
+            documents.append(file)
+            while documents.count > 1 && (documents.count > 2 ||
+                documents.reduce(0, { $0 + $1.bytes.count }) > 96 * 1024 * 1024) {
+                documents.removeFirst()
+            }
+            generation = file.token
+            pdf = file.pdf
             expiry?.cancel()
             expiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
@@ -534,7 +550,7 @@ actor DocumentRasterizer {
         }
         let eligible = pdf != nil && preferredEdge != nil && block.mode == "single"
         let ink = block.pageInk?[block.page]
-        if eligible, let hit = pages.image(page: block.page, edge: edge, ink: ink) { return hit }
+        if eligible, let hit = pages.image(page: block.page, edge: edge, ink: ink, document: generation) { return hit }
         guard !Task.isCancelled else { return nil }
         let interval = BoardSignposts.begin("Render document page")
         defer { BoardSignposts.end("Render document page", interval) }
@@ -542,7 +558,7 @@ actor DocumentRasterizer {
             Documents.preview(block, maxSize: CGSize(width: edge, height: edge), cachedPDF: pdf)
         }
         if eligible, let image, !Task.isCancelled {
-            pages.insert(image, page: block.page, edge: edge, ink: ink)
+            pages.insert(image, page: block.page, edge: edge, ink: ink, document: generation)
         }
         return image
     }
@@ -554,6 +570,7 @@ actor DocumentRasterizer {
 final class PDFPageTile: UIImageView {
     private var task: Task<Void, Never>?
     private var tier: CGFloat = 0
+    private var source: Data?
     private var ink: Data?
 
     func cancel() { task?.cancel(); task = nil }
@@ -561,8 +578,10 @@ final class PDFPageTile: UIImageView {
     func render(_ file: BoardBlock, page: Int, edge: CGFloat) {
         let next = tier >= edge && tier < 2.2 * edge ? tier
             : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
-        guard tier != next || ink != file.pageInk?[page] else { return }
-        let resolutionOnly = ink == file.pageInk?[page]
+        let sameSource = source == file.data
+        guard !sameSource || tier != next || ink != file.pageInk?[page] else { return }
+        let resolutionOnly = sameSource && ink == file.pageInk?[page]
+        if !sameSource { image = nil; source = file.data }
         cancel()
         tier = next
         ink = file.pageInk?[page]

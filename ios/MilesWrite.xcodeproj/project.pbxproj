@@ -114,6 +114,13 @@
 		C5DB06191170450FD3C5A460 /* CanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B482AE0A324A40F0084264DA /* CanvasController.swift */; };
 		C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C715BB88D488990F8B713191 /* sherpa-onnx */; };
 		C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200017C7D247D2CB773B75F7 /* RecordingPanel.swift */; };
+		98B1ED095F67EC5FD3A0981F /* MathGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BF4708E2D9C6BC4C930835 /* MathGraph.swift */; };
+		54F88727B3A1804DD39B618D /* GraphSketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F0FCFFA6408A869327D65E /* GraphSketch.swift */; };
+		96996136C2BF41084A4F2687 /* GraphExpression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E8750F7362EA307C5A712D /* GraphExpression.swift */; };
+		5E458D09BBAB892F62AED56C /* GraphDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */; };
+		79A7FDEA1793EE1356BC9653 /* GraphStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */; };
+		44EFCB1A54201512C5A606E1 /* GraphTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = E09AE758D70A4CA763E8E2C3 /* GraphTools.swift */; };
+		18870FD0EAD1CDB368E5CB80 /* GraphTutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216926DFD14838C78654A7E2 /* GraphTutor.swift */; };
 		CEA5F576D6F5E0FE2B79A98E /* EquationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 961390615CDC1757C4918EB9 /* EquationSheet.swift */; };
 		D1CCE8FD40DA1AEA59685B05 /* JournalReleases.json in Resources */ = {isa = PBXBuildFile; fileRef = E88A8074E9D068E72EBEE1CC /* JournalReleases.json */; };
 		D1911A87189C50BCC70F19AD /* Classroom.html in Resources */ = {isa = PBXBuildFile; fileRef = 9B0EE7FD35EC7366F9BFCB3C /* Classroom.html */; };
@@ -241,6 +248,13 @@
 		8FAAA14FCA9E4A5383120325 /* WritingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WritingTests.swift; sourceTree = "<group>"; };
 		900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceFiles.swift; sourceTree = "<group>"; };
 		91B283098834BA7E4931F92D /* CloudTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudTests.swift; sourceTree = "<group>"; };
+		45BF4708E2D9C6BC4C930835 /* MathGraph.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MathGraph.swift; sourceTree = "<group>"; };
+		21F0FCFFA6408A869327D65E /* GraphSketch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphSketch.swift; sourceTree = "<group>"; };
+		39E8750F7362EA307C5A712D /* GraphExpression.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphExpression.swift; sourceTree = "<group>"; };
+		E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphDrawing.swift; sourceTree = "<group>"; };
+		3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphStudio.swift; sourceTree = "<group>"; };
+		E09AE758D70A4CA763E8E2C3 /* GraphTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphTools.swift; sourceTree = "<group>"; };
+		216926DFD14838C78654A7E2 /* GraphTutor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphTutor.swift; sourceTree = "<group>"; };
 		961390615CDC1757C4918EB9 /* EquationSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EquationSheet.swift; sourceTree = "<group>"; };
 		999AD141EF12B8FFE6C89C4D /* Search.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Search.xcstrings; sourceTree = "<group>"; };
 		A0F50FC22EE2632B439EF3B2 /* WebInk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebInk.swift; sourceTree = "<group>"; };
@@ -618,6 +632,13 @@
 				0763622F380F45B86FBE7861 /* InkModel.swift */,
 				C3032B6107B18520E6B28A3F /* InkModelShape.swift */,
 				092F70354A2B641877EC8DA3 /* InkRecognition.swift */,
+				45BF4708E2D9C6BC4C930835 /* MathGraph.swift */,
+				21F0FCFFA6408A869327D65E /* GraphSketch.swift */,
+				39E8750F7362EA307C5A712D /* GraphExpression.swift */,
+				E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */,
+				3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */,
+				E09AE758D70A4CA763E8E2C3 /* GraphTools.swift */,
+				216926DFD14838C78654A7E2 /* GraphTutor.swift */,
 				961390615CDC1757C4918EB9 /* EquationSheet.swift */,
 				EFAD658C5D4EBD1D3A870436 /* InkArrangement.swift */,
 				00D58B46DAB14081705D24B2 /* InkTiles.swift */,
@@ -905,6 +926,13 @@
 				74D1D7D0B280435B843FDDD0 /* DiagnosticSamples.swift in Sources */,
 				52374A3AD57C39BA3EFAA87C /* SettingsTutorial.swift in Sources */,
 				BA4D4C9A24FB1A4F732BFE3C /* InkRecognition.swift in Sources */,
+				98B1ED095F67EC5FD3A0981F /* MathGraph.swift in Sources */,
+				54F88727B3A1804DD39B618D /* GraphSketch.swift in Sources */,
+				96996136C2BF41084A4F2687 /* GraphExpression.swift in Sources */,
+				5E458D09BBAB892F62AED56C /* GraphDrawing.swift in Sources */,
+				79A7FDEA1793EE1356BC9653 /* GraphStudio.swift in Sources */,
+				44EFCB1A54201512C5A606E1 /* GraphTools.swift in Sources */,
+				18870FD0EAD1CDB368E5CB80 /* GraphTutor.swift in Sources */,
 				CEA5F576D6F5E0FE2B79A98E /* EquationSheet.swift in Sources */,
 				BF47F878ED8DAD3153077328 /* InkArrangement.swift in Sources */,
 				F7A03A7ADCE53B6852997123 /* MetalInk.swift in Sources */,
@@ -965,7 +993,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1050,7 +1078,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1133,7 +1161,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1153,7 +1181,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1171,7 +1199,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1191,7 +1219,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1212,7 +1240,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1242,7 +1270,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

@@ -10,17 +10,18 @@ struct MetalInkPrimitive {
     let ab: SIMD4<Float>
     let cd: SIMD4<Float>
 
-    init?(_ model: InkModel, index: Int) {
+    init?(_ model: InkModel, index: Int, previousNib: InkModel.Nib? = nil,
+          currentNib: InkModel.Nib? = nil, tipOnly: Bool = false) {
         guard model.points.indices.contains(index) else { return nil }
         let sample = model.points[index]
-        let p = sample.point, nib = model.nib(sample)
+        let p = sample.point, nib = currentNib ?? model.nib(sample)
         let center = SIMD4<Float>(Float(p.x), Float(p.y), Float(nib.rx), Float(nib.ry))
         guard center.x.isFinite, center.y.isFinite, center.z.isFinite, center.w.isFinite,
               center.z > 0, center.w > 0, nib.angle.isFinite else { return nil }
         centerRadii = center
         var first = SIMD4<Float>(repeating: 0), second = first
         var bridge: Float = 0
-        if index > 0 {
+        if index > 0 && !tipOnly {
             let previous = model.points[index - 1]
             let q = previous.point
             let dx = p.x - q.x, dy = p.y - q.y
@@ -28,10 +29,12 @@ struct MetalInkPrimitive {
             guard length.isFinite else { return nil }
             if length > 0 {
                 // Keep the winding and both support offsets in sync with InkModel.path.
-                let a = model.nib(previous).support(nx: -dy / length, ny: dx / length)
+                let a = (previousNib ?? model.nib(previous)).support(nx: -dy / length, ny: dx / length)
                 let b = nib.support(nx: -dy / length, ny: dx / length)
-                first = SIMD4(Float(q.x + a.x), Float(q.y + a.y), Float(q.x - a.x), Float(q.y - a.y))
-                second = SIMD4(Float(p.x - b.x), Float(p.y - b.y), Float(p.x + b.x), Float(p.y + b.y))
+                let left = SIMD2(Double(q.x), Double(q.y)), right = SIMD2(Double(p.x), Double(p.y))
+                let u = SIMD2(Double(a.x),Double(a.y)), v = SIMD2(Double(b.x),Double(b.y))
+                first = SIMD4(lowHalf: SIMD2<Float>(left + u), highHalf: SIMD2<Float>(left - u))
+                second = SIMD4(lowHalf: SIMD2<Float>(right - v), highHalf: SIMD2<Float>(right + v))
                 for k in 0..<4 where !first[k].isFinite || !second[k].isFinite { return nil }
                 bridge = 1
             }
@@ -46,6 +49,12 @@ final class MetalInkResources: @unchecked Sendable {
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
     let buffers: [MTLBuffer]
+    let copyPrefix: MTLRenderPipelineState?
+    let compute: MTLComputePipelineState?
+    let inputs: [MTLBuffer]
+    static func batch(_ count: Int, enabled: Bool) -> Bool {
+        enabled && count >= 32 && count <= capacity
+    }
     static let capacity = 8192
 
     init?(_ device: MTLDevice) {
@@ -71,16 +80,41 @@ final class MetalInkResources: @unchecked Sendable {
         guard let state = try? device.makeRenderPipelineState(descriptor: recipe),
               let a = device.makeBuffer(length: length, options: .storageModeShared),
               let b = device.makeBuffer(length: length, options: .storageModeShared) else { return nil }
+        let copy = MTLRenderPipelineDescriptor()
+        copy.vertexFunction = library.makeFunction(name:"milesPrefixVertex")
+        copy.fragmentFunction = library.makeFunction(name:"milesPrefixFragment")
+        copy.colorAttachments[0].pixelFormat = .bgra8Unorm
+        copyPrefix = copy.vertexFunction != nil && copy.fragmentFunction != nil
+            ? try? device.makeRenderPipelineState(descriptor:copy) : nil
         queue = commands
         pipeline = state
         buffers = [a, b]
+        let shader = library.makeFunction(name:"milesBuildBridges")
+        compute = shader.flatMap { try? device.makeComputePipelineState(function:$0) }
+        inputs = (0..<2).compactMap { _ in device.makeBuffer(length:length,options:.storageModeShared) }
+        for input in inputs { _ = input.contents().bindMemory(to:MetalInkPrimitive.self, capacity:Self.capacity) }
         for buffer in buffers {
             _ = buffer.contents().bindMemory(to: MetalInkPrimitive.self, capacity: Self.capacity)
         }
     }
 
+    func bridges(_ command: MTLCommandBuffer, slot:Int, start:Int, count:Int) -> Bool {
+        guard let compute, let pass = command.makeComputeCommandEncoder() else { return false }
+        var range = SIMD2(UInt32(start),UInt32(count))
+        pass.setComputePipelineState(compute)
+        pass.setBuffer(inputs[slot],offset:0,index:0)
+        pass.setBuffer(buffers[slot],offset:0,index:1)
+        pass.setBytes(&range,length:MemoryLayout.size(ofValue:range),index:2)
+        let w = compute.threadExecutionWidth
+        pass.dispatchThreadgroups(.init(width:(count-start+w-1)/w,height:1,depth:1),
+                                  threadsPerThreadgroup:.init(width:w,height:1,depth:1))
+        pass.endEncoding()
+        return true
+    }
+
     func encode(_ command: MTLCommandBuffer, slot: Int, texture: MTLTexture, view: CGRect,
-                scale: CGFloat, model: InkModel, color: SIMD4<Float>) -> Bool {
+                scale: CGFloat, model: InkModel, color: SIMD4<Float>, prefix: MTLTexture? = nil,
+                from start: Int = 0, through end: Int? = nil) -> Bool {
         let pass = MTLRenderPassDescriptor()
         let target = pass.colorAttachments[0]!
         target.texture = texture
@@ -92,13 +126,18 @@ final class MetalInkResources: @unchecked Sendable {
         var metrics = SIMD2<Float>(Float(model.zoom), Float(1 / (model.zoom * scale)))
         var tint = color
         if model.instrument == .marker { tint.w *= 0.46 }
+        if let prefix, let copyPrefix {
+            encoder.setRenderPipelineState(copyPrefix)
+            encoder.setFragmentTexture(prefix,index:0)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(buffers[slot], offset: 0, index: 0)
         encoder.setVertexBytes(&viewport, length: 16, index: 1)
         encoder.setVertexBytes(&metrics, length: 8, index: 2)
         encoder.setFragmentBuffer(buffers[slot], offset: 0, index: 0)
         encoder.setFragmentBytes(&tint, length: 16, index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 12, instanceCount: model.points.count)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 12, instanceCount: (end ?? model.points.count)-start, baseInstance:start)
         encoder.endEncoding()
         return true
     }
@@ -118,6 +157,28 @@ final class MetalInk {
     private var epoch = 0
     private var preparedBounds = CGRect.null
     private var strokeFrame: CGRect?
+    private var batchEnabled = false
+    // At most one private render target per free frame slot (16 MiB total).
+    // Metal retains in-flight resources even when a memory warning drops our references.
+    private var pool: [MTLTexture?] = [nil,nil]
+    private var prefixes = [0,0]
+    func trimTextures() {
+        pool = [nil,nil]
+        prefixes = [0,0]
+    }
+
+    private func prefixTexture(_ target: MTLTexture, slot: Int) -> MTLTexture? {
+        guard !occupied[slot], target.width * target.height <= 2_097_152 else { return nil }
+        if let t = pool[slot], t.width == target.width, t.height == target.height,
+           t.pixelFormat == target.pixelFormat { return t }
+        prefixes[slot] = 0
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:target.pixelFormat,
+            width:target.width,height:target.height,mipmapped:false)
+        d.usage = [.renderTarget,.shaderRead]
+        d.storageMode = .private
+        pool[slot] = target.device.makeTexture(descriptor:d)
+        return pool[slot]
+    }
 
     // Keep drawable dimensions stable through a stroke. A contact that
     // outgrows this window hands the whole path back to the chunk renderer.
@@ -237,6 +298,7 @@ final class MetalInk {
     func hide() {
         epoch &+= 1
         pending = [0, 0]
+        prefixes = [0,0]
         strokeFrame = nil
         layer.isHidden = true
     }
@@ -258,6 +320,8 @@ final class MetalInk {
             guard contact.x.isFinite, contact.y.isFinite else { hide(); return false }
             let region = Self.region(in: canvas.bounds, around: contact, pad: UIDevice.current.userInterfaceIdiom == .pad)
             guard region.size == layer.frame.size else { hide(); return false }
+            batchEnabled = UserDefaults.standard.bool(forKey:"metalBatchInk") &&
+                !ProcessInfo.processInfo.isLowPowerModeEnabled && resources.compute != nil && resources.inputs.count == 2
             strokeFrame = region
             layer.frame = region
         }
@@ -265,25 +329,53 @@ final class MetalInk {
         // Each in-flight buffer tracks its own earliest outstanding correction.
         let start = min(model.points.count, max(0, dirty))
         for i in pending.indices { pending[i] = min(pending[i], start) }
-        let buffer = resources.buffers[slot]
+        let first = pending[slot]
+        let batch = MetalInkResources.batch(model.points.count-first,enabled:batchEnabled)
+        let buffer = batch ? resources.inputs[slot] : resources.buffers[slot]
         let entries = buffer.contents().assumingMemoryBound(to: MetalInkPrimitive.self)
-        for i in pending[slot]..<model.points.count {
-            guard let primitive = MetalInkPrimitive(model, index: i),
+        var prior: InkModel.Nib?
+        for i in (batch ? max(0,first-1) : first)..<model.points.count {
+            let nib = model.nib(model.points[i])
+            guard let primitive = MetalInkPrimitive(model, index: i, previousNib: prior, currentNib: nib, tipOnly:batch),
                   Self.contains(primitive, zoom: model.zoom, frame: frame, viewport: canvas.bounds)
             else { hide(); return false }
             entries[i] = primitive
+            prior = nib
+        }
+        if batch && !resources.bridges(command,slot:slot,start:first,count:model.points.count) {
+            hide()
+            return false
         }
         pending[slot] = model.points.count
 
         let colorVector = SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
+        var prefix: MTLTexture?
+        var rendered = 0
+        for i in prefixes.indices where start < prefixes[i] { prefixes[i] = 0 }
+        if batchEnabled, model.points.count >= 256, resources.copyPrefix != nil,
+           let image = prefixTexture(drawable.texture,slot:slot) {
+            let count = ((model.points.count-32)/128)*128
+            if count != prefixes[slot] {
+                guard resources.encode(command,slot:slot,texture:image,view:frame,
+                                       scale:layer.contentsScale,model:model,color:colorVector,through:count)
+                else { hide(); return false }
+                prefixes[slot] = count
+            }
+            rendered = count
+            prefix = image
+        }
         guard resources.encode(command, slot: slot, texture: drawable.texture, view: frame,
-                               scale: layer.contentsScale, model: model, color: colorVector) else {
+                               scale: layer.contentsScale, model: model, color: colorVector,
+                               prefix:prefix,from:rendered) else {
             hide()
             return false
         }
         let token = epoch
         occupied[slot] = true
         reserved = nil
+        // Simulator drawables have no presentation timestamp. GPU completion
+        // cannot be counted as an actual display presentation.
+        #if !targetEnvironment(simulator)
         if let meter, meter.enabled {
             let epoch = meter.sampleEpoch
             let submitted = CACurrentMediaTime()
@@ -293,6 +385,7 @@ final class MetalInk {
                 Task { @MainActor [weak meter] in meter?.presentedMetalFrame(after: elapsed, epoch: epoch) }
             }
         }
+        #endif
         command.present(drawable)
         command.addCompletedHandler { [weak self] completed in
             let ok = completed.status == .completed

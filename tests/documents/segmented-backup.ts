@@ -11,3 +11,15 @@ const legacy=boardFile(items.slice(0,1),view);
 assert.equal(JSON.parse(await legacy.text()).version,2);
 assert.deepEqual(await readBoardFile(legacy),{items:items.slice(0,1),view});
 console.log('Single-file segmented backup, truncation and JSON compatibility passed');
+
+const graph={id:'graph-1',name:'Q / P',kind:'image' as const,tool:'document' as const,x:10,y:10,
+  milesGraph:btoa(JSON.stringify({version:1,series:['P=2+Q']})),
+  pages:[{width:450,height:300,image:'data:image/png;base64,AAAA'}]};
+for(const body of [[graph],[...items,graph]]){
+  const first=await readBoardFile(boardFile(body,view));
+  const next=await readBoardFile(boardFile(first.items,view));
+  assert.deepEqual(next.items,body);
+}
+assert.throws(()=>boardFile([{...graph,milesGraph:'?'}],view));
+assert.throws(()=>boardFile([{...graph,milesGraph:'A'.repeat(1398108)}],view));
+console.log('Math graph metadata survives legacy and segmented browser round trips');

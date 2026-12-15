@@ -87,7 +87,7 @@ struct DeskLayout {
     init(safe: CGRect, edge: ToolbarEdge) {
         self.safe = safe
         self.edge = edge
-        let slots = CGFloat(Instrument.allCases.count + 6)
+        let slots = CGFloat(Instrument.allCases.count + 7)
         let length = edge.horizontal ? safe.width : safe.height
         // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
         step = min(48, max(44, (length - 52) / slots))
@@ -234,7 +234,7 @@ extension WritingDesk {
                 .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
         if filesOpen {
-            let slot = 7
+            let slot = 8
             let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
             webFiles(width: layout.panelWidth)
                 .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
@@ -299,6 +299,9 @@ extension WritingDesk {
                                   openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds))
                               }, openQuestions: {
                                   if saveCurrent() { tutorVisible = false; showQuestions = true }
+                              }, openGraph: { launch in
+                                  tutorVisible = false
+                                  graphLaunch = launch
                               })
         }.id(account.subject)
     }
@@ -441,6 +444,12 @@ extension WritingDesk {
                     .accessibilityLabel("智能整理").disabled(selectedInk.strokes.count > 2500)
                 Button { panel = .equation } label: { icon("function") }.accessibilityLabel("识别公式")
                 Menu {
+                    Button("AI 整理草图",systemImage:"wand.and.stars") {
+                        if let focus = TutorFocus(selectedInk) {
+                            graphLaunch = GraphLaunch(sketch: focus.selectionImage,
+                                captured: GraphSketch.selection(focus.ink), assistant: true)
+                        }
+                    }
                     Button("加入题目本", systemImage: "book.pages") {
                         if let focus = TutorFocus(selectedInk), saveCurrent() {
                             questionSeed = focus
@@ -542,7 +551,7 @@ extension WritingDesk {
         case .eraser: 4
         case .text: 5
         case .lasso: 6
-        case .move: 9
+        case .move: 10
         }
     }
 
@@ -574,6 +583,14 @@ extension WritingDesk {
                     } else { board.instrument = tool }
                 }
             }
+            Button {
+                closePopups()
+                graphLaunch = GraphLaunch()
+            } label: {
+                Image(systemName:"chart.xyaxis.line").font(.system(size:21,weight:.medium))
+                    .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
             dockButton("file", "文件", step, filesOpen) {
                 board.palette = false
                 filesOpen.toggle()

@@ -333,3 +333,19 @@ extension SearchTests {
         }
     }
 }
+
+extension SearchTests {
+    func testRelatedIndexIsPartitionedAndReusable() async throws {
+        let engine = SemanticSearch()
+        let a = BoardSearchIndex.Entry(text: "energy potential", label: "A", point: .zero)
+        let b = BoardSearchIndex.Entry(text: "triangle theorem", label: "B", point: .zero)
+        _ = try await engine.ranked([a,b], query: "energy", scope: "board")
+        let fresh = try await engine.ranked([b], query: "triangle", scope: "board")
+        XCTAssertEqual(fresh.first?.0.label, "B")
+        let count = await engine.tablesBuilt
+        XCTAssertEqual(count, 1)
+        _ = try await engine.ranked([b], query: "triangle", scope: "tutor")
+        let after = await engine.tablesBuilt
+        XCTAssertEqual(after, 2)
+    }
+}

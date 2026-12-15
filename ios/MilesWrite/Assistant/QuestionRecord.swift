@@ -134,6 +134,7 @@ struct QuestionExtraction {
     var work: String?
     var reason: String?
     var correction: String?
+    var solution: String?
     var topic: String?
 
     private static let labels = [
@@ -159,7 +160,11 @@ struct QuestionExtraction {
             case 1: record.work = value.tutorLimit(1200)
             case 2: record.reason = value.tutorLimit(800)
             case 3: record.correction = value.tutorLimit(6000)
-            default: record.topic = value.tutorLimit(80)
+            case 4: record.topic = value.tutorLimit(80)
+            case 5:
+                let prefix = record.solution.map { $0 + "\n" } ?? ""
+                record.solution = (prefix + value).tutorLimit(6000)
+            default: break
             }
         }
         let trim = CharacterSet(charactersIn: " \t*#:：「」『』【】")
@@ -176,7 +181,6 @@ struct QuestionExtraction {
                 }) else { continue }
                 finish()
                 if index == 0 && record.problem != nil { records.append(record); record = Self() }
-                if index == 5 { field = nil; matched = true; break }
                 field = index
                 let value = String(heading.dropFirst(name.count)).trimmingCharacters(in: trim)
                 if !value.isEmpty { lines.append(value) }

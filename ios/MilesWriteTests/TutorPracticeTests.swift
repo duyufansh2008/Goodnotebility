@@ -241,6 +241,14 @@ extension TutorPracticeTests {
         XCTAssertEqual(QuestionIntake.events(typed, book: book).first?.card.attempt, "-6")
     }
 
+    func testIndependentSolutionsWithoutStudentErrors() {
+        let reply = "Original problem: 2 + 2\n**Solution:** 4\nOriginal problem: 3 + 4\nSolution:\n7"
+        let turn = TutorTurn(question: "解答这两道题", answer: reply, sources: ["PDF"], output: nil)
+        let cards = QuestionIntake.events(turn, book: UUID()).map(\.card)
+        XCTAssertEqual(cards.map(\.solution), ["4", "7"])
+        XCTAssertTrue(cards.allSatisfy { $0.reason.isEmpty && $0.attempt.isEmpty })
+    }
+
     func testStudentWorkStopsBeforeTutorSolution() {
         for title in ["Solution:", "**Solution:**", "解析：", "答案："] {
             let result = QuestionExtraction.parse("Student work: x = 1\n" + title + "\nx = 2")

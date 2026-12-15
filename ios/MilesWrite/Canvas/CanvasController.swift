@@ -152,6 +152,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var canRedo = false
     @Published private(set) var blocks = [BoardBlock]()
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
+    var editingGraphID: String? { didSet { positionObjects() } }
     @Published var palette = false
     @Published var openSelected = false
     var summonCenter: CGPoint?
@@ -345,6 +346,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         trace.boardCanvas = canvas
         trace.onContactChanged = { [weak self] active in self?.cursor.inContact = active }
+        tiles.busy = { [weak self] in self?.trace.trackingInput == true || self?.liveInk.isActive == true }
         tiles.attach(inkSurface)
         liveInk.attach(to: inkSurface)
         trace.onUpdate = { [weak self] samples in
@@ -672,9 +674,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
               Board.magnification.contains(canvas.zoomScale) else { return }
         DeviceEvents.record(.zoom)
         zoomingBoard = true
+        tiles.pinching = true
         pinchStart = canvas.zoomScale
         let offset = canvas.contentOffset
         worldAnchor = CGPoint(x: (offset.x + focus.x) / pinchStart, y: (offset.y + focus.y) / pinchStart)
+        tiles.focus = worldAnchor
         canvas.panGestureRecognizer.isEnabled = false
         canvas.setContentOffset(offset, animated: false)
     }
@@ -693,6 +697,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
         }
         zoomingBoard = false
+        tiles.pinching = false
+        tiles.position(canvas)
+        tiles.focus = nil
         changed(incremental: true, viewportOnly: true)
     }
 
@@ -1142,7 +1149,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         DeviceEvents.record(.memoryWarning)
         strokeIndex = nil
         blockIndex = nil
+        liveInk.trimTextures()
         tiles.trim()
+        tiles.position(canvas)
     }
 
     private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {
@@ -1193,7 +1202,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             if hosts[item.id] == nil { mount(item) }
             guard let layer = hosts[item.id]?.view else { continue }
-            layer.isHidden = false
+            layer.isHidden = item.id == editingGraphID
             layer.layer.zPosition = CGFloat(depth)
             // The SwiftUI root still describes the committed block during a
             // gesture. Scale that view without clipping it to a new layout.

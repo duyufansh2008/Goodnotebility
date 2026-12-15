@@ -109,6 +109,7 @@ final class LiveInk {
     var metalAttached: Bool { metal != nil && canvas != nil }
     var isActive: Bool { model != nil }
 
+    func trimTextures() { metal?.trimTextures() }
     func prepareForDisplay() { metal?.prepare() }
 
     func attach(to canvas: UIView) {

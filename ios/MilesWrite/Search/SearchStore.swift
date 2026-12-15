@@ -163,12 +163,13 @@ final class SearchStore {
         try visitRows(stmt, visit: visit)
     }
 
-    func passages(_ key: String, excluding query: String) throws -> [Entry] {
+    func passages(_ key: String, excluding query: String, recordings: Bool = true) throws -> [Entry] {
         let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
         var result = [Entry]()
         try visitRows(stmt) { rows in
             for row in rows {
                 try Task.checkCancellation()
+                if !recordings && (row.localRecording == true || row.recording != nil) { continue }
                 if BoardSearchIndex.fold(row.text).contains(query) { continue }
                 var rest = row.text[...]
                 while !rest.isEmpty {

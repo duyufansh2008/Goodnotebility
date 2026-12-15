@@ -48,9 +48,12 @@ enum WebBoard {
             weight = 0
         }
 
-        mutating func finish(view: Object, forceVersion5: Bool) throws -> Data {
+        // A one-batch snapshot has no independent subtrees to reuse. Keep
+        // its bytes identical to the regular portable export when possible.
+        mutating func finish(view: Object, forceVersion5: Bool, preferSegments: Bool) throws -> Data {
             try flush()
-            if !forceVersion5 && size + 4096 <= limit && count <= 100_000 && points <= 1_500_000 {
+            if !forceVersion5 && (!preferSegments || chunks.count <= 1)
+                && size + 4096 <= limit && count <= 100_000 && points <= 1_500_000 {
                 var result = Data(#"{"format":"miles-write","version":4,"strokes":["#.utf8)
                 result.reserveCapacity(size + 4096)
                 for (index, chunk) in chunks.enumerated() {
@@ -256,6 +259,12 @@ enum WebBoard {
             }
             item.numberCells = numbers.isEmpty ? nil : numbers
         case .image:
+            if let payload = obj["milesGraph"] {
+                guard let encoded = payload as? String, encoded.utf8.count <= 1_398_104,
+                      let raw = Data(base64Encoded: encoded),
+                      let archive = try? GraphArchive(raw: raw) else { throw WebBoardError.invalid }
+                item.mathArchive = archive
+            }
             if let payload = obj["milesDiagram"] {
                 guard let encoded = payload as? String, encoded.utf8.count <= 1_500_000,
                       let bytes = Data(base64Encoded: encoded),
@@ -289,8 +298,9 @@ enum WebBoard {
     }
 
     @MainActor
-    static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false) throws -> Data {
-        try encode(scene, visible: visible, forceVersion5: forceVersion5) { item in
+    static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false,
+                       preferSegments: Bool = false) throws -> Data {
+        try encode(scene, visible: visible, forceVersion5: forceVersion5, preferSegments: preferSegments) { item in
             let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))
             renderer.isOpaque = true
             renderer.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
@@ -300,7 +310,7 @@ enum WebBoard {
 
     // SwiftUI sheet previews require MainActor. All other documents and ink
     // are encoded directly on the saved-snapshot worker, with no live views.
-    static func encode(_ scene: Board, visible: CGRect, forceVersion5: Bool = false,
+    static func encode(_ scene: Board, visible: CGRect, forceVersion5: Bool = false, preferSegments: Bool = false,
                        sheetPreview: (BoardBlock) throws -> UIImage?) throws -> Data {
         guard !scene.blocks.contains(where: { $0.kind == .recording }) else { throw WebBoardError.recording }
         var writer = ArchiveWriter()
@@ -404,7 +414,7 @@ enum WebBoard {
             "colors": ["pencil": tools.penColor, "marker": tools.markerColor, "text": tools.textColor ?? "#282828"],
             "sizes": ["pencil": tools.pen, "marker": tools.marker, "eraser": tools.eraser, "text": tools.textSize ?? 20]]
         if tools.penColor == "#282828" { view["customGray"] = true }
-        return try writer.finish(view: view, forceVersion5: forceVersion5)
+        return try writer.finish(view: view, forceVersion5: forceVersion5, preferSegments: preferSegments)
     }
 
     private static func encodeBlock(_ item: BoardBlock, sheetPreview: (BoardBlock) throws -> UIImage?) throws -> Object {
@@ -428,6 +438,7 @@ enum WebBoard {
         obj["name"] = name.isEmpty ? "Goodnotebility" : name
         // Native peers restore editable paths. Older clients still receive
         // the ordinary image fields and need no new document kind.
+        if let archive = item.mathArchive { obj["milesGraph"] = archive.raw.base64EncodedString() }
         if let diagram = item.diagram {
             let encoded = try JSONEncoder().encode(diagram).base64EncodedString()
             guard encoded.utf8.count <= 1_500_000 else { throw WebBoardError.large }
