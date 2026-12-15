@@ -85,12 +85,10 @@ private struct NativeSettings: View {
     @AppStorage("pencilTap") private var pencilTap = PencilChoice.system
     @AppStorage("pencilFeedback") private var pencilFeedback = true
     @AppStorage("pencilSqueeze") private var pencilSqueeze = PencilChoice.system
-    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     @AppStorage("fingerDrawing") private var fingerDrawing = false
     @AppStorage("shapeAssist") private var shapes = true
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("hover") private var hover = true
-    @AppStorage("prediction") private var prediction = true
     @AppStorage("shareLocalPDF") private var shareLocalPDF = false
     @AppStorage("ocrCoreML") private var coreML = false
     @AppStorage("ocrCoreMLRegistered") private var coreMLRegistered = false
@@ -100,8 +98,6 @@ private struct NativeSettings: View {
     @AppStorage("showPerformanceDiagnostics") private var showDiagnostics = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
     @AppStorage("summonAssistant") private var summon = true
-    @AppStorage("metalBatchInk") private var batchInk = false
-    @AppStorage("metalInk") private var metal = false
     @AppStorage("autoName") private var autoName = true
     @State private var error = ""
     @State private var rename = false
@@ -336,11 +332,6 @@ private struct NativeSettings: View {
             SettingsPaperPreview(paper: board.paper, scheme: scheme).frame(height: 90)
         }
         card("书写与移动") {
-            selection("压感曲线", pressure.rawValue) {
-                ForEach(PencilPressure.allCases, id: \.self) { item in
-                    Button(settingText(item.rawValue)) { pressure = item }
-                }
-            }
             selection("双击笔身", pencilTap.rawValue) {
                 ForEach(PencilChoice.allCases, id: \.self) { item in
                     Button(settingText(item.rawValue)) { pencilTap = item }
@@ -376,18 +367,9 @@ private struct NativeSettings: View {
         }
         card("性能") {
             toggle("省电模式", $lowPower)
-            note("开启后暂停额外的笔尖预测、悬停和本机识别，保留系统书写。")
             Divider()
             toggle("悬停笔尖", $hover).disabled(lowPower)
-            toggle("预测轨迹预览", $prediction).disabled(lowPower)
             note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
-            note("笔迹追踪只用本机采样预测短暂的笔尖位置，不会修改已保存的笔迹。")
-            toggle("Metal 实时笔迹", $metal).disabled(lowPower)
-            if metal {
-                toggle("实验性批量笔迹计算", $batchInk).disabled(lowPower)
-                note("仅加速长笔画的批量处理。短笔画保留原路径，若显示异常可随时关闭。")
-            }
-            note("设备不支持时自动使用系统图层。省电模式下暂停 Metal。")
             action("采样与笔迹追踪") { showTrace = true }
             toggle("显示性能诊断", $showDiagnostics)
                 .accessibilityIdentifier("performance-toggle")

@@ -27,7 +27,7 @@ final class CanvasPDFPages {
     }
 
     func position(_ item: BoardBlock, in viewport: CGRect, depth: CGFloat,
-                  canvas: PKCanvasView, objects: UIView, view: UIView,
+                  canvas: PKCanvasView, offset: CGPoint, objects: UIView, view: UIView,
                   moving: BoardBlock?, selected: String?) {
         let current = item.id == moving?.id ? moving! : item
         let z = canvas.zoomScale
@@ -54,7 +54,7 @@ final class CanvasPDFPages {
             }
             let center = CGPoint(x: rect.midX, y: rect.midY).applying(transform)
             tile.bounds = CGRect(origin: .zero, size: rect.size)
-            tile.center = CGPoint(x: center.x * z - canvas.contentOffset.x, y: center.y * z - canvas.contentOffset.y)
+            tile.center = CGPoint(x: center.x * z - offset.x, y: center.y * z - offset.y)
             tile.transform = CGAffineTransform(rotationAngle: current.rotation).scaledBy(x: z * scale, y: z * scale)
             tile.layer.zPosition = depth
             tile.layer.borderColor = view.tintColor.cgColor

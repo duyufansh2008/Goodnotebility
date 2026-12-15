@@ -422,7 +422,8 @@ extension Documents {
         var wrote = false
         for stroke in drawing.strokes where !stroke.path.isEmpty && stroke.renderBounds.intersects(display) {
             let last = CGFloat(stroke.path.count - 1)
-            let ranges = stroke.mask == nil ? [CGFloat(0)...last] : stroke.maskedPathRanges
+            let ranges = stroke.visibleCenterline
+            guard !ranges.isEmpty else { throw DocumentError.residualInk }
             let pathTransform = stroke.transform.concatenating(pageTransform)
             let strokeScale = hypot(pathTransform.a, pathTransform.b)
             let line = stroke.path.reduce(CGFloat.zero) { $0 + max($1.size.width, $1.size.height) }
@@ -442,7 +443,8 @@ extension Documents {
                 let first = max(0, range.lowerBound), end = min(last, range.upperBound)
                 guard first.isFinite, end.isFinite, first <= end else { throw DocumentError.pdf }
                 func point(_ index: CGFloat) -> CGPoint {
-                    let value = stroke.path.interpolatedPoint(at: index).location.applying(pathTransform)
+                    let sample = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: index)
+                    let value = sample.location.applying(pathTransform)
                     return CGPoint(x: value.x - bounds.minX, y: value.y - bounds.minY)
                 }
                 let line = UIBezierPath()

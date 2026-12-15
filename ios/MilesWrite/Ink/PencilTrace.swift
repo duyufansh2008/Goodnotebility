@@ -22,7 +22,7 @@ final class PencilTrace: UIGestureRecognizer {
     var onEnd: ((StrokeTrace, Bool) -> Void)?
     var includeFinger = false
     weak var boardCanvas: UIView?
-    var ownsContact = false
+    var worldOrigin = CGPoint.zero
     private var recognizing: Bool { state == .began || state == .changed }
     var zoom: CGFloat = 1
     var needsPredictions = true
@@ -69,7 +69,6 @@ final class PencilTrace: UIGestureRecognizer {
         trackingPencil = tracked.type == .pencil
         stroke = StrokeTrace()
         anchor = nil
-        if ownsContact, state == .possible { state = .began }
         capture(tracked, event)
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -120,7 +119,7 @@ final class PencilTrace: UIGestureRecognizer {
         var roll: CGFloat = 0
         if #available(iOS 17.5, *), trackingPencil { roll = touch.rollAngle }
         let pressure = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0.5
-        return InkSample(point: CGPoint(x: point.x / zoom, y: point.y / zoom),
+        return InkSample(point: CGPoint(x: point.x / zoom - worldOrigin.x, y: point.y / zoom - worldOrigin.y),
                          time: touch.timestamp, force: trackingPencil ? pressureCurve.convert(pressure) : 0.5,
                          altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: coordinateView), roll: roll)
     }

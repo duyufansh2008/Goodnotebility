@@ -82,7 +82,8 @@ extension GraphSketch {
         var strokes = [[CGPoint]]()
         for stroke in drawing.strokes where !stroke.path.isEmpty {
             let last = CGFloat(stroke.path.count - 1)
-            let spans = stroke.mask == nil ? [CGFloat.zero...last] : stroke.maskedPathRanges
+            guard last > 0 else { continue }
+            let spans = stroke.visibleCenterline
             for range in spans {
                 let lo = max(0, range.lowerBound), hi = min(last, range.upperBound)
                 guard lo.isFinite, hi.isFinite, lo <= hi, strokes.count < 48 else { return nil }

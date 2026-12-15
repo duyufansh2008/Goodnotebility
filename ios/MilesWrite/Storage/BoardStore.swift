@@ -277,7 +277,17 @@ struct BoardStore {
                 blocks[i].data = nil
             }
         }
-        let file = File(version: refs.isEmpty ? 2 : 3, strokes: board.drawing.dataRepresentation(), zoom: board.zoom,
+        let inkData = board.drawing.dataRepresentation()
+        // Never replace a good checkpoint with an unreadable or incomplete
+        // PencilKit payload. Do this on the writer queue, before committing.
+        if baseline != nil {
+            let decoded = try PKDrawing(data: inkData)
+            guard decoded.strokes.count == board.drawing.strokes.count,
+                  zip(decoded.strokes, board.drawing.strokes).allSatisfy({ saved, source in
+                      source.path.isEmpty || !saved.path.isEmpty
+                  }) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        let file = File(version: refs.isEmpty ? 2 : 3, strokes: inkData, zoom: board.zoom,
                         center: board.center, blocks: blocks, paper: board.paper, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
                         solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs)
         let encoder = PropertyListEncoder()

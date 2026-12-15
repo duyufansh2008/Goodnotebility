@@ -165,6 +165,7 @@ struct GraphFormulaSheet: View {
 
     private func recognize() {
         let ink = pad.drawing
+        let originalText = text
         guard !ink.strokes.isEmpty, !ink.bounds.isEmpty else {
             notice = String(localized: "请重新书写或手动输入。")
             return
@@ -176,6 +177,12 @@ struct GraphFormulaSheet: View {
                 let result = try await InkMath.recognize(ink)
                 try Task.checkCancellation()
                 guard !result.isEmpty else { throw GraphError("请重新书写或手动输入。") }
+                guard ink == pad.drawing else { return }
+                guard text == originalText else {
+                    candidates = [result]
+                    recognized = true
+                    return
+                }
                 text = result
                 recognized = true
                 candidates = [

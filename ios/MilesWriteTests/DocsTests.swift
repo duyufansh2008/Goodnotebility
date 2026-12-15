@@ -505,10 +505,9 @@ extension DocsTests {
         }
         c.instrument = .eraser
         c.tools.byStroke = true
-        var tap = StrokeTrace()
-        tap.append(sample(0))
-        c.trace.onUpdate?(tap)
-        c.trace.onEnd?(tap, false)
+        XCTAssertTrue(c.canvas.tool is PKEraserTool)
+        // Exercise the focus boundary with the drawing after a full erasure.
+        c.replaceInk(PKDrawing())
         XCTAssertTrue(c.drawing.strokes.isEmpty)
         c.undo()
         XCTAssertEqual(c.drawing.strokes.count, 1)

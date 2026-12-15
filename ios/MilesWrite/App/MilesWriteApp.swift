@@ -92,23 +92,19 @@ struct DeskCanvas: UIViewControllerRepresentable {
     let controller: CanvasController
     @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
     @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
-    @AppStorage("pencilPressure") private var pressure = PencilPressure.standard
     let fingerDrawing: Bool
-    let prediction, hover, lowPower, meter, shapes, gesture, summon, metal: Bool
+    let hover, lowPower, meter, shapes, gesture, summon: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
     func updateUIViewController(_ c: CanvasController, context: Context) {
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
-        c.trace.pressureCurve = pressure
         c.setFingerDrawing(fingerDrawing)
-        c.trace.observePredictions = prediction && !lowPower
         c.cursor.hoverEnabled = hover && !lowPower
         c.lowPower = lowPower
         c.meter.enabled = meter
         c.shapeAssist = shapes
         c.askGesture = summon
         c.allowGestureScreenshot = summon && gesture
-        c.liveInk.preferMetal = metal && !lowPower
     }
 }
 
@@ -146,13 +142,11 @@ struct WritingDesk: View {
     @AppStorage("shapeAssist") var shapes = true
     @AppStorage("lowPower") var lowPower = false
     @AppStorage("hover") var hover = true
-    @AppStorage("prediction") var prediction = true
     @AppStorage("localOCR") var localOCR = false
     @State private var indexRevision = 0
     @AppStorage("meter") var meter = false
     @AppStorage("holdToSendScreenshot") var gesture = false
     @AppStorage("summonAssistant") var summon = true
-    @AppStorage("metalInk") var metal = false
     @AppStorage("autoName") var autoName = true
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
@@ -284,7 +278,7 @@ struct WritingDesk: View {
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
                 if next == .active { board.synchronizeAppearance() }
-                else { board.voice.interrupt(); board.liveInk.cancel(); board.save() }
+                else { board.voice.interrupt(); board.inkAssist.cancel(); board.save() }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
                       initial: true) { _, visible in
@@ -344,8 +338,8 @@ struct WritingDesk: View {
     }
 
     private var desk: some View {
-        DeskCanvas(controller: board, fingerDrawing: fingerDrawing, prediction: prediction,
-               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon, metal: metal)
+        DeskCanvas(controller: board, fingerDrawing: fingerDrawing,
+               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon)
         .ignoresSafeArea()
         .allowsHitTesting(graphLaunch == nil)
         .overlay {

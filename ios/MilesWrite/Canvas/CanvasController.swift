@@ -23,11 +23,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let viewportChanges = PassthroughSubject<Void, Never>()
     private let background = PaperView()
     private let objects = UIView()
-    // Keep ink above PencilKit's lazily created drawing and scroll subviews.
-    // Use the scroll view's bounds so all existing board coordinates stay valid.
-    let inkSurface = UIView()
+    // A fixed translation for the lifetime of this canvas keeps PencilKit's
+    // coordinate space positive, including the left edge at minimum zoom.
+    // Drawing, selection, files, and annotations use world coordinates.
+    private(set) var inkOrigin = CGPoint(x: 49_152, y: 49_152)
+    private var worldOffset: CGPoint {
+        CGPoint(x: canvas.contentOffset.x - inkOrigin.x * canvas.zoomScale,
+                y: canvas.contentOffset.y - inkOrigin.y * canvas.zoomScale)
+    }
+    private var usingTool = false
+    private var settlingTool = false
+    private var toolSequence = 0
+    private var observedDrawing = PKDrawing()
+    private var needsToolRefresh = false
+    var inkBusy: Bool { usingTool || settlingTool || trace.trackingInput }
+    let inkSurface = UIView()  // Non-interactive assistant cue only.
     private var restoring = false
-    private var erasePending = false
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
@@ -50,16 +61,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var saveDeadline = ContinuousClock.now
     private var contentRevision = 0
     @Published private(set) var savedContentRevision = 0
-    private var nativePrefix: PKDrawing?
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
     private var revision = 0
     private var baseline: UUID?
-    private var additions: [PKStroke] = []
     private var retryAttempt = 0
     private var lastCheckpoint = ContinuousClock.now
     private var previous = Instrument.eraser
     private var fingerDrawing = false
-    private var panTouchTypes: [NSNumber]?
     // The live recording uses the same world coordinates and gestures as a
     // saved object. Its unfinished audio belongs to the crash recovery draft.
     private(set) var recordingDraft: BoardBlock?
@@ -88,9 +96,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let pick = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
     private let rulerTap = UITapGestureRecognizer()
-    let liveInk = LiveInk()
-    private let tiles = InkTiles()
-    var darkPaper: Bool { tiles.darkPaper }
+    let inkAssist = InkAssist()
+    private(set) var darkPaper = false
     // PencilKit runs in a fixed light appearance so it cannot also adjust colored ink.
     // Keep the stored ink separate from its on-screen substitute even when
     // several imported strokes share the same creation date.
@@ -112,7 +119,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var applyingInkAppearance = false
 
     private var nativeDrawing: PKDrawing {
-        let native = canvas.drawing
+        let native = canvas.drawing.transformed(
+            using: CGAffineTransform(translationX: -inkOrigin.x, y: -inkOrigin.y))
         guard !originalInk.isEmpty else { return native }
         var strokes = native.strokes
         for i in strokes.indices {
@@ -128,17 +136,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    var drawing: PKDrawing {
-        var result = nativeDrawing
-        guard !tiles.strokes.isEmpty else { return result }
-        result.strokes.append(contentsOf: tiles.strokes)
-        return result
-    }
-    var lastInkDate: Date? {
-        (tiles.strokes.last ?? canvas.drawing.strokes.last)?.path.creationDate
-    }
+    var drawing: PKDrawing { nativeDrawing }
+    var hasUnreportedInk: Bool { observedDrawing != canvas.drawing }
     var mayReload: Bool {
-        ready && !voice.locked && !isFocused && status == .saved && !liveInk.isActive && !trace.trackingInput && !canvas.isDragging &&
+        ready && !voice.locked && !isFocused && status == .saved && !inkBusy && !hasUnreportedInk && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -158,8 +159,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var summonCenter: CGPoint?
     @Published var ask = false
     @Published var inkSelection: PKDrawing? {
-        didSet { if inkSelection == nil { lassoLabels.removeAll() } }
+        didSet { if inkSelection == nil { lassoLabels.removeAll(); selectedIndices.removeAll() } }
     }
+    private var selectedIndices = IndexSet()
     private var lassoLabels = Set<String>()
     var hasLassoLabels: Bool { !lassoLabels.isEmpty }
     @Published var textPoint: CGPoint?
@@ -189,7 +191,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet { meter.lowPower = lowPower }
     }
     var askGesture = true {
-        didSet { if oldValue && !askGesture { liveInk.cancelSummon() } }
+        didSet { if oldValue && !askGesture { inkAssist.cancel() } }
     }
     var allowGestureScreenshot = false
     var activeBlock: BoardBlock? { blocks.first { $0.id == selected } }
@@ -208,15 +210,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard inkIndices.count < strokes.count else { return edits }
             // PencilKit preserves the path date when moving or erasing. Keep the
             // original depth of annotations interleaved with unrelated ink.
-            var replacements = Dictionary(grouping: edits.strokes, by: { $0.path.creationDate })
+            var replacements = Dictionary(grouping: edits.strokes, by: InkIdentity.init)
             var result = [PKStroke]()
             for (i, stroke) in strokes.enumerated() {
                 if !inkIndices.contains(i) { result.append(stroke) }
-                else if let group = replacements.removeValue(forKey: stroke.path.creationDate) {
+                else if let group = replacements.removeValue(forKey: InkIdentity(stroke)) {
                     result.append(contentsOf: group)
                 }
             }
-            result.append(contentsOf: edits.strokes.filter { replacements[$0.path.creationDate] != nil })
+            result.append(contentsOf: edits.strokes.filter { replacements[InkIdentity($0)] != nil })
             return PKDrawing(strokes: result)
         }
     }
@@ -239,7 +241,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func enterFocus(_ file: BoardBlock) {
-        guard ready, !isFocused, !liveInk.isActive, !trace.trackingInput, !zoomingBoard,
+        guard ready, !isFocused, !inkBusy, !zoomingBoard,
               canvas.drawingGestureRecognizer.state == .possible, moving == nil, transformSource == nil,
               let index = blocks.firstIndex(where: { $0.id == file.id }) else { return }
         let original = scene
@@ -254,7 +256,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func exitFocus() {
-        guard let focus else { return }
+        guard let focus, !inkBusy else { return }
+        captureNativeChanges()
         let merged = scene
         let edited = history.canUndo
         history = focus.boardHistory
@@ -322,7 +325,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.showsVerticalScrollIndicator = false
         canvas.isOpaque = false
         canvas.contentInsetAdjustmentBehavior = .never
-        canvas.contentSize = Board.size
+        canvas.contentSize = CGSize(width: Board.size.width + inkOrigin.x, height: Board.size.height + inkOrigin.y)
         canvas.minimumZoomScale = Board.magnification.lowerBound
         canvas.maximumZoomScale = Board.magnification.upperBound
         canvas.bouncesZoom = false
@@ -335,50 +338,34 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         meter.observePower()
         trace.monitor = meter
         cursor.monitor = meter
-        meter.onDisplay = { [weak self] interval in
-            guard let self else { return }
-            if self.erasePending {
-                self.erasePending = false
-                self.tiles.erase(self.trace.stroke, width: self.tools.eraser, whole: self.tools.byStroke)
-                self.tiles.position(self.canvas)
-            }
-            self.liveInk.displayPending(interval: interval, meter: self.meter)
-        }
         trace.boardCanvas = canvas
-        trace.onContactChanged = { [weak self] active in self?.cursor.inContact = active }
-        tiles.busy = { [weak self] in self?.trace.trackingInput == true || self?.liveInk.isActive == true }
-        tiles.attach(inkSurface)
-        liveInk.attach(to: inkSurface)
+        trace.needsPredictions = false
+        trace.observePredictions = false
+        trace.onContactChanged = { [weak self] active in
+            guard let self else { return }
+            self.cursor.inContact = active
+            if active {
+                self.shapeProposal = nil
+                self.contactCount = self.canvas.drawing.strokes.count
+            }
+        }
+        inkAssist.attach(to: inkSurface)
         trace.onUpdate = { [weak self] samples in
             guard let self, self.ready else { return }
-            if !samples.samples.isEmpty {
-                DeviceEvents.record(.writing)
-                if self.usesWebInk || (self.instrument == .eraser && !self.tiles.strokes.isEmpty) {
-                    self.alignInkSurface()
-                    self.meter.tick(lowPower: self.lowPower)
-                } else if self.meter.enabled { self.meter.tick(lowPower: self.lowPower) }
-            }
-            if self.instrument == .eraser {
-                self.erase(samples, commit: false)
-                return
-            }
-            if self.usesWebInk {
-                self.liveInk.update(samples, in: self)
-            } else if self.observesNativeKnot {
-                self.liveInk.observeNative(samples, in: self)
-            }
+            if samples.samples.isEmpty { self.inkAssist.cancel(); return }
+            DeviceEvents.record(.writing)
+            if self.meter.enabled { self.meter.tick(lowPower: self.lowPower) }
+            if self.observesNativeKnot { self.inkAssist.observe(samples, in: self) }
         }
-        trace.onEnd = { [weak self] samples, _ in
+        trace.onEnd = { [weak self] samples, held in
             guard let self, self.ready else { return }
-            if self.usesWebInk || self.instrument == .eraser { self.alignInkSurface() }
-            if self.meter.enabled && !samples.samples.isEmpty { self.meter.tick(lowPower: self.lowPower) }
-            if self.instrument == .eraser { self.erase(samples, commit: true); return }
+            defer { self.inkAssist.cancel() }
             if self.instrument == .lasso { self.selectInk(samples.samples); return }
-            if self.usesWebInk {
-                self.liveInk.finish(samples, in: self)
-            } else if self.observesNativeKnot {
-                self.liveInk.finishNative(samples, in: self)
-            }
+            if self.observesNativeKnot { self.inkAssist.finish(samples, in: self) }
+            guard held, self.shapeAssist, !self.canvas.isRulerActive, !self.ask,
+                  self.instrument == .pen || self.instrument == .marker,
+                  let shape = InkModel.fitShape(samples.samples, zoom: self.canvas.zoomScale) else { return }
+            self.proposeShape(shape)
         }
         // Observe contact at the desk boundary, independent of PKCanvasView's
         // internal gesture setup and the drawing-enabled state of its current tool.
@@ -428,7 +415,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func alignInkSurface() {
         // Insets make empty space scrollable, but only contentSize gives
         // PencilKit a drawable region. Grow outside of an active stroke.
-        if ready, !applyingViewport, !trace.trackingInput {
+        if ready, !applyingViewport, !inkBusy {
             let size = InkLayout.expandedSize(canvas.contentSize, viewport: canvas.bounds)
             if size != canvas.contentSize {
                 applyingViewport = true
@@ -448,7 +435,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        liveInk.prepareForDisplay()
         if ready { canvas.becomeFirstResponder() }
     }
 
@@ -458,8 +444,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let screen = view.window?.screen { meter.screen = screen }
         alignInkSurface()
         restoreIfNeeded()
-        // A style change can arrive while the desk has no drawable bounds.
-        if ready, tiles.needsLayout { tiles.position(canvas) }
     }
 
     private func restoreIfNeeded() {
@@ -486,6 +470,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     board.baseline = nil
                 }
             }
+            // The saved viewport is only one part of a board. A new stroke or
+            // document placed well above or left of it must remain reachable
+            // when the board reopens. Keep the origin fixed during editing.
+            var extent = board.drawing.bounds
+            for block in board.blocks { extent = extent.union(block.canvasBounds) }
+            let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
+                                  y: board.center.y - canvas.bounds.height / (2 * board.zoom))
+            func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
+                let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
+                return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
+            }
+            inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
+            trace.worldOrigin = inkOrigin
+            canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
             paper = board.paper
             tools = board.tools
             instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
@@ -497,8 +495,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.zoomScale = board.zoom
             trace.zoom = canvas.zoomScale
             updateMargins()
-            canvas.contentOffset = CGPoint(x: board.center.x * board.zoom - canvas.bounds.width / 2,
-                                           y: board.center.y * board.zoom - canvas.bounds.height / 2)
+            canvas.contentOffset = CGPoint(x: (board.center.x + inkOrigin.x) * board.zoom - canvas.bounds.width / 2,
+                                           y: (board.center.y + inkOrigin.y) * board.zoom - canvas.bounds.height / 2)
             if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
                board.center == Board().center, board.zoom == 1 {
                 let gap: CGFloat = 24
@@ -524,12 +522,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func updateMargins() {
-        // A virtual scroll extent keeps negative web coordinates reachable without a giant bitmap.
+        // Only the positive edges use an expanding scroll extent. Never expose negative PencilKit space.
         // Respect the same signed coordinate range as .mileswrite. Increasing
         // contentInset does not allocate a full-size drawing or background.
         let edge: CGFloat = 98_000_000 * canvas.zoomScale
-        if canvas.contentInset.top != edge {
-            canvas.contentInset = UIEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
+        if canvas.contentInset.bottom != edge {
+            canvas.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: edge, right: edge)
         }
     }
 
@@ -545,55 +543,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
         let policy: PKCanvasViewDrawingPolicy = enabled ? .anyInput : .pencilOnly
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
-        // PencilKit may give back Pencil scrolling when its own pen is off.
-        // A custom pen still owns Pencil contact. Preserve touchpad and finger pan.
-        let pan = canvas.panGestureRecognizer
-        if usesWebInk {
-            if panTouchTypes == nil { panTouchTypes = pan.allowedTouchTypes }
-            let types = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { NSNumber(value: $0.rawValue) }
-            if pan.allowedTouchTypes != types { pan.allowedTouchTypes = types }
-        } else if let original = panTouchTypes {
-            pan.allowedTouchTypes = original
-            panTouchTypes = nil
-        }
         let minimum = enabled && instrument != .move && instrument != .text ? 2 : 1
         if canvas.panGestureRecognizer.minimumNumberOfTouches != minimum {
             canvas.panGestureRecognizer.minimumNumberOfTouches = minimum
         }
     }
 
-    var usesWebInk: Bool {
-        !canvas.isRulerActive && (instrument == .marker || (instrument == .pen && tools.style == "铅笔"))
-    }
-
-    var observesNativeKnot: Bool {
-        askGesture && instrument == .pen && !canvas.isRulerActive && !usesWebInk
-    }
-
-    // PencilKit continues to own native strokes and the single eraser cursor.
-    // Never transfer the visible Miles masks to its asynchronous renderer on tap.
-    private var displaysTiles: Bool { usesWebInk || instrument == .eraser }
-
-    private func erase(_ samples: StrokeTrace, commit: Bool) {
-        guard !tiles.strokes.isEmpty else { return }
-        // The trace is cumulative. Fold all intervening contacts into a single
-        // sweep, consuming corrections before PencilTrace clears dirtyIndex.
-        erasePending = !commit && samples.dirtyIndex == nil && samples.samples.count > 1 &&
-            meter.driving && view.window != nil
-        if erasePending { return }
-        tiles.erase(samples, width: tools.eraser, whole: tools.byStroke)
-        if commit, tiles.canCommitMasks {
-            let previous = drawing
-            tiles.commitMasks()
-            history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
-            committedInkChanged()
-        } else if commit, let strokes = tiles.erasedStrokes() {
-            replaceInk(PKDrawing(strokes: nativeDrawing.strokes + strokes))
-        } else {
-            if commit { tiles.cancelErase() }
-            tiles.position(canvas)
-        }
-    }
+    var observesNativeKnot: Bool { askGesture && instrument == .pen && !canvas.isRulerActive }
 
     func synchronizeAppearance() {
         guard isViewLoaded else { return }
@@ -606,15 +562,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         background.refreshPaper()
-        background.position(canvas)
-        guard next != darkPaper else { return }
+        background.position(canvas, offset: worldOffset)
+        guard next != darkPaper, !usingTool, !settlingTool else { return }
         // Reconstruct original ink under the old mapping before changing it.
         rememberNativeInk(canvas)
         let source = nativeDrawing
-        tiles.darkPaper = next
+        darkPaper = next
         if !source.strokes.isEmpty { installNative(source, appearanceOnly: true) }
-        tiles.position(canvas)
-        liveInk.recolor(dark: next)
         cursor.hideTip()
         refreshToolInk()
     }
@@ -625,27 +579,23 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func configureTool() {
-        erasePending = false
+        guard !usingTool, !settlingTool else { needsToolRefresh = true; return }
+        needsToolRefresh = false
         cursor.hideTip()
-        tiles.cancelErase()
-        tiles.position(canvas)
-        liveInk.cancel()
-        let swapMode = ready && (displaysTiles ? tiles.strokes.isEmpty && canvas.drawing.strokes.last?.hasMilesFootprint == true : !tiles.strokes.isEmpty)
+        shapeProposal = nil
+        inkAssist.cancel()
         refreshToolInk()
         cursor.settings = tools
         cursor.tool = instrument
         let editing = instrument == .move || instrument == .text
-        if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing && !usesWebInk }
-        else { canvas.drawingGestureRecognizer.isEnabled = !editing && !usesWebInk }
-        trace.ownsContact = usesWebInk
-        trace.needsPredictions = usesWebInk
+        if #available(iOS 18.0, *) { canvas.isDrawingEnabled = !editing }
+        else { canvas.drawingGestureRecognizer.isEnabled = !editing }
         if !editing, selected != nil { selected = nil }
-        if swapMode { install(drawing) }
         setFingerDrawing(fingerDrawing)
     }
 
     func setZoom(_ scale: CGFloat) {
-        guard ready, !zoomingBoard else { return }
+        guard ready, !zoomingBoard, !inkBusy else { return }
         let focus = CGPoint(x: canvas.bounds.width / 2, y: canvas.bounds.height / 2)
         applyZoom(scale, anchor: boardCenter, at: focus)
     }
@@ -662,8 +612,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.zoomScale != z { canvas.setZoomScale(z, animated: false) }
             updateMargins()
             let actual = canvas.zoomScale
-            canvas.setContentOffset(CGPoint(x: anchor.x * actual - focus.x,
-                                            y: anchor.y * actual - focus.y), animated: false)
+            canvas.setContentOffset(CGPoint(x: (anchor.x + inkOrigin.x) * actual - focus.x,
+                                            y: (anchor.y + inkOrigin.y) * actual - focus.y), animated: false)
         }
         applyingViewport = false
         scrollViewDidZoom(canvas)
@@ -674,11 +624,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
               Board.magnification.contains(canvas.zoomScale) else { return }
         DeviceEvents.record(.zoom)
         zoomingBoard = true
-        tiles.pinching = true
         pinchStart = canvas.zoomScale
         let offset = canvas.contentOffset
-        worldAnchor = CGPoint(x: (offset.x + focus.x) / pinchStart, y: (offset.y + focus.y) / pinchStart)
-        tiles.focus = worldAnchor
+        worldAnchor = CGPoint(x: (worldOffset.x + focus.x) / pinchStart, y: (worldOffset.y + focus.y) / pinchStart)
         canvas.panGestureRecognizer.isEnabled = false
         canvas.setContentOffset(offset, animated: false)
     }
@@ -697,9 +645,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
         }
         zoomingBoard = false
-        tiles.pinching = false
-        tiles.position(canvas)
-        tiles.focus = nil
         changed(incremental: true, viewportOnly: true)
     }
 
@@ -707,7 +652,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
         let targets = (0..<2).compactMap { i -> BoardBlock? in
             let p = gesture.location(ofTouch: i, in: canvas)
-            return hit(CGPoint(x: p.x / canvas.zoomScale, y: p.y / canvas.zoomScale))
+            return hit(CGPoint(x: p.x / canvas.zoomScale - inkOrigin.x, y: p.y / canvas.zoomScale - inkOrigin.y))
         }
         // A selected diagram may be smaller than the distance between fingers.
         // A pinch centred on it should still move the object, not the paper.
@@ -782,7 +727,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func highlightSearch(_ bounds: CGRect) {
-        let highlight = UIView(frame: bounds.insetBy(dx: -4, dy: -3).applying(
+        let highlight = UIView(frame: bounds.offsetBy(dx: inkOrigin.x, dy: inkOrigin.y).insetBy(dx: -4, dy: -3).applying(
             CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale)))
         highlight.isUserInteractionEnabled = false
         highlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.38)
@@ -792,7 +737,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                        animations: { highlight.alpha = 0 }, completion: { _ in highlight.removeFromSuperview() })
     }
 
-    // Native and tiled ink have separate storage orders. A moved stroke keeps its
+    // A moved stroke keeps its
     // creation date, but its first sample must be mapped back to canvas coordinates.
     static func firstInkPoint(_ strokes: [PKStroke]) -> CGPoint? {
         var earliest: Date?
@@ -814,21 +759,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func centerOnFirstInk(animated: Bool) {
-        guard ready, !liveInk.isActive, !trace.trackingInput, !zoomingBoard else { return }
+        guard ready, !inkBusy, !zoomingBoard else { return }
         let point = Self.firstInkPoint(drawing.strokes) ?? blocks.first?.focusCenter ?? Board().center
         go(to: point, animated: animated)
     }
 
     func go(to center: CGPoint, animated: Bool = true) {
-        canvas.setContentOffset(CGPoint(x: center.x * canvas.zoomScale - canvas.bounds.width / 2,
-                                         y: center.y * canvas.zoomScale - canvas.bounds.height / 2), animated: animated)
+        canvas.setContentOffset(CGPoint(x: (center.x + inkOrigin.x) * canvas.zoomScale - canvas.bounds.width / 2,
+                                         y: (center.y + inkOrigin.y) * canvas.zoomScale - canvas.bounds.height / 2), animated: animated)
     }
 
     var boardCenter: CGPoint {
-        CGPoint(x: canvas.bounds.midX / canvas.zoomScale, y: canvas.bounds.midY / canvas.zoomScale)
+        CGPoint(x: visible.midX, y: visible.midY)
     }
     var visible: CGRect {
         canvas.bounds.applying(CGAffineTransform(scaleX: 1 / canvas.zoomScale, y: 1 / canvas.zoomScale))
+            .offsetBy(dx: -inkOrigin.x, dy: -inkOrigin.y)
     }
 
     func selectInk(_ samples: [InkSample]) {
@@ -851,24 +797,51 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             strokeIndex = CanvasSpatialIndex(strokes.map(\.renderBounds))
         }
         let candidates = strokeIndex?.candidates(in: bounds) ?? Array(strokes.indices)
-        let selected = candidates.compactMap { index -> PKStroke? in
-            guard strokes.indices.contains(index) else { return nil }
-            let stroke = strokes[index]
-            guard bounds.intersects(stroke.renderBounds),
-                  stroke.path.contains(where: { path.contains($0.location.applying(stroke.transform), using: .evenOdd) })
-            else { return nil }
-            return stroke
+        var indices = IndexSet()
+        for i in candidates where strokes.indices.contains(i) {
+            let stroke = strokes[i]
+            guard bounds.intersects(stroke.renderBounds), !stroke.path.isEmpty else { continue }
+            // Only visible pieces count. Sample between sparse controls without
+            // bridging the gap left by a bitmap eraser.
+            let pieces = stroke.visibleCenterline
+            for piece in pieces {
+                let segment = CGMutablePath()
+                var t = piece.lowerBound
+                while t <= piece.upperBound {
+                    let sample = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: t)
+                    let p = sample.location.applying(stroke.transform)
+                    if path.contains(p, using: .evenOdd) { indices.insert(i); break }
+                    if t == piece.lowerBound { segment.move(to: p) } else { segment.addLine(to: p) }
+                    if t == piece.upperBound { break }
+                    t = min(t + 0.5, piece.upperBound)
+                }
+                if indices.contains(i) { break }
+                if piece.lowerBound < piece.upperBound,
+                   path.intersects(segment.copy(strokingWithWidth: 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1)) {
+                    indices.insert(i)
+                    break
+                }
+            }
         }
-        let groups = Set(selected.compactMap { inkGroups[$0.groupKey] })
-        guard !groups.isEmpty else {
-            inkSelection = selected.isEmpty ? nil : PKDrawing(strokes: selected)
-            return
+        if !inkGroups.isEmpty {
+            let groups = Set(indices.compactMap { inkGroups[strokes[$0].groupKey] })
+            if !groups.isEmpty {
+                for i in strokes.indices where inkGroups[strokes[i].groupKey].map(groups.contains) == true {
+                    indices.insert(i)
+                }
+            }
         }
-        let members = Set(selected.map(\.groupKey))
-        let all = strokes.filter { stroke in
-            members.contains(stroke.groupKey) || (inkGroups[stroke.groupKey].map(groups.contains) ?? false)
-        }
-        inkSelection = all.isEmpty ? nil : PKDrawing(strokes: all)
+        selectedIndices = indices
+        inkSelection = indices.isEmpty ? nil : PKDrawing(strokes: indices.map { strokes[$0] })
+    }
+
+    // A date is not unique. Before any destructive edit revalidate the
+    // exact selected slots, including path, transform, color and eraser mask.
+    private func matchingIndices(_ selection: PKDrawing, in strokes: [PKStroke]) -> IndexSet? {
+        guard !selectedIndices.isEmpty, selectedIndices.count == selection.strokes.count,
+              let last = selectedIndices.last, last < strokes.count,
+              BoardStore.hasPrefix(selectedIndices.map { strokes[$0] }, selection) else { return nil }
+        return selectedIndices
     }
 
     var groupedSelection: Bool {
@@ -876,6 +849,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
     func groupInk(_ join: Bool) {
         guard let inkSelection else { return }
+        let all = drawing.strokes
+        guard let indices = matchingIndices(inkSelection, in: all) else { return }
+        let keys = Set(inkSelection.strokes.map(\.groupKey))
+        guard !all.indices.contains(where: { !indices.contains($0) && keys.contains(all[$0].groupKey) }) else { return }
         let group = join ? UUID().uuidString : nil
         var next = inkGroups
         for stroke in inkSelection.strokes { next[stroke.groupKey] = group }
@@ -896,10 +873,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func arrangeSelection(_ input: PKDrawing, result: PKDrawing) {
         guard inkSelection == input, result.strokes.count == input.strokes.count else { return }
-        let keys = Set(input.strokes.map(\.groupKey))
         var all = drawing.strokes
-        let indices = all.indices.filter { keys.contains(all[$0].groupKey) }
-        guard indices.count == result.strokes.count else { return }
+        guard let indices = matchingIndices(input, in: all), indices.count == result.strokes.count else { return }
         for (index, replacement) in zip(indices, result.strokes) {
             guard all[index].groupKey == replacement.groupKey else { return }
             all[index] = replacement
@@ -925,13 +900,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return item
         }
         guard edits.allSatisfy(\.valid) else { issue = "内容超过画板支持的范围"; return }
-        let keys = Set(selection.strokes.map(\.groupKey))
+        guard let indices = matchingIndices(selection, in: drawing.strokes) else { return }
         let savedLabels = lassoLabels
         history.beginUndoGrouping()
         defer { history.endUndoGrouping() }
         transformSelection(by: transform)
         for item in edits { change(item.id, to: item) }
-        let updated = drawing.strokes.filter { keys.contains($0.groupKey) }
+        let all = drawing.strokes
+        guard let last = indices.last, last < all.count else { return }
+        let updated = indices.map { all[$0] }
+        selectedIndices = indices
         if !updated.isEmpty {
             inkSelection = PKDrawing(strokes: updated)
             lassoLabels = savedLabels
@@ -940,9 +918,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func transformSelection(by transform: CGAffineTransform?) {
         guard let selected = inkSelection else { return }
-        let keys = Set(selected.strokes.map(\.groupKey))
-        let strokes = drawing.strokes.compactMap { stroke -> PKStroke? in
-            guard keys.contains(stroke.groupKey) else { return stroke }
+        let all = drawing.strokes
+        guard let indices = matchingIndices(selected, in: all) else { inkSelection = nil; return }
+        let strokes = all.enumerated().compactMap { i, stroke -> PKStroke? in
+            guard indices.contains(i) else { return stroke }
             guard let transform else { return nil }
             var copy = stroke
             copy.transform = stroke.transform.concatenating(transform)
@@ -954,15 +933,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func install(_ drawing: PKDrawing) {
         strokeIndex = nil
-        tiles.reset()
-        let strokes = drawing.strokes
-        var split = strokes.endIndex
-        if displaysTiles {
-            while split > 0 && strokes[split - 1].hasMilesFootprint { split -= 1 }
-            for stroke in strokes[split...] { tiles.push(stroke) }
-        }
-        installNative(split == strokes.count ? drawing : PKDrawing(strokes: Array(strokes.prefix(split))))
-        tiles.position(canvas)
+        shapeProposal = nil
+        installNative(drawing)
         canvas.accessibilityValue = String(drawing.strokes.count)
     }
 
@@ -972,64 +944,39 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
         if !appearanceOnly { nativeContact = nil }
         let wasApplying = applyingInkAppearance
-        applyingInkAppearance = appearanceOnly
+        applyingInkAppearance = true
         defer { applyingInkAppearance = wasApplying }
         let registrar = canvas.undoManager
         registrar?.disableUndoRegistration()
         defer { registrar?.enableUndoRegistration() }
-        canvas.drawing = display
+        canvas.drawing = display.transformed(using: CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y))
+        observedDrawing = canvas.drawing
     }
 
     func appendInk(_ stroke: PKStroke) {
         voice.wrote(stroke)
-        guard usesWebInk && stroke.hasMilesFootprint else {
-            var next = drawing
-            next.strokes.append(stroke)
-            replaceInk(next)
-            return
-        }
-        tiles.push(stroke)
-        history.registerUndo(withTarget: self) { $0.undoAppend(stroke) }
-        committedInkChanged(append: stroke)
-    }
-
-    private func undoAppend(_ stroke: PKStroke) {
-        guard lastInkDate == stroke.path.creationDate else { return }
-        if tiles.pop() == nil {
-            var next = drawing
-            next.strokes.removeLast()
-            install(next)
-        }
-        history.registerUndo(withTarget: self) { $0.appendInk(stroke) }
-        committedInkChanged()
-    }
-
-    private func committedInkChanged(append: PKStroke? = nil) {
-        strokeIndex = nil
-        tiles.position(canvas)
-        canvas.accessibilityValue = String(canvas.drawing.strokes.count + tiles.strokes.count)
-        if let append, baseline != nil, !isFocused, additions.count < 128 {
-            additions.append(append)
-            changed(incremental: true)
-        } else { changed() }
-        updateHistory()
+        var next = drawing
+        next.strokes.append(stroke)
+        replaceInk(next)
     }
 
     func replaceInk(_ next: PKDrawing) {
         let previous = drawing
         install(next)
+        inkSelection = nil
         history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
         changed()
         updateHistory()
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        captureNativeChanges()
+        usingTool = true
+        settlingTool = false
+        toolSequence &+= 1
         nativeContact = nil
-        if nativePrefix == nil, baseline != nil, additions.isEmpty, !isFocused,
-           !usesWebInk, tiles.strokes.isEmpty, instrument == .pen || instrument == .marker {
-            nativePrefix = nativeDrawing
-        }
-        guard darkPaper, !usesWebInk, instrument == .pen || instrument == .marker,
+        contactCount = canvasView.drawing.strokes.count
+        guard darkPaper, instrument == .pen || instrument == .marker,
               let pen = canvasView.tool as? PKInkingTool else { return }
         let source = tools.baseColor(instrument)
         guard !Paper.displayInk(source, dark: true).isEqual(source) else { return }
@@ -1056,20 +1003,80 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        usingTool = false
+        settlingTool = true
         nativeContact?.ended = true
-        rememberNativeInk(canvasView)
+        captureNativeChanges()
+        // PencilKit may report drawing changes on either side of tool end.
+        // Never clear an active stroke, or reload a remote file during handoff.
+        let token = toolSequence
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.toolSequence == token else { return }
+            self.captureNativeChanges()
+            self.settlingTool = false
+            if self.needsToolRefresh { self.configureTool() }
+            self.synchronizeAppearance()
+        }
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !applyingInkAppearance else { return }
-        rememberNativeInk(canvasView)
+        captureNativeChanges()
+    }
+
+    private func captureNativeChanges() {
+        guard ready, !applyingInkAppearance else { return }
+        let priorCount = observedDrawing.strokes.count
+        let modified = hasUnreportedInk
+        rememberNativeInk(canvas)
+        guard modified else { return }
+        observedDrawing = canvas.drawing
         strokeIndex = nil
         inkSelection = nil
-        if voice.capturing, !usesWebInk, let stroke = canvasView.drawing.strokes.last { voice.wrote(stroke) }
-        canvas.accessibilityValue = String(canvasView.drawing.strokes.count + tiles.strokes.count)
-        changed(incremental: nativePrefix != nil && !usesWebInk && tiles.strokes.isEmpty &&
-                (instrument == .pen || instrument == .marker))
+        shapeProposal = nil
+        if voice.capturing {
+            for stroke in observedDrawing.strokes.dropFirst(priorCount) { voice.wrote(stroke) }
+        }
+        canvas.accessibilityValue = String(observedDrawing.strokes.count)
+        changed()
         updateHistory()
+    }
+
+    private var contactCount = 0
+    struct ShapeProposal {
+        let shape: InkModel.Shape
+        let sequence: Int
+        let original: PKDrawing
+    }
+    @Published private(set) var shapeProposal: ShapeProposal?
+
+    private func proposeShape(_ shape: InkModel.Shape) {
+        let sequence = toolSequence
+        let count = contactCount
+        DispatchQueue.main.async { [weak self] in
+            guard let self, sequence == self.toolSequence, !self.usingTool,
+                  self.canvas.drawing.strokes.count == count + 1 else { return }
+            self.captureNativeChanges()
+            self.shapeProposal = ShapeProposal(shape: shape, sequence: sequence, original: self.canvas.drawing)
+        }
+    }
+
+    func applyShape() {
+        defer { shapeProposal = nil }
+        guard let proposal = shapeProposal, toolSequence == proposal.sequence, !inkBusy,
+              proposal.original == canvas.drawing else { return }
+        var result = drawing
+        guard let old = result.strokes.last, let first = old.path.first else { return }
+        let vertices = proposal.shape.vertices
+        let controls = vertices.flatMap { [$0, $0, $0] }.enumerated().map { index, point in
+            PKStrokePoint(location: point, timeOffset: Double(index) * 0.005,
+                          size: first.size, opacity: first.opacity, force: first.force,
+                          azimuth: first.azimuth, altitude: first.altitude)
+        }
+        let path = PKStrokePath(controlPoints: controls, creationDate: old.path.creationDate)
+        result.strokes[result.strokes.count - 1] = PKStroke(ink: old.ink, path: path, transform: .identity,
+                                                            mask: nil, randomSeed: old.randomSeed)
+        replaceInk(result)
     }
 
     func undo() { inkSelection = nil; history.undo(); updateHistory() }
@@ -1149,9 +1156,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         DeviceEvents.record(.memoryWarning)
         strokeIndex = nil
         blockIndex = nil
-        liveInk.trimTextures()
-        tiles.trim()
-        tiles.position(canvas)
     }
 
     private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {
@@ -1174,12 +1178,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard !applyingViewport, Board.magnification.contains(canvas.zoomScale),
               canvas.bounds.midX.isFinite, canvas.bounds.midY.isFinite else { return }
         alignInkSurface()
-        tiles.position(canvas)
         if let surface = activeSurface,
            surface.id != selected || instrument != .move || (activeBlock?.kind != .video && activeBlock?.exerciseCode == nil) {
             stopSurface()
         }
-        background.position(canvas)
+        background.position(canvas, offset: worldOffset)
         viewportChanges.send()
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
@@ -1190,7 +1193,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         for (depth, item) in visibleItems {
             if item.pdfSizes != nil {
                 pdfPages.position(item, in: viewport, depth: CGFloat(depth),
-                                  canvas: canvas, objects: objects, view: view,
+                                  canvas: canvas, offset: worldOffset, objects: objects, view: view,
                                   moving: moving, selected: selected)
                 continue
             }
@@ -1207,7 +1210,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // The SwiftUI root still describes the committed block during a
             // gesture. Scale that view without clipping it to a new layout.
             layer.bounds = CGRect(origin: .zero, size: item.frame.size)
-            layer.center = CGPoint(x: rect.midX * z - canvas.contentOffset.x, y: rect.midY * z - canvas.contentOffset.y)
+            layer.center = CGPoint(x: rect.midX * z - worldOffset.x, y: rect.midY * z - worldOffset.y)
             layer.transform = CGAffineTransform(rotationAngle: current.rotation)
                 .scaledBy(x: z * rect.width / item.frame.width, y: z * rect.height / item.frame.height)
             if (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
@@ -1301,7 +1304,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func point(_ gesture: UIGestureRecognizer) -> CGPoint {
         let location = gesture.location(in: canvas)
-        return CGPoint(x: location.x / canvas.zoomScale, y: location.y / canvas.zoomScale)
+        return CGPoint(x: location.x / canvas.zoomScale - inkOrigin.x, y: location.y / canvas.zoomScale - inkOrigin.y)
     }
     func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
         let contact = CGRect(origin: p, size: .zero).insetBy(dx: -0.001, dy: -0.001)
@@ -1356,7 +1359,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func toggleRuler() {
-        guard ready, !trace.trackingInput, !zoomingBoard, transformSource == nil else { return }
+        guard ready, !inkBusy, !zoomingBoard, transformSource == nil else { return }
         canvas.isRulerActive.toggle()
         if canvas.isRulerActive && (instrument == .move || instrument == .text || instrument == .lasso) {
             instrument = .pen
@@ -1518,6 +1521,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func beginReading(_ input: BoardBlock) throws -> BoardBlock {
+        guard !inkBusy else { throw CocoaError(.userCancelled) }
+        captureNativeChanges()
         var current = input
         var drawing = self.drawing
         if try Documents.collectPageInk(&current, drawing: &drawing), current.kind != .pdf {
@@ -1613,9 +1618,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready else { return }
         if !viewportOnly { contentRevision &+= 1; voice.invalidateInk() }
         if !incremental || isFocused {
-            nativePrefix = nil
             baseline = nil
-            additions.removeAll(keepingCapacity: true)
         }
         retryAttempt = 0
         if status == .saved { status = .pending }
@@ -1663,37 +1666,23 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func writeSnapshot() {
+        captureNativeChanges()
+        // A new edit schedules its own save. Do not start a second writer.
+        guard firstDirty == nil else { return }
         let current = revision
         let destination = store
         if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
         let base = baseline
-        let prefix = nativePrefix
-        let native = prefix == nil || base == nil ? nil : nativeDrawing
         let prepare = BoardSignposts.begin("Prepare autosave")
         let snapshot = base == nil ? scene : nil
         BoardSignposts.end("Prepare autosave", prepare)
-        let suffix = additions, zoom = canvas.zoomScale, center = boardCenter
+        let zoom = canvas.zoomScale, center = boardCenter
         writes.async { [weak self] in
-            var append = suffix
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
-            if let prefix, let native {
-                guard let extra = BoardStore.verifiedAppend(native, after: prefix) else {
-                    // The prefix changed (lasso, undo, delayed correction or
-                    // replacement). A newer queued write must not use an old base.
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.revision == current else { return }
-                        self.baseline = nil
-                        self.nativePrefix = nil
-                        self.writeSnapshot()
-                    }
-                    return
-                }
-                append = extra
-            }
             let result = Result<UUID?, Error> {
                 if let base {
-                    try destination.saveSuffix(append, zoom: zoom, center: center, base: base)
+                    try destination.saveSuffix([], zoom: zoom, center: center, base: base)
                     return nil
                 }
                 guard let snapshot else { throw CocoaError(.fileWriteUnknown) }
@@ -1707,8 +1696,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 case let .success(id):
                     if let id {
                         self.baseline = id
-                        self.nativePrefix = nil
-                        self.additions.removeAll(keepingCapacity: true)
                         self.lastCheckpoint = .now
                     }
                     self.saved()
@@ -1719,7 +1706,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func save() {
-        guard ready, status != .saved else { return }
+        guard ready else { return }
+        captureNativeChanges()
+        guard status != .saved else { return }
         pendingSave?.cancel()
         pendingSave = nil
         firstDirty = nil
@@ -1727,9 +1716,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let snapshot = scene
         do {
             baseline = try writes.sync { try store.save(snapshot) }
-            additions.removeAll(keepingCapacity: true)
             lastCheckpoint = .now
-            nativePrefix = nil
             saved()
             let destination = store
             writes.async { try? destination.archiveAutosave() }

@@ -219,11 +219,12 @@ final class PaperView: UIView {
 
     private var origin = CGPoint.zero
     private var zoom: CGFloat = 1
-    func position(_ canvas: PKCanvasView) {
+    func position(_ canvas: PKCanvasView, offset: CGPoint? = nil) {
+        let offset = offset ?? canvas.contentOffset
         guard paper.pattern != .blank, Board.magnification.contains(canvas.zoomScale),
               canvas.contentOffset.x.isFinite, canvas.contentOffset.y.isFinite else { return }
-        guard origin != canvas.contentOffset || zoom != canvas.zoomScale else { return }
-        origin = canvas.contentOffset
+        guard origin != offset || zoom != canvas.zoomScale else { return }
+        origin = offset
         zoom = canvas.zoomScale
         setNeedsDisplay()
     }
