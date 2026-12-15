@@ -41,7 +41,7 @@ try{
         const page=await browser.newPage({locale,viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
         const errors=[];page.on('pageerror',err=>errors.push(err.message));
         try{
-          await page.goto(url);
+          await page.goto(url+'open.html');
           await page.getByRole('heading',{name:login,exact:true}).waitFor();
           assert.equal(await page.locator('html').getAttribute('lang'),language);
           const manifest=await page.locator('link[rel=manifest]').getAttribute('href');

@@ -427,6 +427,11 @@ const releases=[
     '边写边录，点笔迹回听',
     '现在可以在网页个人画板点麦克风，留下有波形的录音卡。下载中英语音包后，可开启实时字幕、搜索文稿或点句子回听。设备无法生成总结时显示原文摘录。录音和文稿只留在此浏览器，请导出整个画布备份。'
   ],
+  [
+    '2026-12-14-public-pages',
+    '公开首页、隐私政策和服务条款',
+    '首页以前会载入画板。现在可以直接阅读应用介绍、隐私政策和服务条款，无需登录或启用 JavaScript。隐私政策说明 Google 登录、Drive 画板同步、Notability 只读导入和数据删除方式。试写和政策批注仍可通过独立链接访问。'
+  ],
 ] as const;
 
 export const newestRelease=releasePrefix+releases.at(-1)![0]+'-title';
@@ -441,7 +446,7 @@ export function releaseNotes(legacy=false):TextItem[] {
     y+=lines*size*1.5+10;
   }
   block('title','画布更新记录',32);
-  block('date',legacy?'2026 年 12 月 10 日':'2026 年 12 月 12 日',15,'#506580');
+  block('date',legacy?'2026 年 12 月 10 日':'2026 年 12 月 14 日',15,'#506580');
   for(const [id,title,body] of legacy?releases:[...releases].reverse()){
     y+=16;block(id+'-title',title,23);block(id+'-body',body,17);
   }
