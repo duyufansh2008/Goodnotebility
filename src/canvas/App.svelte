@@ -22,7 +22,7 @@
   import {rotatedBounds} from './rotation';
   import type {Hit,LocalSearch} from '../search/types';
   import type {Box} from '../ink/ink';
-  import {pdfAnchor} from '../documents/pdf-ink';
+  import {pdfAnchor,annotationBounds} from '../documents/pdf-ink';
   import BookReader from '../documents/BookReader.svelte';
   import {spreadFrame} from '../documents/book-spread';
   import MediaLayer from '../documents/MediaLayer.svelte';
@@ -172,6 +172,19 @@
   let lasso=$state(false), lassoStrokes=$state.raw<Stroke[]>([]);
   let inkPreview:{source:Stroke[];overlay:ReturnType<typeof previewInk>}|undefined;
   let previewBox=$state.raw<import('../ink/ink').Box>();
+  function replayInkBounds(id:string){
+    const stroke=engine.scene.bookInk.get(id),anchor=stroke?.book;
+    if(!stroke || !anchor)return engine.scene.entries.get(id)?.box;
+    const doc=documents.find(item=>item.id===anchor.id);
+    if(!doc)return;
+    if(doc.kind==='epub'){
+      const first=reader?.currentPage();
+      if(activeBook?.id!==doc.id || first===undefined || (anchor.page!==first && anchor.page!==first+1))return;
+      return annotationBounds(stroke,spreadFrame(doc));
+    }
+    const frame=visibleFrames(doc,turns.get(doc.id)).find(item=>item.index+1===anchor.page);
+    if(frame)return annotationBounds(stroke,pdfAnchor(frame));
+  }
   const inkBox=$derived(lassoBounds(lassoStrokes));
   const groupedInk=$derived(!!lassoStrokes[0]?.group && lassoStrokes.every(s=>s.group===lassoStrokes[0].group));
   const activeSlot=$derived(filesOpen ? tools.length : lasso?tools.length+2 : selecting?tools.length+(temporary?0:1):tools.findIndex(t=>t.id===tool));
@@ -1165,7 +1178,7 @@
   <canvas class="paper" bind:this={canvas} class:ready={loaded} class:readonly class:typing={!selecting && tool==='text'} class:selecting tabindex={selecting || demo ? 0 : undefined} aria-label={selecting?tr("选择文字或表格，左右键切换块，回车编辑，Delete 删除。"):demo?.title ?? tr("无限画布，鼠标或笔书写，单指平移，双指缩放。")}></canvas>
   <div bind:this={cursor} class="nib-cursor" aria-hidden="true" hidden><i class="barrel-shadow"></i><i class="tip-outline"></i></div>
   {#if personalPaper && loaded}
-    <VoicePanel bind:this={voicePanel} bind:active={voiceActive} {camera} {documents} save={saveVoice} notice={message} inkBox={id=>engine.scene.entries.get(id)?.box}/>
+    <VoicePanel bind:this={voicePanel} bind:active={voiceActive} {camera} {documents} save={saveVoice} notice={message} inkBox={replayInkBounds}/>
   {/if}
   {#if highlight}
     <div class="search-mark" aria-hidden="true" style:left={(highlight.x-camera.x)*camera.zoom-5+'px'} style:top={(highlight.y-camera.y)*camera.zoom-5+'px'}

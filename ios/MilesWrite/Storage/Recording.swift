@@ -123,7 +123,15 @@ final class AudioCapture: @unchecked Sendable {
     var onError: (@Sendable (String) -> Void)?
     var speech: AsyncThrowingStream<[Float], Error>.Continuation?
 
-    init(directory: URL) { self.directory = directory }
+    private let frameLimit: Int
+    static func frameBudget(existing: Double) -> Int {
+        guard existing.isFinite else { return 0 }
+        return Int((min(43200, max(0, 86400 - existing)) * rate).rounded(.down))
+    }
+    init(directory: URL, existing: Double = 0) {
+        self.directory = directory
+        frameLimit = Self.frameBudget(existing: existing)
+    }
 
     func start() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -178,6 +186,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         if let error { throw error }
         guard result != .error else { throw RecordingError("音频转换失败") }
+        output.frameLength = min(output.frameLength, AVAudioFrameCount(max(0, frameLimit - frames)))
         guard output.frameLength > 0, let floats = output.floatChannelData else { return }
         if file == nil {
             let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
@@ -199,7 +208,11 @@ final class AudioCapture: @unchecked Sendable {
             speech.finish(throwing: RecordingError("实时转写暂时跟不上，录音仍在保存。结束后可重新转写。"))
             self.speech = nil
         }
-        if frames >= 12 * 3600 * 16000 { fail("已连续录制 12 小时，请开始下一条录音。") }
+        if frames >= frameLimit {
+            fail(frameLimit == Self.frameBudget(existing: 0) ?
+                String(localized: "已连续录制 12 小时，请开始下一条录音。") :
+                String(localized: "当前录音已达上限，请开始新录音。"))
+        }
     }
 
     func pause() { engine.pause() }
