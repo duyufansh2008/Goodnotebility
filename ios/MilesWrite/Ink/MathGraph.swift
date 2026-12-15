@@ -205,6 +205,14 @@ struct GraphLayer: Codable, Identifiable, Equatable {
     var openLeft = false
     var openRight = false
     var triangle: Bool?
+    var showEquation: Bool?
+    var showSamples: Bool?
+
+    var displayedEquation: String {
+        var unnamed = self
+        unnamed.label = ""
+        return unnamed.title
+    }
 
     var valid: Bool {
         if triangle == true && (kind != .spline || points.count != 3) { return false }
@@ -282,6 +290,10 @@ struct MathGraph: Codable, Equatable {
             item.hidden = true
             result.layers.append(item)
         }
+        for name in result.names where result.parameters[name] == nil {
+            result.parameters[name] = source.parameters[name]
+        }
+        result.reconcile()
         return result
     }
 
@@ -897,6 +909,8 @@ struct GraphProposal: Decodable {
             if let prior, !graph.layers.contains(where: { $0.id == prior.id }) {
                 layer.id = prior.id
                 layer.points = prior.points
+                layer.showEquation = prior.showEquation
+                layer.showSamples = prior.showSamples
                 layer.color = prior.color
                 layer.dashed = series.dashed ?? prior.dashed
                 layer.label = series.name ?? prior.label

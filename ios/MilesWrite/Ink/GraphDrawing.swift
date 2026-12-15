@@ -306,11 +306,17 @@ struct GraphDrawing {
                 last = pts.last
             }
             if layer.kind == .point || layer.kind == .note { last = layer.points.first.map(screen) }
-            if layer.kind == .point || (active && layer.kind != .sketch) || layer.kind == .segment {
+            if layer.kind == .point || (active && layer.kind != .sketch) || layer.kind == .segment
+                || (layer.kind == .spline && layer.showSamples == true) {
                 for point in layer.points { mark(screen(point), color, radius: active ? 5.6 : 4) }
             }
-            if let p = last, rect.contains(p), !layer.label.isEmpty || layer.kind == .point {
-                labels.append((layer.title, p, color))
+            if let p = last, rect.contains(p) {
+                if layer.showEquation == true, !layer.equation.isEmpty {
+                    let name = layer.label.isEmpty ? "" : layer.label + "  "
+                    labels.append((name + layer.displayedEquation, p, color))
+                } else if !layer.label.isEmpty || layer.kind == .point {
+                    labels.append((layer.title, p, color))
+                }
             }
         }
         if graph.intersections {

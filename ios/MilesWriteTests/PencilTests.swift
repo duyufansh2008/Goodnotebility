@@ -681,6 +681,32 @@ extension PencilTests {
         XCTAssertEqual(stored, source)
     }
 
+    @MainActor
+    func testLassoSketchModesPreserveSeparateTransformedInkAndEditableCircle() throws {
+        let points = (0...96).map { i -> PKStrokePoint in
+            let t = Double(i) * .pi / 48
+            return PKStrokePoint(location: CGPoint(x: 200 + 80 * cos(t), y: 230 + 80 * sin(t)),
+                timeOffset: Double(i) / 100, size: CGSize(width: 3, height: 3),
+                opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        let first = PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        let second = PKStroke(ink: PKInk(.pen, color: .blue), path: path,
+                              transform: CGAffineTransform(translationX: 190, y: 0), mask: nil)
+        let ink = PKDrawing(strokes: [first, second])
+        let graph = try XCTUnwrap(GraphSketch.selection(ink))
+        let proposal = try GraphSketch.preview(graph, only: nil, count: nil)
+        XCTAssertEqual(proposal.fits.map(\.shape), [.circle, .circle])
+        XCTAssertLessThan(try XCTUnwrap(proposal.fits.first?.center).x, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(proposal.fits.last?.center).x, 0)
+        let sampled = try GraphSketch.preview(graph, only: graph.layers[0].id, count: 24)
+        XCTAssertEqual(sampled.fits.first?.layer.points.count, 24)
+        XCTAssertEqual(sampled.graph.layers[1], graph.layers[1])
+        XCTAssertEqual(ink.strokes.count, 2)
+        let block = try proposal.graph.block(BoardBlock(kind: .image))
+        XCTAssertEqual(try XCTUnwrap(block.mathGraph), proposal.graph)
+    }
+
     func testGraphTutorKeepsEntireCurvesAndRespectsImplicitDomains() throws {
         var source = MathGraph()
         for count in [30, 128] {

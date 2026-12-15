@@ -117,7 +117,8 @@ struct AssistantPanel: View {
                 Button {
                     let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
                     let sketch = textOnly ? nil : focus?.image
-                    openGraph?(GraphLaunch(target:target,sketch:sketch,prompt:message,assistant:true))
+                    openGraph?(GraphLaunch(target: target, sketch: sketch,
+                        captured: textOnly ? nil : GraphSketch.selection(focus?.ink), prompt: message, assistant: true))
                 } label: {
                     Label(focus == nil ? "数学与经济学作图" : "AI 整理草图",systemImage:"chart.xyaxis.line")
                         .font(.subheadline.weight(.medium)).frame(minHeight:40)

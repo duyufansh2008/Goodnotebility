@@ -115,6 +115,7 @@
 		C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C715BB88D488990F8B713191 /* sherpa-onnx */; };
 		C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200017C7D247D2CB773B75F7 /* RecordingPanel.swift */; };
 		98B1ED095F67EC5FD3A0981F /* MathGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BF4708E2D9C6BC4C930835 /* MathGraph.swift */; };
+		54F88727B3A1804DD39B618D /* GraphSketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F0FCFFA6408A869327D65E /* GraphSketch.swift */; };
 		96996136C2BF41084A4F2687 /* GraphExpression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E8750F7362EA307C5A712D /* GraphExpression.swift */; };
 		5E458D09BBAB892F62AED56C /* GraphDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */; };
 		79A7FDEA1793EE1356BC9653 /* GraphStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */; };
@@ -248,6 +249,7 @@
 		900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceFiles.swift; sourceTree = "<group>"; };
 		91B283098834BA7E4931F92D /* CloudTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudTests.swift; sourceTree = "<group>"; };
 		45BF4708E2D9C6BC4C930835 /* MathGraph.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MathGraph.swift; sourceTree = "<group>"; };
+		21F0FCFFA6408A869327D65E /* GraphSketch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphSketch.swift; sourceTree = "<group>"; };
 		39E8750F7362EA307C5A712D /* GraphExpression.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphExpression.swift; sourceTree = "<group>"; };
 		E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphDrawing.swift; sourceTree = "<group>"; };
 		3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphStudio.swift; sourceTree = "<group>"; };
@@ -631,6 +633,7 @@
 				C3032B6107B18520E6B28A3F /* InkModelShape.swift */,
 				092F70354A2B641877EC8DA3 /* InkRecognition.swift */,
 				45BF4708E2D9C6BC4C930835 /* MathGraph.swift */,
+				21F0FCFFA6408A869327D65E /* GraphSketch.swift */,
 				39E8750F7362EA307C5A712D /* GraphExpression.swift */,
 				E5FF97A7F89A54C538CD8E49 /* GraphDrawing.swift */,
 				3C5CF8B68FE321958693F7A1 /* GraphStudio.swift */,
@@ -924,6 +927,7 @@
 				52374A3AD57C39BA3EFAA87C /* SettingsTutorial.swift in Sources */,
 				BA4D4C9A24FB1A4F732BFE3C /* InkRecognition.swift in Sources */,
 				98B1ED095F67EC5FD3A0981F /* MathGraph.swift in Sources */,
+				54F88727B3A1804DD39B618D /* GraphSketch.swift in Sources */,
 				96996136C2BF41084A4F2687 /* GraphExpression.swift in Sources */,
 				5E458D09BBAB892F62AED56C /* GraphDrawing.swift in Sources */,
 				79A7FDEA1793EE1356BC9653 /* GraphStudio.swift in Sources */,
@@ -989,7 +993,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1074,7 +1078,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1157,7 +1161,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1177,7 +1181,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1195,7 +1199,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1215,7 +1219,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1236,7 +1240,7 @@
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1266,7 +1270,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.7.5;
+				MARKETING_VERSION = 1.7.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

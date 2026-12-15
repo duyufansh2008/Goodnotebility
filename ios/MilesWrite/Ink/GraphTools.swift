@@ -158,6 +158,14 @@ struct GraphLayerSheet: View {
                             "仅显示线段",
                             isOn: Binding(get: { item.kind == .segment }, set: { item.kind = $0 ? .segment : .line }))
                     }
+                    if !item.equation.isEmpty {
+                        Toggle("图上显示公式", isOn: Binding(
+                            get: { item.showEquation == true }, set: { item.showEquation = $0 }))
+                    }
+                    if item.kind == .spline, item.triangle != true {
+                        Toggle("显示采样点", isOn: Binding(
+                            get: { item.showSamples == true }, set: { item.showSamples = $0 }))
+                    }
                     Toggle("虚线", isOn: $item.dashed)
                     HStack {
                         ForEach(0..<7, id: \.self) { n in

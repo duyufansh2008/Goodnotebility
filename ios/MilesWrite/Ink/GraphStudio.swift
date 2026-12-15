@@ -175,7 +175,8 @@ struct GraphStudio: View {
             }
             .sheet(isPresented: $aiOpen) {
                 GraphTutorSheet(
-                    account: account, graph: graph, image: tutorImage(box), apply: accept, prompt: launch.prompt)
+                    account: account, graph: graph, image: tutorImage(box), captured: launch.captured,
+                    selected: selected, ratio: box.width / max(1, box.height), apply: accept, prompt: launch.prompt)
             }
             .sheet(item: $editLayer) { item in GraphLayerSheet(item: item) { update($0) } }
             .sheet(isPresented: $layersOpen) { layers }
@@ -667,6 +668,7 @@ struct GraphStudio: View {
     private func accept(_ next: MathGraph, _ preserve: Bool) -> Bool {
         guard change(preserve ? next.preservingDrafts(from: graph) : next) else { return false }
         clear()
+        selected = graph.layers.last(where: { !$0.hidden })?.id
         tool = .edit
         return true
     }

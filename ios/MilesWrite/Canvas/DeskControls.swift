@@ -446,7 +446,8 @@ extension WritingDesk {
                 Menu {
                     Button("AI 整理草图",systemImage:"wand.and.stars") {
                         if let focus = TutorFocus(selectedInk) {
-                            graphLaunch = GraphLaunch(sketch:focus.selectionImage,assistant:true)
+                            graphLaunch = GraphLaunch(sketch: focus.selectionImage,
+                                captured: GraphSketch.selection(focus.ink), assistant: true)
                         }
                     }
                     Button("加入题目本", systemImage: "book.pages") {

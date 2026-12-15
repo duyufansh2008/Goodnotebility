@@ -35,7 +35,69 @@ import CoreGraphics
         precondition(GraphSnap(graph, view: view).hit(.init(2.63, 0.1))?.point == GraphPoint(2.5, 0))
     }
 
+    static func checkSketches() throws {
+        let shape = (0...150).map { i -> GraphPoint in
+            let t = 2 * Double.pi * pow(Double(i) / 150, 1.7)
+            let r = 3.0 + 0.065 * sin(7 * t)
+            return .init(2 + r*cos(t), -1 + r*sin(t))
+        }
+        let circle = GraphLayer(kind: .sketch, points: shape, color: 3)
+        let original = MathGraph(layers: [circle])
+        let fit = try GraphSketch.preview(original, only: nil, count: nil)
+        let result = fit.fits[0]
+        precondition(result.shape == .circle && result.layer.equation == "(x-2)^2+(y+1)^2=9")
+        precondition(result.center == .init(2,-1) && result.radii == .init(3,3))
+        precondition(result.layer.color == circle.color && result.layer.showEquation == true)
+        precondition(fit.graph.layers[0].hidden && !fit.overlay().layers[0].hidden)
+        precondition(original.layers == [circle] && fit.graph.layers[0].points == shape)
+        let saved = try GraphArchive(fit.graph)
+        precondition(saved.graph == fit.graph)
+        let echoed = try GraphProposal.read(fit.graph.tutorPayload().text, base: fit.graph).0
+        precondition(echoed.layers[0].showEquation == true)
+        let view = GraphViewport(fit.graph, .init(width: 640, height: 480))
+        precondition(GraphFunction(result.layer, fit.graph)!.hitsContour(GraphPoint(5,-1), in: view))
+        for n in [12,24,48] {
+            let traced = try GraphSketch.preview(original, only: circle.id, count: n)
+            let line = traced.fits[0].layer
+            precondition(line.kind == .spline && line.points.count == n && line.showSamples == true)
+            precondition(line.points.first == shape.first && line.points.last == shape.last)
+            precondition(line.points.allSatisfy { abs($0.distance(.init(2,-1))-3) < 0.08 })
+        }
+        let elongated = GraphLayer(kind: .sketch, points: shape.reversed().map { GraphPoint($0.x*1.8,$0.y) })
+        let oval = GraphSketch.recognize(elongated)
+        precondition(oval?.shape == .ellipse && oval!.layer.valid)
+        let arc = GraphLayer(kind: .sketch, points: Array(shape.suffix(52)))
+        precondition(GraphSketch.recognize(arc)?.shape != .circle)
+        let box = [GraphPoint(-2,-2),GraphPoint(2,-2),GraphPoint(2,2),GraphPoint(-2,2),GraphPoint(-2,-2)]
+        let cornered = GraphLayer(kind: .sketch, points: GraphSketch.resample(box, count: 101))
+        precondition(GraphSketch.recognize(cornered) == nil)
+        let scribble = GraphLayer(kind: .sketch, points: shape + shape)
+        precondition(GraphSketch.recognize(scribble) == nil)
+        let point = GraphLayer(kind: .sketch, points: [.init(0,1), .init(0,1)])
+        precondition(GraphSketch.recognize(point) == nil)
+        let parabola = GraphLayer(kind: .sketch, points: (-50...50).map {
+            let x = Double($0)/25
+            return GraphPoint(x,2-x*x)
+        })
+        let quadratic = GraphSketch.recognize(parabola)
+        precondition(quadratic?.shape == .parabola && quadratic!.layer.points[0].distance(.init(0,2)) < 0.01)
+        let line = GraphLayer(kind: .sketch, points: [.init(1,1), .init(1.01,2), .init(1.02,4)])
+        precondition(GraphSketch.recognize(line)?.layer.kind == .segment)
+        let mixed = MathGraph(layers: [circle, cornered, line])
+        let partial = try GraphSketch.preview(mixed, only: nil, count: nil)
+        precondition(partial.skipped == 1 && partial.graph.layers[1] == cornered && partial.fits.count == 2)
+        let single = try GraphSketch.preview(mixed, only: line.id, count: nil)
+        precondition(single.graph.layers.first == circle && single.fits.count == 1)
+        let hidden = GraphLayer(kind: .formula, text: "y=k*x", hidden: true)
+        let slider = GraphParameter(value: 2, min: 0, max: 4, step: 0.01)
+        let secret = MathGraph(layers: [line, hidden], parameters: ["k": slider])
+        let suggestion = try GraphProposal.read(#"{"series":[{"equation":"y=x"}]}"#, base: secret).0
+        let preserved = suggestion.preservingDrafts(from: secret)
+        precondition(preserved.valid && preserved.parameters["k"] == slider)
+    }
+
     static func main() throws {
+        try checkSketches()
         for prompt in ["画一条过原点的直线", "畫一條過原點的直線", "画1条过原点的直线", "a line through the origin"] {
             precondition(GraphRule.needsLineData(prompt))
         }
