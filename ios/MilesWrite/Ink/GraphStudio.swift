@@ -781,20 +781,14 @@ struct GraphStudio: View {
     private func nearest(_ p: GraphPoint, view: GraphViewport) -> GraphLayer? {
         graph.layers.reversed().first { layer in
             guard !layer.hidden else { return false }
-            if let f = GraphFunction(layer, graph) {
-                if layer.kind == .line || layer.kind == .segment {
-                    guard let ends = f.paths(view).first else { return false }
-                    return p.distance(toSegmentFrom: ends[0], to: ends[1]) * view.scale < 18
-                }
-                if f.rule.axis == .implicit { return f.hitsContour(p, in: view) }
-                return f.at(f.rule.axis == .vertical ? p.y : p.x).distance(p) * view.scale < 18
-            }
+            if let f = GraphFunction(layer, graph) { return f.hitsContour(p, in: view) }
             if layer.kind == .sketch || layer.kind == .spline {
-                if layer.triangle == true, let a = layer.points.first, let b = layer.points.last,
-                   p.distance(toSegmentFrom: a, to: b) * view.scale < 18 { return true }
-                return zip(layer.points, layer.points.dropFirst()).contains {
-                    p.distance(toSegmentFrom: $0.0, to: $0.1) * view.scale < 18
-                }
+                var points = layer.points.map(view.screen)
+                if layer.triangle == true, let first = points.first { points.append(first) }
+                let line = GraphDrawing(graph: graph, size: view.size)
+                    .path(points, spline: layer.kind == .spline && layer.triangle != true)
+                let target = line.copy(strokingWithWidth: 36, lineCap: .round, lineJoin: .round, miterLimit: 10)
+                return target.contains(view.screen(p))
             }
             return layer.points.contains { $0.distance(p) * view.scale < 18 }
         }

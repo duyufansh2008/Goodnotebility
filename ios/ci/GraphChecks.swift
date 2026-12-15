@@ -136,6 +136,24 @@ import CoreGraphics
         let semicircle = GraphFunction(half, graph)!
         precondition(!semicircle.hitsContour(GraphPoint(-3, 0), in: view))
         precondition(semicircle.hitsContour(GraphPoint(3, 0), in: view))
+        precondition(formula("y=100x").hitsContour(GraphPoint(0.1, 0), in: view))
+        precondition(formula("x=100y").hitsContour(GraphPoint(0, 0.1), in: view))
+        precondition(!formula("y=100x").hitsContour(GraphPoint(1, 0), in: view))
+        precondition(!formula("y=1/x").hitsContour(GraphPoint(0, 0), in: view))
+        var slider = MathGraph()
+        slider.layers = [GraphLayer(kind: .formula, text: "y=k*x")]
+        slider.parameters["k"] = GraphParameter(value: 1, min: 0, max: 2, step: 0.01)
+        let echoed = try GraphProposal.read(slider.tutorPayload().text, base: slider).0
+        precondition(slider == echoed)
+        func moved(_ value: Int) throws -> GraphParameter {
+            let response = #"{"series":[{"equation":"y=k*x"}],"values":{"k":\#(value)}}"#
+            return try GraphProposal.read(response, base: slider).0.parameters["k"]!
+        }
+        let widened = try moved(-3)
+        precondition(widened == GraphParameter(value: -3, min: -3, max: 2, step: 0.01))
+        let largeValue = try moved(99_999_999)
+        precondition(largeValue.valid && largeValue.max == 99_999_999 && largeValue.min == 0)
+        precondition((try? moved(100_000_001)) == nil)
         var crowded = MathGraph()
         for i in 0..<12 {
             let points = (0..<128).map { GraphPoint(Double($0) / 5, Double(i)) }

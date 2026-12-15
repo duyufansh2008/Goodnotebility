@@ -55,7 +55,7 @@ struct GraphDrawing {
             red: CGFloat(n >> 16) / 255, green: CGFloat((n >> 8) & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
     }
 
-    private func path(_ pts: [CGPoint], spline: Bool = false) -> CGPath {
+    func path(_ pts: [CGPoint], spline: Bool = false) -> CGPath {
         let p = CGMutablePath()
         guard let start = pts.first else { return p }
         p.move(to: start)

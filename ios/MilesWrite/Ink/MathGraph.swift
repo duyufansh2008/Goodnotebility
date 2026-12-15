@@ -580,15 +580,20 @@ extension GraphFunction {
     }
 
     func hitsContour(_ point: GraphPoint, in view: GraphViewport) -> Bool {
-        let radius = 14 / view.scale
-        if let lower = layer.lower, point.x + radius < lower { return false }
-        if let upper = layer.upper, point.x - radius > upper { return false }
-        var hit = false
-        contours(view) { points, fill in
-            guard !hit, !fill else { return }
-            hit = zip(points, points.dropFirst()).contains {
+        let radius = (rule.axis == .implicit ? 14.0 : 18.0) / view.scale
+        let coordinate = rule.axis == .vertical ? point.y : point.x
+        if let lower = layer.lower, coordinate + radius < lower { return false }
+        if let upper = layer.upper, coordinate - radius > upper { return false }
+        func near(_ points: [GraphPoint]) -> Bool {
+            zip(points, points.dropFirst()).contains {
                 point.distance(toSegmentFrom: $0.0, to: $0.1) < radius
             }
+        }
+        // Measure each branch separately so a pole cannot create a selectable bridge.
+        if rule.axis != .implicit { return paths(view).contains(where: near) }
+        var hit = false
+        contours(view) { points, fill in
+            if !hit && !fill { hit = near(points) }
         }
         return hit
     }
@@ -812,8 +817,15 @@ struct GraphProposal: Decodable {
         graph.layers.append(contentsOf: retained)
         graph.reconcile()
         for (key, n) in plan.values ?? [:] {
-            guard graph.parameters[key] != nil else { throw invalid }
-            graph.parameters[key] = GraphParameter(value: n, min: min(n, -10), max: max(n, 10))
+            guard var parameter = graph.parameters[key], n.isFinite, abs(n) <= 1e8 else { throw invalid }
+            parameter.value = n
+            parameter.min = min(parameter.min, n)
+            parameter.max = max(parameter.max, n)
+            // Retain the user's step unless the expanded range exceeds the slider limit.
+            let span = parameter.max - parameter.min
+            if span / parameter.step > 1e7 { parameter.step = (span / 1e7).nextUp }
+            guard parameter.valid else { throw invalid }
+            graph.parameters[key] = parameter
         }
         if let tax = plan.unitTax {
             guard GraphMarket(graph, tax: tax) != nil else { throw invalid }
