@@ -52,6 +52,36 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var practiceScope: String?
     private var questionCards = [String: TutorMistake]()
     private var questionMatches: Set<String>?
+    private var questionButtons = [String: UIButton]()
+
+    // The object hosts sit below PencilKit and intentionally ignore touches.
+    // Put just the disclosure control above the canvas in screen coordinates.
+    private func positionQuestionButton(_ id: String, layer: UIView, depth: Int) {
+        let button: UIButton
+        if let existing = questionButtons[id] { button = existing }
+        else {
+            button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
+            button.accessibilityLabel = String(localized: "展开题目")
+            button.accessibilityIdentifier = "expand-" + id
+            button.backgroundColor = UIColor.secondarySystemGroupedBackground.withAlphaComponent(0.94)
+            button.layer.cornerRadius = 15
+            button.addAction(UIAction { [weak self] _ in
+                guard let self, !self.inkBusy, self.questionCards[id] != nil,
+                      self.questionMatches?.contains(id) != false else { return }
+                self.selected = id
+                self.openSelected = true
+            }, for: .primaryActionTriggered)
+            view.addSubview(button)
+            questionButtons[id] = button
+        }
+        let z = max(0.01, canvas.zoomScale)
+        let inset = max(24 / z, 25)
+        button.bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
+        button.center = layer.convert(CGPoint(x: layer.bounds.maxX - inset, y: layer.bounds.maxY - inset), to: view)
+        button.layer.zPosition = 20 + CGFloat(depth)
+        button.isHidden = layer.isHidden || layer.bounds.width * z < 90 || layer.bounds.height * z < 60
+    }
     var onSavedBlocks: (([BoardBlock]) -> Void)?
     private var editedBlocks = Set<String>()
     var recognizesQuestionsSince = Date()
@@ -1169,6 +1199,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            let index = blocks.firstIndex(where: { $0.id == moving.id }), !indices.contains(index) {
             indices.append(index)
         }
+        if let questionMatches {
+            indices.removeAll { questionCards[blocks[$0].id] != nil && !questionMatches.contains(blocks[$0].id) }
+        }
         var result = indices.map { ($0, blocks[$0]) }
         if let recordingDraft { result.append((blocks.count, recordingDraft)) }
         return result
@@ -1213,6 +1246,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             layer.center = CGPoint(x: rect.midX * z - worldOffset.x, y: rect.midY * z - worldOffset.y)
             layer.transform = CGAffineTransform(rotationAngle: current.rotation)
                 .scaledBy(x: z * rect.width / item.frame.width, y: z * rect.height / item.frame.height)
+            if questionCards[item.id] != nil { positionQuestionButton(item.id, layer: layer, depth: depth) }
             if (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
                 if activeSurface == nil {
                     let host: UIViewController
@@ -1235,6 +1269,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func unload(_ id: String) {
+        questionButtons.removeValue(forKey: id)?.removeFromSuperview()
         pdfPages.unload(id)
         if activeSurface?.id == id { stopSurface() }
         if let host = hosts.removeValue(forKey: id) {
@@ -1253,6 +1288,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // document only contains the geometry and the user's own ink / notes.
     func filterQuestions(_ matching: Set<String>?) {
         questionMatches = matching
+        positionObjects()
         for id in Array(hosts.keys) where questionCards[id] != nil { refresh(id) }
     }
 
@@ -1341,6 +1377,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === trace {
+            if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
             // Ignore palm and navigation touches *before* the recognizer starts.
             // A rejected finger must not fail the next Pencil contact.
             guard touch.type == .pencil || (touch.type == .direct && trace.includeFinger && !trace.pencilInContact),

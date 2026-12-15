@@ -329,6 +329,7 @@ extension TutorMistakeStore {
                 if let id = event.follows, let target = try ledger.seen("turn-" + id.uuidString).flatMap(UUID.init(uuidString:)) {
                     previous = try ledger.cards(id: target).first
                 }
+                if event.follows != nil && previous == nil { continue }
                 if previous == nil { previous = try ledger.cards(id: incoming.id).first }
                 var next = previous ?? incoming
                 if let previous {

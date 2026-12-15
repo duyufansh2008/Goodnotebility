@@ -19,7 +19,11 @@ private enum QuestionText {
 enum QuestionFilter: String, CaseIterable {
     case all = "全部", wrong = "错题", check = "待确认", unanswered = "待作答", learning = "学习中"
     case corrected = "已订正", correct = "已答对", mastered = "已掌握", starred = "收藏", due = "待复习", past = "曾错过"
+    case screened = "待筛选"
     func includes(_ card: TutorMistake, at now: Date) -> Bool {
+        let uncertain = QuestionIntake.needsScreening(card)
+        if self == .screened { return uncertain }
+        guard !uncertain else { return false }
         switch self {
         case .all: true
         case .wrong: card.state == .wrong
@@ -43,29 +47,31 @@ struct QuestionTile: View {
                 Spacer(minLength: 4)
                 if card.starred == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
                 if card.locked == true { Image(systemName: "lock") }
-                Text(verbatim: card.topic).lineLimit(1).foregroundStyle(QuestionText.secondary)
+                Text(verbatim: QuestionIntake.display(card.topic)).lineLimit(1).truncationMode(.tail).foregroundStyle(QuestionText.secondary)
             }.font(.subheadline.weight(.medium))
-            Text(verbatim: card.prompt).font(.body.weight(.medium)).lineSpacing(3).lineLimit(picture == nil ? 5 : 2)
+            Text(verbatim: QuestionIntake.display(card.prompt)).font(.system(size: 17, weight: .medium)).lineSpacing(2).lineLimit(picture == nil ? 6 : 3).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
             if let picture {
-                Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 88).accessibilityLabel("圈选笔迹")
+                Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 82, alignment: .leading).accessibilityLabel("圈选笔迹")
             }
             Spacer(minLength: 0)
             HStack {
                 Text(verbatim: [card.subject, card.tag].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                 Spacer()
                 if let page = card.origin.page { Text("第 \(page + 1) 页") }
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                Color.clear.frame(width: 30, height: 20)
             }.font(.caption).foregroundStyle(QuestionText.secondary).lineLimit(1)
         }
-        .padding(18)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .overlay(Rectangle().stroke(Color(uiColor: .separator), lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .task(id: card.hasPicture) {
+        .task(id: card.id.uuidString + String(describing: card.hasPicture) + card.prompt) {
             guard let scope, card.hasPicture == true else { picture = nil; return }
             if let bytes = try? await TutorMistakeStore.shared.picture(scope, id: card.id), !Task.isCancelled {
-                picture = Documents.thumbnail(bytes, maxPixel: 700)
+                let decoded = await Task.detached(priority: .utility) { Documents.thumbnail(bytes, maxPixel: 700) }.value
+                if !Task.isCancelled { picture = decoded }
             }
         }
     }
@@ -194,6 +200,8 @@ struct QuestionBoard: View {
                         Text("在这里写下解法").font(.title3.weight(.semibold))
                         if automatic { Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(QuestionText.secondary) }
                     }.multilineTextAlignment(.center).padding().allowsHitTesting(false)
+                } else if loaded && matches.isEmpty && filter == .all && !cards.isEmpty {
+                    Text("旧的疑似误收内容在「待筛选」中").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 } else if matches.isEmpty && filter != .all {
                     Text("暂无符合条件的题目").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 }
@@ -253,7 +261,7 @@ struct QuestionBoard: View {
                 ForEach(QuestionFilter.allCases, id: \.self) { value in
                     Button {
                         filter = value
-                        update(cards, filter: value, jump: value != .all)
+                        update(cards, filter: value, jump: true)
                     } label: {
                         HStack(spacing: 5) {
                             Text(LocalizedStringKey(value.rawValue))
@@ -283,6 +291,9 @@ struct QuestionBoard: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if let selected {
+                    if filter == .screened {
+                        Button("保留题目") { confirm(selected) }.frame(minHeight: 44)
+                    }
                     Button("复习") { presentCard(selected) }.frame(minWidth: 48, minHeight: 44)
                     Button("编辑") { presentCard(selected, edit: true) }.frame(minWidth: 48, minHeight: 44)
                     QuestionDeleteButton(card: selected) { delete(selected) }
@@ -371,9 +382,10 @@ struct QuestionBoard: View {
 
     private var catalog: some View {
         List {
+            let names = Dictionary(library.books.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             let visible = matches.filter { card in
                 query.isEmpty || [card.prompt, card.topic, card.reason, card.subject ?? "", card.tag ?? "",
-                                  library.books.first(where: { $0.id == card.book })?.name ?? ""]
+                                  names[card.book] ?? ""]
                     .contains { $0.localizedStandardContains(query) }
             }
             if visible.isEmpty { ContentUnavailableView("暂无符合条件的题目", systemImage: "magnifyingglass") }
@@ -471,6 +483,16 @@ struct QuestionBoard: View {
         }
     }
 
+    private func confirm(_ item: TutorMistake) {
+        Task {
+            guard let full = try? await store.detail(scope, id: item.id), leased, library.workspace == scope else { return }
+            var kept = full
+            kept.confirmedQuestion = true
+            filter = .all
+            save(previous: full, next: kept)
+        }
+    }
+
     private func delete(_ preview: TutorMistake) {
         guard !saving, leased, library.workspace == scope, !account.workspaceLocked else { return }
         Task {
@@ -490,6 +512,7 @@ struct QuestionBoard: View {
             defer { saving = false }
             do {
                 var card = next
+                if card != nil { card?.confirmedQuestion = true }
                 if card?.provider == nil, let route = try? TutorRoute(account: account),
                    let memory = try? TutorMemory.load(route.memoryKey), memory.enabled, memory.automatic != false {
                     card?.provider = route.providerID
@@ -514,6 +537,9 @@ struct QuestionBoard: View {
             let list = try await store.previews(scope)
             guard leased && library.workspace == scope else { return }
             update(list, filter: filter)
+            if !loaded, let first = matches.first, !board.blocks.contains(where: {
+                $0.frame.intersects(board.visible) && lookup[$0.id]?.id != nil && lookup[$0.id].map({ filter.includes($0, at: Date()) }) == true
+            }) { focus(first) }
             loaded = true
         } catch { self.error = error.localizedDescription }
     }
@@ -526,7 +552,8 @@ struct QuestionBoard: View {
         }
         let filtered = list.filter { filter.includes($0, at: now) }
         matches = filtered
-        let ids = filter == .all ? nil : Set(filtered.map(\.faceID))
+        let ids = Set(filtered.map(\.faceID))
+        if let selected = board.selected, !ids.contains(selected) { board.selected = nil }
         if jump { board.filterQuestions(ids) }
         else { board.displayQuestions(list, matching: ids) }
         if jump {

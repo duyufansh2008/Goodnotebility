@@ -52,7 +52,7 @@ struct InkPalette: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             controls.fixedSize(horizontal: false, vertical: true)
-            ScrollView { controls }.scrollBounceBehavior(.basedOnSize)
+            ScrollView { controls }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(width: width).deskGlass(radius: 24)
@@ -76,18 +76,23 @@ struct InkPalette: View {
         .accessibilityHidden(true)
     }
 
+    // Snap the stored value, leaving the track continuous. Discrete system
+    // sliders draw a second band of closely spaced tick marks on iPadOS.
+    private func snapped(_ source: Binding<CGFloat>, step: CGFloat) -> Binding<CGFloat> {
+        Binding(get: { source.wrappedValue }, set: { source.wrappedValue = ($0 / step).rounded() * step })
+    }
+
     private var controls: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 preview
-                Slider(value: size, in: limits, step: tool == .pen ? 0.1 : 1) {
+                Slider(value: snapped(size, step: tool == .pen ? 0.1 : 1), in: limits) {
                     Text("粗细")
                 } onEditingChanged: { if !$0 { dismiss() } }
                 .frame(height: 48)
                 .accessibilityValue(Text(Double(size.wrappedValue), format: .number.precision(.fractionLength(0...1))))
             }.padding(.bottom, 4)
             if tool != .eraser {
-                Divider()
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: width >= 196 ? 4 : 3), spacing: 0) {
                     ForEach(Array(swatches.enumerated()), id: \.element) { i, color in
                         let selected = ink.wrappedValue.lowercased() == color
@@ -125,7 +130,7 @@ struct InkPalette: View {
                 Divider()
                 HStack {
                     DeskIcon("angle")
-                    Slider(value: $settings.angle, in: 0...180, step: 1) { Text("荧光笔角度") } onEditingChanged: {
+                    Slider(value: snapped($settings.angle, step: 1), in: 0...180) { Text("荧光笔角度") } onEditingChanged: {
                         if !$0 { dismiss() }
                     }
                 }.frame(height: 44)

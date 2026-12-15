@@ -40,6 +40,7 @@ struct TutorMistake: Codable, Equatable, Identifiable {
     var tag: String?
     var provider: String?
     var locked: Bool?
+    var confirmedQuestion: Bool?
     var created: Date?
     var hasPicture: Bool?
     var extractedProblem: String?
@@ -366,6 +367,7 @@ private struct TutorMistakeEditor: View {
                 Button("保存") {
                     var card = TutorMistake(id: turn.id, book: book, bounds: turn.anchor, prompt: prompt.tutorTrim,
                                             reason: flashcard ? "" : reason.tutorTrim, solution: solution.tutorTrim)
+                    card.confirmedQuestion = true
                     card.topic = topic.tutorTrim
                     card.attempt = attempt.tutorTrim
                     let extraction = QuestionExtraction.parse(turn.answer).first
