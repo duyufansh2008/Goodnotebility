@@ -863,6 +863,22 @@ extension CloudTests {
 }
 
 extension CloudTests {
+    @MainActor
+    func testSnapshotPrefersSegmentsOnlyForMultipleBatches() throws {
+        let block = BoardBlock(kind: .text, text: "a")
+        let small = Board(blocks: [block])
+        let plain = try WebBoard.export(small, visible: .zero)
+        XCTAssertEqual(try WebBoard.export(small, visible: .zero, preferSegments: true), plain)
+        let signature = Data("MilesWrite/5\n".utf8)
+        XCTAssertTrue(try WebBoard.export(small, visible: .zero, forceVersion5: true).starts(with: signature))
+        let multi = Board(blocks: (0..<33).map { _ in BoardBlock(kind: .text, text: String(repeating: "x", count: 1000)) })
+        let snapshot = try WebBoard.export(multi, visible: .zero, preferSegments: true)
+        XCTAssertTrue(snapshot.starts(with: signature))
+        var counts = [Int]()
+        try CloudArchive.enumerate(snapshot) { counts.append($0.count) }
+        XCTAssertEqual(counts, [32, 1])
+    }
+
     func testMerkleCheckpointKeepsRetriesAndDeletionEquivalent() throws {
         func board(_ names:[String]) throws -> Data {
             let chunks = names.map { Data("[{\"id\":\"\($0)\",\"tool\":\"text\"}]".utf8) }

@@ -205,9 +205,9 @@ actor DriveSnapshotWorker {
         try Task.checkCancellation()
         let result: Data
         if scene.blocks.contains(where: { $0.kind == .sheet && $0.webPages?.first == nil }) {
-            result = try await WebBoard.export(scene, visible: visible, forceVersion5: true)
+            result = try await WebBoard.export(scene, visible: visible, preferSegments: true)
         } else {
-            result = try WebBoard.encode(scene, visible: visible, forceVersion5: true) { _ in throw WebBoardError.unsupported }
+            result = try WebBoard.encode(scene, visible: visible, preferSegments: true) { _ in throw WebBoardError.unsupported }
         }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
