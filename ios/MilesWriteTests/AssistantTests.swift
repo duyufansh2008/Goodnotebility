@@ -496,6 +496,15 @@ extension AssistantTests {
         XCTAssertEqual(result.proposal?["place"] as? Bool, false)
     }
 
+    func testContinuationPreservesWordAndParagraphBoundaries() throws {
+        let original = TutorInput(text: "q").continuing("The result is")
+        for tail in [" 42.", "\n\n## Details"] {
+            let bytes = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": tail]]]])
+            let part = try TutorProvider.parse(bytes, naming: false, catalogEnabled: false)
+            XCTAssertEqual(original.joined(part.answer), "The result is" + tail)
+        }
+    }
+
     func testInterleavedPhotoRequestsAndEmptyStreamTrailers() throws {
         var stream = TutorCompletion()
         func feed(_ delta: TutorJSON, finish: String? = nil) throws {
