@@ -393,13 +393,7 @@ struct GraphAnalysisSheet: View {
         Section("多项式分析") {
             Text(verbatim:"f′(x) = " + poly.derivative).font(.body.monospaced())
             Button("加入当前参数下的导函数") {
-                var layer = f.layer
-                layer.id = UUID()
-                layer.kind = .formula
-                layer.points = []
-                layer.text = "y="+poly.derivative
-                layer.label = "f′"
-                layer.color = (layer.color+1)%7
+                guard let layer = f.derivativeLayer(poly) else { return }
                 graph.layers.append(layer)
                 graph.reconcile()
             }.disabled(graph.layers.count >= 64 || graph.layers.filter { $0.kind == .formula }.count >= 16)

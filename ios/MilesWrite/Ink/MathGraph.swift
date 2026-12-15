@@ -159,6 +159,13 @@ struct GraphLayer: Codable, Identifiable, Equatable {
 }
 
 struct MathGraph: Codable, Equatable {
+    func outputSize(_ frame: CGRect) -> CGSize {
+        let w = frame.width, h = frame.height
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return CGSize(width: 1, height: 1) }
+        let scale = 1400 / max(w, h)
+        return CGSize(width: w * scale, height: h * scale)
+    }
+
     var version = 1
     var center = GraphPoint(0, 0)
     var width = 12.0
@@ -325,6 +332,25 @@ struct GraphFunction {
         return [[point(lo), point(hi)]]
     }
 
+    func derivativeLayer(_ polynomial: StudyPolynomial) -> GraphLayer? {
+        guard rule.axis == .horizontal, !rule.shaded else { return nil }
+        var result = layer
+        if layer.kind == .segment {
+            let a = layer.points[0].x, b = layer.points[1].x
+            result.lower = max(min(a, b), layer.lower ?? -.infinity)
+            result.upper = min(max(a, b), layer.upper ?? .infinity)
+            result.openLeft = !layer.includes(result.lower!)
+            result.openRight = !layer.includes(result.upper!)
+        }
+        result.id = UUID()
+        result.kind = .formula
+        result.points = []
+        result.text = "y=" + polynomial.derivative
+        result.label = "f′"
+        result.color = (layer.color + 1) % 7
+        return result.valid ? result : nil
+    }
+
     func paths(_ view: GraphViewport) -> [[GraphPoint]] {
         if layer.kind == .line || layer.kind == .segment { return straightPath(view) }
         let vertical = rule.axis == .vertical
@@ -351,12 +377,15 @@ struct GraphFunction {
                 flush()
                 return
             }
-            let continuous = u.isFinite && v.isFinite && mid.isFinite && abs(mid - (u + v) / 2) * view.scale < 0.5
+            let low = vertical ? view.left : view.bottom
+            let high = vertical ? view.right : view.top
+            let finite = u.isFinite && v.isFinite && mid.isFinite
+            let outside = max(u, v, mid) < low || min(u, v, mid) > high
+            // A fully offscreen edge may shade the entire visible strip.
+            let continuous = finite && ((outside && rule.shaded) || abs(mid - (u + v) / 2) * view.scale < 0.5)
             if !continuous {
                 if depth < 10 {
-                    let low = vertical ? view.left : view.bottom
-                    let high = vertical ? view.right : view.top
-                    if max(u, v, mid) < low || min(u, v, mid) > high {
+                    if finite && outside {
                         flush()
                         return
                     }

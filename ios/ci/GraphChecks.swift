@@ -27,6 +27,17 @@ import CoreGraphics
         ] {
             precondition((try? GraphRule(s)) == nil, s)
         }
+        for inequality in ["y>=-100*x^2-10", "x<=100*y^2+10"] {
+            let strips = formula(inequality).paths(view)
+            precondition(strips.count == 1 && strips[0].count > 2)
+        }
+        for frame in [CGRect(x: 0, y: 0, width: 100, height: 800), CGRect(x: 0, y: 0, width: 1200, height: 90)] {
+            let exported = GraphViewport(graph, graph.outputSize(frame))
+            precondition(abs(exported.top - GraphViewport(graph, frame.size).top) < 1e-9)
+        }
+        let segment = GraphFunction(GraphLayer(kind: .segment, points: [.init(1, 1), .init(0, 0)]), graph)!
+        let derivative = segment.derivativeLayer(StudyPolynomial(segment.rule.tree, segment.values, false)!)!
+        precondition(derivative.includes(0.5) && !derivative.includes(-1) && !derivative.includes(2))
         let anchor = CGPoint(x: 230, y: 301)
         for _ in 0..<20 {
             graph.navigate(size, anchor: anchor, to: anchor, factor: 1.7)

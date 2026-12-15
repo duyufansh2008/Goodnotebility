@@ -382,11 +382,6 @@ struct GraphPicture: View {
 }
 
 extension MathGraph {
-    func outputSize(_ frame: CGRect) -> CGSize {
-        let ratio = max(0.15, min(6, frame.height / max(1e-6, frame.width)))
-        let edge = 1400.0 / max(1, ratio)
-        return CGSize(width: edge, height: edge * ratio)
-    }
     func block(_ original: BoardBlock) throws -> BoardBlock {
         guard valid else { throw GraphError("请检查图形范围、公式和点数。") }
         var copy = original
