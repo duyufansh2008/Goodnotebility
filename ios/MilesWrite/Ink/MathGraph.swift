@@ -80,12 +80,102 @@ struct GraphViewport {
         let k = target / unit
         return (k <= 1 ? 1 : k <= 2 ? 2 : k <= 5 ? 5 : 10) * unit * factor
     }
-    func snapped(_ p: GraphPoint, graph: MathGraph) -> GraphPoint {
-        func snap(_ x: Double, step: Double) -> Double {
-            let rounded = (x / step).rounded() * step
-            return abs(x - rounded) * scale <= 9 ? rounded : x
+}
+
+// Compute landmark positions once per gesture. All distances are in editor
+// points, so a pen and a finger see the same targets after zooming.
+struct GraphSnap {
+    enum Target: String {
+        case point = "已有点", crossing = "交点", grid = "刻度", axis = "坐标轴"
+        case horizontal = "水平", vertical = "垂直", diagonal = "45°"
+    }
+    struct Hit {
+        let point: GraphPoint
+        let target: Target
+    }
+    private var landmarks: [Hit] = []
+    private let view: GraphViewport
+    private let dx: Double
+    private let dy: Double
+
+    init(_ graph: MathGraph, view: GraphViewport, excluding: UUID? = nil) {
+        self.view = view
+        dx = view.step(graph.piTicks, graph.tickX)
+        dy = view.step(false, graph.tickY)
+        for layer in graph.layers where !layer.hidden && layer.id != excluding && layer.kind != .sketch {
+            for p in layer.points where view.visible(p) {
+                landmarks.append(Hit(point: p, target: .point))
+            }
         }
-        return GraphPoint(snap(p.x, step: step(graph.piTicks, graph.tickX)), snap(p.y, step: step(false, graph.tickY)))
+        guard graph.intersections else { return }
+        let functions = graph.candidates.compactMap { GraphFunction($0, graph) }
+        let chosen = graph.crossingPair.map { pair in functions.filter { pair.contains($0.layer.id) } }
+            ?? Array(functions.prefix(8))
+        var seen = [GraphPoint]()
+        for (i, f) in chosen.enumerated() where f.layer.id != excluding {
+            for g in chosen.dropFirst(i + 1) where g.layer.id != excluding {
+                for p in f.crossings(g, view: view) where view.visible(p) {
+                    guard !seen.contains(where: { $0.distance(p) < 1e-7 }) else { continue }
+                    seen.append(p)
+                    landmarks.append(Hit(point: p, target: .crossing))
+                    if seen.count == 24 { return }
+                }
+            }
+        }
+    }
+
+    func hit(_ raw: GraphPoint, from anchor: GraphPoint? = nil, kind: GraphLayer.Kind? = nil) -> Hit? {
+        func valid(_ p: GraphPoint) -> Bool {
+            guard view.visible(p) else { return false }
+            guard let anchor else { return true }
+            if kind == .parabola { return abs(p.x - anchor.x) > 1e-8 && p.y != anchor.y }
+            return p.distance(anchor) > 1e-10
+        }
+        var closest: Hit?
+        var limit = 18 / view.scale
+        for item in landmarks where valid(item.point) {
+            let d = item.point.distance(raw)
+            if d < limit { limit = d; closest = item }
+        }
+        if let closest { return closest }
+        func snapped(_ number: Double, step: Double, origin: Double?) -> Double? {
+            let tick = (number / step).rounded() * step
+            guard abs(number - tick) * view.scale <= min(15, step * view.scale * 0.44),
+                  kind != .parabola || tick != origin else { return nil }
+            return tick
+        }
+        let x = snapped(raw.x, step: dx, origin: anchor?.x)
+        let y = snapped(raw.y, step: dy, origin: anchor?.y)
+        var point = GraphPoint(x ?? raw.x, y ?? raw.y)
+        var target: Target? = (x == nil && y == nil) ? nil : (x == 0 || y == 0 ? .axis : .grid)
+        if let a = anchor, kind == .line || kind == .segment {
+            let length = raw.distance(a)
+            let tolerance = min(12 / view.scale, length * 0.10)
+            let u = raw.x - a.x, v = raw.y - a.y
+            if abs(v) < tolerance {
+                point.y = a.y
+                target = .horizontal
+            } else if abs(u) < tolerance {
+                point.x = a.x
+                target = .vertical
+            } else if abs(abs(u) - abs(v)) / sqrt(2) < tolerance {
+                let sign = u * v < 0 ? -1.0 : 1.0
+                let shift: Double
+                if let x, abs(x - raw.x) < tolerance { shift = x - a.x }
+                else if let y, abs(y - raw.y) < tolerance { shift = (y - a.y) * sign }
+                else { shift = (u + sign * v) / 2 }
+                point = GraphPoint(a.x + shift, a.y + sign * shift)
+                target = .diagonal
+            }
+        }
+        guard let target, valid(point) else { return nil }
+        return Hit(point: point, target: target)
+    }
+}
+
+extension GraphViewport {
+    func visible(_ p: GraphPoint) -> Bool {
+        p.valid && p.x >= left && p.x <= right && p.y >= bottom && p.y <= top
     }
 }
 

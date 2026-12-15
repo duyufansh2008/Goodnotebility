@@ -84,10 +84,13 @@ struct GraphStudio: View {
     @State private var tool = GraphTool.edit
     @State private var draft: GraphLayer?
     @State private var firstPoint: GraphPoint?
+    @State private var contactStart: GraphPoint?
     @State private var handle: (Int, Int)?
     @State private var before: MathGraph?
     @State private var trace: GraphPoint?
-    @State private var snap = true
+    @AppStorage("graphSnapEnabled") private var snap = true
+    @State private var snapping: GraphSnap?
+    @State private var hit: GraphSnap.Hit?
     @State private var formula = ""
     @State private var input = ""
     @State private var formulaOpen = false
@@ -271,6 +274,14 @@ struct GraphStudio: View {
         }
         return GraphPicture(graph: shown, selected: selected, trace: trace, draft: preview)
             .frame(width: box.width, height: box.height)
+            .overlay(alignment: .topLeading) {
+                if let hit {
+                    let p = GraphViewport(graph, box.size).screen(hit.point)
+                    Circle().strokeBorder(.white, lineWidth: 4)
+                        .overlay { Circle().strokeBorder(Color.accentColor, lineWidth: 2) }
+                        .frame(width: 21, height: 21).position(p).allowsHitTesting(false)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 1.4) }
             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
@@ -322,7 +333,12 @@ struct GraphStudio: View {
                     action("slider.horizontal.3", "坐标与参数") { axesOpen = true }
                     action("function", "作图分析") { analysisOpen = true }
                     action("square.3.layers.3d", "图层") { layersOpen = true }
-                    action("square.grid.3x3", "吸附", active: snap) { snap.toggle() }
+                    action("square.grid.3x3", "吸附", active: snap) {
+                        snap.toggle()
+                        snapping = nil
+                        hit = nil
+                    }.accessibilityValue(snap ? Text("开启") : Text("关闭"))
+                        .accessibilityIdentifier("graph-snap")
                     action("circle.grid.cross", "显示交点", active: graph.intersections) {
                         var next = graph
                         next.intersections.toggle()
@@ -349,7 +365,13 @@ struct GraphStudio: View {
     }
     private var tools: some View {
         VStack(spacing: 6) {
-            if tool == .sketch, let item = selectedLayer, item.kind == .sketch {
+            if let hit {
+                HStack(spacing: 7) {
+                    Image(systemName: "scope")
+                    Text(LocalizedStringKey(hit.target.rawValue))
+                    Text(verbatim: hit.point.label).monospacedDigit()
+                }.font(.caption.weight(.medium)).foregroundStyle(.tint).padding(9).deskMaterial()
+            } else if tool == .sketch, let item = selectedLayer, item.kind == .sketch {
                 HStack(spacing: 16) {
                     Button("平滑并保留草图", systemImage: "pencil.and.outline") {
                         if let curve = item.smoothed(tolerance: graph.width / 240) {
@@ -383,7 +405,10 @@ struct GraphStudio: View {
                         Text("斜率未确定").font(.caption)
                     }
                 }.padding(10).deskMaterial()
-            } else if firstPoint != nil || (tool == .spline && draft != nil) {
+            } else if firstPoint != nil {
+                Text(tool == .parabola ? "再点抛物线上的另一点" : "再点直线上的另一点")
+                    .font(.caption).padding(9).deskMaterial()
+            } else if tool == .spline && draft != nil {
                 Button("结束连线") { finishSpline() }.padding(9).deskMaterial()
             } else if tool == .parabola {
                 Text("先定顶点，再点曲线上另一点").font(.caption).padding(9).deskMaterial()
@@ -566,8 +591,11 @@ struct GraphStudio: View {
         } catch { warning = error.localizedDescription }
     }
     private func clear() {
+        snapping = nil
+        hit = nil
         draft = nil
         firstPoint = nil
+        contactStart = nil
         before = nil
         handle = nil
         trace = nil
@@ -680,6 +708,8 @@ struct GraphStudio: View {
         }
         if phase == .cancelled {
             if let old = before { graph = old }
+            hit = nil
+            snapping = nil
             before = nil
             handle = nil
             trace = nil
@@ -689,19 +719,16 @@ struct GraphStudio: View {
         let view = GraphViewport(graph, box.size)
         let raw = view.math(
             CGPoint(x: max(0, min(box.width, location.x - box.minX)), y: max(0, min(box.height, location.y - box.minY))))
-        let p = snap && tool != .sketch && tool != .trace ? view.snapped(raw, graph: graph) : raw
+        let pairTool = tool == .line || tool == .segment || tool == .parabola
         let color = graph.layers.count % 7
         if phase == .began {
             guard box.contains(location) else { return }
             if tool != .trace { trace = nil }
             warning = ""
             before = graph
+            contactStart = raw
             handle = nil
             if tool == .sketch { draft = GraphLayer(kind: .sketch, points: [raw], color: color) }
-            if [.line, .segment, .parabola].contains(tool) {
-                let kind: GraphLayer.Kind = tool == .line ? .line : tool == .segment ? .segment : .parabola
-                draft = GraphLayer(kind: kind, points: [firstPoint ?? p, p], color: color)
-            }
             if tool == .edit {
                 for i in graph.layers.indices.reversed() where graph.layers[i].kind != .sketch && !graph.layers[i].hidden {
                     if let j = graph.layers[i].points.firstIndex(where: { $0.distance(raw) * view.scale < 17 }) {
@@ -711,10 +738,26 @@ struct GraphStudio: View {
                     }
                 }
             }
+            let eligible = pairTool || tool == .point || tool == .note || tool == .spline || handle != nil
+            snapping = snap && eligible ? GraphSnap(graph, view: view, excluding: handle.map { graph.layers[$0.0].id }) : nil
         }
         guard before != nil else { return }
+        var anchor = firstPoint ?? (pairTool ? draft?.points.first : nil)
+        var kind: GraphLayer.Kind? = pairTool ? (tool == .line ? .line : tool == .segment ? .segment : .parabola) : nil
+        if let (i, j) = handle {
+            let layer = graph.layers[i]
+            kind = layer.kind
+            if layer.points.count == 2 { anchor = layer.points[1 - j] }
+        }
+        hit = snap ? snapping?.hit(raw, from: anchor, kind: kind) : nil
+        let p = hit?.point ?? raw
+        if phase == .began, pairTool, let kind {
+            draft = GraphLayer(kind: kind, points: [firstPoint ?? p, p], color: color)
+        }
         defer {
             if phase == .ended {
+                hit = nil
+                snapping = nil
                 before = nil
                 handle = nil
             }
@@ -747,13 +790,15 @@ struct GraphStudio: View {
             }
             return
         }
-        if [.line, .segment, .parabola].contains(tool), var work = draft {
+        if pairTool, var work = draft {
             work.points[1] = p
             draft = work
             trace = p
             if phase == .ended {
-                if work.points[0].distance(p) * view.scale < 4 && firstPoint == nil {
+                let tap = (contactStart ?? raw).distance(raw) * view.scale < 5
+                if firstPoint == nil && (tap || work.points[0].distance(p) * view.scale < 4) {
                     firstPoint = work.points[0]
+                    trace = firstPoint
                 } else if update(work) {
                     firstPoint = nil
                     trace = nil

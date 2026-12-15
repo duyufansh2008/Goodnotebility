@@ -4,6 +4,37 @@ import CoreGraphics
 #endif
 
 @main struct GraphChecks {
+    static func checkSnapping() throws {
+        var graph = MathGraph()
+        graph.layers = [GraphLayer(kind: .point, points: [.init(1.28, 2.1)]),
+                        GraphLayer(kind: .point, points: [.init(0.6, 0.5)], hidden: true)]
+        let view = GraphViewport(graph, CGSize(width: 640, height: 480))
+        let snap = GraphSnap(graph, view: view)
+        precondition(snap.hit(.init(1.2, 2.18))?.point == GraphPoint(1.28, 2.1))
+        precondition(snap.hit(.init(0.6, 0.5)) == nil)
+        precondition(snap.hit(.init(0.22, -0.15))?.point == GraphPoint(0, 0))
+        precondition(snap.hit(.init(2.2, 3.12), from: .init(0, 0), kind: .parabola)?.point == GraphPoint(2, 3))
+        let edge = snap.hit(.init(0.15, 1.1), from: .init(0, 0), kind: .parabola)
+        precondition(edge?.point == GraphPoint(0.15, 1))
+        let a = GraphPoint(-1.5, -1.5)
+        for kind in [GraphLayer.Kind.line, .segment] {
+            let horizontal = snap.hit(.init(2.5, -1.42), from: a, kind: kind)
+            precondition(horizontal?.point.y == a.y && horizontal?.target == .horizontal)
+            let vertical = snap.hit(.init(-1.53, 2.5), from: a, kind: kind)
+            precondition(vertical?.point.x == a.x && vertical?.target == .vertical)
+            let diagonal = snap.hit(.init(2.42, 2.53), from: a, kind: kind)
+            precondition(diagonal != nil && diagonal?.point.x == diagonal?.point.y && diagonal?.target == .diagonal)
+        }
+        let edited = GraphSnap(graph, view: view, excluding: graph.layers[0].id)
+        precondition(edited.hit(.init(1.28, 2.1))?.target != .point)
+        let market = MathGraph.market
+        let marketView = GraphViewport(market, CGSize(width: 720, height: 480))
+        let cross = GraphSnap(market, view: marketView).hit(.init(5.2, 5.1))
+        precondition(cross?.target == .crossing && cross!.point.distance(.init(5,5)) < 1e-8)
+        graph.tickX = 0.5
+        precondition(GraphSnap(graph, view: view).hit(.init(2.63, 0.1))?.point == GraphPoint(2.5, 0))
+    }
+
     static func main() throws {
         for prompt in ["画一条过原点的直线", "畫一條過原點的直線", "画1条过原点的直线", "a line through the origin"] {
             precondition(GraphRule.needsLineData(prompt))
@@ -17,6 +48,7 @@ import CoreGraphics
         func formula(_ s: String) -> GraphFunction {
             GraphFunction(GraphLayer(kind: .formula, text: s), graph)!
         }
+        try checkSnapping()
         let exact: [(String, Double, Double)] = [
             ("−x²", 2, -4), ("(-x)^2", 2, 4), ("2^-2", 1, 0.25), ("2^3^2", 1, 512),
             ("sqrt(x+1)", 3, 2), ("√(x+1)", 3, 2), ("2x", 2, 4), ("sin(π/2)", 1, 1), ("cos(0)", 1, 1), ("ln(e)", 2, 1),
