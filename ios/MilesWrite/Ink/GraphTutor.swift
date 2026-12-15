@@ -232,9 +232,7 @@ enum OfflineGraph {
         if lines.count <= 4 && lines.allSatisfy({ GraphRule.cached($0) != nil }) {
             return try adding(lines,to:base)
         }
-        let compact = source.lowercased().filter { !$0.isWhitespace }
-        if (compact.contains("过原点") || compact.contains("過原點") || compact.contains("throughtheorigin")),
-           !compact.contains(where: { $0.isNumber }), !compact.contains("=") {
+        if GraphRule.needsLineData(source) {
             throw GraphError("请补充直线的斜率或另一个点。")
         }
         #if canImport(FoundationModels)
@@ -245,7 +243,15 @@ enum OfflineGraph {
               If a line or function is underspecified, ask for missing parameters. Never solve for
               roots, derivatives or equilibria. Supported syntax: x,y,+,-,*,/,^,sqrt,sin,cos,tan,abs,ln,exp,pi.
               """)
-            let intent = try await session.respond(to:source,generating:LocalGraphIntent.self).content
+            let intent: LocalGraphIntent
+            do {
+                intent = try await session.respond(to: source, generating: LocalGraphIntent.self).content
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+            }
             try Task.checkCancellation()
             guard intent.clarification.isEmpty else { throw GraphError(String(intent.clarification.prefix(240))) }
             return try adding(intent.equations,to:base)

@@ -232,6 +232,15 @@ struct GraphRule {
     var axis = Axis.horizontal
     var relation = "="
     var parameters: Set<String> { tree.names.subtracting(["x", "y"]) }
+    // The numeral in 一条 describes how many lines to draw, not a slope.
+    static func needsLineData(_ prompt: String) -> Bool {
+        let compact = prompt.lowercased().filter { !$0.isWhitespace }
+        guard ["过原点", "過原點", "throughtheorigin"].contains(where: { compact.contains($0) }) else { return false }
+        guard !["=", "水平", "竖直", "豎直", "horizontal", "vertical"].contains(where: { compact.contains($0) }) else { return false }
+        let conditions = compact.replacingOccurrences(of: #"[一1１][条條]"#, with: "", options: .regularExpression)
+        return !conditions.contains(where: { $0.isNumber })
+    }
+
     var strict: Bool { relation == ">" || relation == "<" }
     var shaded: Bool { relation != "=" }
     var above: Bool { relation.hasPrefix(">") }

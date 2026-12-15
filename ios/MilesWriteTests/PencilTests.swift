@@ -674,7 +674,9 @@ extension PencilTests {
         do {
             _ = try await OfflineGraph.preview("画一条过原点的直线",base:MathGraph())
             XCTFail("Missing slope should require clarification")
-        } catch is GraphError {}
+        } catch let failure as GraphError {
+            XCTAssertEqual(failure.reason, "请补充直线的斜率或另一个点。")
+        }
         XCTAssertFalse(MetalInkResources.batch(3,enabled:true))
         XCTAssertFalse(MetalInkResources.batch(64,enabled:false))
         XCTAssertTrue(MetalInkResources.batch(64,enabled:true))

@@ -5,6 +5,12 @@ import CoreGraphics
 
 @main struct GraphChecks {
     static func main() throws {
+        for prompt in ["画一条过原点的直线", "畫一條過原點的直線", "画1条过原点的直线", "a line through the origin"] {
+            precondition(GraphRule.needsLineData(prompt))
+        }
+        for prompt in ["过原点，斜率为一", "过原点和 (2,3)", "a horizontal line through the origin"] {
+            precondition(!GraphRule.needsLineData(prompt))
+        }
         var graph = MathGraph()
         let size = CGSize(width: 640, height: 480)
         let view = GraphViewport(graph, size)
