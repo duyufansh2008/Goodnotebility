@@ -33,8 +33,8 @@ struct MetalInkPrimitive {
                 let b = nib.support(nx: -dy / length, ny: dx / length)
                 let left = SIMD2(Double(q.x), Double(q.y)), right = SIMD2(Double(p.x), Double(p.y))
                 let u = SIMD2(Double(a.x),Double(a.y)), v = SIMD2(Double(b.x),Double(b.y))
-                first = SIMD4(SIMD2<Float>(left + u), SIMD2<Float>(left - u))
-                second = SIMD4(SIMD2<Float>(right - v), SIMD2<Float>(right + v))
+                first = SIMD4(lowHalf: SIMD2<Float>(left + u), highHalf: SIMD2<Float>(left - u))
+                second = SIMD4(lowHalf: SIMD2<Float>(right - v), highHalf: SIMD2<Float>(right + v))
                 for k in 0..<4 where !first[k].isFinite || !second[k].isFinite { return nil }
                 bridge = 1
             }

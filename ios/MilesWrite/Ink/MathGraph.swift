@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 func graphNumber(_ n: Double, precision: Int = 8) -> String {
     String(format: "%.*g", locale: Locale(identifier: "en_US_POSIX"), precision, n == 0 ? 0 : n)
