@@ -242,3 +242,23 @@ struct GraphRule {
         }
     }
 }
+
+extension GraphExpression {
+    private var replacingY: GraphExpression {
+        switch self {
+        case .y: return .x
+        case .unary(let op, let a): return .unary(op, a.replacingY)
+        case .binary(let op, let a, let b): return .binary(op, a.replacingY, b.replacingY)
+        default: return self
+        }
+    }
+
+    func separable(_ p: [String: Double], _ degrees: Bool) -> ([Double], [Double])? {
+        if !names.contains("y"), let x = polynomial(p, degrees) { return (x,[0,0,0]) }
+        if !names.contains("x"), let y = replacingY.polynomial(p, degrees) { return ([0,0,0],y) }
+        guard case .binary(let op, let a, let b) = self, op == "+" || op == "-",
+              let u = a.separable(p, degrees), let v = b.separable(p, degrees) else { return nil }
+        let sign = op == "+" ? 1.0 : -1.0
+        return ((0..<3).map { u.0[$0]+sign*v.0[$0] }, (0..<3).map { u.1[$0]+sign*v.1[$0] })
+    }
+}

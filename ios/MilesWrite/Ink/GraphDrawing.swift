@@ -170,6 +170,7 @@ struct GraphDrawing {
                             fill.closeSubpath()
                         } else {
                             stroke.addPath(shape)
+                            if last == nil { last = points.lazy.map(screen).first { rect.insetBy(dx: 8, dy: 8).contains($0) } }
                         }
                     }
                 } else {

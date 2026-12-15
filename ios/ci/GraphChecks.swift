@@ -72,6 +72,15 @@ import Foundation
             if !fill { outline += pts.count }
         }
         precondition(outline >= 8)
+        for eq in ["x²+y²=9","x²+y²<=9","x²-y²>=1"] {
+            let right = GraphLayer(kind: .formula, text: eq, lower: 0, upper: 3, openLeft: true)
+            var count = 0
+            GraphFunction(right,graph)!.contours(view) { pts, _ in
+                precondition(pts.allSatisfy { $0.x > 0 && $0.x <= 3 })
+                count += pts.count
+            }
+            precondition(count > 3)
+        }
         let market = MathGraph.market
         let eq = GraphFunction(market.layers[0], market)!.crossings(GraphFunction(market.layers[1], market)!, view: view)
         precondition(eq.count == 1 && eq[0].distance(.init(5, 5)) < 1e-8)

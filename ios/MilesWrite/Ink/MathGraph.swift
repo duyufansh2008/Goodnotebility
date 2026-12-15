@@ -457,16 +457,59 @@ extension GraphFunction {
         return hits.sorted { $0.x < $1.x }
     }
 
+    // A separable quadratic A(x)+B(y) has exact extrema. Sample the
+    // ellipse in angle space, including its clipped domain endpoints.
+    private func ellipse(_ view: GraphViewport, left: Double, right: Double,
+                         emit: ([GraphPoint], Bool) -> Void) -> Bool {
+        guard let (x, y) = rule.tree.separable(values, degrees), x[2] * y[2] > 0 else { return false }
+        let h = -x[1] / (2*x[2]), k = -y[1] / (2*y[2])
+        let d = -rule.tree.value(h, k, values, degrees)
+        let rx = sqrt(d / x[2]), ry = sqrt(d / y[2])
+        guard rx > 0, ry > 0, rx.isFinite, ry.isFinite, h.isFinite, k.isFinite else { return false }
+        let outside = rule.shaded && (rule.above == (x[2] > 0))
+        func slab(_ u: Double, _ v: Double) {
+            if outside && u < v {
+                emit([.init(u,view.bottom),.init(v,view.bottom),.init(v,view.top),.init(u,view.top)], true)
+            }
+        }
+        let lo = max(left, h-rx), hi = min(right, h+rx)
+        guard lo < hi else { slab(left,right); return true }
+        slab(left,lo)
+        slab(hi,right)
+        let a = acos(max(-1,min(1,(lo-h)/rx))), b = acos(max(-1,min(1,(hi-h)/rx)))
+        let steps = Int(min(1400, max(16, ceil((a-b)*sqrt(max(rx,ry)*view.scale)))))
+        var top = [GraphPoint](), bottom = [GraphPoint]()
+        for index in 0...steps {
+            let t = a + (b-a)*Double(index)/Double(steps)
+            let u = index == 0 ? lo : (index == steps ? hi : min(hi,max(lo,h+rx*cos(t))))
+            let v = ry * sin(t)
+            top.append(.init(u,k+v))
+            bottom.append(.init(u,k-v))
+        }
+        emit(top,false)
+        emit(bottom,false)
+        if outside {
+            emit(top + [.init(hi,view.top),.init(lo,view.top)],true)
+            emit(bottom + [.init(hi,view.bottom),.init(lo,view.bottom)],true)
+        } else if rule.shaded {
+            emit(top + bottom.reversed(),true)
+        }
+        return true
+    }
+
     // Split grid cells into triangles. Line and filled half-plane use the same
     // zero crossing on a shared edge, including on saddle-shaped conics.
     func contours(_ view: GraphViewport, emit: ([GraphPoint], Bool) -> Void) {
+        let left = max(view.left, layer.lower.map { layer.openLeft ? $0.nextUp : $0 } ?? view.left)
+        let right = min(view.right, layer.upper.map { layer.openRight ? $0.nextDown : $0 } ?? view.right)
+        guard left < right, !ellipse(view, left: left, right: right, emit: emit) else { return }
         let cols = Int(min(150, max(36, view.size.width / 4)))
         let rows = Int(min(120, max(36, view.size.height / 4)))
         typealias Vertex = (p: GraphPoint, v: Double)
         func row(_ j: Int) -> [Vertex] {
             let y = view.bottom + (view.top - view.bottom) * Double(j) / Double(rows)
             return (0...cols).map { i in
-                let x = view.left + (view.right - view.left) * Double(i) / Double(cols)
+                let x = i == cols ? right : left + (right - left) * Double(i) / Double(cols)
                 let n = rule.tree.value(x, y, values, degrees)
                 return (GraphPoint(x, y), rule.above ? n : -n)
             }
@@ -492,12 +535,24 @@ extension GraphFunction {
             if rule.shaded { emit(polygon, true) }
             if boundary.count == 2 { emit(boundary, false) }
         }
+        // Probe near-boundary cells at the centre without subdividing the
+        // entire viewport. Four triangles share this exact sample.
+        var remaining = 4096
         var previous = row(0)
         for j in 1...rows {
             let current = row(j)
             for i in 0..<cols {
-                draw(previous[i], previous[i + 1], current[i])
-                draw(current[i], previous[i + 1], current[i + 1])
+                let a = previous[i], b = previous[i+1], c = current[i+1], d = current[i]
+                let low = min(a.v,b.v,c.v,d.v), high = max(a.v,b.v,c.v,d.v)
+                if remaining > 0 && min(abs(low),abs(high)) <= high - low {
+                    remaining -= 1
+                    let p = GraphPoint((a.p.x+c.p.x)/2, (a.p.y+c.p.y)/2)
+                    let value = rule.tree.value(p.x,p.y,values,degrees)
+                    let m: Vertex = (p,rule.above ? value : -value)
+                    draw(a,b,m); draw(b,c,m); draw(c,d,m); draw(d,a,m)
+                } else {
+                    draw(a,b,d); draw(d,b,c)
+                }
             }
             previous = current
         }
