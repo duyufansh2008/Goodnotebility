@@ -64,6 +64,10 @@ jobs:
           node ios/ci/icons.mjs --check
           node ios/ci/journal.mjs --check
           node ios/ci/tutor.mjs --check
+      - name: Verify graph calculations and interchange
+        run: |
+          swiftc -swift-version 6 -strict-concurrency=complete ios/MilesWrite/Ink/{GraphExpression,MathGraph}.swift ios/ci/GraphChecks.swift -o "$RUNNER_TEMP/GraphChecks"
+          "$RUNNER_TEMP/GraphChecks"
       - name: Check canvas input, colors and frame pacing on macOS
         run: |
           swiftc ios/MilesWrite/Ink/InkModel.swift ios/MilesWrite/Assistant/TutorPhotos.swift ios/MilesWrite/Settings/DiagnosticSamples.swift ios/ci/CanvasChecks.swift -o "$RUNNER_TEMP/CanvasChecks"

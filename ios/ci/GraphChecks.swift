@@ -61,6 +61,17 @@ import Foundation
             formula(source).contours(view) { pts, fill in if !fill { edges += 1 } }
             precondition(edges > 5)
         }
+        let zero = formula("0")
+        let touch = formula("(x-0.1)^4").crossings(zero, view: view)
+        precondition(touch.count == 1 && abs(touch[0].x - 0.1) < 1e-7)
+        precondition(formula("(x-0.1)^4+0.000001").crossings(zero, view: view).isEmpty)
+        precondition(formula("100x²").derivative(0) == 0)
+        let tiny = formula("(x-0.04)^2+(y-0.04)^2=0.0025")
+        var outline = 0
+        tiny.contours(GraphViewport(graph, CGSize(width: 600, height: 400))) { pts, fill in
+            if !fill { outline += pts.count }
+        }
+        precondition(outline >= 8)
         let market = MathGraph.market
         let eq = GraphFunction(market.layers[0], market)!.crossings(GraphFunction(market.layers[1], market)!, view: view)
         precondition(eq.count == 1 && eq[0].distance(.init(5, 5)) < 1e-8)
