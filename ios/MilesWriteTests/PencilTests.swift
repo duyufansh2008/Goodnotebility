@@ -22,6 +22,18 @@ final class PencilTests: XCTestCase {
                         transform: .identity, mask: nil, randomSeed: seed)
     }
 
+    func testCorrectionIdentityTracksPartialErasureButNotPageTranslation() {
+        var stroke = mark(CGPoint(x: 20, y: 20), PKInk(.pen, color: .black))
+        let original = InkCorrections.key(nil, [stroke])
+        stroke.mask = UIBezierPath(rect: CGRect(x: 18, y: 18, width: 5, height: 6))
+        let erased = InkCorrections.key(nil, [stroke])
+        XCTAssertNotEqual(original, erased)
+        stroke.transform = CGAffineTransform(translationX: 0, y: 1104)
+        XCTAssertEqual(erased, InkCorrections.key(nil, [stroke]))
+        stroke.mask = UIBezierPath(rect: CGRect(x: 18, y: 18, width: 4, height: 6))
+        XCTAssertNotEqual(erased, InkCorrections.key(nil, [stroke]))
+    }
+
     @MainActor
     private func write(_ c: CanvasController, at point: CGPoint, delayNotification: Bool = false) throws {
         let pen = try XCTUnwrap(c.canvas.tool as? PKInkingTool)

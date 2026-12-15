@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "无法定位原批注，请检查原文档和页码。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot locate this annotation. Check the original document and page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法定位原批註，請檢查原文件和頁碼。"
+          }
+        }
+      }
+    },
     "关于": {
       "extractionState": "manual",
       "localizations": {

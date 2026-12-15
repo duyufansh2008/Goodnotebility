@@ -251,7 +251,7 @@ actor BoardSearchIndex {
     private func profile(_ book: Notebook) -> String {
         let language = InkOptions.language(book)
         let pack = InkOptions.mode == "google" ? UserDefaults.standard.string(forKey: "inkPackRevision") ?? "" : ""
-        return ["layout2", inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
+        return ["layout3", inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
     }
 
     private var inkVersion: String {
@@ -274,6 +274,15 @@ actor BoardSearchIndex {
         } catch { return "" }
     }
 
+    // Save-triggered prefetch may race a download. A system-only result must
+    // never be committed under the selected recognizer's line fingerprints.
+    func requireInkEngine() throws {
+        guard InkOptions.enabled, ["small", "medium"].contains(InkOptions.mode) else { return }
+        guard let engine, engine.model == InkOptions.model, engine.matchesPreference else {
+            throw SearchModelError.unavailable
+        }
+    }
+
     func rebuild(_ book: Notebook) async throws {
         guard !book.archived else { return }
         for ink in [false,true] { _ = try await update(book, ink: ink, refresh: true) }
@@ -294,6 +303,7 @@ actor BoardSearchIndex {
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         if !refresh, deferImages, let cached = try store.center(id, revision: stamp) { return cached }
         if deferImages && !InkOptions.enabled { throw SearchModelError.unavailable }
+        if ink { try requireInkEngine() }
         if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
         let board = try snapshot?.board ?? book.store.load()
         let interval = BoardSignposts.begin("Index update")
@@ -351,6 +361,7 @@ actor BoardSearchIndex {
         guard generation == epoch, !ink || modelGeneration == preparation else { throw CancellationError() }
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
+        if ink { try requireInkEngine() }
         try store.commit(id, revision: stamp, center: board.center, keep: parts.keep, changes: parts.changes)
         if ink {
             NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
@@ -605,6 +616,7 @@ actor BoardSearchIndex {
                 add(Double(point.altitude))
                 add(point.timeOffset)
             }
+            if let mask = InkCorrections.maskDigest(stroke) { buffer.append(contentsOf: mask.utf8) }
             let spans = stroke.mask == nil ? [] : stroke.maskedPathRanges
             add(Double(spans.count))
             for span in spans {

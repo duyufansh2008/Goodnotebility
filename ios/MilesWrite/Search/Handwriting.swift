@@ -102,9 +102,38 @@ struct InkCorrections: Codable {
         try JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         UserDefaults.standard.set(UUID().uuidString, forKey: "inkRevision." + InkOptions.scope(book))
     }
+    // Erasing can change only a mask, including the outline of a dot whose
+    // centerline is unchanged. Hash path-local geometry so moving a whole page
+    // keeps its corrections. Unmasked lines keep their existing keys.
+    static func maskDigest(_ stroke: PKStroke) -> String? {
+        guard let mask = stroke.mask else { return nil }
+        var bytes = Data([mask.usesEvenOddFillRule ? 1 : 0])
+        mask.cgPath.applyWithBlock { pointer in
+            let element = pointer.pointee
+            bytes.append(UInt8(element.type.rawValue))
+            let count: Int
+            switch element.type {
+            case .moveToPoint, .addLineToPoint: count = 1
+            case .addQuadCurveToPoint: count = 2
+            case .addCurveToPoint: count = 3
+            case .closeSubpath: count = 0
+            @unknown default: count = 0
+            }
+            for i in 0..<count {
+                for value in [element.points[i].x, element.points[i].y] {
+                    var bits = Double(value).bitPattern.littleEndian
+                    withUnsafeBytes(of: &bits) { bytes.append(contentsOf: $0) }
+                }
+            }
+        }
+        return SearchStore.hash(bytes)
+    }
+
     static func key(_ book: Notebook?, _ strokes: [PKStroke]) -> String {
         let identities = strokes.map { stroke in
-            [stroke.groupKey, String(stroke.randomSeed), String(stroke.path.count)].joined(separator: "-")
+            let base = [stroke.groupKey, String(stroke.randomSeed), String(stroke.path.count)].joined(separator: "-")
+            guard let digest = maskDigest(stroke) else { return base }
+            return base + "-" + digest
         }
         return (book?.id.uuidString ?? "") + "." + SearchStore.hash(Data(identities.joined(separator: "/").utf8))
     }
@@ -154,6 +183,7 @@ extension BoardSearchIndex {
                 candidates.forEach { add($0) }
             }
         }
+        if index { try requireInkEngine() }
         if ["small", "medium"].contains(mode), review || missing || legacy,
            let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing),
            let value = try? engine.readLine(image) {
