@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import Accelerate
 import SQLite3
 
 /// The search actor owns this bounded cache. No embeddings, queries or FTS rows go to disk.
@@ -66,11 +67,16 @@ actor SemanticSearch {
         return words
     }
 
+    static func dot(_ a: [Double], _ b: [Double]) -> Double {
+        guard a.count == b.count else { return .nan }
+        return a.count < 64 ? zip(a,b).reduce(0.0) { $0 + $1.0 * $1.1 } : vDSP.dot(a,b)
+    }
+
     private func vector(_ text: String, model: NLEmbedding, language: NLLanguage) -> [Double]? {
         let key = (language.rawValue + ":" + text) as NSString
         if let hit = vectors.object(forKey: key) { return hit.values }
         guard let raw = model.vector(for: text) else { return nil }
-        let length = sqrt(raw.reduce(0.0) { $0 + $1 * $1 })
+        let length = sqrt(Self.dot(raw, raw))
         guard length.isFinite, length > 0 else { return nil }
         let unit = raw.map { $0 / length }
         vectors.setObject(Vector(unit), forKey: key, cost: unit.count * 8 + text.utf8.count)
@@ -122,7 +128,7 @@ actor SemanticSearch {
             for (index, passage) in passages.enumerated() {
                 if index.isMultiple(of: 8) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
                 guard let v = vector(passage.text, model: model, language: language) else { continue }
-                let score = zip(v, target).reduce(0.0) { $0 + $1.0 * $1.1 }
+                let score = Self.dot(v, target)
                 if score >= 0.52 { scores.append((index, score)) }
             }
         }

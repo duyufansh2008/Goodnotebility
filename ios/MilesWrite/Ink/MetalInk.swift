@@ -10,17 +10,18 @@ struct MetalInkPrimitive {
     let ab: SIMD4<Float>
     let cd: SIMD4<Float>
 
-    init?(_ model: InkModel, index: Int) {
+    init?(_ model: InkModel, index: Int, previousNib: InkModel.Nib? = nil,
+          currentNib: InkModel.Nib? = nil, tipOnly: Bool = false) {
         guard model.points.indices.contains(index) else { return nil }
         let sample = model.points[index]
-        let p = sample.point, nib = model.nib(sample)
+        let p = sample.point, nib = currentNib ?? model.nib(sample)
         let center = SIMD4<Float>(Float(p.x), Float(p.y), Float(nib.rx), Float(nib.ry))
         guard center.x.isFinite, center.y.isFinite, center.z.isFinite, center.w.isFinite,
               center.z > 0, center.w > 0, nib.angle.isFinite else { return nil }
         centerRadii = center
         var first = SIMD4<Float>(repeating: 0), second = first
         var bridge: Float = 0
-        if index > 0 {
+        if index > 0 && !tipOnly {
             let previous = model.points[index - 1]
             let q = previous.point
             let dx = p.x - q.x, dy = p.y - q.y
@@ -28,10 +29,12 @@ struct MetalInkPrimitive {
             guard length.isFinite else { return nil }
             if length > 0 {
                 // Keep the winding and both support offsets in sync with InkModel.path.
-                let a = model.nib(previous).support(nx: -dy / length, ny: dx / length)
+                let a = (previousNib ?? model.nib(previous)).support(nx: -dy / length, ny: dx / length)
                 let b = nib.support(nx: -dy / length, ny: dx / length)
-                first = SIMD4(Float(q.x + a.x), Float(q.y + a.y), Float(q.x - a.x), Float(q.y - a.y))
-                second = SIMD4(Float(p.x - b.x), Float(p.y - b.y), Float(p.x + b.x), Float(p.y + b.y))
+                let left = SIMD2(Double(q.x), Double(q.y)), right = SIMD2(Double(p.x), Double(p.y))
+                let u = SIMD2(Double(a.x),Double(a.y)), v = SIMD2(Double(b.x),Double(b.y))
+                first = SIMD4(SIMD2<Float>(left + u), SIMD2<Float>(left - u))
+                second = SIMD4(SIMD2<Float>(right - v), SIMD2<Float>(right + v))
                 for k in 0..<4 where !first[k].isFinite || !second[k].isFinite { return nil }
                 bridge = 1
             }
@@ -267,11 +270,14 @@ final class MetalInk {
         for i in pending.indices { pending[i] = min(pending[i], start) }
         let buffer = resources.buffers[slot]
         let entries = buffer.contents().assumingMemoryBound(to: MetalInkPrimitive.self)
+        var prior: InkModel.Nib?
         for i in pending[slot]..<model.points.count {
-            guard let primitive = MetalInkPrimitive(model, index: i),
+            let nib = model.nib(model.points[i])
+            guard let primitive = MetalInkPrimitive(model, index: i, previousNib: prior, currentNib: nib),
                   Self.contains(primitive, zoom: model.zoom, frame: frame, viewport: canvas.bounds)
             else { hide(); return false }
             entries[i] = primitive
+            prior = nib
         }
         pending[slot] = model.points.count
 
