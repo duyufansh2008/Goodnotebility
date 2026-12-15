@@ -579,6 +579,20 @@ extension GraphFunction {
         return true
     }
 
+    func hitsContour(_ point: GraphPoint, in view: GraphViewport) -> Bool {
+        let radius = 14 / view.scale
+        if let lower = layer.lower, point.x + radius < lower { return false }
+        if let upper = layer.upper, point.x - radius > upper { return false }
+        var hit = false
+        contours(view) { points, fill in
+            guard !hit, !fill else { return }
+            hit = zip(points, points.dropFirst()).contains {
+                point.distance(toSegmentFrom: $0.0, to: $0.1) < radius
+            }
+        }
+        return hit
+    }
+
     // Split grid cells into triangles. Line and filled half-plane use the same
     // zero crossing on a shared edge, including on saddle-shaped conics.
     func contours(_ view: GraphViewport, emit: ([GraphPoint], Bool) -> Void) {
@@ -661,6 +675,55 @@ extension GraphFunction {
     }
 }
 
+extension MathGraph {
+    // Send complete editable layers only. A layer that cannot fit stays local
+    // so a proposal can never replace it with an incomplete set of vertices.
+    func tutorPayload() -> (text: String, retained: [GraphLayer]) {
+        let editable = layers.filter { !$0.hidden && $0.kind != .sketch }
+        var included = [GraphLayer]()
+        var retained = [GraphLayer]()
+        var series = [[String: Any]]()
+        func encode() -> String? {
+            var visible = self
+            visible.layers = included
+            visible.reconcile()
+            var data: [String: Any] = [
+                "axes": [xLabel, yLabel], "center": [center.x, center.y], "series": series,
+                "width": width, "values": visible.values, "degrees": degrees,
+            ]
+            if let tax = unitTax, GraphMarket(visible, tax: tax) != nil { data["unitTax"] = tax }
+            if let tickX { data["tickX"] = tickX }
+            if let tickY { data["tickY"] = tickY }
+            guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys) else { return nil }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        var text = encode() ?? ""
+        for layer in editable {
+            guard series.count < 24 else { retained.append(layer); continue }
+            var item: [String: Any] = ["name": layer.label, "dashed": layer.dashed]
+            if layer.kind == .formula {
+                item["equation"] = layer.text
+            } else {
+                item["kind"] = layer.kind.rawValue
+                if layer.triangle == true { item["triangle"] = true }
+                item["points"] = layer.points.map { [$0.x, $0.y] }
+            }
+            if let n = layer.lower { item["minX"] = n; item["openLeft"] = layer.openLeft }
+            if let n = layer.upper { item["maxX"] = n; item["openRight"] = layer.openRight }
+            series.append(item)
+            included.append(layer)
+            if let next = encode(), next.utf16.count <= 5400 {
+                text = next
+            } else {
+                series.removeLast()
+                included.removeLast()
+                retained.append(layer)
+            }
+        }
+        return (text, retained)
+    }
+}
+
 // A deliberately small interchange format for tutor suggestions. The response
 // describes a new preview, never a command, object identifier or file location.
 struct GraphProposal: Decodable {
@@ -711,6 +774,8 @@ struct GraphProposal: Decodable {
             graph.tickX = ticks[0]
             graph.tickY = ticks[1]
         }
+        let retained = base.tutorPayload().retained
+        let localIDs = Set(retained.map(\.id))
         for series in plan.series {
             let points = try (series.points ?? []).map { pair -> GraphPoint in
                 guard pair.count == 2 else { throw invalid }
@@ -720,7 +785,8 @@ struct GraphProposal: Decodable {
             else { throw invalid }
             // Match only a unique unchanged layer. Providers may omit optional flags.
             let matches = base.layers.filter { original in
-                !original.hidden && original.kind == kind && original.text == (series.equation ?? "") &&
+                !original.hidden && !localIDs.contains(original.id) && original.kind == kind &&
+                    original.text == (series.equation ?? "") &&
                     original.points.count == points.count &&
                     zip(original.points, points).allSatisfy { $0.x == $1.x && $0.y == $1.y } &&
                     original.lower == series.minX && original.upper == series.maxX
@@ -735,6 +801,7 @@ struct GraphProposal: Decodable {
                 triangle: series.triangle ?? prior?.triangle)
             if let prior, !graph.layers.contains(where: { $0.id == prior.id }) {
                 layer.id = prior.id
+                layer.points = prior.points
                 layer.color = prior.color
                 layer.dashed = series.dashed ?? prior.dashed
                 layer.label = series.name ?? prior.label
@@ -742,6 +809,7 @@ struct GraphProposal: Decodable {
             guard layer.valid else { throw invalid }
             graph.layers.append(layer)
         }
+        graph.layers.append(contentsOf: retained)
         graph.reconcile()
         for (key, n) in plan.values ?? [:] {
             guard graph.parameters[key] != nil else { throw invalid }

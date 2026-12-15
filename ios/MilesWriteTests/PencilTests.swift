@@ -637,6 +637,22 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    func testGraphTutorKeepsEntireCurvesAndRespectsImplicitDomains() throws {
+        var source = MathGraph()
+        for count in [30, 128] {
+            let points = (0..<count).map { GraphPoint(Double($0) / 5, Double($0)) }
+            source.layers = [GraphLayer(kind: .spline, points: points)]
+            let copy = try GraphProposal.read(GraphTutor.context(source), base: source).0
+            XCTAssertEqual(copy.layers, source.layers)
+        }
+        XCTAssertLessThan(GraphTutor.instructions.utf16.count, 1490)
+        let half = GraphLayer(kind: .formula, text: "x^2+y^2=9", lower: 0, upper: 3)
+        let circle = try XCTUnwrap(GraphFunction(half, source))
+        let view = GraphViewport(source, CGSize(width: 640, height: 480))
+        XCTAssertFalse(circle.hitsContour(GraphPoint(-3, 0), in: view))
+        XCTAssertTrue(circle.hitsContour(GraphPoint(3, 0), in: view))
+    }
+
     func testGraphTutorProposalsRequireAnExplicitRequestAndValidPoints() throws {
         XCTAssertTrue(GraphTutor.requestsGraph("画供需曲线", continuing: false))
         XCTAssertTrue(GraphTutor.requestsGraph("plot y=x²", continuing: false))

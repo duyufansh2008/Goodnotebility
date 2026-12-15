@@ -786,16 +786,12 @@ struct GraphStudio: View {
                     guard let ends = f.paths(view).first else { return false }
                     return p.distance(toSegmentFrom: ends[0], to: ends[1]) * view.scale < 18
                 }
-                if f.rule.axis == .implicit {
-                    let delta = 14 / view.scale
-                    let values = [(-delta, 0.0), (delta, 0.0), (0.0, delta), (0.0, -delta)].map {
-                        f.rule.tree.value(p.x + $0.0, p.y + $0.1, f.values, f.degrees)
-                    }
-                    return (values.min() ?? 1) <= 0 && (values.max() ?? -1) >= 0
-                }
+                if f.rule.axis == .implicit { return f.hitsContour(p, in: view) }
                 return f.at(f.rule.axis == .vertical ? p.y : p.x).distance(p) * view.scale < 18
             }
             if layer.kind == .sketch || layer.kind == .spline {
+                if layer.triangle == true, let a = layer.points.first, let b = layer.points.last,
+                   p.distance(toSegmentFrom: a, to: b) * view.scale < 18 { return true }
                 return zip(layer.points, layer.points.dropFirst()).contains {
                     p.distance(toSegmentFrom: $0.0, to: $0.1) * view.scale < 18
                 }

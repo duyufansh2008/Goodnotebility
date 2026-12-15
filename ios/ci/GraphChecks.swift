@@ -132,6 +132,19 @@ import CoreGraphics
             }
             precondition(count > 3)
         }
+        let half = GraphLayer(kind: .formula, text: "x^2+y^2=9", lower: 0, upper: 3)
+        let semicircle = GraphFunction(half, graph)!
+        precondition(!semicircle.hitsContour(GraphPoint(-3, 0), in: view))
+        precondition(semicircle.hitsContour(GraphPoint(3, 0), in: view))
+        var crowded = MathGraph()
+        for i in 0..<12 {
+            let points = (0..<128).map { GraphPoint(Double($0) / 5, Double(i)) }
+            crowded.layers.append(GraphLayer(kind: .spline, points: points))
+        }
+        let payload = crowded.tutorPayload()
+        precondition(payload.text.utf16.count <= 5400 && !payload.retained.isEmpty)
+        let roundTrip = try GraphProposal.read(payload.text, base: crowded).0
+        precondition(roundTrip.layers == crowded.layers)
         let square = StudyPolynomial(formula("x²").rule.tree, [:], false)!
         precondition(square.derivative == "2x" && square.integral(0, 1) == "= 1/3")
         precondition(StudyPolynomial(formula("x^3").rule.tree, [:], false)!.extrema.isEmpty)
