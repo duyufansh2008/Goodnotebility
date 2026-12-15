@@ -102,6 +102,8 @@ import Foundation
             #"{"axes":["Q","P"],"ticks":[1,2],"series":[{"equation":"P=8-Q","name":"D"},{"kind":"line","points":[[0,0],[1,1]],"name":"S"}]}"#
         let (draft, _) = try GraphProposal.read(sample, base: graph)
         precondition(draft.valid && draft.guides && draft.tickY == 2)
+        let wrong = GraphProposal.Claim(kind:"equilibrium",first:0,second:1,x:4,value:5)
+        precondition(wrong.verify(market).contains("(5, 5)"))
         let restored = try JSONDecoder().decode(MathGraph.self, from: JSONEncoder().encode(graph))
         precondition(restored == graph && restored.valid)
         for s in [

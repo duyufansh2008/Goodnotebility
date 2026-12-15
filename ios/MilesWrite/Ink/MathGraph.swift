@@ -592,6 +592,7 @@ struct GraphProposal: Decodable {
     var series: [Series]
     var values: [String: Double]?
     var explanation: String?
+    var claims: [Claim]?
 
     static func read(_ text: String, base: MathGraph) throws -> (MathGraph, String) {
         guard text.utf8.count <= 48000, let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
@@ -643,7 +644,10 @@ struct GraphProposal: Decodable {
             graph.intersections = true
         }
         guard graph.valid else { throw invalid }
-        return (graph, String((plan.explanation ?? "").prefix(800)))
+        let checks = (plan.claims ?? []).prefix(8).map { $0.verify(graph) }
+        let report = checks.isEmpty ? NSLocalizedString("未提供可核对的结构化数值", comment: "") : checks.joined(separator: "\n")
+        let explanation = String((plan.explanation ?? "").prefix(800))
+        return (graph, explanation + "\n\n" + NSLocalizedString("本机核对", comment: "") + " · " + report)
     }
 }
 
@@ -767,5 +771,38 @@ struct GraphTriangle {
         let cx = graph.center.x, cy = graph.center.y, u = graph.width/12
         return GraphLayer(kind: .spline, points: [.init(cx-2*u,cy-1.5*u),.init(cx+2*u,cy-1.5*u),
             .init(cx-2*u,cy+1.5*u)],color:2,triangle:true)
+    }
+}
+
+extension GraphProposal {
+    struct Claim: Decodable {
+        let kind: String
+        let first: Int
+        let second: Int?
+        let x: Double
+        let value: Double
+        func verify(_ graph: MathGraph) -> String {
+            let unknown = NSLocalizedString("无法核实",comment:"")
+            guard graph.layers.indices.contains(first), let f = GraphFunction(graph.layers[first],graph),
+                  f.rule.axis == .horizontal, !f.rule.shaded, abs(x) <= 1e9 else { return unknown }
+            let actual: Double
+            if kind == "slope" {
+                guard let slope = f.derivative(x) else { return unknown }
+                actual = slope
+            } else if ["intersection","equilibrium"].contains(kind), let j = second, j != first,
+                      graph.layers.indices.contains(j), let g = GraphFunction(graph.layers[j],graph),
+                      g.rule.axis == .horizontal, !g.rule.shaded {
+                actual = f.eval(x)
+                let other = g.eval(x)
+                guard actual.isFinite, other.isFinite else { return unknown }
+                if abs(actual-other)>1e-7 {
+                    let hits = f.crossings(g,view:GraphViewport(graph,CGSize(width:600,height:400)))
+                    return NSLocalizedString("交点不一致",comment:"") + "  " + hits.prefix(3).map(\.label).joined(separator:", ")
+                }
+            } else { return unknown }
+            guard actual.isFinite else { return unknown }
+            return NSLocalizedString(abs(actual-value)<1e-7 ? "已核对" : "数值不一致",comment:"")
+                + "  x=" + graphNumber(x) + "  " + graphNumber(value) + " → " + graphNumber(actual)
+        }
     }
 }
