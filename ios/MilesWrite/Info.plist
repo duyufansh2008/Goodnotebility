@@ -27,7 +27,7 @@
         <key>UTTypeIdentifier</key><string>bar.miles.write.board</string>
         <key>UTTypeConformsTo</key><array><string>public.data</string></array>
         <key>UTTypeTagSpecification</key>
-        <dict><key>public.filename-extension</key><array><string>mileswrite</string><string>mwpk</string></array></dict>
+        <dict><key>public.filename-extension</key><array><string>mwpk</string></array></dict>
     </dict></array>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
 </dict>

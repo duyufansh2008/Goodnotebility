@@ -173,6 +173,7 @@ extension WritingDesk {
                 .position(x: size.width / 2, y: max(64, size.height - 120))
                 .accessibilityIdentifier("apply-ink-shape")
             }
+            noteControls(layout)
             navigationControls(layout)
             toolPanels(layout)
             if let staged { placement(staged, size: size) }
@@ -218,16 +219,31 @@ extension WritingDesk {
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
-            boardPicker(width: layout.pickerWidth(focused: board.isFocused))
+            boardPicker(width: board.pages != nil && !board.isFocused ? 44 : layout.pickerWidth(focused: board.isFocused))
             if board.isFocused { exitFocusButton(width: layout.workWidth) }
         }
         .foregroundStyle(Color.primary).offset(x: layout.work.minX, y: layout.work.minY)
-        history(compact: layout.compactHistory).offset(x: layout.work.minX, y: layout.work.maxY - 48)
-        if layout.compactHistory {
-            centerInkButton.padding(2).deskMaterial().offset(x: layout.work.minX, y: layout.work.maxY - 104)
+        if board.pages != nil && !board.isFocused {
+            HStack(spacing: 6) {
+                history(compact: true)
+                Button { closePopups(); panel = .pages } label: {
+                    Image(systemName: "rectangle.on.rectangle").frame(width: 44, height: 44)
+                        .contentShape(Rectangle()).deskMaterial()
+                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages")
+            }.foregroundStyle(.primary)
+             .offset(x: layout.work.maxX - 142, y: layout.work.minY + (layout.workWidth < 248 ? 52 : 0))
+            if !board.showPageTools || board.status == .failed {
+                statusBar(width: min(288, max(48, layout.workWidth - 104)))
+                    .position(x: layout.workCenter, y: layout.work.maxY - 24)
+            }
+        } else {
+            history(compact: layout.compactHistory).offset(x: layout.work.minX, y: layout.work.maxY - 48)
+            if layout.compactHistory {
+                centerInkButton.padding(2).deskMaterial().offset(x: layout.work.minX, y: layout.work.maxY - 104)
+            }
+            statusBar(width: layout.footerWidth)
+                .position(x: layout.footerCenter, y: layout.work.maxY - 24)
         }
-        statusBar(width: layout.footerWidth)
-            .position(x: layout.footerCenter, y: layout.work.maxY - 24)
         toolbar(layout)
     }
 
@@ -354,6 +370,9 @@ extension WritingDesk {
                 }
             }
             Divider()
+            if board.pages != nil {
+                Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
+            }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
             fileExtras
         } label: {
@@ -378,7 +397,7 @@ extension WritingDesk {
         return Button {
             if failed { board.save() }
             else if board.status == .unreadable { board.restore() }
-            else { board.setZoom(1) }
+            else { board.fitPages() }
         } label: {
             HStack(spacing: 6) {
                 if failed { Image(systemName: "exclamationmark.circle.fill") }

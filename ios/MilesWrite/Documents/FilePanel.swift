@@ -70,6 +70,18 @@ extension WritingDesk {
                 Divider().padding(.horizontal, 6)
             }
 
+            if board.pages != nil && !board.isFocused {
+                fileAction("新内容", "plus.circle") {
+                    filesOpen = false
+                    board.showPageTools = true
+                    board.selected = nil
+                    board.inkSelection = nil
+                }
+                fileAction("导出分页 PDF", "doc.richtext") {
+                    filesOpen = false
+                    share("pdf", exportPDF)
+                }
+            }
             fileAction("导入本机文件", "square.and.arrow.up") {
                 filesOpen = false
                 panel = .importFile
@@ -140,9 +152,7 @@ extension WritingDesk {
             }
             fileAction("导出整个画布", "square.and.arrow.down") {
                 filesOpen = false
-                if board.allBlocks.contains(where: { $0.kind == .recording }) {
-                    share("mwpk") { try BoardStore.encode(board.scene) }
-                } else { share("mileswrite", exportWeb) }
+                share("mwpk") { try BoardStore.encode(board.scene) }
             }
             .accessibilityIdentifier("file-export-board")
         }

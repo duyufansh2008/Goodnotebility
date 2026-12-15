@@ -74,6 +74,7 @@ extension WritingDesk {
                         }
                     }
             }
+        case .pages: NotePageList(board: board)
         case .importFile:
             BoardFilePicker { url in
                 panel = nil

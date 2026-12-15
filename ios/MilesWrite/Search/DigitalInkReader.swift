@@ -40,18 +40,22 @@ enum DigitalInkReader {
         guard !drawing.strokes.isEmpty, drawing.strokes.count <= 1200, installed(tag),
               let model = model(tag) else { return [] }
         let box = drawing.bounds
-        guard box.width > 0, box.height > 0 else { return [] }
+        guard box.minX.isFinite, box.minY.isFinite, (0.001...1e8).contains(box.width),
+              (0.001...1e8).contains(box.height) else { return [] }
         var segments = [MLKitDigitalInkRecognition.Stroke]()
         var count = 0
         for stroke in drawing.strokes {
             for span in stroke.visibleCenterline {
+                guard !stroke.path.isEmpty, span.lowerBound.isFinite, span.upperBound.isFinite,
+                      span.lowerBound >= 0, span.upperBound <= CGFloat(stroke.path.count - 1) else { return [] }
                 var points = [StrokePoint]()
                 var t = span.lowerBound
                 while true {
                     let point = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: t)
                     let p = point.location.applying(stroke.transform)
                     let stamp = (stroke.path.creationDate.timeIntervalSince1970 + point.timeOffset) * 1000
-                    guard stamp.isFinite, abs(stamp) < 1e15, count < 64000 else { return [] }
+                    guard p.x.isFinite, p.y.isFinite, abs(p.x) < 1e9, abs(p.y) < 1e9,
+                          stamp.isFinite, abs(stamp) < 1e15, count < 64000 else { return [] }
                     points.append(StrokePoint(x: Float(p.x - box.minX), y: Float(p.y - box.minY), t: Int(stamp)))
                     count += 1
                     if t >= span.upperBound { break }
@@ -65,7 +69,10 @@ enum DigitalInkReader {
         options.maxResultCount = 3
         let reader = DigitalInkRecognizer.digitalInkRecognizer(options: options)
         let area = WritingArea(width: Float(box.width), height: Float(box.height))
-        let context = DigitalInkRecognitionContext(preContext: nil, writingArea: area)
+        // ML Kit 8.0 accepts nil in the header but constructs std::string from
+        // preContext.UTF8String. An isolated line has an empty, non-null prefix.
+        let context = DigitalInkRecognitionContext(preContext: "", writingArea: area)
+        guard context.preContext != nil else { return [] }
         try SearchModel.checkPower()
         let results: [String] = try await withCheckedThrowingContinuation { continuation in
             reader.recognize(ink: MLKitDigitalInkRecognition.Ink(strokes: segments), context: context) { [reader] result, error in

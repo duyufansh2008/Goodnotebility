@@ -192,6 +192,7 @@ final class PaperView: UIView {
     // Let the desk update the paper and ink together from these same traits.
     // The settings preview is a standalone paper view.
     var onStyleChange: (() -> Void)?
+    var pages: NotePages? { didSet { refreshPaper() } }
     var paper = Paper.plain {
         didSet { refreshPaper() }
     }
@@ -213,7 +214,8 @@ final class PaperView: UIView {
     }
 
     func refreshPaper() {
-        backgroundColor = paper.background.resolvedColor(with: paperTraits)
+        backgroundColor = pages == nil ? paper.background.resolvedColor(with: paperTraits)
+            : UIColor.systemGroupedBackground.resolvedColor(with: paperTraits)
         setNeedsDisplay()
     }
 
@@ -221,7 +223,7 @@ final class PaperView: UIView {
     private var zoom: CGFloat = 1
     func position(_ canvas: PKCanvasView, offset: CGPoint? = nil) {
         let offset = offset ?? canvas.contentOffset
-        guard paper.pattern != .blank, Board.magnification.contains(canvas.zoomScale),
+        guard pages != nil || paper.pattern != .blank, Board.magnification.contains(canvas.zoomScale),
               canvas.contentOffset.x.isFinite, canvas.contentOffset.y.isFinite else { return }
         guard origin != offset || zoom != canvas.zoomScale else { return }
         origin = offset
@@ -233,7 +235,27 @@ final class PaperView: UIView {
     // pinch and anchor its centre in world coordinates, even left of zero.
     private var patternTile: (paper: Paper, step: CGFloat, scale: CGFloat, style: UIUserInterfaceStyle, image: CGImage)?
     override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext(), paper.pattern != .blank else { return }
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        if let pages {
+            let world = bounds.offsetBy(dx: origin.x, dy: origin.y)
+                .applying(CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom))
+            for i in pages.visible(world) {
+                let box = pages.frame(i).applying(CGAffineTransform(scaleX: zoom, y: zoom))
+                    .offsetBy(dx: -origin.x, dy: -origin.y)
+                context.saveGState()
+                context.setShadow(offset: CGSize(width: 0, height: 1), blur: 4,
+                                  color: UIColor.black.withAlphaComponent(0.08).cgColor)
+                context.setFillColor(UIColor.white.cgColor)
+                context.fill(box)
+                context.restoreGState()
+                NotePages.paint(Paper(pattern: pages.pattern(i), tone: paper.tone),
+                                in: box, context: context, traits: paperTraits)
+                context.setStrokeColor(UIColor.separator.withAlphaComponent(0.2).cgColor)
+                context.stroke(box, width: 1 / max(1, contentScaleFactor))
+            }
+            return
+        }
+        guard paper.pattern != .blank else { return }
         var step = 24 * zoom
         while step < 12 { step *= 2 }
         let scale = max(1, contentScaleFactor)
