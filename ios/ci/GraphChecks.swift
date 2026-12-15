@@ -82,6 +82,10 @@ import Foundation
             precondition(count > 3)
         }
         let market = MathGraph.market
+        let taxed = GraphMarket(market, tax: 1.2)!
+        precondition(abs(taxed.quantity-4) < 1e-8 && abs(taxed.buyer-5.6) < 1e-8 && abs(taxed.seller-4.4) < 1e-8)
+        precondition([taxed.consumer,taxed.producer,taxed.revenue].allSatisfy { abs($0-4.8) < 1e-8 })
+        precondition(abs(taxed.loss-0.6) < 1e-8 && GraphMarket(market, tax: 6) == nil)
         let eq = GraphFunction(market.layers[0], market)!.crossings(GraphFunction(market.layers[1], market)!, view: view)
         precondition(eq.count == 1 && eq[0].distance(.init(5, 5)) < 1e-8)
         let sample =

@@ -186,6 +186,28 @@ struct GraphDrawing {
         text(graph.yLabel, at: .init(x: axisX + 8, y: 3), color: ink, bold: true)
         if rect.contains(zero) { text("0", at: .init(x: zero.x - 14, y: zero.y + 5), color: ink) }
 
+        if let tax = graph.unitTax, let m = GraphMarket(graph, tax: tax) {
+            let q = m.quantity, b = m.buyer, s = m.seller
+            func area(_ vertices: [GraphPoint], _ tone: Int) {
+                c.addPath(path(vertices.map(screen)))
+                c.setFillColor(Self.ink(tone, dark: dark).withAlphaComponent(0.19).cgColor)
+                c.fillPath()
+            }
+            area([.init(0,m.demand[0]),.init(q,b),.init(0,b)],0)
+            area([.init(0,m.supply[0]),.init(q,s),.init(0,s)],1)
+            area([.init(0,s),.init(0,b),.init(q,b),.init(q,s)],2)
+            area([.init(q,b),.init(q,s),.init(m.originalQ,m.originalP)],3)
+            let high = screen(.init(q,b)), low = screen(.init(q,s))
+            line(path([screen(.init(0,b)),high,low,screen(.init(0,s))]),ink,1,true)
+            line(path([low,screen(.init(q,0))]),ink,1,true)
+            mark(high,Self.ink(0,dark:dark))
+            mark(low,Self.ink(1,dark:dark))
+            text("Q = " + graphNumber(q) + "   Pb = " + graphNumber(b) + "   Ps = " + graphNumber(s),
+                 at: .init(x: 8, y: 4), color: ink, bold: true)
+            text("CS " + graphNumber(m.consumer) + "   PS " + graphNumber(m.producer)
+                 + "   T " + graphNumber(m.revenue) + "   DWL " + graphNumber(m.loss),
+                 at: .init(x: 8, y: 22), color: ink)
+        }
         var functions = [GraphFunction]()
         var labels: [(String, CGPoint, UIColor)] = []
         for layer in graph.layers + (draft.map { [$0] } ?? []) where !layer.hidden {

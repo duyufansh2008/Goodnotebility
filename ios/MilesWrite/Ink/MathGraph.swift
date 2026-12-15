@@ -165,6 +165,7 @@ struct MathGraph: Codable, Equatable {
     var grid = true
     var intersections = false
     var guides = false
+    var unitTax: Double?
     var crossingPair: [UUID]?
     var candidates: [GraphLayer] {
         layers.filter { layer in
@@ -177,6 +178,7 @@ struct MathGraph: Codable, Equatable {
     var values: [String: Double] { parameters.mapValues { $0.value } }
 
     var valid: Bool {
+        if let t = unitTax, !(0...1e8).contains(t) { return false }
         guard version == 1, center.valid, (0.0001...1e7).contains(width),
             [xLabel, yLabel].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 60 }),
             [tickX, tickY].compactMap({ $0 }).allSatisfy({ (1e-8...1e8).contains($0) }),
@@ -597,6 +599,8 @@ struct GraphProposal: Decodable {
         let invalid = GraphError("图形建议包含无效的坐标或公式，已保留原稿。")
         var graph = base
         graph.layers = []
+        graph.unitTax = nil
+        graph.crossingPair = nil
         if let axes = plan.axes {
             guard axes.count == 2 else { throw invalid }
             graph.xLabel = axes[0]
@@ -700,5 +704,34 @@ extension GraphLayer {
         copy.kind = .spline
         copy.points = kept.sorted().map { points[$0] }
         return copy
+    }
+}
+
+struct GraphMarket {
+    let demand: [Double], supply: [Double]
+    let quantity, buyer, seller, tax, originalQ, originalP: Double
+    var consumer: Double { (demand[0]-buyer)*quantity/2 }
+    var producer: Double { (seller-supply[0])*quantity/2 }
+    var revenue: Double { tax*quantity }
+    var loss: Double { (originalQ-quantity)*tax/2 }
+    init?(_ graph: MathGraph, tax t: Double) {
+        guard t.isFinite, t >= 0, t <= 1e8, graph.xLabel.lowercased() == "q", graph.yLabel.lowercased() == "p" else { return nil }
+        let lines = graph.layers.compactMap { layer -> (GraphLayer, [Double])? in
+            guard let f = GraphFunction(layer, graph), f.rule.axis == .horizontal, !f.rule.shaded,
+                  let p = f.rule.tree.polynomial(f.values, f.degrees), p[2] == 0, p[1] != 0 else { return nil }
+            return (layer,p)
+        }
+        guard lines.count == 2, let d = lines.first(where: { $0.1[1] < 0 }),
+              let s = lines.first(where: { $0.1[1] > 0 }) else { return nil }
+        demand = d.1; supply = s.1; tax = t
+        let gap = demand[0] - supply[0], slope = supply[1]-demand[1]
+        originalQ = gap / slope
+        originalP = supply[0] + originalQ*supply[1]
+        quantity = (gap-t)/slope
+        buyer = demand[0] + quantity*demand[1]
+        seller = supply[0] + quantity*supply[1]
+        guard quantity > 0, seller >= 0, originalQ <= 1e9, buyer <= 1e9, originalP.isFinite,
+              d.0.includes(0), s.0.includes(0), d.0.includes(originalQ), s.0.includes(originalQ),
+              consumer.isFinite, producer.isFinite else { return nil }
     }
 }
