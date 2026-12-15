@@ -76,7 +76,7 @@ struct GraphStudio: View {
     @State private var world: CGRect?
     @State private var rectStart: CGPoint?
     @State private var rectEnd: CGPoint?
-    @State private var frameStart: CGRect?
+    @State private var frameStart: GraphFrameDrag?
     @State private var zoomStart: MathGraph?
     @State private var sliderStart: MathGraph?
     @State private var selected: UUID?
@@ -214,6 +214,7 @@ struct GraphStudio: View {
             }
             return .zero
         }
+        if let frameStart { return frameStart.displayed(world) }
         let box = CGRect(
             x: (world.minX - viewport.minX) * scale, y: (world.minY - viewport.minY) * scale,
             width: world.width * scale, height: world.height * scale)
@@ -285,16 +286,11 @@ struct GraphStudio: View {
     }
     private func frameDrag(_ box: CGRect, _ resize: Bool) -> some Gesture {
         DragGesture(coordinateSpace: .named("graph-studio")).onChanged { g in
-            if frameStart == nil { frameStart = box }
-            guard var next = frameStart else { return }
-            if resize {
-                let factor = max(
-                    130 / max(1, next.width), max(96 / max(1, next.height), 1 + g.translation.width / next.width))
-                next.size = CGSize(width: next.width * factor, height: next.height * factor)
-            } else {
-                next = next.offsetBy(dx: g.translation.width, dy: g.translation.height)
+            if frameStart == nil, let world {
+                frameStart = GraphFrameDrag(frame: world, preview: box, scale: scale)
             }
-            let rect = toWorld(next)
+            guard let frameStart else { return }
+            let rect = frameStart.updated(g.translation, resizing: resize)
             if max(rect.width, rect.height) <= 32768 { world = rect }
         }.onEnded { _ in frameStart = nil }
     }

@@ -38,6 +38,16 @@ import CoreGraphics
         let segment = GraphFunction(GraphLayer(kind: .segment, points: [.init(1, 1), .init(0, 0)]), graph)!
         let derivative = segment.derivativeLayer(StudyPolynomial(segment.rule.tree, segment.values, false)!)!
         precondition(derivative.includes(0.5) && !derivative.includes(-1) && !derivative.includes(2))
+        let large = CGRect(x: 600, y: 20, width: 3000, height: 2000)
+        let fitted = CGRect(x: 86, y: 100, width: 852, height: 568)
+        for zoom: CGFloat in [1, 2] {
+            let drag = GraphFrameDrag(frame: large, preview: fitted, scale: zoom)
+            let shifted = drag.updated(CGSize(width: 10, height: -4), resizing: false)
+            precondition(shifted == large.offsetBy(dx: 10 / zoom, dy: -4 / zoom))
+            precondition(drag.displayed(shifted) == fitted.offsetBy(dx: 10, dy: -4))
+            let bigger = drag.updated(CGSize(width: 426, height: 0), resizing: true)
+            precondition(bigger == CGRect(x: 600, y: 20, width: 4500, height: 3000))
+        }
         let anchor = CGPoint(x: 230, y: 301)
         for _ in 0..<20 {
             graph.navigate(size, anchor: anchor, to: anchor, factor: 1.7)
@@ -80,6 +90,16 @@ import CoreGraphics
             formula(relation).contours(view) { _, shaded in if !shaded { falseEdges += 1 } }
             precondition(falseEdges == 0)
         }
+        for relation in ["(x-y-0.123)^2=0", "0=(x-y-0.123)^4", "abs(x-y-0.123)=0",
+                         "(x-y-0.123)*(x-y-0.123)=0"] {
+            var edgeCount = 0
+            formula(relation).contours(view) { pts, _ in
+                precondition(pts.allSatisfy { abs($0.x - $0.y - 0.123) < 0.00001 })
+                edgeCount += pts.count
+            }
+            precondition(edgeCount > 50, relation)
+        }
+        precondition(formula("(x-y)^2>=0").rule.tree.value(0, 1) == 1)
         var realEdges = 0
         formula("(x^2+y^2-4)/(x^2+y^2-1)=0").contours(view) { points, _ in
             for p in points { precondition(abs(p.x*p.x+p.y*p.y-4)<0.0001) }

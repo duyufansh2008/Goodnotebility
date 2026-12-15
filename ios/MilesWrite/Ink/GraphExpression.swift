@@ -8,7 +8,7 @@ struct GraphError: LocalizedError {
     var errorDescription: String? { NSLocalizedString(reason, comment: "") }
 }
 
-indirect enum GraphExpression {
+indirect enum GraphExpression: Equatable {
     case number(Double)
     case x, y
     case parameter(String)
@@ -49,6 +49,25 @@ indirect enum GraphExpression {
             case "^": return u == 0 && v == 0 ? .nan : pow(u, v)
             default: return .nan
             }
+        }
+    }
+
+    // Equality to zero is unchanged by removing a repeated outer factor.
+    // Never apply this transformation to inequalities or function values.
+    var zeroSet: GraphExpression {
+        switch self {
+        case .binary("-", let a, .number(0)), .binary("-", .number(0), let a),
+             .unary("-", let a), .unary("abs", let a):
+            return a.zeroSet
+        case .binary("^", let a, .number(let n)) where n > 0 && n.isFinite && n.rounded() == n:
+            return a.zeroSet
+        case .binary("*", let a, let b) where a == b:
+            return a.zeroSet
+        case .binary("*", .number(let n), let a) where n != 0 && n.isFinite:
+            return a.zeroSet
+        case .binary("*", let a, .number(let n)) where n != 0 && n.isFinite:
+            return a.zeroSet
+        default: return self
         }
     }
 
@@ -233,7 +252,8 @@ struct GraphRule {
         } else {
             guard sign != nil else { throw GraphError("请输入等式或不等式。") }
             let lhs = try GraphParser.read(sides[0])
-            tree = .binary("-", lhs, rhs)
+            let residual = GraphExpression.binary("-", lhs, rhs)
+            tree = sign == "=" ? residual.zeroSet : residual
             axis = .implicit
         }
         guard parameters.count <= 4 else { throw GraphError("每条曲线最多使用四个参数。") }

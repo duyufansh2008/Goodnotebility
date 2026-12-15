@@ -28,6 +28,31 @@ struct GraphPoint: Codable, Equatable {
     }
 }
 
+// A fitted preview can be much smaller than the graph saved on the board.
+// The drag translation is cumulative and is measured in editor points.
+struct GraphFrameDrag {
+    let frame: CGRect
+    let preview: CGRect
+    let scale: CGFloat
+
+    func updated(_ delta: CGSize, resizing: Bool) -> CGRect {
+        guard scale > 0, preview.width > 0, preview.height > 0 else { return frame }
+        if !resizing {
+            return frame.offsetBy(dx: delta.width / scale, dy: delta.height / scale)
+        }
+        let minimum = min(1, max(130 / preview.width, 96 / preview.height))
+        let factor = max(minimum, 1 + delta.width / preview.width)
+        return CGRect(origin: frame.origin, size: CGSize(width: frame.width * factor, height: frame.height * factor))
+    }
+
+    func displayed(_ next: CGRect) -> CGRect {
+        let ratio = next.width / max(frame.width, 1e-9)
+        return CGRect(x: preview.minX + (next.minX - frame.minX) * scale,
+                      y: preview.minY + (next.minY - frame.minY) * scale,
+                      width: preview.width * ratio, height: preview.height * ratio)
+    }
+}
+
 struct GraphViewport {
     var size: CGSize
     var center: GraphPoint
