@@ -188,6 +188,40 @@ struct GraphFormulaSheet: View {
     }
 }
 
+struct GraphInkPalette: View {
+    @Binding var color: Int
+    var didChoose: () -> Void = {}
+
+    private static let names: [LocalizedStringKey] = ["蓝色", "橙色", "青绿色", "玫红色", "紫色", "金色", "黑色"]
+    static func name(_ index: Int) -> LocalizedStringKey {
+        names.indices.contains(index) ? names[index] : names[GraphLayer.black]
+    }
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 0)], spacing: 0) {
+            ForEach([GraphLayer.black, 0, 1, 2, 3, 4, 5], id: \.self) { n in
+                Button {
+                    color = n
+                    didChoose()
+                } label: {
+                    Circle().fill(Color(uiColor: GraphDrawing.ink(n, dark: false)))
+                        .frame(width: 29, height: 29)
+                        .overlay { Circle().strokeBorder(.white.opacity(0.35)) }
+                        .overlay {
+                            if color == n { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(.white) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(Self.name(n)))
+                .accessibilityAddTraits(color == n ? .isSelected : [])
+                .accessibilityIdentifier("graph-ink-\(n)")
+            }
+        }
+    }
+}
+
 struct GraphLayerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var item: GraphLayer
@@ -220,20 +254,7 @@ struct GraphLayerSheet: View {
                             get: { item.showSamples == true }, set: { item.showSamples = $0 }))
                     }
                     Toggle("虚线", isOn: $item.dashed)
-                    HStack {
-                        ForEach(0..<7, id: \.self) { n in
-                            Button {
-                                item.color = n
-                            } label: {
-                                Circle().fill(Color(uiColor: GraphDrawing.ink(n, dark: false)))
-                                    .frame(width: 26, height: 26)
-                                    .overlay {
-                                        if item.color == n { Image(systemName: "checkmark").foregroundStyle(.white) }
-                                    }
-                                    .padding(.vertical, 7)
-                            }.accessibilityLabel(Text("颜色 \(n+1)")).buttonStyle(.borderless)
-                        }
-                    }
+                    GraphInkPalette(color: $item.color)
                 }
                 if item.kind == .formula {
                     Section("定义域") {
@@ -369,6 +390,7 @@ struct GraphAnalysisSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var graph: MathGraph
     let selected: UUID?
+    let inkColor: Int
     let save: (MathGraph) -> Bool
     @State private var first: UUID?
     @State private var second: UUID?
@@ -454,7 +476,7 @@ struct GraphAnalysisSheet: View {
         Section("多项式分析") {
             Text(verbatim:"f′(x) = " + poly.derivative).font(.body.monospaced())
             Button("加入当前参数下的导函数") {
-                guard let layer = f.derivativeLayer(poly) else { return }
+                guard let layer = f.derivativeLayer(poly, color: inkColor) else { return }
                 graph.layers.append(layer)
                 graph.reconcile()
             }.disabled(graph.layers.count >= 64 || graph.layers.filter { $0.kind == .formula }.count >= 16)

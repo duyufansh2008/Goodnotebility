@@ -197,7 +197,9 @@ struct GraphLayer: Codable, Identifiable, Equatable {
     var text = ""
     var label = ""
     var points: [GraphPoint] = []
-    var color = 0
+    // Keep the seven stored palette indices stable, including blue at 0.
+    static let black = 6
+    var color = GraphLayer.black
     var hidden = false
     var dashed = false
     var lower: Double?
@@ -374,7 +376,7 @@ struct MathGraph: Codable, Equatable {
             intersections: true, guides: true)
         result.layers = [
             GraphLayer(kind: .formula, text: "P=8-0.6Q", label: "D"),
-            GraphLayer(kind: .formula, text: "P=2+0.6Q", label: "S", color: 1),
+            GraphLayer(kind: .formula, text: "P=2+0.6Q", label: "S"),
         ]
         return result
     }
@@ -433,11 +435,11 @@ struct GraphFunction {
         }
         return nil
     }
-    func tangent(_ t: Double) -> GraphLayer? {
+    func tangent(_ t: Double, color: Int = GraphLayer.black) -> GraphLayer? {
         guard let slope = derivative(t) else { return nil }
         let p = at(t)
         let end = rule.axis == .vertical ? GraphPoint(p.x + slope, p.y + 1) : GraphPoint(p.x + 1, p.y + slope)
-        let line = GraphLayer(kind: .line, points: [p, end], color: 4, dashed: true)
+        let line = GraphLayer(kind: .line, points: [p, end], color: color, dashed: true)
         return line.valid ? line : nil
     }
 
@@ -470,7 +472,7 @@ struct GraphFunction {
         return [[point(lo), point(hi)]]
     }
 
-    func derivativeLayer(_ polynomial: StudyPolynomial) -> GraphLayer? {
+    func derivativeLayer(_ polynomial: StudyPolynomial, color: Int = GraphLayer.black) -> GraphLayer? {
         guard rule.axis == .horizontal, !rule.shaded else { return nil }
         var result = layer
         if layer.kind == .segment {
@@ -485,7 +487,7 @@ struct GraphFunction {
         result.points = []
         result.text = "y=" + polynomial.derivative
         result.label = "f′"
-        result.color = (layer.color + 1) % 7
+        result.color = color
         return result.valid ? result : nil
     }
 
@@ -856,7 +858,8 @@ struct GraphProposal: Decodable {
     var explanation: String?
     var claims: [Claim]?
 
-    static func read(_ text: String, base: MathGraph) throws -> (MathGraph, String) {
+    static func read(_ text: String, base: MathGraph, color: Int = GraphLayer.black,
+                     tidySketch: Bool = false) throws -> (MathGraph, String) {
         guard text.utf8.count <= 48000, let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
             start < end,
             let plan = try? JSONDecoder().decode(Self.self, from: Data(text[start...end].utf8)),
@@ -901,7 +904,7 @@ struct GraphProposal: Decodable {
             let prior = matches.count == 1 ? matches.first : nil
             var layer = GraphLayer(
                 kind: kind, text: series.equation ?? "", label: series.name ?? "",
-                points: points, color: graph.layers.count % 7, dashed: series.dashed ?? false,
+                points: points, color: color, dashed: series.dashed ?? false,
                 lower: series.minX, upper: series.maxX,
                 openLeft: series.openLeft ?? prior?.openLeft ?? false,
                 openRight: series.openRight ?? prior?.openRight ?? false,
@@ -916,6 +919,16 @@ struct GraphProposal: Decodable {
                 layer.label = series.name ?? prior.label
             }
             guard layer.valid else { throw invalid }
+            // Some assistants send sampled approximations even for simple
+            // geometry. Only regularize newly proposed, unconstrained paths
+            // in automatic cleanup. An explicitly requested trace stays exact.
+            if tidySketch, prior == nil, kind == .spline || kind == .sketch,
+               layer.triangle != true, layer.lower == nil, layer.upper == nil,
+               !layer.openLeft, !layer.openRight {
+                var stroke = layer
+                stroke.kind = .sketch
+                if let fit = GraphSketch.recognize(stroke) { layer = fit.layer }
+            }
             graph.layers.append(layer)
         }
         graph.layers.append(contentsOf: retained)
@@ -1065,10 +1078,10 @@ struct GraphTriangle {
         let a = vertices[0], b = vertices[1], c = vertices[2]
         area = abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2
     }
-    static func make(_ graph: MathGraph) -> GraphLayer {
+    static func make(_ graph: MathGraph, color: Int = GraphLayer.black) -> GraphLayer {
         let cx = graph.center.x, cy = graph.center.y, u = graph.width/12
         return GraphLayer(kind: .spline, points: [.init(cx-2*u,cy-1.5*u),.init(cx+2*u,cy-1.5*u),
-            .init(cx-2*u,cy+1.5*u)],color:2,triangle:true)
+            .init(cx-2*u,cy+1.5*u)], color: color, triangle: true)
     }
 }
 

@@ -744,6 +744,10 @@ extension PencilTests {
     }
 
     func testGraphTutorProposalsRequireAnExplicitRequestAndValidPoints() throws {
+        XCTAssertTrue(GraphTutor.requestsGraph("帮我把手绘的线拉直", continuing: false))
+        XCTAssertTrue(GraphTutor.requestsGraph("按草稿画一个椭圆", continuing: false))
+        XCTAssertTrue(GraphTutor.requestsGraph("draw a circle", continuing: false))
+        XCTAssertFalse(GraphTutor.requestsGraph("不要画圆，解释一下", continuing: false))
         XCTAssertTrue(GraphTutor.requestsGraph("画供需曲线", continuing: false))
         XCTAssertTrue(GraphTutor.requestsGraph("plot y=x²", continuing: false))
         XCTAssertTrue(GraphTutor.requestsGraph("右移两个单位", continuing: true))
@@ -784,6 +788,9 @@ extension PencilTests {
 extension PencilTests {
     func testOfflineGraphManualFallbackAndAmbiguity() async throws {
         let g = try await OfflineGraph.preview("y=x²\ny=2x",base:MathGraph())
+        XCTAssertTrue(g.layers.allSatisfy { $0.color == GraphLayer.black })
+        let colored = try await OfflineGraph.preview("y=9", base: g, color: 2)
+        XCTAssertEqual(colored.layers.map(\.color), [GraphLayer.black, GraphLayer.black, 2])
         XCTAssertEqual(g.layers.count,2)
         do {
             _ = try await OfflineGraph.preview("画一条过原点的直线",base:MathGraph())

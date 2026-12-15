@@ -82,6 +82,8 @@ struct GraphStudio: View {
     @State private var selected: UUID?
     @State private var editLayer: GraphLayer?
     @State private var tool = GraphTool.edit
+    @State private var inkColor = GraphLayer.black
+    @State private var choosingInk = false
     @State private var draft: GraphLayer?
     @State private var firstPoint: GraphPoint?
     @State private var contactStart: GraphPoint?
@@ -145,8 +147,8 @@ struct GraphStudio: View {
                             }
                         }
                         if !formula.isEmpty { formulaBar(box, size: size) } else if !graph.parameters.isEmpty { sliders }
-                        tools
-                    }.padding(.vertical, 16).padding(.horizontal, 10).frame(maxWidth: .infinity)
+                        tools(availableWidth: size.width - 20)
+                    }.padding(.top, 16).padding(.bottom, max(24, area.safeAreaInsets.bottom + 4)).padding(.horizontal, 10).frame(maxWidth: .infinity)
                 } else {
                     placement(size)
                 }
@@ -168,7 +170,7 @@ struct GraphStudio: View {
                 }
             }
             .sheet(isPresented: $analysisOpen) {
-                GraphAnalysisSheet(graph: graph, selected: selected) { change($0) }
+                GraphAnalysisSheet(graph: graph, selected: selected, inkColor: inkColor) { change($0) }
             }
             .sheet(isPresented: $axesOpen) {
                 GraphAxesSheet(graph: graph) { change($0) }
@@ -176,7 +178,7 @@ struct GraphStudio: View {
             .sheet(isPresented: $aiOpen) {
                 GraphTutorSheet(
                     account: account, graph: graph, image: tutorImage(box), captured: launch.captured,
-                    selected: selected, ratio: box.width / max(1, box.height), apply: accept, prompt: launch.prompt)
+                    inkColor: inkColor, ratio: box.width / max(1, box.height), apply: accept, prompt: launch.prompt)
             }
             .sheet(item: $editLayer) { item in GraphLayerSheet(item: item) { update($0) } }
             .sheet(isPresented: $layersOpen) { layers }
@@ -233,7 +235,7 @@ struct GraphStudio: View {
     }
     private func dropPreview(_ base: MathGraph, _ frame: CGRect) -> some View {
         var graph = base
-        let item = GraphLayer(kind: .formula, text: formula, color: graph.layers.count % 7, dashed: true)
+        let item = GraphLayer(kind: .formula, text: formula, color: inkColor, dashed: true)
         graph.layers.append(item)
         graph.reconcile()
         return GraphPicture(graph: graph).frame(width: frame.width, height: frame.height)
@@ -265,7 +267,7 @@ struct GraphStudio: View {
     private func picture(_ box: CGRect) -> some View {
         var preview = draft
         if !formula.isEmpty && (transfer == nil || box.contains(transfer ?? .zero)) {
-            preview = GraphLayer(kind: .formula, text: formula, color: graph.layers.count % 7, dashed: true)
+            preview = GraphLayer(kind: .formula, text: formula, color: inkColor, dashed: true)
         }
         var shown = graph
         if let preview, preview.kind == .formula {
@@ -346,7 +348,7 @@ struct GraphStudio: View {
                         change(next)
                     }
                     action("triangle", "动态三角形") {
-                        if update(GraphTriangle.make(graph)) { tool = .edit }
+                        if update(GraphTriangle.make(graph, color: inkColor)) { tool = .edit }
                     }
                     action("sparkles", "数学助教") { aiOpen = true }
                 }
@@ -359,12 +361,12 @@ struct GraphStudio: View {
         -> some View
     {
         Button(action: run) {
-            Image(systemName: symbol).frame(width: 43, height: 43)
+            Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
                 .background(active ? Color.accentColor.opacity(0.16) : .clear, in: Circle())
                 .foregroundStyle(active ? Color.accentColor : .primary)
         }.accessibilityLabel(Text(label))
     }
-    private var tools: some View {
+    private func tools(availableWidth: CGFloat) -> some View {
         VStack(spacing: 6) {
             if let hit {
                 HStack(spacing: 7) {
@@ -373,8 +375,8 @@ struct GraphStudio: View {
                     Text(verbatim: hit.point.label).monospacedDigit()
                 }.font(.caption.weight(.medium)).foregroundStyle(.tint).padding(9).deskMaterial()
             } else if tool == .sketch, let item = selectedLayer, item.kind == .sketch {
-                HStack(spacing: 16) {
-                    Button("平滑并保留草图", systemImage: "pencil.and.outline") {
+                HStack(spacing: 0) {
+                    Button {
                         if let curve = item.smoothed(tolerance: graph.width / 240) {
                             var next = graph
                             if let i = next.layers.firstIndex(where: { $0.id == item.id }) {
@@ -386,14 +388,20 @@ struct GraphStudio: View {
                                 }
                             }
                         }
+                    } label: {
+                        Label("平滑并保留草图", systemImage: "pencil.and.outline")
+                            .padding(.horizontal, 10).frame(minHeight: 48).contentShape(Rectangle())
                     }
-                    Button("AI 整理草图", systemImage: "sparkles") { aiOpen = true }
-                }.font(.subheadline).padding(11).deskMaterial()
+                    Button { aiOpen = true } label: {
+                        Label("AI 整理草图", systemImage: "sparkles")
+                            .padding(.horizontal, 10).frame(minHeight: 48).contentShape(Rectangle())
+                    }
+                }.font(.subheadline).deskMaterial()
             } else if tool == .trace, let trace, let item = selectedLayer, let f = GraphFunction(item, graph) {
                 let t = f.rule.axis == .vertical ? trace.y : trace.x
                 HStack {
                     Text(verbatim: "≈" + trace.label).font(.caption.monospacedDigit())
-                    if let slope = f.derivative(t), let tangent = f.tangent(t) {
+                    if let slope = f.derivative(t), let tangent = f.tangent(t, color: inkColor) {
                         Text(
                             verbatim: (f.rule.axis == .vertical ? "dx/dy ≈ " : "dy/dx ≈ ")
                                 + graphNumber(slope, precision: 5)
@@ -423,39 +431,78 @@ struct GraphStudio: View {
                         Circle().fill(Color(uiColor: GraphDrawing.ink(layer.color, dark: false))).frame(width: 9, height: 9)
                         Text(verbatim: summary(layer)).font(.subheadline.monospacedDigit()).lineLimit(1)
                         Image(systemName: "pencil")
-                    }.padding(.horizontal, 14).frame(height: 35).deskMaterial()
+                    }.padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle()).deskMaterial()
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    Button {
-                        input = formula
-                        formulaOpen = true
-                    } label: {
-                        Label("公式", systemImage: "function").fontWeight(.semibold).frame(height: 44).padding(.horizontal, 8)
-                    }.accessibilityIdentifier("graph-formula")
-                    ForEach(GraphTool.allCases) { t in
-                        Button {
-                            if t == .spline && tool == t {
-                                finishSpline()
-                            } else {
-                                clear()
-                                tool = t
-                            }
-                        } label: {
-                            VStack(spacing: 3) {
-                                Image(systemName: t.symbol)
-                                Text(LocalizedStringKey(t.rawValue)).font(.caption2)
-                            }.frame(minWidth: 49, minHeight: 49)
-                                .background(
-                                    tool == t ? Color.accentColor.opacity(0.16) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                }.padding(.horizontal, 10)
-            }.frame(maxWidth: 680).frame(height: 56).deskMaterial()
+            toolGrid(availableWidth)
         }
     }
+
+    // Never put a pan recognizer over a Pencil target. Wrap the twelve
+    // buttons in compact windows and give the gaps to the nearest button.
+    private func toolGrid(_ width: CGFloat) -> some View {
+        let count = width >= 632 ? 12 : (width >= 296 ? 6 : 4)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
+        return LazyVGrid(columns: columns, spacing: 0) {
+            Button { choosingInk = true } label: {
+                VStack(spacing: 3) {
+                    Circle().fill(Color(uiColor: GraphDrawing.ink(inkColor, dark: false)))
+                        .frame(width: 18, height: 18)
+                        .overlay { Circle().strokeBorder(.white.opacity(0.5)) }
+                    Text("颜色").font(.caption2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("graph-ink")
+            .accessibilityValue(Text(GraphInkPalette.name(inkColor)))
+            .popover(isPresented: $choosingInk) {
+                VStack(spacing: 8) {
+                    Text("新笔迹颜色").font(.headline)
+                    GraphInkPalette(color: $inkColor) { choosingInk = false }
+                }
+                .frame(width: 200).padding(12)
+                .presentationCompactAdaptation(.popover)
+            }
+            Button {
+                input = formula
+                formulaOpen = true
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "function")
+                    Text("公式").font(.caption2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .contentShape(Rectangle())
+            }.accessibilityIdentifier("graph-formula")
+            ForEach(GraphTool.allCases) { t in
+                Button {
+                    if t == .spline && tool == t {
+                        finishSpline()
+                    } else {
+                        clear()
+                        tool = t
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.symbol)
+                        Text(LocalizedStringKey(t.rawValue)).font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(tool == t ? Color.accentColor.opacity(0.16) : .clear,
+                                in: RoundedRectangle(cornerRadius: 14))
+                    .foregroundStyle(tool == t ? Color.accentColor : .primary)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(tool == t ? .isSelected : [])
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.72)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .frame(maxWidth: min(CGFloat(count) * 58 + 16, width))
+        .deskGlass(radius: 27)
+    }
+
     private var sliders: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
@@ -567,7 +614,7 @@ struct GraphStudio: View {
         return hit
     }
     private func addFormula() {
-        let item = GraphLayer(kind: .formula, text: formula, color: graph.layers.count % 7)
+        let item = GraphLayer(kind: .formula, text: formula, color: inkColor)
         guard item.valid else {
             warning = String(localized: "请检查公式。")
             return
@@ -580,7 +627,7 @@ struct GraphStudio: View {
     }
     private func sendFormula(to item: BoardBlock) {
         guard var next = item.mathGraph, board.blocks.contains(item), !account.workspaceLocked else { return }
-        next.layers.append(GraphLayer(kind: .formula, text: formula, color: next.layers.count % 7))
+        next.layers.append(GraphLayer(kind: .formula, text: formula, color: inkColor))
         next.reconcile()
         do {
             let output = try next.block(item)
@@ -722,7 +769,6 @@ struct GraphStudio: View {
         let raw = view.math(
             CGPoint(x: max(0, min(box.width, location.x - box.minX)), y: max(0, min(box.height, location.y - box.minY))))
         let pairTool = tool == .line || tool == .segment || tool == .parabola
-        let color = graph.layers.count % 7
         if phase == .began {
             guard box.contains(location) else { return }
             if tool != .trace { trace = nil }
@@ -730,7 +776,7 @@ struct GraphStudio: View {
             before = graph
             contactStart = raw
             handle = nil
-            if tool == .sketch { draft = GraphLayer(kind: .sketch, points: [raw], color: color) }
+            if tool == .sketch { draft = GraphLayer(kind: .sketch, points: [raw], color: inkColor) }
             if tool == .edit {
                 for i in graph.layers.indices.reversed() where graph.layers[i].kind != .sketch && !graph.layers[i].hidden {
                     if let j = graph.layers[i].points.firstIndex(where: { $0.distance(raw) * view.scale < 17 }) {
@@ -754,7 +800,7 @@ struct GraphStudio: View {
         hit = snap ? snapping?.hit(raw, from: anchor, kind: kind) : nil
         let p = hit?.point ?? raw
         if phase == .began, pairTool, let kind {
-            draft = GraphLayer(kind: kind, points: [firstPoint ?? p, p], color: color)
+            draft = GraphLayer(kind: kind, points: [firstPoint ?? p, p], color: inkColor)
         }
         defer {
             if phase == .ended {
@@ -811,10 +857,10 @@ struct GraphStudio: View {
         }
         guard phase == .ended else { return }
         switch tool {
-        case .point: update(GraphLayer(kind: .point, points: [p], color: color))
-        case .note: editLayer = GraphLayer(kind: .note, points: [p], color: color)
+        case .point: update(GraphLayer(kind: .point, points: [p], color: inkColor))
+        case .note: editLayer = GraphLayer(kind: .note, points: [p], color: inkColor)
         case .spline:
-            var work = draft ?? GraphLayer(kind: .spline, color: color)
+            var work = draft ?? GraphLayer(kind: .spline, color: inkColor)
             if work.points.count < 128 { work.points.append(p) }
             draft = work
             trace = p

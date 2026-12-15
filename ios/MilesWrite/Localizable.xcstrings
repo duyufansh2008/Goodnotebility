@@ -1,6 +1,125 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "新笔迹颜色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New stroke color"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新筆跡顏色"
+          }
+        }
+      }
+    },
+    "蓝色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blue"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "藍色"
+          }
+        }
+      }
+    },
+    "橙色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orange"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "橙色"
+          }
+        }
+      }
+    },
+    "青绿色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teal"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青綠色"
+          }
+        }
+      }
+    },
+    "玫红色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rose"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玫紅色"
+          }
+        }
+      }
+    },
+    "紫色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Purple"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紫色"
+          }
+        }
+      }
+    },
+    "金色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gold"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "金色"
+          }
+        }
+      }
+    },
     "手写工具": {
       "extractionState": "manual",
       "localizations": {
@@ -358,19 +477,19 @@
         }
       }
     },
-    "另有 %lld 笔无法确定形状，已原样保留。": {
+    "已原样保留 %lld 笔可能是标注或无法确定的笔迹。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unrecognized strokes left unchanged: %lld."
+            "value": "Kept %lld strokes that may be labels or uncertain shapes."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "另有 %lld 筆無法確定形狀，已原樣保留。"
+            "value": "已原樣保留 %lld 筆可能是標註或無法確定的筆跡。"
           }
         }
       }
@@ -409,19 +528,19 @@
         }
       }
     },
-    "可识别圆、正轴椭圆、线段和竖向抛物线。公式由手绘轮廓估算，可继续编辑。": {
+    "默认整理全部草图。自动拉直线条，拟合抛物线、圆和椭圆。点「整理范围」可单独处理一笔。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fit circles, axis-aligned ellipses, segments and vertical parabolas. Estimated equations remain editable."
+            "value": "Straighten lines and fit parabolas, circles and ellipses across the sketch. Select a single stroke to process it separately."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "可辨識圓、與座標軸對齊的橢圓、線段和垂直拋物線。公式由手繪輪廓估算，可繼續編輯。"
+            "value": "預設整理全部草圖。自動拉直線條，擬合拋物線、圓和橢圓。點「整理範圍」可單獨處理一筆。"
           }
         }
       }
@@ -2806,19 +2925,19 @@
         }
       }
     },
-    "整理草图，校正线条并标出坐标轴、刻度和关键点。": {
+    "根据整张草图的意图作图。把直线画直、抛物线画成标准抛物线，圆和椭圆用方程表示。保留标注、端点和交点，按原图判断其他形状。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clean up the sketch and label axes, ticks and key points."
+            "value": "Infer the intended shapes from the whole sketch. Straighten lines, fit parabolas and use equations for circles and ellipses. Preserve labels, endpoints and intersections. Follow the sketch for other shapes."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "整理草圖，校正線條並標出座標軸、刻度和關鍵點。"
+            "value": "根據整張草圖的意圖作圖。把直線畫直、拋物線畫成標準拋物線，圓和橢圓用方程表示。保留標註、端點和交點，按原圖判斷其他形狀。"
           }
         }
       }

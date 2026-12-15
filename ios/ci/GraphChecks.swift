@@ -96,7 +96,50 @@ import CoreGraphics
         precondition(preserved.valid && preserved.parameters["k"] == slider)
     }
 
+    static func checkSketchIntentAndInk() throws {
+        let line = GraphLayer(kind: .sketch, points: (0...80).map { i -> GraphPoint in
+            let x = Double(i)/8
+            return GraphPoint(x, x + 0.1*sin(x*3) + (i == 80 ? 0.45 : 0))
+        })
+        let cross = GraphLayer(kind: .sketch, points: [.init(8,11),.init(9,11)])
+        let stem = GraphLayer(kind: .sketch, points: [.init(8.5,11),.init(8.5,10)])
+        let second = GraphLayer(kind: .sketch, points: [.init(0,2),.init(10,2)], color: 0)
+        let input = MathGraph(layers: [line, second, cross, stem])
+        let clean = try GraphSketch.preview(input, only: nil, count: nil)
+        precondition(clean.fits.map(\.shape) == [.line, .line] && clean.skipped == 2)
+        precondition(clean.graph.layers[2] == cross && clean.graph.layers[3] == stem)
+        precondition(clean.fits.map(\.layer.color) == [GraphLayer.black, 0])
+        let pts = clean.fits[0].layer.points
+        precondition(abs((pts[1].y-pts[0].y)/(pts[1].x-pts[0].x) - 1) < 0.03)
+        let forced = try GraphSketch.preview(input, only: stem.id, count: nil)
+        precondition(forced.fits.count == 1 && forced.fits[0].layer.points == stem.points)
+        let horizontal = GraphLayer(kind: .sketch, points: (-48...48).map { i -> GraphPoint in
+            let t = Double(i) / 24
+            return .init(3-t*t,t)
+        })
+        let side = GraphSketch.recognize(horizontal)
+        precondition(side?.shape == .parabola && side?.layer.equation.hasPrefix("x=") == true)
+        let ellipse = GraphLayer(kind: .sketch, points: (0...144).map { i -> GraphPoint in
+            let t = Double(i)*Double.pi/72
+            return .init(2 + 2.4*cos(t) - 0.6*sin(t), -1 + 1.8*cos(t) + 0.8*sin(t))
+        })
+        let rotated = GraphSketch.recognize(ellipse)
+        precondition(rotated?.shape == .ellipse && rotated?.layer.valid == true)
+        let rule = try GraphRule(rotated!.layer.text)
+        precondition(abs(rule.tree.value(4.4, 0.8)) < 0.08)
+
+        let response = #"{"series":[{"kind":"spline","points":[[0,0],[1,1.02],[2,2]]},{"equation":"y=x^2"}]}"#
+        let explicit = try GraphProposal.read(response, base: MathGraph()).0
+        precondition(explicit.layers[0].kind == .spline && explicit.layers.allSatisfy { $0.color == GraphLayer.black })
+        let auto = try GraphProposal.read(response, base: MathGraph(), color: 3, tidySketch: true).0
+        precondition(auto.layers[0].kind == .segment && auto.layers.allSatisfy { $0.color == 3 })
+        let retained = try GraphProposal.read(response, base: explicit, color: 4, tidySketch: true).0
+        precondition(retained.layers == explicit.layers)
+        precondition(MathGraph.market.layers.allSatisfy { $0.color == GraphLayer.black })
+    }
+
     static func main() throws {
+        try checkSketchIntentAndInk()
         try checkSketches()
         for prompt in ["画一条过原点的直线", "畫一條過原點的直線", "画1条过原点的直线", "a line through the origin"] {
             precondition(GraphRule.needsLineData(prompt))

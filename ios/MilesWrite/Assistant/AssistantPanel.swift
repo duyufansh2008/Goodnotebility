@@ -562,7 +562,7 @@ struct AssistantPanel: View {
                             } else if let plot = TutorPlot.detect(in:turn.answer) {
                                 var graph = MathGraph()
                                 for text in [plot.first,plot.second] where !text.isEmpty && (try? GraphRule(text)) != nil {
-                                    graph.layers.append(GraphLayer(kind:.formula,text:text,color:graph.layers.count))
+                                    graph.layers.append(GraphLayer(kind: .formula, text: text))
                                 }
                                 graph.reconcile()
                                 if !graph.layers.isEmpty { openGraph(GraphLaunch(initial:graph)) }
