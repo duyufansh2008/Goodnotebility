@@ -36,6 +36,8 @@ final class StudyAccess: ObservableObject {
     private var lastWorkspace: String?
     private var published = [UUID: String]()
     private var generation = 0
+    private var permissionRevision = 0
+    private var exposedKeys = Set<String>()
 
     func update(_ books: [Item], spotlight: Bool, widget: Bool, workspace: String,
                 notebooks: [Notebook], changed: UUID? = nil) {
@@ -52,21 +54,26 @@ final class StudyAccess: ObservableObject {
         // Serialize writes, including an in-flight publish when switching accounts.
         // A cancelled batch invalidates our in-memory diff before another publish.
         let previous = indexing
-        if changed == nil { previous?.cancel() }
+        if changed == nil {
+            previous?.cancel()
+            permissionRevision += 1
+        }
+        let authorization = permissionRevision
         generation += 1
         let token = generation
         let selected = contentKeys
         indexing = Task {
             await previous?.value
             defer { if self.generation == token { self.indexing = nil } }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, authorization == self.permissionRevision else { return }
             let index = CSSearchableIndex.default()
             do {
-                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty
+                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty || !exposedKeys.isSubset(of: selected)
                 if reset {
                     try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
                     published.removeAll()
                     lastWorkspace = workspace
+                    exposedKeys.removeAll()
                 }
                 guard spotlight, !books.isEmpty else { return }
                 let ids = Set(books.map(\.id))
@@ -80,6 +87,7 @@ final class StudyAccess: ObservableObject {
                 var updates = [UUID: String]()
                 for book in books {
                     try Task.checkCancellation()
+                    guard authorization == self.permissionRevision else { return }
                     guard changed == nil || reset || changed == book.id else { continue }
                     var text = ""
                     if let notebook = byID[book.id], selected.contains(Self.contentKey(notebook)) {
@@ -97,7 +105,9 @@ final class StudyAccess: ObservableObject {
                                                     attributeSet: attributes))
                 }
                 try Task.checkCancellation()
+                guard authorization == self.permissionRevision else { return }
                 if !records.isEmpty { try await index.indexSearchableItems(records) }
+                exposedKeys = selected
                 published.merge(updates) { _, value in value }
             } catch {
                 lastWorkspace = nil

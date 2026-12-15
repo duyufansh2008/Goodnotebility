@@ -173,12 +173,13 @@ final class SearchStore {
         try visitRows(stmt, visit: visit)
     }
 
-    func spotlightText(_ key: String) throws -> String {
+    func spotlightText(_ key: String, handwritingOnly: Bool = false) throws -> String {
         let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
         var text = ""
         try visitRows(stmt) { entries in
             for entry in entries where entry.localRecording != true && entry.recording == nil && entry.boundary == nil {
                 try Task.checkCancellation()
+                if handwritingOnly && entry.bounds == nil { continue }
                 text += String(entry.text.prefix(1024)) + " "
                 if text.utf8.count >= 12000 { return false }
             }

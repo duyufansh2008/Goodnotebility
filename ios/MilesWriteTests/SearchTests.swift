@@ -189,6 +189,8 @@ final class SearchTests: XCTestCase {
             }
         }
         let index = try SearchStore(folder: folder)
+        XCTAssertTrue(try index.spotlightText("a:1").contains("第二定律"))
+        XCTAssertFalse(try index.spotlightText("a:1").contains("牛頓运动"))
         func count(_ book: String, _ word: String) throws -> Int {
             var total = 0
             try index.candidates(book, query: BoardSearchIndex.fold(word), fuzzy: false) { rows in
@@ -244,6 +246,7 @@ extension SearchTests {
             try cache.commit("scope:book", revision: "1", center: .zero, keep: [], changes: ["card": entries])
         }
         let cache = try SearchStore(folder: folder)
+        XCTAssertEqual(try cache.spotlightText("scope:book"), "")
         var cues: [BoardSearchIndex.Entry] = []
         try cache.candidates("scope:book", query: "sample", fuzzy: false) { rows in
             cues += rows.filter { $0.recording != nil }

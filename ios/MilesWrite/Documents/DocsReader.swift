@@ -945,24 +945,26 @@ struct ReferenceWindow: View {
     }
     private var valid: Bool { snapshot.map(authorized) == true }
 
+    private func pageControls(count: Int) -> some View {
+        let selection = Binding<Double>(get: { Double(page) }, set: { page = Int($0) })
+        return HStack {
+            Text("只读快照").foregroundStyle(.secondary)
+            if count > 1 {
+                Slider(value: selection, in: 0...Double(count - 1), step: 1)
+                    .accessibilityLabel("页码")
+            }
+            Text("\(page + 1) / \(count)").monospacedDigit()
+        }.padding().background(.regularMaterial)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if valid, let snapshot, let pdf {
                     PDFReader(document: pdf, page: $page, mode: "single",
-                              ink: snapshot.item.pageInk ?? [:], position: position)
+                              ink: snapshot.item.pageInk ?? [:], position: position, mark: nil)
                         .navigationTitle(snapshot.item.title)
-                        .safeAreaInset(edge: .bottom) {
-                            HStack {
-                                Text("只读快照").foregroundStyle(.secondary)
-                                if pdf.pageCount > 1 {
-                                    Slider(value: Binding(get: { Double(page) }, set: { page = Int($0) }),
-                                           in: 0...Double(pdf.pageCount - 1), step: 1)
-                                    .accessibilityLabel("页码")
-                                }
-                                Text("\(page + 1) / \(pdf.pageCount)").monospacedDigit()
-                            }.padding().background(.regularMaterial)
-                        }
+                        .safeAreaInset(edge: .bottom) { pageControls(count: pdf.pageCount) }
                 } else if loading { ProgressView() }
                 else { ContentUnavailableView("请从画板重新打开参考资料", systemImage: "doc") }
             }

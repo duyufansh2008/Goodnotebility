@@ -109,9 +109,14 @@ struct PictureMarkup: View {
     }
 
     private func replace(_ page: PaperMarkup) {
-        guard let controller, let previous = controller.markup else { return }
+        guard let controller else { return }
+        Self.install(page, in: controller)
+    }
+
+    private static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
+        guard let previous = controller.markup else { return }
         controller.undoManager?.registerUndo(withTarget: controller) { editor in
-            editor.markup = previous
+            Self.install(previous, in: editor)
         }
         controller.markup = page
         controller.directTouchMode = .selection
@@ -146,7 +151,7 @@ struct PictureMarkup: View {
         guard let page = controller?.markup else { return }
         do {
             let raw = try await page.dataRepresentation()
-            guard raw.count <= 16 * 1024 * 1024 else { throw DocumentError.large }
+            guard raw.count <= 16 * 1024 * 1024 else { throw TutorError(String(localized: "批注文件超过 16 MB，请减少批注后重试。")) }
             let bounds = page.bounds
             guard bounds.origin == .zero, (1...2048).contains(bounds.width), (1...2048).contains(bounds.height),
                   let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),

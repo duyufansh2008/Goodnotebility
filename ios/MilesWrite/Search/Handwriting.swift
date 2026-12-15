@@ -44,16 +44,21 @@ enum InkOptions {
     }
 
     static func normalized(_ drawing: PKDrawing) -> PKDrawing {
+        let transform = recognitionTransform(drawing)
+        return transform.isIdentity ? drawing : drawing.transformed(using: transform)
+    }
+
+    static func recognitionTransform(_ drawing: PKDrawing) -> CGAffineTransform {
         let heights = drawing.strokes.map(\.renderBounds).filter {
             $0.height > 1 && $0.width < $0.height * 4 && $0.height.isFinite
         }.map(\.height).sorted()
-        guard !heights.isEmpty else { return drawing }
+        guard !heights.isEmpty else { return .identity }
         let height = heights[heights.count * 3 / 4]
-        guard height < 12 || height > 44 else { return drawing }
+        guard height < 12 || height > 44 else { return .identity }
         let scale = min(8, max(0.125, 22 / height))
         let origin = drawing.bounds.origin
-        return drawing.transformed(using: CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
-                                                            tx: -origin.x * scale, ty: -origin.y * scale))
+        guard origin.x.isFinite, origin.y.isFinite else { return .identity }
+        return CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: -origin.x * scale, ty: -origin.y * scale)
     }
     static func bitmap(_ drawing: PKDrawing) -> CGImage? {
         let rect = drawing.bounds.insetBy(dx: -2, dy: -2)

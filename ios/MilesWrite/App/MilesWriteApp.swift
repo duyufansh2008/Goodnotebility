@@ -233,8 +233,8 @@ struct WritingDesk: View {
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
-                if locked { OfflineMaintenance.cancel() }
                 if locked {
+                    OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil

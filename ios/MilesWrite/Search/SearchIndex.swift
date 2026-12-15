@@ -244,7 +244,7 @@ actor BoardSearchIndex {
             if InkOptions.images { stamp += "-images" }
             stamp += UserDefaults.standard.string(forKey: "inkRevision." + scope(book)) ?? ""
         }
-        if !ink { stamp += "-cue-v2" }
+        if !ink { stamp += "-cue-v2-pdf-permissions" }
         return stamp + Locale.preferredLanguages.joined(separator: ",")
     }
 
@@ -264,10 +264,10 @@ actor BoardSearchIndex {
             // Only text extraction here. Recognition requires its own opt-in.
             try await update(book, ink: false, background: true)
             var output = try store.spotlightText(key(book, ink: false))
-            if InkOptions.enabled || InkOptions.images {
+            if InkOptions.enabled {
                 let id = key(book, ink: true)
-                if try store.center(id, revision: revision(book, ink: true)) != nil {
-                    output += try store.spotlightText(id)
+                if try cached(book, ink: true) {
+                    output += try store.spotlightText(id, handwritingOnly: true)
                 }
             }
             return output
@@ -332,7 +332,7 @@ actor BoardSearchIndex {
                 // Refresh legacy time-as-page entries while reusing PDF and Office parts.
                 let tag = item.kind == .recording ? "cue-v2-\(Locale.preferredLanguages.first ?? "")-" + hash : hash
                 if item.kind == .pdf {
-                    let prefix = "pdf:" + tag + ":"
+                    let prefix = "pdf-copyable:" + tag + ":"
                     let positioned = prefix + String(describing: item.frame)
                     guard !parts.reuse(positioned) else { continue }
                     if let previous = parts.previous.first(where: { $0.hasPrefix(prefix) }) {
@@ -470,9 +470,12 @@ actor BoardSearchIndex {
         let ink = selection(board.drawing, rect: rect.insetBy(dx: -2, dy: -2))
         guard !ink.strokes.isEmpty, (try? await LocalWorkScheduler.shared.checkpoint(.recognition)) != nil else { return nil }
         let recognizer = InkOptions.reader(InkOptions.language(hit.book))
-        await recognizer.updateDrawing(ink)
-        guard (try? SearchModel.checkPower()) != nil else { return nil }
-        return await recognizer.search(query).first?.bounds
+        let transform = InkOptions.recognitionTransform(ink)
+        await recognizer.updateDrawing(transform.isIdentity ? ink : ink.transformed(using: transform))
+        guard (try? SearchModel.checkPower()) != nil,
+              let match = await recognizer.search(query).first?.bounds else { return nil }
+        let world = match.applying(transform.inverted())
+        return !world.isEmpty && !world.isInfinite && world.intersects(rect) ? world : nil
     }
 
     static func excerpt(_ text: String, matching query: String) -> String? {
@@ -531,7 +534,7 @@ actor BoardSearchIndex {
             case .sheet:
                 for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), searchText("表格 · 行 %d", index + 1)) }
             case .pdf:
-                if let pdf = try? Documents.document(item.data) {
+                if let pdf = try? Documents.document(item.data), pdf.allowsCopying {
                     for i in 0..<pdf.pageCount {
                         try Task.checkCancellation()
                         autoreleasepool { add(pdf.page(at: i)?.string ?? "", "PDF", i) }
