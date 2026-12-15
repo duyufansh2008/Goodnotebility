@@ -281,3 +281,81 @@ extension GraphRule {
         return parsed
     }
 }
+
+/// Coefficients ordered by increasing degree. Only construct expressions
+/// from supported operators; no interpolation, scripting or domain cancellation.
+struct StudyPolynomial {
+    let coefficients: [Double]
+    init?(_ tree: GraphExpression, _ values: [String:Double], _ degrees: Bool) {
+        func times(_ a: [Double], _ b: [Double]) -> [Double]? {
+            guard a.count+b.count <= 5 else { return nil }
+            var c = [Double](repeating: 0, count: a.count+b.count-1)
+            for i in a.indices { for j in b.indices { c[i+j] += a[i]*b[j] } }
+            return c
+        }
+        func terms(_ node: GraphExpression) -> [Double]? {
+            if !node.names.contains("x") {
+                let v = node.value(0,0,values,degrees)
+                return v.isFinite ? [v] : nil
+            }
+            switch node {
+            case .x: return [0,1]
+            case .unary("-", let child): return terms(child)?.map { -$0 }
+            case .binary(let op,let left,let right):
+                guard let a = terms(left), let b = terms(right) else { return nil }
+                switch op {
+                case "+","-":
+                    var c = a + [Double](repeating: 0, count: max(0,b.count-a.count))
+                    for i in b.indices { c[i] += op == "+" ? b[i] : -b[i] }
+                    return c
+                case "*": return times(a,b)
+                case "/" where b.count == 1 && b[0] != 0: return a.map { $0/b[0] }
+                case "^" where b == [1]: return a
+                case "^" where b == [2]: return times(a,a)
+                case "^" where b == [3]:
+                    guard let square = times(a,a) else { return nil }
+                    return times(a,square)
+                default: return nil
+                }
+            default: return nil
+            }
+        }
+        guard !tree.names.contains("y"), var c = terms(tree), c.allSatisfy({ abs($0) <= 1e12 }) else { return nil }
+        while c.count > 1 && c.last == 0 { c.removeLast() }
+        coefficients = c
+    }
+    var derivative: String {
+        var result = ""
+        for i in coefficients.indices.reversed() where i > 0 && coefficients[i] != 0 {
+            let n = coefficients[i]*Double(i)
+            result += n < 0 ? "-" : (result.isEmpty ? "" : "+")
+            if abs(n) != 1 || i == 1 { result += graphNumber(abs(n), precision: 15) }
+            if i > 1 { result += i == 2 ? "x" : "x²" }
+        }
+        return result.isEmpty ? "0" : result
+    }
+    var extrema: [(x: Double, minimum: Bool)] {
+        let c = coefficients + [0,0,0,0]
+        let a = 3*c[3], b = 2*c[2], d = b*b-4*a*c[1]
+        if a == 0 { return b == 0 ? [] : [(-c[1]/b,b>0)] }
+        guard d > 0 else { return [] }
+        let q = -0.5*(b+(b<0 ? -sqrt(d) : sqrt(d)))
+        return [q/a,c[1]/q].sorted().map { ($0,2*a*$0+b>0) }
+    }
+    func integral(_ lo: Double, _ hi: Double) -> String? {
+        guard lo.isFinite && hi.isFinite else { return nil }
+        var sum = 0.0
+        for i in coefficients.indices {
+            let p = Double(i+1)
+            sum += coefficients[i] * (pow(hi,p)-pow(lo,p)) * (12/p)
+        }
+        guard sum.isFinite else { return nil }
+        if (coefficients+[lo,hi]).allSatisfy({ abs($0) <= 100 && $0.rounded() == $0 }) {
+            let n = Int(sum.rounded())
+            var a = abs(n), b = 12
+            while b != 0 { (a,b) = (b,a%b) }
+            return "= " + String(n/a) + (a == 12 ? "" : "/" + String(12/a))
+        }
+        return "≈ " + graphNumber(sum/12)
+    }
+}
