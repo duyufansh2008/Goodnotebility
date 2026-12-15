@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import PencilKit
 
@@ -284,6 +285,7 @@ struct QuestionBoard: View {
                 if let selected {
                     Button("复习") { presentCard(selected) }.frame(minWidth: 48, minHeight: 44)
                     Button("编辑") { presentCard(selected, edit: true) }.frame(minWidth: 48, minHeight: 44)
+                    QuestionDeleteButton(card: selected) { delete(selected) }
                     Divider().frame(height: 24).padding(.horizontal, 4)
                 } else if let note = board.activeBlock {
                     Button("编辑") { sheet = .note(note) }.frame(minWidth: 48, minHeight: 44)
@@ -331,8 +333,8 @@ struct QuestionBoard: View {
     @ViewBuilder private func sheetContent(_ page: QuestionSheet) -> some View {
         switch page {
         case let .edit(card, fresh):
-            QuestionEditor(draft: card, fresh: fresh, preview: initialImage) { updated in
-                save(previous: fresh ? nil : card, next: updated)
+            QuestionEditor(draft: card, fresh: fresh, preview: initialImage) { updated, photo in
+                save(previous: fresh ? nil : card, next: updated, photo: photo)
             }
         case let .note(block):
             QuestionNote(block: block, existing: board.blocks.contains { $0.id == block.id }) { next in
@@ -349,7 +351,8 @@ struct QuestionBoard: View {
                     case .review(let card):
                         TutorCardReview(card: card, workspace: scope, locate: { go(card.origin) }, variation: {
                             if close() { compose(card.variant) }
-                        }, save: { revised in save(previous: card, next: revised) }, sourceAction: go)
+                        }, save: { revised in save(previous: card, next: revised) },
+                        remove: { save(previous: card, next: nil) }, sourceAction: go)
                     default: EmptyView()
                     }
                 }
@@ -368,20 +371,23 @@ struct QuestionBoard: View {
             }
             if visible.isEmpty { ContentUnavailableView("暂无符合条件的题目", systemImage: "magnifyingglass") }
             ForEach(visible) { card in
-                Button {
-                    sheet = nil
-                    focus(card)
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(verbatim: card.prompt).lineLimit(3).foregroundStyle(Color(uiColor: .label))
-                        HStack {
-                            Text(LocalizedStringKey(card.state.rawValue))
-                            Text(verbatim: card.topic)
-                            Spacer()
-                            Image(systemName: "scope")
-                        }.font(.footnote).foregroundStyle(QuestionText.accent)
+                HStack {
+                    Button {
+                        sheet = nil
+                        focus(card)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(verbatim: card.prompt).lineLimit(3).foregroundStyle(Color(uiColor: .label))
+                            HStack {
+                                Text(LocalizedStringKey(card.state.rawValue))
+                                Text(verbatim: card.topic)
+                                Spacer()
+                                Image(systemName: "scope")
+                            }.font(.footnote).foregroundStyle(QuestionText.accent)
+                        }
                     }
-                }
+                    QuestionDeleteButton(card: card) { delete(card) }
+                }.buttonStyle(.borderless)
             }
         }.navigationTitle(LocalizedStringKey(filter.rawValue))
         .searchable(text: $query, prompt: "搜索题目、知识点或标签")
@@ -458,7 +464,19 @@ struct QuestionBoard: View {
         }
     }
 
-    private func save(previous: TutorMistake?, next: TutorMistake?) {
+    private func delete(_ preview: TutorMistake) {
+        guard !saving, leased, library.workspace == scope, !account.workspaceLocked else { return }
+        Task {
+            do {
+                // The tile is only a projection. Use the full record for the revision check.
+                guard let full = try await store.detail(scope, id: preview.id) else { await reload(); return }
+                guard leased, full.prompt == preview.prompt else { await reload(); return }
+                save(previous: full, next: nil)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func save(previous: TutorMistake?, next: TutorMistake?, photo: QuestionPicture? = nil) {
         guard !saving, scope == library.workspace, !account.workspaceLocked else { return }
         saving = true
         Task {
@@ -470,13 +488,16 @@ struct QuestionBoard: View {
                     card?.provider = route.providerID
                 }
                 let list = try await store.change(scope, previous: previous, new: card,
-                                                   image: initialImage?.jpegData(compressionQuality: 0.72), previews: true)
+                                                   image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true)
                 guard leased, scope == library.workspace else { return }
                 sheet = nil
                 let nextFilter: QuestionFilter = previous == nil ? .all : filter
                 filter = nextFilter
                 update(list, filter: nextFilter)
-                if let card { focus(card) }
+                if let card {
+                    let id = try await store.canonicalID(scope, id: card.id)
+                    if leased, scope == library.workspace, let saved = list.first(where: { $0.id == id }) { focus(saved) }
+                }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -540,8 +561,12 @@ private struct QuestionEditor: View {
     @State var draft: TutorMistake
     let fresh: Bool
     let preview: UIImage?
-    let commit: (TutorMistake?) -> Void
+    let commit: (TutorMistake?, QuestionPicture?) -> Void
     @State private var deleting = false
+    @State private var picked: PhotosPickerItem?
+    @State private var photo: QuestionPicture?
+    @State private var loading = false
+    @State private var failed = false
 
     var body: some View {
         NavigationStack {
@@ -550,6 +575,15 @@ private struct QuestionEditor: View {
                     if let preview {
                         Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 180)
                     }
+                    PhotosPicker(selection: $picked, matching: .images) {
+                        Label("添加原题照片", systemImage: "photo.badge.plus")
+                    }
+                    if loading { ProgressView() }
+                    if let photo, let image = UIImage(data: photo.data) {
+                        Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                        Button("移除照片") { self.photo = nil; picked = nil }
+                    }
+                    if failed { Text("无法读取照片，请重新选择。").foregroundStyle(QuestionText.error) }
                     TextField("题目", text: $draft.prompt, axis: .vertical).lineLimit(2...8)
                         .accessibilityIdentifier("questions-prompt")
                     Picker("状态", selection: $draft.state) {
@@ -560,7 +594,8 @@ private struct QuestionEditor: View {
                     TextField("标签", text: Binding(get: { draft.tag ?? "" }, set: { draft.tag = $0.tutorLimit(100) }))
                 }
                 Section {
-                    TextField("错因", text: $draft.reason, axis: .vertical).lineLimit(1...6)
+                    TextField("我之前的解答", text: $draft.attempt, axis: .vertical).lineLimit(2...8)
+                    TextField("我之前错在哪里", text: $draft.reason, axis: .vertical).lineLimit(1...6)
                     TextField("订正或答案", text: $draft.solution, axis: .vertical).lineLimit(2...12)
                     DatePicker("下次复习", selection: $draft.due)
                     Toggle("收藏", isOn: Binding(get: { draft.starred == true }, set: { draft.starred = $0 }))
@@ -574,13 +609,27 @@ private struct QuestionEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         draft.prompt = draft.prompt.tutorTrim
-                        if draft.prompt.isEmpty { draft.prompt = String(localized: "圈选笔迹") }
-                        commit(draft)
-                    }.disabled(preview == nil && draft.prompt.tutorTrim.isEmpty).accessibilityIdentifier("questions-save")
+                        if draft.prompt.isEmpty {
+                            draft.prompt = photo == nil ? String(localized: "圈选笔迹") : String(localized: "原题照片")
+                        }
+                        commit(draft, photo)
+                    }.disabled(loading || (photo == nil && preview == nil && draft.prompt.tutorTrim.isEmpty)).accessibilityIdentifier("questions-save")
                 }
             }
+            .task(id: picked) {
+                guard let picked else { return }
+                loading = true
+                failed = false
+                defer { if !Task.isCancelled { loading = false } }
+                if let data = try? await picked.loadTransferable(type: Data.self), !Task.isCancelled,
+                   let image = Documents.thumbnail(data, maxPixel: 1600),
+                   let url = try? await Tutor.encodedCapture(image), !Task.isCancelled,
+                   let result = QuestionPicture(url: url, kind: .photo) {
+                    photo = result
+                } else if !Task.isCancelled { failed = true }
+            }
             .confirmationDialog("删除题目？", isPresented: $deleting, titleVisibility: .visible) {
-                Button("删除题目", role: .destructive) { commit(nil) }
+                Button("删除题目", role: .destructive) { commit(nil, nil) }
             } message: { Text("题目和复习记录将被移除，白板上的笔迹会保留。") }
         }
     }

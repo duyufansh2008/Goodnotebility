@@ -12,6 +12,10 @@ extension WritingDesk {
                 }, create: {
                     try create(Board())
                     showLibrary = false
+                }, remove: { item in
+                    guard !account.workspaceLocked, !item.archived else { throw CloudFailure.identity }
+                    if item.id == book.id && !saveCurrent() { throw CocoaError(.fileWriteUnknown) }
+                    try library.archive(item)
                 }, intro: {
                     showingIntro = true
                 }, settings: { accountPage in
@@ -546,11 +550,13 @@ private struct PersonalShelf: View {
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
     let create: () throws -> Void
+    let remove: (Notebook) throws -> Void
     let intro: () -> Void
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
     @State private var filter: String?
+    @State private var removing: Notebook?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
@@ -608,6 +614,15 @@ private struct PersonalShelf: View {
             if let filter, library.categories.isEmpty || !books.contains(where: { !$0.archived && ($0.category ?? "") == filter }) {
                 self.filter = nil
             }
+        }
+        .alert("删除画板？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { item in
+            Button("删除画板", role: .destructive) {
+                do { try remove(item) } catch { failure = error.localizedDescription }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { item in
+            Text(verbatim: item.name + "\n" + String(localized: "可在设置的「最近移除」中恢复。不会删除云端副本。"))
         }
         .alert("重命名画板", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { item in
@@ -714,6 +729,9 @@ private struct PersonalShelf: View {
             if item.category != nil {
                 Button("移出分类", systemImage: "folder.badge.minus") { assign(item, nil) }
             }
+            Divider()
+            Button("删除画板", systemImage: "trash", role: .destructive) { removing = item }
+                .accessibilityIdentifier("library-delete-\(item.id)")
         } label: {
             Image(systemName: "ellipsis").font(.headline).foregroundStyle(muted)
                 .frame(width: 44, height: 44).contentShape(Rectangle())

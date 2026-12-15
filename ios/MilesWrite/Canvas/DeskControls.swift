@@ -117,9 +117,11 @@ struct DeskLayout {
     var workWidth: CGFloat { work.width }
     var workCenter: CGFloat { work.midX }
     var panelWidth: CGFloat { min(256, work.width) }
-    var footerWidth: CGFloat { min(288, max(1, work.width - 100)) }
+    var compactHistory: Bool { work.width < 296 }
+    var historySpace: CGFloat { compactHistory ? 100 : 144 }
+    var footerWidth: CGFloat { min(288, max(1, work.width - historySpace)) }
     var footerCenter: CGFloat {
-        min(work.maxX - footerWidth / 2, max(safe.midX, work.minX + 100 + footerWidth / 2))
+        min(work.maxX - footerWidth / 2, max(safe.midX, work.minX + historySpace + footerWidth / 2))
     }
     func panelOrigin(width: CGFloat, slot: Int) -> CGPoint {
         let offset = 48 + CGFloat(slot) * step
@@ -211,7 +213,10 @@ extension WritingDesk {
             if board.isFocused { exitFocusButton(width: layout.workWidth) }
         }
         .foregroundStyle(Color.primary).offset(x: layout.work.minX, y: layout.work.minY)
-        history.offset(x: layout.work.minX, y: layout.work.maxY - 48)
+        history(compact: layout.compactHistory).offset(x: layout.work.minX, y: layout.work.maxY - 48)
+        if layout.compactHistory {
+            centerInkButton.padding(2).deskMaterial().offset(x: layout.work.minX, y: layout.work.maxY - 104)
+        }
         statusBar(width: layout.footerWidth)
             .position(x: layout.footerCenter, y: layout.work.maxY - 24)
         toolbar(layout)
@@ -380,12 +385,22 @@ extension WritingDesk {
         .accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
     }
 
-    private var history: some View {
+    private var centerInkButton: some View {
+        Button { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) } label: {
+            Image(systemName: "scope").font(.system(size: 19, weight: .medium))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("居中到第一笔").accessibilityIdentifier("center-first-ink")
+        .disabled(!board.ready)
+    }
+
+    private func history(compact: Bool) -> some View {
         HStack(spacing: 0) {
             Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(!board.canUndo).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
             Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(!board.canRedo).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
+            if !compact { centerInkButton }
         }.padding(2).contentShape(Capsule()).deskMaterial()
     }
 

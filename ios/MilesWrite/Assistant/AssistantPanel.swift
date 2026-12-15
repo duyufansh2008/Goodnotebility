@@ -293,6 +293,7 @@ struct AssistantPanel: View {
                     Toggle("附带个人记忆和笔记", isOn: $includeMemory)
                     if QuestionIntake.enabled(library.workspace) {
                         Toggle("收录到题目本", isOn: $includePractice)
+                        if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
                     }
                 } footer: {
                     Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
@@ -831,7 +832,11 @@ struct AssistantPanel: View {
             }
             let contextNotes = [includeMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
             let available = searchEnabled ? blocks() : []
-            let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: viewport())
+            let area = viewport()
+            let files = TutorSources.catalog(available, question: question, selected: selectedID, video: nil, visible: area)
+            let currentPage = collect && !pinScreenshot && outgoing.pages.isEmpty ? files.last(where: {
+                ($0.kind == .pdf || $0.kind == .image) && area?.intersects($0.canvasBounds) == true
+            }) : nil
             var catalog = TutorCatalog(files, question: question, visible: viewport(), selectedID: selectedID, adaptive: true)
             catalog.attachmentBytes = outgoing.pages.reduce(picture?.utf8.count ?? 0) { $0 + $1.utf8.count }
             catalog.recognize = localOCR && !lowPower
@@ -863,7 +868,8 @@ struct AssistantPanel: View {
                       catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
                 status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var first: Int?
-                let summarize = collect && (QuestionIntake.problem(question) || selection != nil)
+                let summarize = collect && (QuestionIntake.problem(question) || selection != nil ||
+                    !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
                 var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(outgoing.prompt) : outgoing.prompt, "language": Tutor.language,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
@@ -962,7 +968,12 @@ struct AssistantPanel: View {
                 partial = ""
                 if collect {
                     do {
-                        try await practice.intake(turn, in: context, book: current.id, prior: previousID, useMemory: remember)
+                        let pictures = await QuestionIntake.materials(pages: outgoing.pages, name: outgoing.name,
+                            capture: picture, selection: selection != nil, catalog: catalog, visible: currentPage)
+                        try Task.checkCancellation()
+                        guard context == library.workspace, !account.workspaceLocked else { throw CloudFailure.identity }
+                        try await practice.intake(turn, in: context, book: current.id, prior: previousID, useMemory: remember,
+                                                  pictures: pictures, visible: currentPage)
                         if remember && route.isCurrent(account) && context == library.workspace {
                             var latest = try TutorMemory.load(route.memoryKey)
                             let before = latest

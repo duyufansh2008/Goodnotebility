@@ -298,11 +298,17 @@ actor BoardSearchIndex {
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         try store.commit(id, revision: version, center: board.center, keep: parts.keep, changes: parts.changes)
         if let intake, !parts.newRows.isEmpty, QuestionIntake.enabled(intake.scope) {
-            let events = parts.newRows.flatMap { row -> [QuestionEvent] in
-                let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds)
-                return QuestionIntake.fromText(row.text, source: source, uncertain: true)
+            for line in parts.newRows {
+                try Task.checkCancellation()
+                guard QuestionIntake.enabled(intake.scope) else { break }
+                let events = line.entries.flatMap { row -> [QuestionEvent] in
+                    let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds)
+                    return QuestionIntake.fromText(row.text, source: source, uncertain: true)
+                }
+                guard !events.isEmpty else { continue }
+                let image = QuestionIntake.inkPicture(line.ink)
+                try await TutorMistakeStore.shared.collect(events, scope: intake.scope, pictures: image.map { [$0] } ?? [])
             }
-            try await TutorMistakeStore.shared.collect(events, scope: intake.scope)
         }
         return board.center
     }
@@ -575,7 +581,7 @@ actor BoardSearchIndex {
     private struct Parts {
         let previous: Set<String>
         var since: Date?
-        var newRows = [Entry]()
+        var newRows = [(entries: [Entry], ink: PKDrawing)]()
         var keep = Set<String>()
         var changes = [String: [Entry]]()
         mutating func reuse(_ id: String) -> Bool {
@@ -615,7 +621,7 @@ actor BoardSearchIndex {
             // Only consume fresh local handwriting. A cold index must never
             // import a user's old notebook as a side effect of a new stroke.
             if let since = parts.since, row.strokes.allSatisfy({ $0.path.creationDate >= since }) {
-                parts.newRows.append(contentsOf: results)
+                parts.newRows.append((results, line))
             }
             parts.changes[id] = results
             await Task.yield()
