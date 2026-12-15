@@ -407,7 +407,7 @@ struct GraphAnalysisSheet: View {
             if extrema.isEmpty { Text("区间内没有严格极值点") }
             ForEach(extrema.indices, id:\.self) { i in
                 let extremum = extrema[i]
-                LabeledContent(extremum.minimum ? "极小值点" : "极大值点") {
+                LabeledContent(extremum.minimum ? String(localized: "极小值点") : String(localized: "极大值点")) {
                     Text(verbatim:f.at(extremum.x).label)
                 }
             }
