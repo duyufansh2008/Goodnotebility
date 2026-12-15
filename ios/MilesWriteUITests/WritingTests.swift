@@ -65,6 +65,49 @@ final class WritingTests: XCTestCase {
 
 extension WritingTests {
     @MainActor
+    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        graph.tap()
+        let place = app.buttons["默认大小"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 6))
+        place.tap()
+        let ink = app.buttons["graph-ink"].firstMatch
+        XCTAssertTrue(ink.waitForExistence(timeout: 6))
+        XCTAssertEqual(ink.value as? String, "黑色")
+        ink.tap()
+        let purple = app.buttons["graph-ink-4"].firstMatch
+        XCTAssertTrue(purple.waitForExistence(timeout: 5))
+        purple.tap()
+        XCTAssertTrue(purple.waitForNonExistence(timeout: 5))
+        for name in ["直线", "抛物线", "擦除", "草图"] {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap()
+            XCTAssertTrue(button.isSelected)
+        }
+        for offset: CGFloat in [0.46, 0.54] {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: offset))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: offset))
+            start.press(forDuration: 0.12, thenDragTo: end)
+            XCTAssertEqual(ink.value as? String, "紫色")
+        }
+        app.buttons["AI 整理草图"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["全部草图"].firstMatch.exists ||
+                      app.buttons["整理范围"].firstMatch.value as? String == "全部草图")
+    }
+
+    @MainActor
     func testFormulaPadCanEraseWithoutClearingAndSwitchBackToWriting() {
         continueAfterFailure = false
         let app = XCUIApplication()

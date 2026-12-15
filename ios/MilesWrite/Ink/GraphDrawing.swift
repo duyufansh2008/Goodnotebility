@@ -49,8 +49,8 @@ struct GraphDrawing {
         let hues: [UInt32] =
             dark
             ? [0x80baff, 0xff996f, 0x65e4b7, 0xed91be, 0xd0a5ff, 0xffd869, 0xf3f4f7]
-            : [0x155ab5, 0xc64916, 0x007967, 0xaf3167, 0x7443b0, 0x956300, 0x243244]
-        let n = hues.indices.contains(index) ? hues[index] : hues[0]
+            : [0x155ab5, 0xc64916, 0x007967, 0xaf3167, 0x7443b0, 0x956300, 0x000000]
+        let n = hues.indices.contains(index) ? hues[index] : hues[GraphLayer.black]
         return UIColor(
             red: CGFloat(n >> 16) / 255, green: CGFloat((n >> 8) & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
     }
@@ -80,7 +80,8 @@ struct GraphDrawing {
         let v = view
         let rect = CGRect(origin: .zero, size: size)
         let paper = dark ? UIColor(white: 0.104, alpha: 1) : .white
-        let ink = Self.ink(6, dark: dark)
+        let ink = dark ? Self.ink(GraphLayer.black, dark: true)
+            : UIColor(red: 36/255, green: 50/255, blue: 68/255, alpha: 1)
         c.saveGState()
         UIGraphicsPushContext(c)
         defer {
