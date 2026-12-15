@@ -124,6 +124,9 @@ struct GraphTutorSheet: View {
                             Button("停止") { stop() }
                         }
                     } else {
+                        Button("仅在本机生成预览", systemImage:"iphone") { offline() }
+                        Text("只处理上面的文字，不发送图片或对话。支持的设备可用系统语言模型。")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Button("发送并生成可编辑预览", systemImage: "wand.and.stars") { send(false) }
                         Button("只讲解这张图", systemImage: "text.bubble") { send(true) }
                     }
@@ -157,6 +160,23 @@ struct GraphTutorSheet: View {
             .onDisappear { stop() }
         }
     }
+    private func offline() {
+        guard request == nil else { return }
+        let job = UUID()
+        key = job
+        let question = prompt
+        error = ""
+        request = Task { @MainActor in
+            defer { if key == job { request = nil } }
+            do {
+                let next = try await OfflineGraph.preview(question,base:graph)
+                try Task.checkCancellation()
+                guard job == key else { return }
+                candidate = next
+                explanation = String(localized:"本机生成，未发送到云端。请核对公式后再采用。")
+            } catch is CancellationError {} catch { if key == job { self.error = error.localizedDescription } }
+        }
+    }
     private func stop() {
         key = UUID()
         request?.cancel()
@@ -188,5 +208,61 @@ struct GraphTutorSheet: View {
                 prompt = ""
             } catch is CancellationError {} catch { if key == job { self.error = error.localizedDescription } }
         }
+    }
+}
+
+#if canImport(FoundationModels)
+import FoundationModels
+
+@available(iOS 26.0, *)
+@Generable
+private struct LocalGraphIntent {
+    @Guide(description: "At most four explicit equations from the request using x,y and arithmetic. No scripts, Markdown, or invented coefficients.")
+    var equations: [String]
+    @Guide(description: "If information is missing, ask for it in the student's language. Otherwise return an empty string.")
+    var clarification: String
+}
+#endif
+
+enum OfflineGraph {
+    static func preview(_ prompt: String, base: MathGraph) async throws -> MathGraph {
+        let source = prompt.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !source.isEmpty, source.utf8.count <= 1024 else { throw GraphError("请输入简短的作图要求。") }
+        let lines = source.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        if lines.count <= 4 && lines.allSatisfy({ GraphRule.cached($0) != nil }) {
+            return try adding(lines,to:base)
+        }
+        let compact = source.lowercased().filter { !$0.isWhitespace }
+        if (compact.contains("过原点") || compact.contains("過原點") || compact.contains("throughtheorigin")),
+           !compact.contains(where: { $0.isNumber }), !compact.contains("=") {
+            throw GraphError("请补充直线的斜率或另一个点。")
+        }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), case .available = SystemLanguageModel.default.availability,
+           SystemLanguageModel.default.supportsLocale(Locale.current) {
+            let session = LanguageModelSession(instructions: """
+              Extract the user's plotting intent into equations only. Use explicit data only.
+              If a line or function is underspecified, ask for missing parameters. Never solve for
+              roots, derivatives or equilibria. Supported syntax: x,y,+,-,*,/,^,sqrt,sin,cos,tan,abs,ln,exp,pi.
+              """)
+            let intent = try await session.respond(to:source,generating:LocalGraphIntent.self).content
+            try Task.checkCancellation()
+            guard intent.clarification.isEmpty else { throw GraphError(String(intent.clarification.prefix(240))) }
+            return try adding(intent.equations,to:base)
+        }
+        #endif
+        throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+    }
+
+    private static func adding(_ equations: [String], to base: MathGraph) throws -> MathGraph {
+        guard (1...4).contains(equations.count) else { throw GraphError("请输入一至四条完整公式。") }
+        var copy = base
+        for eq in equations {
+            guard GraphRule.cached(eq) != nil else { throw GraphError("请检查公式、区间或控制点。") }
+            copy.layers.append(GraphLayer(kind:.formula, text:eq, color:copy.layers.count % 7))
+        }
+        copy.reconcile()
+        guard copy.valid else { throw GraphError("请检查公式、区间或控制点。") }
+        return copy
     }
 }

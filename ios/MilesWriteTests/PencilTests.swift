@@ -666,3 +666,17 @@ extension PencilTests {
         XCTAssertTrue(tiles.underPressure)
     }
 }
+
+extension PencilTests {
+    func testOfflineGraphManualFallbackAndAmbiguity() async throws {
+        let g = try await OfflineGraph.preview("y=x²\ny=2x",base:MathGraph())
+        XCTAssertEqual(g.layers.count,2)
+        do {
+            _ = try await OfflineGraph.preview("画一条过原点的直线",base:MathGraph())
+            XCTFail("Missing slope should require clarification")
+        } catch is GraphError {}
+        XCTAssertFalse(MetalInkResources.batch(3,enabled:true))
+        XCTAssertFalse(MetalInkResources.batch(64,enabled:false))
+        XCTAssertTrue(MetalInkResources.batch(64,enabled:true))
+    }
+}
