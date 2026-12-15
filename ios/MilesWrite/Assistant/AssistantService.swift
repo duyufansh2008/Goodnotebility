@@ -34,6 +34,7 @@ struct TutorStream {
     var requestCount = 1
     private(set) var answer = ""
     private(set) var proposal: TutorJSON?
+    var additionalReads: [TutorJSON] = []
 
     static func external(text: String, proposal: TutorJSON? = nil) throws -> TutorStream {
         guard text.utf16.count <= 64_000, !text.tutorTrim.isEmpty || proposal != nil else { throw TutorError() }
@@ -577,18 +578,26 @@ enum TutorProvider {
                 var parser = TutorCompletion()
                 var line = Data()
                 var size = 0
-                for try await byte in bytes {
-                    size += 1
-                    guard size <= limit else { throw TutorError("接口返回的内容过大。") }
-                    if size % 8192 == 0 { try Task.checkCancellation() }
-                    if byte != 10 { line.append(byte); continue }
-                    if let text = try parser.feed(line) { await update(text) }
-                    line.removeAll(keepingCapacity: true)
-                    if parser.done { break }
+                do {
+                    for try await byte in bytes {
+                        size += 1
+                        guard size <= limit else { throw TutorError("接口返回的内容过大。") }
+                        if size % 8192 == 0 { try Task.checkCancellation() }
+                        if byte != 10 { line.append(byte); continue }
+                        if let text = try parser.feed(line) { await update(text) }
+                        line.removeAll(keepingCapacity: true)
+                        if parser.done { break }
+                    }
+                    try Task.checkCancellation()
+                    if !line.isEmpty { _ = try parser.feed(line) }
+                    return try parser.finish()
+                } catch {
+                    // Include the tail received inside the last display interval.
+                    if !Task.isCancelled, !parser.answer.isEmpty, parser.answer.utf16.count <= 64_000 {
+                        await update(parser.answer)
+                    }
+                    throw error
                 }
-                try Task.checkCancellation()
-                if !line.isEmpty { _ = try parser.feed(line) }
-                return try parser.finish()
             }
             var result = Data()
             for try await byte in bytes {
@@ -705,10 +714,20 @@ extension TutorProvider {
               let turn = choice["message"] as? TutorJSON
         else { throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。") }
         if let calls = turn["tool_calls"] as? [TutorJSON], !calls.isEmpty {
-            guard !naming, calls.count == 1, let action = calls[0]["function"] as? TutorJSON,
-                  let kind = action["name"] as? String, let args = action["arguments"] as? String,
-                  let value = try JSONSerialization.jsonObject(with: Data(args.utf8)) as? TutorJSON else { throw TutorError() }
-            return try operation(kind, value)
+            guard !naming, calls.count <= TutorCompletion.maxCalls else { throw TutorError() }
+            // Only independent source reads may be batched. Never execute the
+            // first of several edits or a mixture of read and write operations.
+            let operations = try calls.map { call -> TutorStream in
+                guard let action = call["function"] as? TutorJSON, let kind = action["name"] as? String,
+                      calls.count == 1 || kind == "inspect" || kind == "read_pages",
+                      let args = action["arguments"] as? String,
+                      let value = try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? TutorJSON
+                else { throw TutorError("助教返回的工具请求不完整或不兼容，请重试。") }
+                return try operation(kind, value)
+            }
+            var result = operations[0]
+            result.additionalReads = operations.dropFirst().compactMap(\.proposal)
+            return result
         }
         guard let answer = turn["content"] as? String else { throw TutorError() }
         let text = answer.tutorTrim

@@ -169,8 +169,19 @@ extension TutorSourcesTests {
         try await single.prefetch(question: "只看第二张照片", current: photos)
         XCTAssertEqual(single.references.map(\.blockID), [photos[1].id])
         var byTool = TutorCatalog(photos, visible: screen, adaptive: true)
-        try await byTool.inspectRequested(["ref": 1, "page": 1], current: photos, allowedVideo: nil)
+        let requests: [TutorJSON] = (1...4).map { ["kind": "inspect", "ref": $0, "page": 1] }
+        try await byTool.inspectBatch(requests, current: photos)
         XCTAssertEqual(byTool.references.count, 4)
+        XCTAssertEqual(byTool.citedAnswer("[[cite:4:1]] [[cite:1:1]] [[cite:5:1]]"), "〔1〕 〔4〕 ")
+        do {
+            try await byTool.inspectBatch(requests, current: photos)
+            XCTFail("Repeated calls must not start another round")
+        } catch { XCTAssertEqual(byTool.reads.count, 4) }
+        var invalid = TutorCatalog(photos, visible: screen, adaptive: true)
+        do {
+            try await invalid.inspectBatch(requests + [["kind": "inspect", "ref": 99, "page": 1]], current: photos)
+            XCTFail("A bad source invalidates the whole batch")
+        } catch { XCTAssertTrue(invalid.reads.isEmpty) }
         XCTAssertThrowsError(try byTool.check(current: Array(photos.dropFirst())))
     }
 }

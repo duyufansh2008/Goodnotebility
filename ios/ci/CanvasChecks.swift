@@ -14,6 +14,14 @@ enum CanvasChecks {
     @MainActor static func main() throws {
         try checkDiagnostics()
         checkPhotoGroup()
+        for zoom: CGFloat in [0.125, 0.36, 0.62, 1, 2, 8] {
+            let initial = CGSize(width: 8192 * zoom, height: 8192 * zoom)
+            let viewport = CGRect(x: initial.width - 160, y: initial.height - 120, width: 1280, height: 960)
+            let size = InkLayout.expandedSize(initial, viewport: viewport)
+            precondition(size.width > viewport.maxX && size.height > viewport.maxY)
+            precondition(InkLayout.expandedSize(size, viewport: viewport) == size)
+            precondition(InkLayout.expandedSize(size, viewport: viewport.offsetBy(dx: -900, dy: -900)) == size)
+        }
         let normal = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: true)
         let hot = FrameRateWindow.rates(maximum: 120, limited: false, hot: true, writing: true)
         let pan = FrameRateWindow.rates(maximum: 120, limited: false, hot: false, writing: false)

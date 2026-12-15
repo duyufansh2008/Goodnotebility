@@ -496,6 +496,66 @@ extension AssistantTests {
         XCTAssertEqual(result.proposal?["place"] as? Bool, false)
     }
 
+    func testInterleavedPhotoRequestsAndEmptyStreamTrailers() throws {
+        var stream = TutorCompletion()
+        func feed(_ delta: TutorJSON, finish: String? = nil) throws {
+            var choice: TutorJSON = ["delta": delta, "index": 0]
+            if let finish { choice["finish_reason"] = finish }
+            var line = Data("data: ".utf8)
+            line.append(try JSONSerialization.data(withJSONObject: ["choices": [choice]]))
+            _ = try stream.feed(line)
+        }
+        try feed(["content": "我先核对图片中的条件。"])
+        try feed(["tool_calls": (0..<4).map { i -> TutorJSON in
+            ["index": i, "function": ["name": "inspect", "arguments": "{\"ref\":\(i + 1),"]]
+        }])
+        for i in (0..<4).reversed() {
+            try feed(["tool_calls": [["index": i, "function": ["arguments": "\"page\":1}"]]]])
+        }
+        try feed([:], finish: "tool_calls")
+        try feed([:])
+        _ = try stream.feed(Data(#"data: {"usage":{"total_tokens":100}}"#.utf8))
+        _ = try stream.feed(Data("data: [DONE]".utf8))
+        let data = try stream.finish()
+        let reply = try TutorProvider.parse(data, naming: false, catalogEnabled: true)
+        XCTAssertEqual(reply.proposal?["ref"] as? Int, 1)
+        XCTAssertEqual(reply.additionalReads.compactMap { $0["ref"] as? Int }, [2, 3, 4])
+        XCTAssertThrowsError(try TutorProvider.parse(data, naming: false, catalogEnabled: false))
+        let mixed = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "inspect", with: "edit")
+        XCTAssertThrowsError(try TutorProvider.parse(Data(mixed.utf8), naming: false, catalogEnabled: true))
+        var truncated = TutorCompletion()
+        _ = try truncated.feed(Data(#"data: {"choices":[{"delta":{"content":"未完"},"finish_reason":"length"}]}"#.utf8))
+        XCTAssertThrowsError(try truncated.finish())
+        XCTAssertEqual(truncated.answer, "未完")
+    }
+
+    func testStreamingPreviewWaitsForBoundariesAndPreservesComposerInput() {
+        let heading = "## 核对金额\n"
+        let header = "|项目|金额|\n|---|---|\n"
+        let row = #"|收入|$\frac{1}{2}$|"#
+        XCTAssertEqual(TutorMarkdown.preview("正文[[cite:4:"), "正文")
+        XCTAssertEqual(TutorMarkdown.preview(#"结果 $\frac{1"#), "结果 ")
+        XCTAssertEqual(TutorMarkdown.preview("金额 $200"), "金额 $200")
+        XCTAssertEqual(TutorMarkdown.preview("a\n$$x$$"), "a\n$$x$$")
+        XCTAssertEqual(TutorMarkdown.parts(heading + header + "|收", streaming: true),
+                       [.paragraph("## 核对金额"), .table([["项目", "金额"]])])
+        let content = heading + header + row
+        XCTAssertEqual(TutorMarkdown.parts(content, streaming: true), TutorMarkdown.parts(content))
+        for end in content.indices {
+            let preview = TutorMarkdown.preview(String(content[..<end]))
+            for case let .paragraph(text) in TutorMarkdown.parts(preview, streaming: true) {
+                XCTAssertFalse(text.contains("|"), "Leaked table syntax at \(preview)")
+            }
+        }
+        let original = TutorInput(text: "帮我核对", name: "附件", pages: ["page"])
+        let once = original.continuing("第一行")
+        let twice = once.continuing(once.joined("\n第二行"))
+        XCTAssertEqual(twice.question, original.question)
+        XCTAssertEqual(twice.pages, original.pages)
+        XCTAssertEqual(twice.previousAnswer, "第一行\n第二行")
+        XCTAssertEqual(twice.prompt.components(separatedBy: String(localized: "接着上次未完成的回答继续")).count, 2)
+    }
+
     func testLessonNotesIsolatedAndBounded() throws {
         var thread = TutorThread()
         for i in 0..<9 { try thread.remember("geometry lesson \(i)", provider: "a") }

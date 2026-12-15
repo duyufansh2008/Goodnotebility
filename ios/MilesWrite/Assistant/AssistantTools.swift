@@ -335,6 +335,30 @@ struct TutorCatalog {
         return true
     }
 
+    // A single photo request may already have loaded the rest of the group.
+    // Verify every ref and stage the batch before publishing any of its reads.
+    @MainActor
+    mutating func inspectBatch(_ requests: [TutorJSON], current: [BoardBlock]) async throws {
+        var staged = self
+        for value in requests {
+            try Task.checkCancellation()
+            let (ref, file) = try staged.target(value, current: current)
+            let known = Set(staged.reads.compactMap { ($0["ref"] as? Int) == ref ? $0["page"] as? Int : nil })
+            if value["kind"] as? String == "read_pages" {
+                guard adaptive, file.supportsMarkup || file.kind == .recording,
+                      let pages = value["pages"] as? [Int], !pages.isEmpty else { throw TutorError() }
+                if pages.allSatisfy(known.contains) { continue }
+                try await staged.readPages(value, current: current)
+            } else {
+                guard value["kind"] as? String == "inspect", let page = value["page"] as? Int else { throw TutorError() }
+                if known.contains(page) { continue }
+                try await staged.inspectRequested(value, current: current, allowedVideo: nil)
+            }
+        }
+        guard staged.reads.count > reads.count else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+        self = staged
+    }
+
     @MainActor
     mutating func inspectRequested(_ value: TutorJSON, current: [BoardBlock], allowedVideo: BoardBlock?) async throws {
         let (ref, item) = try target(value, current: current)

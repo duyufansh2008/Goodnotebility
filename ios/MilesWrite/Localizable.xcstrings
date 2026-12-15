@@ -3027,6 +3027,23 @@
         }
       }
     },
+    "助教返回的工具请求不完整或不兼容，请重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant returned an incomplete or incompatible tool request. Please try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教傳回的工具請求不完整或不相容，請重試。"
+          }
+        }
+      }
+    },
     "接着上次未完成的回答继续": {
       "extractionState": "manual",
       "localizations": {

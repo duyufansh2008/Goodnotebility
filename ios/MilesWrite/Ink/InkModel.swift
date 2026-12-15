@@ -389,6 +389,19 @@ struct FrameRateWindow {
 // every ink container real bounds before its first display transaction.
 @MainActor
 enum InkLayout {
+    // UIScrollView reports both bounds and contentSize in scaled points.
+    // Expand in chunks before the pen reaches the edge, without moving the origin.
+    static func expandedSize(_ size: CGSize, viewport: CGRect) -> CGSize {
+        guard !viewport.isEmpty, viewport.maxX.isFinite, viewport.maxY.isFinite else { return size }
+        func extent(_ current: CGFloat, _ edge: CGFloat, _ span: CGFloat) -> CGFloat {
+            guard edge + 64 > current else { return current }
+            let step = max(1024, span)
+            return ceil((edge + step) / step) * step
+        }
+        return CGSize(width: extent(size.width, viewport.maxX, viewport.width),
+                      height: extent(size.height, viewport.maxY, viewport.height))
+    }
+
     static func position(_ layer: CALayer, in viewport: CGRect, zoom: CGFloat) {
         guard !viewport.isEmpty, zoom > 0, zoom.isFinite else { return }
         layer.anchorPoint = .zero
