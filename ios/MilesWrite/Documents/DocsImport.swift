@@ -21,10 +21,47 @@ enum DocumentError: String, LocalizedError {
 enum Documents {
     static let maxBytes = 128 * 1024 * 1024
 
-    static func load(_ url: URL) async throws -> BoardBlock {
+    // A provider may replace, hydrate or revoke a file during an async decode.
+    // Coordinate only the snapshot. Quick Look and AVFoundation use our own URL.
+    static func importCopy(_ url: URL, limit: Int) throws -> URL? {
         guard url.isFileURL else { throw DocumentError.unsupported }
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
+        if url.resolvingSymlinksInPath().path.hasPrefix(home) { return nil }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let copy = root.appendingPathComponent(url.lastPathComponent)
+        var coordinationError: NSError?
+        var outcome: Result<Void, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { source in
+            outcome = Result {
+                try Task.checkCancellation()
+                let file = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+                guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
+                guard let size = file.fileSize, size <= limit else { throw DocumentError.large }
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+                try FileManager.default.copyItem(at: source, to: copy)
+                let attrs = try copy.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+                guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, attrs.fileSize == size else {
+                    throw DocumentError.invalid
+                }
+            }
+        }
+        do {
+            if let coordinationError { throw coordinationError }
+            guard let outcome else { throw DocumentError.invalid }
+            try outcome.get()
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            throw error
+        }
+    }
+
+    static func load(_ original: URL) async throws -> BoardBlock {
+        let copy = try importCopy(original, limit: maxBytes)
+        defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
+        let url = copy ?? original
         let file = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
         guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
         guard let size = file.fileSize, size <= maxBytes else { throw DocumentError.large }

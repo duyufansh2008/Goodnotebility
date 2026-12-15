@@ -314,8 +314,9 @@ extension WritingDesk {
                 if ["mwpk", "mileswrite", "json"].contains(ext) {
                     let viewport = board.canvas.bounds.size
                     let new = try await Task.detached(priority: .userInitiated) {
-                        let scope = url.startAccessingSecurityScopedResource()
-                        defer { if scope { url.stopAccessingSecurityScopedResource() } }
+                        let copy = try Documents.importCopy(url, limit: 2 * 1024 * 1024 * 1024)
+                        defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
+                        let url = copy ?? url
                         let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true, info.isSymbolicLink != true,
                               let size = info.fileSize, size <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }
