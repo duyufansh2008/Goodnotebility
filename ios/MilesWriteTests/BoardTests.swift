@@ -146,6 +146,48 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
+    // Exercises the opt-in development store, not a migration or an autosave.
+    func testChunkLabRetainsUnchangedInkAndLeavesBaseAndJournalUntouched() async throws {
+        let root = store.url.deletingLastPathComponent()
+        let id = UUID()
+        let book = Notebook(id: id, name: "Trial", filename: id.uuidString + ".mwpk", directory: root)
+        let cache = root.appending(path: "isolated-cache")
+        let mark = try XCTUnwrap(sample().strokes.first)
+        let base = try book.store.save(Board(drawing: PKDrawing(strokes: Array(repeating: mark, count: 128))),
+                                       sharePDF: false)
+        try book.store.saveSuffix([mark], zoom: 2, center: .zero, base: base)
+        let checkpoint = try Data(contentsOf: book.store.url)
+        let journalURL = book.store.url.appendingPathExtension("ink")
+        let journal = try Data(contentsOf: journalURL)
+        let first = try await NotebookChunkLab().capture(book: book, scope: "", root: cache)
+        XCTAssertEqual(first.inkChunks, 3)
+        let again = try await NotebookChunkLab().capture(book: book, scope: "", root: cache)
+        XCTAssertGreaterThanOrEqual(again.reused, 3)
+        XCTAssertEqual(try Data(contentsOf: book.store.url), checkpoint)
+        XCTAssertEqual(try Data(contentsOf: journalURL), journal)
+        XCTAssertEqual(try book.store.load().drawing.strokes.count, 129)
+    }
+
+    func testChunkLabRejectsWrongWorkspaceAndPrivateExternalAudio() async throws {
+        let root = store.url.deletingLastPathComponent()
+        let id = UUID()
+        let book = Notebook(id: id, name: "Trial", filename: id.uuidString + ".mwpk", directory: root)
+        let cache = root.appending(path: "isolated-cache")
+        let bytes = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 77, count: 4096)
+        let clip = Recording.Clip(duration: 1, audio: bytes)
+        try book.store.save(Board(blocks: [.init(kind: .recording, recording: Recording(clips: [clip]))]), sharePDF: false)
+        let original = try Data(contentsOf: book.store.url)
+        for key in ["", String(repeating: "a", count: 64)] {
+            do {
+                _ = try await NotebookChunkLab().capture(book: book, scope: key, root: cache)
+                XCTFail("External clips and mismatched workspace IDs must not be mirrored")
+            } catch { /* expected: fail before opening the database */ }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        XCTAssertEqual(try Data(contentsOf: book.store.url), original)
+        XCTAssertEqual(try book.store.load().blocks.first?.recording?.clips.first?.audio, bytes)
+    }
+
     func testClampAtBoardEdges() {
         let board = Board(zoom: 0.25, center: CGPoint(x: -500, y: 9000))
         XCTAssertEqual(board.offset(in: CGSize(width: 800, height: 600)), CGPoint(x: 0, y: 1448))

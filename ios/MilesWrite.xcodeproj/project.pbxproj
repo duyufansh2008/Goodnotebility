@@ -60,6 +60,7 @@
 		77A47180C623DA60856F2426 /* SemanticSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D339803BE98C6F618413DE /* SemanticSearch.swift */; };
 		7D26BD856E25B6D7898728D9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F93A2E7D8BA79164EA4464 /* Assets.xcassets */; };
 		7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB8E89BE50210897FD429C /* BoardStore.swift */; };
+		F621D3A1400E4F379A0BCDF1 /* NotebookChunkLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 226999831B1843489A81916E /* NotebookChunkLab.swift */; };
 		873A20F42E09BF6465188985 /* ClassroomExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4659DD29E7D9A7A299302823 /* ClassroomExport.swift */; };
 		8213CC3F5580E67662E8B321 /* HomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20762A6DA93C07F95BA90C4 /* HomeTests.swift */; };
 		83000E229C7E3437C23D908E /* DocsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3A3AC6E2A514AFC7EE145C /* DocsReader.swift */; };
@@ -236,6 +237,7 @@
 		57E118876795F42FD8746459 /* SpeechNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechNotes.swift; sourceTree = "<group>"; };
 		5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantWorkbook.swift; sourceTree = "<group>"; };
 		60BB8E89BE50210897FD429C /* BoardStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardStore.swift; sourceTree = "<group>"; };
+		226999831B1843489A81916E /* NotebookChunkLab.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookChunkLab.swift; sourceTree = "<group>"; };
 		4659DD29E7D9A7A299302823 /* ClassroomExport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClassroomExport.swift; sourceTree = "<group>"; };
 		65654F4F929B53F4626A220F /* SettingsTutorial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsTutorial.swift; sourceTree = "<group>"; };
 		687EBB5536B044CF1B90B080 /* BrushPalette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrushPalette.swift; sourceTree = "<group>"; };
@@ -471,6 +473,7 @@
 			children = (
 				065F3B943BF051C722E2C4C1 /* BoardBlock.swift */,
 				60BB8E89BE50210897FD429C /* BoardStore.swift */,
+				226999831B1843489A81916E /* NotebookChunkLab.swift */,
 				4659DD29E7D9A7A299302823 /* ClassroomExport.swift */,
 				200017C7D247D2CB773B75F7 /* RecordingPanel.swift */,
 				900E075E879B2B8F9CDDD7B8 /* VoiceFiles.swift */,
@@ -873,6 +876,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */,
+				F621D3A1400E4F379A0BCDF1 /* NotebookChunkLab.swift in Sources */,
 				873A20F42E09BF6465188985 /* ClassroomExport.swift in Sources */,
 				C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */,
 				44EEAB92FA34C5D08522AB19 /* VoiceFiles.swift in Sources */,
