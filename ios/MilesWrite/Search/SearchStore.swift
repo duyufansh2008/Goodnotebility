@@ -189,7 +189,7 @@ final class SearchStore {
         let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
         var text = ""
         try visitRows(stmt) { entries in
-            for entry in entries where entry.localRecording != true && entry.recording == nil && entry.boundary == nil {
+            for entry in entries where entry.localRecording != true && entry.recording == nil && entry.graphFormula == nil && entry.boundary == nil {
                 try Task.checkCancellation()
                 if handwritingOnly && entry.bounds == nil { continue }
                 text += String(entry.text.prefix(1024)) + " "
@@ -200,8 +200,8 @@ final class SearchStore {
         return text
     }
 
-    private func isPassage(_ row: Entry, recordings: Bool) -> Bool {
-        row.boundary == nil && (recordings || (row.localRecording != true && row.recording == nil))
+    private func isPassage(_ row: Entry, recordings: Bool, graphFormulas: Bool) -> Bool {
+        row.boundary == nil && (graphFormulas || row.graphFormula == nil) && (recordings || (row.localRecording != true && row.recording == nil))
     }
 
     private func visitPassages(_ row: Entry, visit: (Entry) -> Bool) throws -> Bool {
@@ -213,7 +213,7 @@ final class SearchStore {
             if next.count < 3 { continue }
             let piece = Entry(text: String(next), label: row.label, point: row.point, block: row.block,
                               page: row.page, localRecording: row.localRecording,
-                              recording: row.recording, bounds: row.bounds)
+                              recording: row.recording, bounds: row.bounds, graphFormula: row.graphFormula)
             if !visit(piece) { return false }
         }
         return true
@@ -221,12 +221,12 @@ final class SearchStore {
 
     /// A deterministic bounded sample from the full notebook, independent of the current search.
     /// This runs once per content revision, not once per keystroke.
-    func passages(_ key: String, recordings: Bool) throws -> [Entry] {
+    func passages(_ key: String, recordings: Bool, graphFormulas: Bool = false) throws -> [Entry] {
         let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY fingerprint", [key])
         var result = [Entry]()
         var seen = UInt64(0)
         try visitRows(stmt) { rows in
-            for row in rows where isPassage(row, recordings: recordings) {
+            for row in rows where isPassage(row, recordings: recordings, graphFormulas: graphFormulas) {
                 _ = try visitPassages(row) { passage in
                     seen += 1
                     if result.count < 1024 { result.append(passage) }
@@ -248,7 +248,7 @@ final class SearchStore {
 
     /// The existing persistent gram index discovers lexical candidates even outside the sample.
     /// Cap each term's contribution and stop before inflating the model/FTS memory budget.
-    func relatedCandidates(_ key: String, query: String, recordings: Bool) throws -> [Entry] {
+    func relatedCandidates(_ key: String, query: String, recordings: Bool, graphFormulas: Bool = false) throws -> [Entry] {
         let exact = BoardSearchIndex.fold(query)
         var seen = Set<String>()
         let terms = SemanticSearch.terms(query).filter { $0 != exact && seen.insert($0).inserted }.prefix(6)
@@ -256,7 +256,7 @@ final class SearchStore {
         for term in terms {
             var matches = 0
             try candidates(key, query: term, fuzzy: false) { rows in
-                for row in rows where isPassage(row, recordings: recordings) {
+                for row in rows where isPassage(row, recordings: recordings, graphFormulas: graphFormulas) {
                     if try !visitPassages(row, visit: { passage in
                         let body = BoardSearchIndex.fold(passage.text)
                         if body.contains(term), !body.contains(exact), !result.contains(passage) {

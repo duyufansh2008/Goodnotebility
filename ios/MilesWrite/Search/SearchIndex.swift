@@ -10,6 +10,28 @@ struct RecordingLocation: Codable, Equatable {
     let summary: Bool
 }
 
+/// Evidence for a visible, explicitly saved graph formula, not a generated explanation.
+struct GraphFormulaLocation: Codable, Equatable {
+    let layerID: UUID
+    let expression: String
+    let name: String
+
+    init?(_ layer: GraphLayer) {
+        guard layer.kind == .formula, !layer.hidden, !layer.text.isEmpty else { return nil }
+        layerID = layer.id
+        expression = layer.text
+        name = layer.label
+    }
+
+    var searchableText: String { name.isEmpty ? expression : name + " · " + expression }
+
+    func resolves(in block: BoardBlock) -> Bool {
+        guard block.kind == .image, let layer = block.mathGraph?.layers.first(where: { $0.id == layerID })
+        else { return false }
+        return GraphFormulaLocation(layer) == self
+    }
+}
+
 struct SearchHit: Identifiable {
     let id = UUID()
     let book: Notebook
@@ -22,6 +44,7 @@ struct SearchHit: Identifiable {
     var relevance: Double?
     var bounds: CGRect?
     var recording: RecordingLocation?
+    var graphFormula: GraphFormulaLocation?
 
     /// Exact results from a later book can displace an earlier approximate hit.
     static func ranked(_ existing: [SearchHit], adding batch: [SearchHit], limit: Int) -> [SearchHit] {
@@ -59,6 +82,7 @@ actor BoardSearchIndex {
         var alternatives: [String] = []
         var bounds: CGRect?
         var boundary: Int?
+        var graphFormula: GraphFormulaLocation?
     }
     enum Runtime: Hashable, Sendable { case ocr, related }
     private var uses = [Runtime: SearchRuntimeUse]()
@@ -354,7 +378,7 @@ actor BoardSearchIndex {
             if InkOptions.images { stamp += "-images" }
             stamp += UserDefaults.standard.string(forKey: "inkRevision." + scope(book)) ?? ""
         }
-        stamp += ink ? "-image-v2" : "-cue-v2-pdf-permissions"
+        stamp += ink ? "-image-v2" : "-cue-v2-pdf-permissions-graph1"
         return stamp + Locale.preferredLanguages.joined(separator: ",")
     }
 
@@ -369,12 +393,12 @@ actor BoardSearchIndex {
         return "vision-black-\(VNRecognizeTextRequest.defaultRevision)"
     }
 
-    func spotlightText(_ book: Notebook) async -> String {
+    func spotlightText(_ book: Notebook, includeHandwriting: Bool) async -> String {
         do {
             // Only text extraction here. Recognition requires its own opt-in.
             try await update(book, ink: false, background: true)
             var output = try store.spotlightText(key(book, ink: false))
-            if InkOptions.enabled {
+            if includeHandwriting && InkOptions.enabled {
                 let id = key(book, ink: true)
                 if try cached(book, ink: true) {
                     output += try store.spotlightText(id, handwritingOnly: true)
@@ -494,7 +518,10 @@ actor BoardSearchIndex {
                 }
                 let hash = attachment + SearchStore.hash(try PropertyListEncoder().encode(content))
                 // Refresh legacy time-as-page entries while reusing PDF and Office parts.
-                let tag = item.kind == .recording ? "cue-v2-\(Locale.preferredLanguages.first ?? "")-" + hash : hash
+                let tag: String
+                if item.kind == .recording { tag = "cue-v2-\(Locale.preferredLanguages.first ?? "")-" + hash }
+                else if item.mathGraph != nil { tag = "graph-formula-v1:" + hash }
+                else { tag = hash }
                 if item.kind == .pdf {
                     let prefix = "pdf-copyable:" + tag + ":"
                     let positioned = prefix + String(describing: item.frame)
@@ -516,7 +543,9 @@ actor BoardSearchIndex {
                     } else { parts.changes[positioned] = try Self.entries(Board(blocks: [item])) }
                 } else {
                     owners[item.id] = tag
-                    if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
+                    if !parts.reuse(tag) {
+                        parts.changes[tag] = try Self.entries(Board(blocks: [item]), includeGraphFormulas: true)
+                    }
                 }
             }
         }
@@ -557,7 +586,7 @@ actor BoardSearchIndex {
     }
 
     enum Source: String, CaseIterable {
-        case all = "全部来源", ink = "手写", body = "正文", annotation = "批注", image = "图片", voice = "录音"
+        case all = "全部来源", ink = "手写", body = "正文", annotation = "批注", image = "图片", voice = "录音", formula = "图形公式"
         func accepts(_ row: Entry, ink: Bool) -> Bool {
             switch self {
             case .all: return true
@@ -565,7 +594,8 @@ actor BoardSearchIndex {
             case .image: return ink && row.bounds == nil
             case .annotation: return (ink && row.bounds != nil && row.block != nil) || row.label == searchText("笔记")
             case .voice: return row.localRecording == true
-            case .body: return !ink && row.localRecording != true && row.label != searchText("笔记")
+            case .formula: return row.graphFormula != nil
+            case .body: return !ink && row.graphFormula == nil && row.localRecording != true && row.label != searchText("笔记")
             }
         }
     }
@@ -583,7 +613,7 @@ actor BoardSearchIndex {
     }
 
     func search(_ book: Notebook, query: String, recognize: Bool, limit: Int, includeRecordings: Bool = true,
-                cachedOnly: Bool = false, source: Source = .all, block: String? = nil, page: Int? = nil) async throws -> [SearchHit] {
+                includeGraphFormulas: Bool = false, cachedOnly: Bool = false, source: Source = .all, block: String? = nil, page: Int? = nil) async throws -> [SearchHit] {
         guard !book.archived, limit > 0, !query.isEmpty else { return [] }
         let center: CGPoint
         if cachedOnly {
@@ -599,6 +629,7 @@ actor BoardSearchIndex {
                 guard source.accepts(row, ink: recognize), block == nil || row.block == block,
                       page == nil || row.page == page else { continue }
                 if !includeRecordings && row.localRecording == true { continue }
+                if !includeGraphFormulas && row.graphFormula != nil { continue }
                 if let boundary = row.boundary {
                     guard Self.fold(row.text).contains(query),
                           !Self.fold(String(row.text.prefix(boundary))).contains(query),
@@ -607,13 +638,13 @@ actor BoardSearchIndex {
                 guard hits.count < limit else { return false }
                 if let snippet = Self.excerpt(row.text, matching: query) {
                     hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
-                                          block: row.block, page: row.page, bounds: row.bounds, recording: row.recording))
+                                          block: row.block, page: row.page, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula))
                 } else if recognize, similar.count < limit {
                     let alternative = row.alternatives.lazy.compactMap { Self.excerpt($0, matching: query) }.first
                     guard alternative != nil || Self.near(Self.fold(row.text), query) else { continue }
                     let snippet = row.text.isEmpty ? (alternative ?? "") : String(row.text.prefix(128))
                     similar.append(SearchHit(book: book, snippet: snippet, label: row.label,
-                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds, recording: row.recording))
+                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula))
                 }
             }
             return hits.count < limit
@@ -623,7 +654,8 @@ actor BoardSearchIndex {
     }
 
     // Foreground search includes recordings. Tutor search excludes them before ranking.
-    func related(_ book: Notebook, query: String, ink: Bool, includeRecordings: Bool = true) async throws -> [SearchHit] {
+    func related(_ book: Notebook, query: String, ink: Bool, includeRecordings: Bool = true,
+                 includeGraphFormulas: Bool = false) async throws -> [SearchHit] {
         guard !book.archived, query.count >= 2 else { return [] }
         let generation = epoch
         let indexKey = key(book, ink: ink)
@@ -635,16 +667,16 @@ actor BoardSearchIndex {
         defer { endRuntime(.related) }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
-        let scope = indexKey + ":" + stamp + (includeRecordings ? ":all" : ":tutor")
+        let scope = indexKey + ":" + stamp + (includeRecordings ? ":audio" : ":noAudio") + (includeGraphFormulas ? ":formulas" : "")
         let passages: [Entry]
         if let cached = semanticPassages.firstIndex(where: { $0.scope == scope }) {
             passages = semanticPassages.remove(at: cached).entries
         } else {
-            passages = try store.passages(indexKey, recordings: includeRecordings)
+            passages = try store.passages(indexKey, recordings: includeRecordings, graphFormulas: includeGraphFormulas)
         }
         semanticPassages.append((scope, passages))
         if semanticPassages.count > 4 { semanticPassages.removeFirst() }
-        let extra = try store.relatedCandidates(indexKey, query: query, recordings: includeRecordings)
+        let extra = try store.relatedCandidates(indexKey, query: query, recordings: includeRecordings, graphFormulas: includeGraphFormulas)
         let found = try await engine.ranked(passages, query: query, scope: scope,
                                             extra: extra, excluding: Self.fold(query))
         guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
@@ -653,7 +685,7 @@ actor BoardSearchIndex {
         return found.map { row, score in
             SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
                       point: row.point, block: row.block, page: row.page, approximate: true,
-                      relevance: score, bounds: row.bounds, recording: row.recording)
+                      relevance: score, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula)
         }
     }
 
@@ -729,7 +761,7 @@ actor BoardSearchIndex {
         return output
     }
 
-    static func entries(_ board: Board) throws -> [Entry] {
+    static func entries(_ board: Board, includeGraphFormulas: Bool = false) throws -> [Entry] {
         var output: [Entry] = []
         for item in board.blocks {
             try Task.checkCancellation()
@@ -754,6 +786,17 @@ actor BoardSearchIndex {
                     }
                     for cue in audio.summary {
                         add(cue.display, summary, recording: RecordingLocation(time: cue.time, summary: true))
+                    }
+                }
+            case .image:
+                // This extractor is also used by the tutor and question intake. Only
+                // the private on-device search index opts in to formula source text.
+                if includeGraphFormulas, let graph = item.mathGraph {
+                    for layer in graph.layers {
+                        try Task.checkCancellation()
+                        guard let formula = GraphFormulaLocation(layer) else { continue }
+                        output.append(Entry(text: formula.searchableText, label: "图形公式", point: center,
+                                            block: item.id, graphFormula: formula))
                     }
                 }
             case .text: add(item.text, searchText("文字"))
