@@ -115,6 +115,7 @@ struct TutorTurn: Identifiable, Codable {
     var requests: Int?
     var inputBytes: Int?
     var excludeFromPractice: Bool?
+    var publicEvidence: TutorWeb.Result?
     var nativeSteps: [TutorStep]?
     var toolName: String?
     var nativeReport: String?
@@ -146,6 +147,13 @@ struct TutorThread: Identifiable, Codable {
             lines.append(String(localized: "提问") + "\n" + turn.question)
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
             lines.append(String(localized: "回答") + "\n" + turn.answer)
+            if let web = turn.publicEvidence {
+                for (i, source) in web.sources.enumerated() where source.verifiedLink {
+                    var entry = "[\(i + 1)] " + source.title + " " + source.url.absoluteString
+                    if source.verified { entry += "\n" + source.excerpt }
+                    lines.append(entry)
+                }
+            }
             if let graph = turn.output?.mathGraph {
                 lines.append(graph.layers.filter { !$0.hidden }.map { $0.label + " " + $0.equation }.joined(separator:"\n"))
             }
@@ -201,6 +209,183 @@ struct TutorThread: Identifiable, Codable {
     }
 }
 
+// These are permissions for actual external transfers, not a privacy-policy receipt.
+struct TutorDisclosure: OptionSet {
+    let rawValue: Int
+    static let question = Self(rawValue: 1 << 0)
+    static let materials = Self(rawValue: 1 << 1)
+    static let history = Self(rawValue: 1 << 2)
+    static let notes = Self(rawValue: 1 << 3)
+    static let transcript = Self(rawValue: 1 << 4)
+    static let naming = Self(rawValue: 1 << 5)
+
+    static func content(_ body: TutorJSON, naming: Bool) -> Self {
+        if body["recordingSummary"] as? Bool == true { return .transcript }
+        var result: Self = naming ? .naming : .question
+        if body["image"] != nil || body["board"] != nil || (body["pages"] as? [String])?.isEmpty == false {
+            result.insert(.materials)
+        }
+        if (body["history"] as? [[String: String]])?.isEmpty == false { result.insert(.history) }
+        if (body["study"] as? String)?.isEmpty == false { result.insert(.notes) }
+        // The catalog can carry a recording title and selected transcript passages, never the audio.
+        if let catalog = body["board"] as? TutorJSON,
+           let items = catalog["items"] as? [TutorJSON],
+           items.contains(where: { ($0["kind"] as? String) == "recording" }) {
+            result.insert(.transcript)
+        }
+        return result
+    }
+
+    var message: String {
+        var types: [String] = []
+        if contains(.question) { types.append(String(localized: "问题文字")) }
+        if contains(.materials) { types.append(String(localized: "截图、附件页面或所选笔记资料")) }
+        if contains(.history) { types.append(String(localized: "对话历史")) }
+        if contains(.notes) { types.append(String(localized: "画板文字、图形数据或启用的学习记忆")) }
+        if contains(.transcript) { types.append(String(localized: "所选录音的转写文字（不含音频）")) }
+        if contains(.naming) { types.append(String(localized: "用于命名的笔记文字")) }
+        return types.joined(separator: " · ")
+    }
+}
+
+@MainActor
+final class TutorPermissions {
+    static let shared = TutorPermissions(defaults: .standard)
+    typealias Prompt = @MainActor (_ destination: String, _ types: TutorDisclosure) async throws -> Bool
+    private let defaults: UserDefaults
+    private var pending = false
+    static let revoked = Notification.Name("bar.miles.write.tutor.permissionsRevoked")
+    struct WebPermit: Equatable, Sendable {
+        let scope: String
+        let receiver: String
+        let epoch: String?
+        let recipientRevision: String?
+    }
+
+    // The settings below only identify data processors; they are not credentials or notes.
+    static let appleWebReceiver = "public-web:miles.bar:apple"
+    static let managedWebReceiver = "public-web:miles.bar:managed"
+    static func relayWebReceiver(_ base: URL) -> String { "public-web:relay:" + base.absoluteString }
+    init(defaults: UserDefaults) { self.defaults = defaults }
+
+    private func storageKey(_ scope: String) -> String { "TutorDisclosure.v1." + scope }
+    private func receiverKey(_ destination: String) -> String {
+        SHA256.hash(data: Data(destination.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func grants(_ scope: String) -> [String: Int] {
+        defaults.dictionary(forKey: storageKey(scope)) as? [String: Int] ?? [:]
+    }
+
+    func permits(_ data: TutorDisclosure, scope: String, receiver: String) -> Bool {
+        TutorDisclosure(rawValue: grants(scope)[receiverKey(receiver)] ?? 0).isSuperset(of: data)
+    }
+
+    func epoch(_ scope: String) -> String? {
+        defaults.string(forKey: storageKey(scope) + ".epoch")
+    }
+
+    private func webKey(_ scope: String, _ receiver: String) -> String {
+        storageKey(scope) + ".publicWeb." + receiverKey(receiver)
+    }
+
+    /// Before the first revocation, an existing user opt-in or a deliberate one-shot may be used.
+    /// Once revoked, only fresh settings authorization for this exact receiver can permit dispatch.
+    func webPermit(scope: String, receiver: String, existingConsent: Bool) -> WebPermit? {
+        let epoch = epoch(scope)
+        let saved = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String]
+        if let saved {
+            guard saved["allowed"] == "1", saved["epoch"] == (epoch ?? ""), let revision = saved["revision"] else { return nil }
+            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision)
+        }
+        guard existingConsent, epoch == nil else { return nil }
+        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil)
+    }
+
+    func setWeb(_ allowed: Bool, scope: String, receiver: String) {
+        defaults.set(["allowed": allowed ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
+                     forKey: webKey(scope, receiver))
+        if !allowed { NotificationCenter.default.post(name: Self.revoked, object: scope) }
+    }
+
+    func checkWeb(_ permit: WebPermit) throws {
+        try Task.checkCancellation()
+        guard webPermit(scope: permit.scope, receiver: permit.receiver, existingConsent: true) == permit else {
+            throw TutorError("已撤回此空间的外部 AI 授权。请在 AI 模型设置中恢复联网。")
+        }
+    }
+
+    func revoke(_ scope: String) {
+        defaults.set(UUID().uuidString, forKey: storageKey(scope) + ".epoch")
+        defaults.removeObject(forKey: storageKey(scope))
+        NotificationCenter.default.post(name: Self.revoked, object: scope)
+    }
+
+    func authorize(_ data: TutorDisclosure, scope: String, receiver: String, label: String,
+                   validate: @MainActor () throws -> Void, prompt: Prompt) async throws {
+        try validate()
+        guard !permits(data, scope: scope, receiver: receiver) else { return }
+        guard !pending else { throw TutorError("请先完成打开的 AI 隐私确认。") }
+        let stamp = epoch(scope), key = receiverKey(receiver)
+        let old = TutorDisclosure(rawValue: grants(scope)[key] ?? 0)
+        pending = true
+        defer { pending = false }
+        guard try await prompt(label, data.subtracting(old)) else { throw TutorError("未发送。可继续离线书写。") }
+        try validate()
+        guard stamp == epoch(scope) else { throw CancellationError() }
+        var updated = grants(scope)
+        updated[key] = old.union(data).rawValue
+        defaults.set(updated, forKey: storageKey(scope))
+    }
+
+    static func ask(destination: String, types: TutorDisclosure) async throws -> Bool {
+        let prompt = TutorConsentPrompt()
+        return try await withTaskCancellationHandler {
+            try await prompt.present(destination: destination, types: types)
+        } onCancel: {
+            Task { @MainActor in prompt.finish(false, dismiss: true) }
+        }
+    }
+}
+
+@MainActor
+private final class TutorConsentPrompt {
+    private var answer: CheckedContinuation<Bool, any Error>?
+    private weak var alert: UIAlertController?
+
+    func present(destination: String, types: TutorDisclosure) async throws -> Bool {
+        try Task.checkCancellation()
+        let presenters = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .compactMap { $0.keyWindow?.rootViewController }
+        guard presenters.count == 1, var view = presenters.first else { throw TutorError("请从当前书写窗口重试。") }
+        while let next = view.presentedViewController { view = next }
+        guard !(view is UIAlertController), !view.isBeingDismissed,
+              view.viewIfLoaded?.window != nil else { throw TutorError("请关闭其他提示后重试。") }
+        let title = String(localized: "允许发送给外部 AI？")
+        let details = String(localized: "接收方：\(destination)\n资料：\(types.message)\n仅在你使用这些功能时发送。可在「AI 模型」撤回。")
+        let alert = UIAlertController(title: title, message: details, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "保持本机"), style: .cancel) { [weak self] _ in
+            self?.finish(false)
+        })
+        alert.addAction(UIAlertAction(title: String(localized: "允许发送"), style: .default) { [weak self] _ in
+            self?.finish(true)
+        })
+        return try await withCheckedThrowingContinuation { answer in
+            self.answer = answer
+            self.alert = alert
+            view.present(alert, animated: true)
+        }
+    }
+
+    func finish(_ value: Bool, dismiss: Bool = false) {
+        let pending = answer
+        answer = nil
+        if dismiss { alert?.dismiss(animated: true) }
+        pending?.resume(returning: value)
+    }
+}
+
 enum Tutor {
     static var language: String {
         let value = Locale.preferredLanguages.first ?? "en"
@@ -218,6 +403,7 @@ enum Tutor {
         request.httpBody = data
         request.setValue("https://miles.bar", forHTTPHeaderField: "Origin")
         request.setValue(admin, forHTTPHeaderField: "X-Write-Subject")
+        request.setValue("to-tokens-v1", forHTTPHeaderField: "X-Write-Model-Recipient")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(path == "ask" ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         return request
@@ -272,10 +458,12 @@ enum Tutor {
         let pages = try snapshot.map { [try image($0)] } ?? []
         let body: TutorJSON = ["language": language, "context": context.tutorLimit(2400), "pages": pages]
         let result: String
+        let permission = try await route.approve(body, naming: true, account: account)
         if let profile = route.personal {
-            let response = try await TutorProvider.respond(profile, naming: true, body: body) { _ in }
+            let response = try await TutorProvider.respond(profile, naming: true, body: body, verify: permission) { _ in }
             result = try TutorProvider.title(response.answer)
         } else {
+            try permission()
             let (data, response) = try await account.session.data(for: request("name", body, admin: route.subject))
             try check(response, type: "application/json")
             result = try boardName(data)
@@ -330,25 +518,34 @@ enum Tutor {
 
     @MainActor
     static func stream(account: CloudAccount, route: TutorRoute, body: TutorJSON,
+                       webDispatch: TutorWeb.DispatchCheck? = nil,
                        update: @MainActor (String) -> Void) async throws -> TutorStream {
-        try route.check(account)
+        try webDispatch?()
+        let permission = try await route.approve(body, naming: false, account: account)
+        let validate: @MainActor () throws -> Void = {
+            try webDispatch?()
+            try permission()
+        }
         if let profile = route.personal {
-            let response = try await TutorProvider.respond(profile, naming: false, body: body) { text in
+            let response = try await TutorProvider.respond(profile, naming: false, body: body, verify: validate) { text in
                 if route.isCurrent(account) { update(text) }
             }
-            try route.check(account)
+            try validate()
             return response
         }
-        let response = try await adminStream(session: account.session, subject: route.subject, body: body) { text in
+        let response = try await adminStream(session: account.session, subject: route.subject, body: body, verify: validate) { text in
             if route.isCurrent(account) { update(text) }
         }
-        try route.check(account)
+        try validate()
         return response
     }
 
-    private static func adminStream(session: URLSession, subject: String, body: TutorJSON,
+    @MainActor private static func adminStream(session: URLSession, subject: String, body: TutorJSON,
+                                    verify: @MainActor () throws -> Void,
                                     update: @MainActor (String) -> Void) async throws -> TutorStream {
         let outgoing = try request("ask", body, admin: subject)
+        try verify()
+        try Task.checkCancellation()
         let (result, response) = try await session.bytes(for: outgoing)
         try check(response, type: "text/event-stream")
         var stream = TutorStream()
@@ -388,6 +585,7 @@ struct TutorProfile: Codable, Equatable {
     let assistant: String
     let naming: String
     var briefModel: String? = nil
+    var searchAccess: TutorRelayWeb.Access? = nil
 
     init(endpoint: String, key: String, assistant: String, naming: String, id: UUID = UUID()) throws {
         base = try TutorProvider.endpoint(endpoint)
@@ -403,6 +601,7 @@ struct TutorProfile: Codable, Equatable {
     func checked() throws -> TutorProfile {
         var copy = try TutorProfile(endpoint: base.absoluteString, key: token, assistant: assistant, naming: naming, id: id)
         if let briefModel, TutorProvider.validModel(briefModel) { copy.briefModel = briefModel }
+        copy.searchAccess = searchAccess
         return copy
     }
 }
@@ -481,6 +680,38 @@ struct TutorRoute {
         scope == TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
     }
 
+    @MainActor func approve(_ body: TutorJSON, naming: Bool, account: CloudAccount) async throws -> @MainActor () throws -> Void {
+        let data = TutorDisclosure.content(body, naming: naming)
+        let receiver = personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1"
+        let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
+        let permissions = TutorPermissions.shared, epoch = TutorPermissions.shared.epoch(scope)
+        let validate: @MainActor () throws -> Void = {
+            try self.check(account)
+            guard permissions.epoch(self.scope) == epoch else { throw CancellationError() }
+        }
+        if personal == nil && !naming {
+            // Verify the managed provider without sending content or credentials
+            // before asking permission (old/unconfigured backends fail closed).
+            try validate()
+            let url = URL(string: "https://miles.bar/write/api/ios/ai-recipient")!
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            req.httpShouldHandleCookies = false
+            let (bytes, response) = try await CloudTransport.send(req, session: account.session, deadline: .seconds(8))
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  (try? JSONDecoder().decode([String: String].self, from: bytes)["recipient"]) == "to-tokens-v1" else {
+                throw TutorError("暂时无法核实 AI 接收方，未发送。")
+            }
+        }
+        try await permissions.authorize(data, scope: scope, receiver: receiver, label: label,
+            validate: validate, prompt: TutorPermissions.ask)
+        return {
+            try validate()
+            guard permissions.permits(data, scope: self.scope, receiver: receiver) else {
+                throw TutorError("已撤回外部 AI 权限。")
+            }
+        }
+    }
+
     @MainActor func check(_ account: CloudAccount) throws {
         try Task.checkCancellation()
         guard isCurrent(account) else { throw CloudFailure.identity }
@@ -515,7 +746,7 @@ enum TutorProvider {
         else { throw TutorError("请输入不含密钥、参数或账号信息的 HTTPS 接口地址。") }
         var path = parts.path
         while path.hasSuffix("/") { path.removeLast() }
-        for suffix in ["/chat/completions", "/models"] where path.hasSuffix(suffix) {
+        for suffix in ["/chat/completions", "/models", "/responses"] where path.hasSuffix(suffix) {
             path.removeLast(suffix.count)
         }
         parts.path = path.isEmpty ? "/v1" : path
@@ -792,13 +1023,15 @@ extension TutorProvider {
         return try TutorStream.external(text: answer)
     }
 
+    @MainActor
     static func respond(_ profile: TutorProfile, naming: Bool, body: TutorJSON,
+                        verify: @MainActor () throws -> Void,
                         update: @MainActor (String) -> Void) async throws -> TutorStream {
         var message = try payload(profile, naming: naming, body: body)
         let bytes: Data
         var attempts = 0, sentBytes = 0
         while true {
-            try Task.checkCancellation()
+            try verify()
             let stream = message["stream"] as? Bool == true
             let request = try Self.request(base: profile.base, key: profile.token, body: message)
             attempts += 1

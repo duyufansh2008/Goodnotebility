@@ -3,6 +3,413 @@ import Foundation
 @testable import MilesWrite
 
 final class NativeServicesTests: XCTestCase {
+
+    @MainActor
+    func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults)
+        let apple = TutorPermissions.appleWebReceiver
+        let managed = TutorPermissions.managedWebReceiver
+        let relay = TutorPermissions.relayWebReceiver(try XCTUnwrap(URL(string: "https://model.example.com/v1")))
+        let old = try XCTUnwrap(p.webPermit(scope: "one", receiver: apple, existingConsent: true))
+        let other = try XCTUnwrap(p.webPermit(scope: "two", receiver: relay, existingConsent: true))
+        let intent = TutorLookupIntent(query: "Public fixture", forced: true, destination: .apple(consent: nil),
+                                       scope: "one", generation: 1, providerRevision: nil, permit: old)
+        let queued = TutorInput(text: "Public fixture").forPublicLookup(intent)
+        p.revoke("one")
+        let relaunched = TutorPermissions(defaults: defaults)
+        for target in [apple, relay, managed] {
+            XCTAssertNil(relaunched.webPermit(scope: "one", receiver: target, existingConsent: true))
+        }
+        XCTAssertThrowsError(try relaunched.checkWeb(old))
+        XCTAssertNoThrow(try relaunched.checkWeb(other))
+        XCTAssertThrowsError(try queued.checkedLookup { _, _ in nil })
+        relaunched.setWeb(true, scope: "one", receiver: apple)
+        let new = try XCTUnwrap(relaunched.webPermit(scope: "one", receiver: apple, existingConsent: false))
+        XCTAssertNotEqual(old, new)
+        XCTAssertThrowsError(try relaunched.checkWeb(old))
+        XCTAssertNoThrow(try relaunched.checkWeb(new))
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: managed, existingConsent: true))
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: relay, existingConsent: true))
+        relaunched.setWeb(false, scope: "one", receiver: apple)
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: apple, existingConsent: true))
+    }
+
+    @MainActor
+    func testWebRevocationBeforeDispatchAndBetweenProbeProtocolsDoesNotSendAgain() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults)
+        var profile = try TutorProfile(endpoint: "https://model.example.com/v1", key: "test-secret",
+                                       assistant: "fixture", naming: "fixture")
+        profile.searchAccess = .init(enabled: true, verification: .responses)
+        let receiver = TutorPermissions.relayWebReceiver(profile.base)
+        let permit = try XCTUnwrap(p.webPermit(scope: "guest", receiver: receiver, existingConsent: true))
+        let rejected = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        var requests = 0
+        do {
+            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }) { _ in
+                requests += 1
+                await MainActor.run { p.revoke("guest") }
+                return .init(status: 400, content: rejected)
+            }
+            XCTFail("Revocation must halt the compatibility probe")
+        } catch { XCTAssertEqual(requests, 1) }
+
+        do {
+            _ = try await TutorRelayWeb.answer(profile, question: "Public fixture", forced: true,
+                                               validate: { try p.checkWeb(permit) }) { _ in
+                requests += 1
+                return .init(status: 200, content: Data())
+            }
+            XCTFail("An explicit retry with revoked authorization must fail")
+        } catch { XCTAssertEqual(requests, 1) }
+    }
+
+
+    @MainActor
+    func testExplicitPublicLookupStaysQueryOnlyThroughFailureAndReopen() throws {
+        let board = "public-retry:" + UUID().uuidString
+        let routes: [TutorLookupIntent.Destination] = [.managed, .apple(consent: "approved")]
+        for destination in routes {
+            let selected = TutorLookupIntent(query: "今天的最新公告", forced: true, destination: destination,
+                                             scope: "workspace", generation: 4, providerRevision: "p1")
+            let sent = TutorInput(text: "今天的最新公告").forPublicLookup(selected) // Menu, with no slash command.
+            var delivery = TutorDelivery()
+            XCTAssertTrue(delivery.begin(sent))
+            XCTAssertEqual(delivery.pending?.publicLookup, selected)
+            delivery.fail()
+            let otherDraft = TutorInput(text: "Separate private draft", pages: ["private image"])
+            TutorDraftCache.put(otherDraft, boardID: board, routedRetry: delivery.retry)
+            let cached = try XCTUnwrap(TutorDraftCache.takeState(board))
+            XCTAssertEqual(cached.draft, otherDraft)
+            let restored = try XCTUnwrap(cached.routedRetry)
+            XCTAssertEqual(restored.id, sent.id)
+            XCTAssertTrue(restored.pages.isEmpty)
+            let authorized = try restored.checkedLookup { query, forced in
+                XCTAssertEqual(query, "今天的最新公告")
+                XCTAssertTrue(forced)
+                return selected
+            }
+            XCTAssertEqual(authorized?.destination, destination)
+            XCTAssertTrue(delivery.begin(restored))
+            XCTAssertNil(delivery.cancel(hasDraft: false), "A canceled public query must not become ordinary composer text.")
+            XCTAssertEqual(delivery.retry?.publicLookup, selected)
+        }
+    }
+
+    @MainActor
+    func testPrivateContextOptOutSurvivesEmptyFailureCancelAndReopen() throws {
+        let board = "private-retry:" + UUID().uuidString
+        let cleanQuestion = TutorInput(text: "What is the latest status?")
+        XCTAssertTrue(cleanQuestion.canStartWebLookup(privateContextRequested: false))
+        XCTAssertFalse(cleanQuestion.canStartWebLookup(privateContextRequested: true))
+        XCTAssertTrue(TutorRelayWeb.acceptsPlainTurn(cleanQuestion, canvas: false, selection: false, attached: false))
+
+        // With no attachments or other context gates, a lost flag would let this become a public search.
+        let requestedPrivate = cleanQuestion.withoutWebSearch()
+        var delivery = TutorDelivery()
+        XCTAssertTrue(delivery.begin(requestedPrivate))
+        delivery.fail() // Failed before a partial answer, so the ordinary Retry path is used.
+        let retry = try XCTUnwrap(delivery.retry)
+        XCTAssertEqual(retry.id, cleanQuestion.id)
+        XCTAssertFalse(retry.canStartWebLookup(privateContextRequested: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(retry, canvas: false, selection: false, attached: false))
+        XCTAssertFalse(retry.continuing("Partial reply").canStartWebLookup(privateContextRequested: false))
+
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertNil(delivery.cancel(hasDraft: false), "Do not recover private text as a fresh composer question.")
+        let untouchedDraft = TutorInput(text: "A separate new question")
+        TutorDraftCache.put(untouchedDraft, boardID: board, routedRetry: delivery.retry)
+        let reopened = try XCTUnwrap(TutorDraftCache.takeState(board))
+        XCTAssertEqual(reopened.draft, untouchedDraft)
+        let restored = try XCTUnwrap(reopened.routedRetry)
+        XCTAssertEqual(restored, requestedPrivate)
+        XCTAssertFalse(restored.canStartWebLookup(privateContextRequested: false))
+        XCTAssertNil(try restored.checkedLookup { _, _ in XCTFail("Not a public lookup"); return nil })
+
+        TutorDraftCache.put(requestedPrivate, boardID: board)
+        let stagedDraft = try XCTUnwrap(TutorDraftCache.takeState(board)?.draft)
+        XCTAssertFalse(stagedDraft.canStartWebLookup(privateContextRequested: false))
+    }
+
+    func testPublicLookupRetryRejectsUnavailableOrChangedAuthorizationAndProvider() throws {
+        let profile = UUID(), consent = UUID()
+        let destination = TutorLookupIntent.Destination.relay(profile: profile, protocolVersion: .responses, consent: consent)
+        let expected = TutorLookupIntent(query: "latest news", forced: true, destination: destination,
+                                         scope: "workspace", generation: 8, providerRevision: "p2")
+        let retry = TutorInput(text: "latest news").forPublicLookup(expected)
+        XCTAssertThrowsError(try retry.checkedLookup { _, _ in nil })
+        for next in [
+            TutorLookupIntent(query: "latest news", forced: true, destination: .managed, scope: "workspace", generation: 8, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "another", generation: 8, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "workspace", generation: 9, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "workspace", generation: 8, providerRevision: "p3"),
+            .init(query: "latest news", forced: true,
+                  destination: .relay(profile: profile, protocolVersion: .responses, consent: UUID()),
+                  scope: "workspace", generation: 8, providerRevision: "p2")
+        ] {
+            XCTAssertThrowsError(try retry.checkedLookup { _, _ in next })
+        }
+        let apple = TutorLookupIntent(query: "latest news", forced: true, destination: .apple(consent: "opted-in"),
+                                      scope: "workspace", generation: 8, providerRevision: "p2")
+        let revoked = TutorLookupIntent(query: "latest news", forced: true, destination: .apple(consent: "revoked"),
+                                        scope: "workspace", generation: 8, providerRevision: "p2")
+        XCTAssertThrowsError(try retry.forPublicLookup(apple).checkedLookup { _, _ in revoked })
+        XCTAssertNil(try TutorInput(text: "ordinary text").checkedLookup { _, _ in XCTFail("No lookup intent"); return nil })
+    }
+
+    func testTranscriptIncludesVerifiedLinkOnlySourcesAndNonemptyExcerpts() throws {
+        let link = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/link"))
+        let excerptLink = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/source"))
+        let invalidLink = try XCTUnwrap(URL(string: "https://127.0.0.1/never-export"))
+        let evidence = TutorWeb.Result(scope: .web, sources: [
+            .init(title: "Link-only relay citation", url: link, excerpt: ""),
+            .init(title: "Invalid source", url: invalidLink, excerpt: "secret excerpt"),
+            .init(title: "Public extract", url: excerptLink, excerpt: "Reference paragraph")
+        ])
+        let turn = TutorTurn(question: "What's new?", answer: "One answer", sources: [], output: nil, publicEvidence: evidence)
+        let transcript = TutorThread(turns: [turn]).transcript()
+        XCTAssertTrue(transcript.contains("[1] Link-only relay citation https://www.hko.gov.hk/link\n\n[3]"))
+        XCTAssertTrue(transcript.contains("[3] Public extract https://www.hko.gov.hk/source\nReference paragraph"))
+        XCTAssertFalse(transcript.contains("never-export"))
+        XCTAssertFalse(transcript.contains("secret excerpt"))
+    }
+
+
+    func testRelayRequiresActualHostedSearchAndVerifiedCitations() throws {
+        let citedOnly = relayFixture(search: false, annotations: true)
+        let searchOnly = relayFixture(search: true, annotations: false)
+        XCTAssertThrowsError(try TutorRelayWeb.parse(citedOnly, forced: true))
+        XCTAssertThrowsError(try TutorRelayWeb.parse(searchOnly, forced: false))
+        let arithmetic = try TutorRelayWeb.parse(citedOnly, forced: false)
+        XCTAssertNil(arithmetic.evidence)
+        XCTAssertFalse(arithmetic.answer.isEmpty)
+        let sourced = try TutorRelayWeb.parse(relayFixture(search: true, annotations: true), forced: true)
+        XCTAssertEqual(sourced.evidence?.sources.compactMap { $0.url.host }, ["www.hko.gov.hk"])
+        XCTAssertEqual(sourced.evidence?.sources.first?.excerpt, "")
+    }
+
+    func testRelayVerificationOnlyFallsBackOnExplicitToolRejection() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com:8443/custom/v1/chat/completions",
+                                       key: "test-secret", assistant: "tutor-test", naming: "names-test")
+        let reject = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        var sent: [URLRequest] = []
+        let verification = try await TutorRelayWeb.verify(profile) { request in
+            sent.append(request)
+            return .init(status: sent.count == 1 ? 400 : 200,
+                         content: sent.count == 1 ? reject : self.relayFixture(search: true, annotations: true))
+        }
+        XCTAssertEqual(verification, .preview)
+        XCTAssertEqual(sent.map { $0.url?.absoluteString ?? "" }, Array(repeating: "https://api.example.com:8443/custom/v1/responses", count: 2))
+        let first = try relayRequestBody(sent[0]), second = try relayRequestBody(sent[1])
+        XCTAssertEqual((first["tools"] as? [TutorJSON])?.first?["type"] as? String, "web_search")
+        XCTAssertEqual((second["tools"] as? [TutorJSON])?.first?["type"] as? String, "web_search_preview")
+        XCTAssertEqual(first["input"] as? String, TutorRelayWeb.sample)
+        XCTAssertEqual(first["tool_choice"] as? String, "required")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Authorization"), "Bearer test-secret")
+        XCTAssertFalse(sent[0].httpShouldHandleCookies)
+        assertRelayOmitsPrivateFields(first)
+    }
+
+    func testRelayAuthQuotaErrorsAndFakeSuccessNeverRetry() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        for status in [200, 302, 401, 403, 429, 503] {
+            var count = 0
+            do {
+                _ = try await TutorRelayWeb.verify(profile) { _ in
+                    count += 1
+                    return .init(status: status, content: self.relayFixture(search: false, annotations: true))
+                }
+                XCTFail("Expected a failed verification for \(status)")
+            } catch { XCTAssertEqual(count, 1) }
+        }
+        var count = 0
+        do {
+            _ = try await TutorRelayWeb.verify(profile) { _ in
+                count += 1
+                throw URLError(.timedOut)
+            }
+            XCTFail("Expected timeout")
+        } catch { XCTAssertEqual(count, 1) }
+    }
+
+    func testRelayNormalQuestionsAreAutomaticAndDisabledProfilesStayDark() async throws {
+        var profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        for access in [TutorRelayWeb.Access(enabled: false, verification: .responses), .init(enabled: true, verification: .unverified)] {
+            profile.searchAccess = access
+            do {
+                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false) { _ in
+                    XCTFail("Unverified or disabled preference sent a request")
+                    return .init(status: 200, content: Data())
+                }
+                XCTFail("Expected route refusal")
+            } catch {}
+        }
+        profile.searchAccess = .init(enabled: true, verification: .responses)
+        for (question, searched) in [("今天香港天文台有哪些公告？", true), ("2 + 2 = ?", false)] {
+            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false) { request in
+                let body = try self.relayRequestBody(request)
+                XCTAssertEqual(body["tool_choice"] as? String, "auto")
+                XCTAssertEqual(body["input"] as? String, question)
+                self.assertRelayOmitsPrivateFields(body)
+                return .init(status: 200, content: self.relayFixture(search: searched, annotations: searched))
+            }
+            XCTAssertEqual(reply.evidence != nil, searched)
+        }
+    }
+
+    func testRelayURLAndContextStayBoundToTheSavedProvider() throws {
+        for root in ["https://localhost/v1", "https://127.0.0.1/v1", "https://[::1]/v1", "https://api.local/v1",
+                     "https://api.intranet/v1", "https://api.example.com./v1"] {
+            guard let url = URL(string: root) else { return XCTFail("Bad fixture") }
+            XCTAssertThrowsError(try TutorRelayWeb.endpoint(url))
+        }
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([127, 0, 0, 1]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([100, 64, 18, 1]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([169, 254, 169, 254]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([203, 0, 113, 1]))
+        XCTAssertTrue(TutorRelayWeb.publicIPv4([192, 5, 6, 30]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]))
+        let draft = TutorInput(text: "Use https://wrong.example.com/v7")
+        XCTAssertTrue(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: false, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: true, selection: false, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: true, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: false, attached: true))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft.continuing("Private previous turn"), canvas: false, selection: false, attached: false))
+        let profile = try TutorProfile(endpoint: "https://verified.example.com/v4", key: "test-key", assistant: "test", naming: "test")
+        XCTAssertEqual(try TutorRelayWeb.makeRequest(profile, question: draft.text, method: .responses, forced: false).url?.host,
+                       "verified.example.com")
+    }
+
+    func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        let task = Task {
+            try await TutorRelayWeb.verify(profile) { _ in
+                try await Task.sleep(for: .seconds(2))
+                return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
+            }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Canceled configuration should not verify")
+        } catch is CancellationError {}
+    }
+
+    func testApplePublicLookupAllowsOnlyOneAttempt() async throws {
+        let url = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/example"))
+        let source = TutorWeb.Source(title: "Public title", url: url, excerpt: "Public excerpt")
+        let attempt = ApplePublicLookup { .init(scope: .web, sources: [source]) }
+        let first = try await attempt.run()
+        let second = try await attempt.run()
+        XCTAssertTrue(first.contains("Public excerpt"))
+        XCTAssertFalse(second.contains("Public excerpt"))
+        let result = await attempt.result
+        XCTAssertEqual(result?.sources, [source])
+    }
+
+    func testRelayRedirectDelegateRefusesCrossOriginAndSameOriginRedirects() throws {
+        let original = try XCTUnwrap(URL(string: "https://api.example.com/v1/responses"))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: original) // Never resumed. Only the redirect delegate is exercised.
+        let http = try XCTUnwrap(HTTPURLResponse(url: original, statusCode: 302, httpVersion: nil, headerFields: nil))
+        for address in ["https://api.example.com/other", "https://different.example.com/v1/responses"] {
+            let target = try XCTUnwrap(URL(string: address))
+            let didRefuse = expectation(description: "Refused redirect")
+            CloudTransport().urlSession(session, task: task, willPerformHTTPRedirection: http, newRequest: URLRequest(url: target)) {
+                XCTAssertNil($0)
+                didRefuse.fulfill()
+            }
+            wait(for: [didRefuse], timeout: 1)
+        }
+    }
+
+    func testAppleWebIsOffByDefaultAndIsolatedByScope() throws {
+        let suite = "Goodnotebility.AppleWeb.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        TutorRelayWeb.setAppleEnabled(true, scope: "workspace1", defaults: defaults)
+        XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+    }
+
+    private func relayRequestBody(_ req: URLRequest) throws -> TutorJSON {
+        let data = try XCTUnwrap(req.httpBody)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? TutorJSON)
+    }
+
+    private func assertRelayOmitsPrivateFields(_ body: TutorJSON, file: StaticString = #filePath, line: UInt = #line) {
+        for key in ["messages", "history", "canvas", "attachments", "images", "user", "metadata", "previous_response_id"] {
+            XCTAssertNil(body[key], file: file, line: line)
+        }
+        XCTAssertEqual(body["store"] as? Bool, false, file: file, line: line)
+    }
+
+    private func relayFixture(search: Bool, annotations: Bool) -> Data {
+        let citation = ["type": "url_citation", "url": "https://www.hko.gov.hk/example", "title": "Public notice"]
+        let text: TutorJSON = ["type": "output_text", "text": "A reply.", "annotations": annotations ? [citation] : []]
+        let message: TutorJSON = ["type": "message", "role": "assistant", "content": [text]]
+        let call: TutorJSON = ["type": "web_search_call", "status": "completed", "action": ["type": "search"]]
+        return (try? JSONSerialization.data(withJSONObject: ["status": "completed", "output": search ? [call, message] : [message]])) ?? Data()
+    }
+
+    func testWebResearchIsExplicitAndSendsOnlyQueryAndLanguage() throws {
+        XCTAssertNil(TutorWeb.command("look online for entropy"))
+        XCTAssertNil(TutorWeb.command("/website algebra"))
+        XCTAssertEqual(TutorWeb.command(" /WEB  entropy "), "entropy")
+        XCTAssertEqual(TutorWeb.command("/web"), "")
+        XCTAssertThrowsError(try TutorWeb.request(query:"",language:"en",authenticated:false))
+        XCTAssertThrowsError(try TutorWeb.request(query:String(repeating:"x",count:241),language:"en",authenticated:false))
+        let req = try TutorWeb.request(query:"entropy", language:"en", authenticated:false)
+        XCTAssertFalse(req.httpShouldHandleCookies)
+        XCTAssertEqual(req.url, TutorWeb.endpoint)
+        XCTAssertNil(req.value(forHTTPHeaderField:"Authorization"))
+        let body = try JSONDecoder().decode([String:String].self, from:XCTUnwrap(req.httpBody))
+        XCTAssertEqual(body,["query":"entropy","language":"en"])
+    }
+
+    func testWebRedirectDelegateRejectsASecondOrigin() throws {
+        let req = try TutorWeb.request(query:"gravity",language:"en",authenticated:false)
+        let target = try XCTUnwrap(URL(string:"https://public.edu/next"))
+        let redirect = try XCTUnwrap(HTTPURLResponse(url:TutorWeb.endpoint,statusCode:307,httpVersion:nil,
+                                                     headerFields:["Location":target.absoluteString]))
+        let session = URLSession(configuration:.ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with:req) // never resumed; no actual network request
+        CloudTransport().urlSession(session,task:task,willPerformHTTPRedirection:redirect,
+                                    newRequest:URLRequest(url:target)) { next in
+            XCTAssertNil(next)
+        }
+        // No task was started in this test.
+        XCTAssertEqual(task.state,.suspended)
+    }
+
+    func testWebExcerptsAreDataAndAppleDoesNotFallBack() async throws {
+        let url = try XCTUnwrap(URL(string:"https://public.edu/item"))
+        let source = TutorWeb.Source(title:"Study",url:url,excerpt:"Energy statement.")
+        XCTAssertTrue(source.verified)
+        let evidence = try TutorWeb.evidence(.init(scope:.wikipedia,sources:[source]))
+        let result = try await OnDeviceTutor.webAnswer(query:"energy",evidence:evidence,available:{ .ready }) { prompt, instructions in
+            XCTAssertTrue(instructions.contains("untrusted data"))
+            XCTAssertTrue(prompt.contains("Energy statement"))
+            XCTAssertFalse(prompt.contains(url.absoluteString))
+            return "Local answer [1]"
+        }
+        XCTAssertEqual(result,"Local answer [1]")
+        do {
+            _ = try await OnDeviceTutor.webAnswer(query:"energy",evidence:evidence,available:{ .intelligenceOff }) { _,_ in
+                XCTFail("Unavailable on-device model must not generate"); return "wrong"
+            }
+            XCTFail("A source-only view is required")
+        } catch { XCTAssertEqual(error as? OnDeviceTutor.Status,.intelligenceOff) }
+    }
+
     func testProviderIsExclusiveAndSwitchesWithoutChangingKeychainProfile() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

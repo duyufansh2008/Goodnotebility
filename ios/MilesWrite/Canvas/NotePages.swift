@@ -126,6 +126,15 @@ struct NotePages: Codable, Equatable {
         return copy
     }
 
+    // Preserve the original bytes even when a one-page import is sized to match the note.
+    static func singleImportPage(_ item: BoardBlock) -> BoardBlock {
+        var copy = item
+        let size = Documents.fit(item.frame.size, in: Self.size)
+        copy.frame = CGRect(origin: .zero, size: size)
+        copy.pdfSizes = [size]
+        return copy
+    }
+
     /// Split source pages off the main thread. Each block keeps PDF bytes so
     /// the existing tile renderer, reader, search and document tools still work.
     static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {
@@ -152,6 +161,18 @@ struct NotePages: Codable, Equatable {
         }
     }
 
+    // All notebook sheets share the same paper dimensions. Keep one vector path
+    // in page coordinates, never a bitmap or a cache keyed by page/zoom/tone.
+    private static let dotPath: CGPath = {
+        let path = CGMutablePath()
+        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
+            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                path.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+            }
+        }
+        return path
+    }()
+
     static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
         g.saveGState()
         defer { g.restoreGState() }
@@ -166,15 +187,14 @@ struct NotePages: Codable, Equatable {
         g.setFillColor(mark)
         g.setStrokeColor(mark)
         g.setLineWidth(0.85)
+        if paper.pattern == .dots {
+            g.addPath(dotPath)
+            g.fillPath()
+            return
+        }
         for y in stride(from: CGFloat(24), to: size.height, by: 24) {
-            if paper.pattern == .dots {
-                for x in stride(from: CGFloat(24), to: size.width, by: 24) {
-                    g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
-                }
-            } else {
-                g.move(to: CGPoint(x: 0, y: y))
-                g.addLine(to: CGPoint(x: size.width, y: y))
-            }
+            g.move(to: CGPoint(x: 0, y: y))
+            g.addLine(to: CGPoint(x: size.width, y: y))
         }
         if paper.pattern == .grid {
             for x in stride(from: CGFloat(24), to: size.width, by: 24) {
@@ -182,7 +202,7 @@ struct NotePages: Codable, Equatable {
                 g.addLine(to: CGPoint(x: x, y: size.height))
             }
         }
-        if paper.pattern == .dots { g.fillPath() } else { g.strokePath() }
+        g.strokePath()
     }
 }
 

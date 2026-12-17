@@ -123,7 +123,13 @@ struct InkPalette: View {
             }
             if tool == .pen {
                 Divider()
-                Toggle("手指书写", isOn: $finger).font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 46)
+                Toggle(isOn: $finger) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("用手指写字")
+                        Text(LocalizedStringKey(finger ? "双指移动画布" : "单指移动画布"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 46)
                     .accessibilityIdentifier("finger-input")
                     .onChange(of: finger) { _, _ in dismiss() }
             } else if tool == .marker {

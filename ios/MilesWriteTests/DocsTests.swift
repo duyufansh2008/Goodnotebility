@@ -926,6 +926,7 @@ extension DocsTests {
         XCTAssertTrue(exported.string?.contains("Searchable") == true)
     }
 
+    @MainActor
     func testRestoredTutorFormulasWithFontAlreadyRegistered() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

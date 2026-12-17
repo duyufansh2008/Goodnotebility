@@ -35,7 +35,7 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
-    private var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
+    var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     private struct File: Codable {
         let version: Int
@@ -281,7 +281,8 @@ struct BoardStore {
         try encode(board, audioFolder: nil)
     }
 
-    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil, shared: URL? = nil) throws -> Data {
+    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil,
+                               shared: URL? = nil, validateInk: Bool = false) throws -> Data {
         guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         var blocks = board.blocks
@@ -297,7 +298,7 @@ struct BoardStore {
         let inkData = board.drawing.dataRepresentation()
         // Never replace a good checkpoint with an unreadable or incomplete
         // PencilKit payload. Do this on the writer queue, before committing.
-        if baseline != nil {
+        if baseline != nil || validateInk {
             let decoded = try PKDrawing(data: inkData)
             guard decoded.strokes.count == board.drawing.strokes.count,
                   zip(decoded.strokes, board.drawing.strokes).allSatisfy({ saved, source in
@@ -359,11 +360,46 @@ struct BoardStore {
         return Array(strokes.dropFirst(count))
     }
 
-    func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID) throws {
+    /// The exact checkpoint and redo log seen by the single board writer.
+    /// Do not acknowledge writes to a replaced base or discard a newer suffix.
+    struct JournalFiles: Equatable {
+        let base: BoardFileVersion.File?
+        let suffix: BoardFileVersion.File?
+    }
+
+    struct SaveConflict: Error {}
+
+    func journalFiles() throws -> JournalFiles {
+        try JournalFiles(base: BoardFileVersion.File.optional(url), suffix: BoardFileVersion.File.optional(journal))
+    }
+
+    private func requireJournalFiles(_ expected: JournalFiles?) throws {
+        if let expected, try journalFiles() != expected { throw SaveConflict() }
+    }
+
+    /// Verify against the entire last saved drawing, not just the checkpoint.
+    /// An undo or a late correction to a previously journaled stroke must
+    /// cause a full replacement even if the unchanged checkpoint still matches.
+    static func cumulativeSuffix(_ drawing: PKDrawing, after savedNative: PKDrawing,
+                                 keeping suffix: [PKStroke], origin: CGPoint) -> [PKStroke]? {
+        let remaining = 128 - suffix.count
+        guard remaining > 0, let additions = verifiedAppend(drawing, after: savedNative),
+              additions.count <= remaining else { return nil }
+        if origin == .zero { return suffix + additions }
+        let tail = PKDrawing(strokes: additions).transformed(
+            using: CGAffineTransform(translationX: -origin.x, y: -origin.y)).strokes
+        guard tail.count == additions.count else { return nil }
+        return suffix + tail
+    }
+
+    func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID,
+                    expected: JournalFiles? = nil) throws {
         guard strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
         let delta = Board(drawing: PKDrawing(strokes: strokes), zoom: zoom, center: center)
-        try (Data(base.uuidString.utf8) + Self.encode(delta)).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
+        let data = try Self.encode(delta, audioFolder: nil, validateInk: true)
+        try requireJournalFiles(expected)
+        try (Data(base.uuidString.utf8) + data).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     var journalStamp: String {
@@ -374,13 +410,16 @@ struct BoardStore {
     }
 
     @discardableResult
-    func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF")) throws -> UUID {
+    func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF"),
+              expected: JournalFiles? = nil) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
+        try requireJournalFiles(expected)
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
                                    shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
+        try requireJournalFiles(expected)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         // Each commit uses atomic replacement. The previous inode therefore
@@ -454,6 +493,9 @@ final class Library: ObservableObject {
     @Published private(set) var current: Notebook
     @Published var problem: String?
     @Published private(set) var workspace = ""
+    // A failed switch never rebinds the editor's active directory. This separate
+    // key is solely for the recovery sheet, gated by the account's intended owner.
+    @Published private(set) var failedWorkspace: String?
     @Published private var reload = UUID()
     var canvasID: String { current.id.uuidString + "-" + reload.uuidString }
     private let root: URL
@@ -483,7 +525,9 @@ final class Library: ObservableObject {
 
     func activate(subject: String) throws {
         let key = Self.key(subject)
-        if key == workspace, !locked, !books.isEmpty { return }
+        if key == workspace, !locked, !books.isEmpty { failedWorkspace = nil; return }
+        var opened = false
+        defer { failedWorkspace = opened ? nil : key }
         let destination = key.isEmpty ? root :
             root.appending(path: "Workspaces", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
         var next: [Notebook]
@@ -511,6 +555,7 @@ final class Library: ObservableObject {
         books = next
         current = active
         workspace = key
+        opened = true
         Task { await BoardSearchIndex.shared.closeWorkspace() }
     }
 
@@ -825,5 +870,100 @@ final class Library: ObservableObject {
         next[index].name = String(title.prefix(100))
         next[index].waitingForName = false
         try persist(next)
+    }
+}
+
+// Index-less rescue must not derive notebook titles, cloud links or ownership
+// from stray files. Only the history writer's fixed layout is eligible. Keep
+// the broken shelf locked; saving a copy to Files never enrolls it in sync.
+extension Library {
+    struct RecoveryEntry: Identifiable, Hashable {
+        let workspace: String
+        let book: UUID
+        fileprivate let name: String
+        let reason: String
+        let date: Date
+        var id: String { book.uuidString + "/" + name }
+    }
+
+    private func recoveryRoot(_ key: String) throws -> URL {
+        guard failedWorkspace == key else { throw CocoaError(.fileReadNoPermission) }
+        // key comes from an activation, not from a filename or a decoded index.
+        try Self.checkRecoveryDirectory(root)
+        if key.isEmpty { return root }
+        let spaces = root.appending(path: "Workspaces")
+        try Self.checkRecoveryDirectory(spaces)
+        let destination = spaces.appending(path: key)
+        try Self.checkRecoveryDirectory(destination)
+        return destination
+    }
+
+    nonisolated private static func checkRecoveryDirectory(_ url: URL) throws {
+        let meta = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard meta.isSymbolicLink == false, meta.isDirectory == true else { throw CocoaError(.fileReadNoPermission) }
+    }
+
+    nonisolated private static func recoveryEntry(_ url: URL, book: UUID, key: String) throws -> RecoveryEntry? {
+        let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+        guard url.pathExtension == "mwpk", parts.count == 3, let ms = Int64(parts[0]),
+              ms >= 0, String(ms) == parts[0],
+              ["manual", "merge", "conflict", "removed", "cloud", "auto"].contains(parts[1]),
+              UUID(uuidString: parts[2])?.uuidString == parts[2] else { return nil }
+        let meta = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+        guard meta.isSymbolicLink == false, meta.isRegularFile == true, let size = meta.fileSize,
+              (1...Documents.maxBytes).contains(size) else { return nil }
+        return RecoveryEntry(workspace: key, book: book, name: url.lastPathComponent, reason: parts[1],
+                             date: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
+    // Metadata only. Never decode every drawing just to show a list.
+    func recoveryEntries(for key: String) async throws -> [RecoveryEntry] {
+        try Task.checkCancellation()
+        let folder = try recoveryRoot(key).appending(path: "History")
+        let read = Task.detached(priority: .userInitiated) { () throws -> [RecoveryEntry] in
+            do { try Self.checkRecoveryDirectory(folder) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+            let fm = FileManager.default
+            var entries: [RecoveryEntry] = []
+            for directory in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+                try Task.checkCancellation()
+                let name = directory.lastPathComponent
+                guard let id = UUID(uuidString: name), id.uuidString == name,
+                      (try? Self.checkRecoveryDirectory(directory)) != nil else { continue }
+                for file in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) {
+                    try Task.checkCancellation()
+                    if let entry = try? Self.recoveryEntry(file, book: id, key: key) { entries.append(entry) }
+                }
+            }
+            return entries.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        }
+        let result = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+        try Task.checkCancellation()
+        _ = try recoveryRoot(key)
+        return result
+    }
+
+    func recoveryCopy(_ entry: RecoveryEntry, for key: String) async throws -> Data {
+        try Task.checkCancellation()
+        guard entry.workspace == key else { throw CocoaError(.fileReadNoPermission) }
+        let history = try recoveryRoot(key).appending(path: "History")
+        let read = Task.detached(priority: .userInitiated) { () throws -> Data in
+            try Task.checkCancellation()
+            try Self.checkRecoveryDirectory(history)
+            let folder = history.appending(path: entry.book.uuidString)
+            try Self.checkRecoveryDirectory(folder)
+            let url = folder.appending(path: entry.name)
+            guard try Self.recoveryEntry(url, book: entry.book, key: key) == entry else { throw CocoaError(.fileReadNoPermission) }
+            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard !bytes.isEmpty, bytes.count <= Documents.maxBytes else { throw DocumentError.large }
+            // No local decoder, journal or guessed audio/blob directory here.
+            // Only independently readable native backups can leave this route.
+            _ = try BoardStore.readBackup(bytes)
+            return bytes
+        }
+        let bytes = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+        try Task.checkCancellation()
+        _ = try recoveryRoot(key)
+        return bytes
     }
 }

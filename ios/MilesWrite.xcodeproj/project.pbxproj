@@ -65,12 +65,15 @@
 		77A47180C623DA60856F2426 /* SemanticSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D339803BE98C6F618413DE /* SemanticSearch.swift */; };
 		7D26BD856E25B6D7898728D9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F93A2E7D8BA79164EA4464 /* Assets.xcassets */; };
 		7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BB8E89BE50210897FD429C /* BoardStore.swift */; };
+		F621D3A1400E4F379A0BCDF1 /* NotebookChunkLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 226999831B1843489A81916E /* NotebookChunkLab.swift */; };
 		4DF5DE4DE22E5623B90E1DF1 /* NotebookBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CC9BD5BB0EC1D599BE8FF5 /* NotebookBackup.swift */; };
 		873A20F42E09BF6465188985 /* ClassroomExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4659DD29E7D9A7A299302823 /* ClassroomExport.swift */; };
 		8213CC3F5580E67662E8B321 /* HomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20762A6DA93C07F95BA90C4 /* HomeTests.swift */; };
 		83000E229C7E3437C23D908E /* DocsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3A3AC6E2A514AFC7EE145C /* DocsReader.swift */; };
 		858AF9F28F013F9FC1A68904 /* TutorModelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */; };
 		E5EDADECC55EEEEBFA4D7AD5 /* OnDeviceTutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */; };
+		0A77281506348D3A25BF180B /* TutorWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */; };
+		51B1AEAEA75F41108587030F /* TutorRelayWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */; };
 		87920CE7A9BAB615CDC2D8DB /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C75A7980065CD71A31C9BBE3 /* Localizable.xcstrings */; };
 		8AE42E3CF2E699BC3686D3B5 /* InteropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2702986FDED04CE7213BD1EF /* InteropTests.swift */; };
 		8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76442BB5544F8744017C29C6 /* CloudDrive.swift */; };
@@ -263,6 +266,7 @@
 		57E118876795F42FD8746459 /* SpeechNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechNotes.swift; sourceTree = "<group>"; };
 		5E28DDA5E7EBD633D89C9DA1 /* AssistantWorkbook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AssistantWorkbook.swift; sourceTree = "<group>"; };
 		60BB8E89BE50210897FD429C /* BoardStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardStore.swift; sourceTree = "<group>"; };
+		226999831B1843489A81916E /* NotebookChunkLab.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookChunkLab.swift; sourceTree = "<group>"; };
 		75CC9BD5BB0EC1D599BE8FF5 /* NotebookBackup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookBackup.swift; sourceTree = "<group>"; };
 		4659DD29E7D9A7A299302823 /* ClassroomExport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClassroomExport.swift; sourceTree = "<group>"; };
 		65654F4F929B53F4626A220F /* SettingsTutorial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsTutorial.swift; sourceTree = "<group>"; };
@@ -356,6 +360,8 @@
 		F166F4EF936E6D074F72B151 /* JournalTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalTests.swift; sourceTree = "<group>"; };
 		F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorModelSettings.swift; sourceTree = "<group>"; };
 		7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OnDeviceTutor.swift; sourceTree = "<group>"; };
+		92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorWeb.swift; sourceTree = "<group>"; };
+		C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorRelayWeb.swift; sourceTree = "<group>"; };
 		F4D339803BE98C6F618413DE /* SemanticSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SemanticSearch.swift; sourceTree = "<group>"; };
 		F5F6C6D05A08C81B5CB9F6A8 /* BlockLayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BlockLayer.swift; sourceTree = "<group>"; };
 		F953DDFF0D51DC4EB7A6785E /* PerformanceDiagnostics.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PerformanceDiagnostics.swift; sourceTree = "<group>"; };
@@ -503,6 +509,8 @@
 				7A38F212BD9A08F8417F7A10 /* TutorLesson.swift */,
 				F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */,
 				7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */,
+				92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */,
+				C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */,
 			);
 			name = Assistant;
 			path = Assistant;
@@ -513,6 +521,7 @@
 			children = (
 				065F3B943BF051C722E2C4C1 /* BoardBlock.swift */,
 				60BB8E89BE50210897FD429C /* BoardStore.swift */,
+				226999831B1843489A81916E /* NotebookChunkLab.swift */,
 				75CC9BD5BB0EC1D599BE8FF5 /* NotebookBackup.swift */,
 				4659DD29E7D9A7A299302823 /* ClassroomExport.swift */,
 				200017C7D247D2CB773B75F7 /* RecordingPanel.swift */,
@@ -927,6 +936,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7F18A9AC4B67D21BBA010808 /* BoardStore.swift in Sources */,
+				F621D3A1400E4F379A0BCDF1 /* NotebookChunkLab.swift in Sources */,
 				4DF5DE4DE22E5623B90E1DF1 /* NotebookBackup.swift in Sources */,
 				873A20F42E09BF6465188985 /* ClassroomExport.swift in Sources */,
 				C915C86018B2E1ABF98FB025 /* RecordingPanel.swift in Sources */,
@@ -1035,6 +1045,8 @@
 				9F44FFEDB1BC08A0AA12008C /* TutorDelivery.swift in Sources */,
 				858AF9F28F013F9FC1A68904 /* TutorModelSettings.swift in Sources */,
 				E5EDADECC55EEEEBFA4D7AD5 /* OnDeviceTutor.swift in Sources */,
+				0A77281506348D3A25BF180B /* TutorWeb.swift in Sources */,
+				51B1AEAEA75F41108587030F /* TutorRelayWeb.swift in Sources */,
 				953D8119708698AD0F63FB39 /* BlockLayer.swift in Sources */,
 				5A53315F740045B402BD5D3A /* CanvasPDFPages.swift in Sources */,
 				58D16406C6B0799C9723F39C /* CanvasSpatialIndex.swift in Sources */,
