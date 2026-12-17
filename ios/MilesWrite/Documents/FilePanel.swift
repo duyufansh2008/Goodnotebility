@@ -191,6 +191,7 @@ extension WritingDesk {
             Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
                 filesOpen = false
                 share("png") {
+                    board.finishCanvasText()
                     guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
                     return data
                 }

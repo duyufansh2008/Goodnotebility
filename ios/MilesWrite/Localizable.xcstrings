@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This edit will not fit on the page. Your previous text is unchanged. Split it into smaller sections or use an infinite canvas."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次輸入無法完整放在這一頁，已保留之前的文字。請分段輸入或使用無限畫布。"
+          }
+        }
+      }
+    },
     "查找本机历史副本": {
       "extractionState": "manual",
       "localizations": {
