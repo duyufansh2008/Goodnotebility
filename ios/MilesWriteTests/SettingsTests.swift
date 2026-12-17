@@ -269,6 +269,41 @@ extension SettingsTests {
 }
 
 extension SettingsTests {
+    func testTutorialDistinguishesNewInstallFromAnUpgradeWithoutReadingNotes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let suite = "TutorialTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        // The first library and launch marker can appear before the sheet is visible.
+        try Data().write(to: root.appending(path: "Library.json"))
+        defaults.set(["launch"], forKey: "deviceEvents.v1")
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        TutorialLaunch.didShow(defaults: defaults)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .seen)
+
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        try fm.removeItem(at: root.appending(path: "Library.json"))
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        for name in ["Notebook.mwpk", "Workspaces"] {
+            defaults.removePersistentDomain(forName: suite)
+            let evidence = root.appending(path: name)
+            try Data().write(to: evidence)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+            try fm.removeItem(at: evidence)
+        }
+        let markers: [(String, Any)] = [("nativePrivacyNoticeSeen", true), ("deviceEvents.v1", ["launch"])]
+        for (key, value) in markers {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(value, forKey: key)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        }
+    }
+
     func testNotebookPDFScopeNeverGuessesFromViewport() throws {
         let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
         let selectedImage = BoardBlock(kind: .image, title: "Photo")

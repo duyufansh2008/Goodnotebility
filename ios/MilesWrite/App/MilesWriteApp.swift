@@ -9,7 +9,7 @@ import VisionKit
 
 @main
 struct MilesWriteApp: App {
-    @StateObject private var library = Library()
+    @StateObject private var library: Library
     @StateObject private var account = CloudAccount()
     @StateObject private var iCloudBackup = ICloudAutoBackup()
     @Environment(\.scenePhase) private var scenePhase
@@ -17,7 +17,13 @@ struct MilesWriteApp: App {
     @State private var showLibrary = true
     @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
 
+    @State private var showWelcome: Bool
+
     init() {
+        // Classify before the default Library is created or a launch is recorded.
+        let offer = TutorialLaunch.prepare(defaults: .standard, root: .applicationSupportDirectory)
+        _showWelcome = State(initialValue: offer == .pending)
+        _library = StateObject(wrappedValue: Library())
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
@@ -35,8 +41,6 @@ struct MilesWriteApp: App {
             ReferenceWindow(ticket: ticket.wrappedValue, library: library, account: account)
         }
     }
-
-    @Environment(\.openURL) private var openURL
 
     private var mainDesk: some View {
         WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
@@ -64,14 +68,23 @@ struct MilesWriteApp: App {
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("知道了") {}
             } message: { Text(library.problem ?? "") }
-            .alert("本机笔记与隐私", isPresented: Binding(get: { !privacyNoticeSeen }, set: { if !$0 { privacyNoticeSeen = true } })) {
-                Button("开始使用", role: .cancel) { privacyNoticeSeen = true }
-                Button("隐私权政策") {
-                    privacyNoticeSeen = true
-                    openURL(URL(string: "https://miles.bar/write/Privacy")!)
+            .sheet(isPresented: $showWelcome) {
+                SettingsTutorial(firstVisit: true)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    .onAppear {
+                        TutorialLaunch.didShow(defaults: .standard)
+                        // This records display only. It never grants external AI consent.
+                        privacyNoticeSeen = true
+                    }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Established installations go straight to their shelf. If upgrading
+                // from before the privacy notice, show it without blocking editing.
+                if showLibrary && !showWelcome && !privacyNoticeSeen && !account.workspaceLocked {
+                    TutorialPrivacyNotice(acknowledge: { privacyNoticeSeen = true })
+                        .frame(maxWidth: 560).padding(.horizontal)
                 }
-            } message: {
-                Text("无需登录即可写笔记。如果提供云端同步，你可以选择是否开启。发给外部 AI 前会说明并征求同意。")
             }
             .task {
                 try? await account.refresh()

@@ -60,7 +60,7 @@ final class WritingTests: XCTestCase {
     func testFingerDrawUndoAndReopen() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -133,7 +133,7 @@ extension WritingTests {
     func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -176,7 +176,7 @@ extension WritingTests {
     func testFormulaPadCanEraseWithoutClearingAndSwitchBackToWriting() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -217,7 +217,7 @@ extension WritingTests {
     func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -252,7 +252,7 @@ extension WritingTests {
     func testGraphToolCreatesEditableBoardObject() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))

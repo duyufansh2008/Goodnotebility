@@ -5,7 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testFilesTutorialAndJournalReturnToBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -46,6 +46,9 @@ final class SettingsNavigationTests: XCTestCase {
         button("tool-settings").tap()
         let close = button("settings-close")
         capture("Paper settings")
+        let about = app.buttons["settings-page-info.circle"].firstMatch
+        let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+        for _ in 0..<4 where !about.isHittable && strip.exists { strip.swipeLeft() }
         button("settings-page-info.circle").tap()
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
@@ -67,10 +70,43 @@ final class SettingsNavigationTests: XCTestCase {
 
 extension SettingsNavigationTests {
     @MainActor
+    func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages", "(zh-Hans)"]
+        for skip in [true, false] {
+            // Simulate a fresh, still-pending offer without deleting anybody's boards.
+            app.launchArguments = base + ["-nativeTutorial.firstOffer", "pending"]
+            app.launch()
+            let close = app.buttons["tutorial-close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 12))
+            XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
+            if skip {
+                close.tap()
+            } else {
+                let next = app.buttons["tutorial-next"].firstMatch
+                for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
+                    XCTAssertTrue(app.staticTexts[title].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                    next.tap()
+                }
+            }
+            let create = app.buttons["library-create"].firstMatch
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            app.terminate()
+            app.launchArguments = base
+            app.launch()
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertFalse(close.exists)
+            app.terminate()
+        }
+    }
+
+    @MainActor
     func testOpenMinimizeReopenTutorFromToolbar() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         func button(_ id: String) -> XCUIElement {
             let control = app.buttons[id].firstMatch
