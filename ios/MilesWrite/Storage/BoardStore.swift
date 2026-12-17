@@ -2,7 +2,8 @@ import Foundation
 import CryptoKit
 import PencilKit
 
-struct Board {
+// Immutable snapshots cross from the canvas to background save/backup work.
+struct Board: Sendable {
     // Keep the original origin for 0.1 notebooks. Expand to the right and down as needed.
     static let size = CGSize(width: 8192, height: 8192)
     static let magnification: ClosedRange<CGFloat> = 0.125...8

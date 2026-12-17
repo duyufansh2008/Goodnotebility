@@ -102,9 +102,9 @@ enum NotebookBackup {
         return try BoardStore.readBackup(outcome.get())
     }
 
-    /// A cancelled desk must also cancel its off-main file work, including a waiting coordinator accessor.
-    static func background<T>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
-        let worker = Task.detached(priority: .userInitiated, operation: operation)
+    /// Cancellation is observed at the file-operation checkpoints, including when a delayed accessor starts.
+    static func background<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        let worker = Task.detached(priority: .userInitiated) { try operation() }
         return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
     }
 }
