@@ -136,6 +136,7 @@
 		BB97B91F0F0630476E53BE32 /* TutorFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C6385567F4ED7F10C0DC0FF /* TutorFrame.swift */; };
 		BF47F878ED8DAD3153077328 /* InkArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAD658C5D4EBD1D3A870436 /* InkArrangement.swift */; };
 		C1875F378105677DBA1D48AD /* CloudAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06117150F29C7E2E063EFE69 /* CloudAccount.swift */; };
+		125AC2007000000000000001 /* NativeApple.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125AC2007000000000000002 /* NativeApple.swift */; };
 		B33972A5EEEB1F7D64F08E6F /* NativeGoogle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFACC8BCEC67F7EAC46D1C2C /* NativeGoogle.swift */; };
 		C5DB06191170450FD3C5A460 /* CanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B482AE0A324A40F0084264DA /* CanvasController.swift */; };
 		C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C715BB88D488990F8B713191 /* sherpa-onnx */; };
@@ -218,6 +219,7 @@
 		00D58B46DAB14081705D24B2 /* InkTiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkTiles.swift; sourceTree = "<group>"; };
 		02A0B6BF8B1E3DE13188201D /* JournalView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalView.swift; sourceTree = "<group>"; };
 		06117150F29C7E2E063EFE69 /* CloudAccount.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudAccount.swift; sourceTree = "<group>"; };
+		125AC2007000000000000002 /* NativeApple.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeApple.swift; sourceTree = "<group>"; };
 		FFACC8BCEC67F7EAC46D1C2C /* NativeGoogle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeGoogle.swift; sourceTree = "<group>"; };
 		065F3B943BF051C722E2C4C1 /* BoardBlock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoardBlock.swift; sourceTree = "<group>"; };
 		0763622F380F45B86FBE7861 /* InkModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkModel.swift; sourceTree = "<group>"; };
@@ -547,6 +549,7 @@
 			isa = PBXGroup;
 			children = (
 				06117150F29C7E2E063EFE69 /* CloudAccount.swift */,
+				125AC2007000000000000002 /* NativeApple.swift */,
 				FFACC8BCEC67F7EAC46D1C2C /* NativeGoogle.swift */,
 				505D700776B8C5275D74EEB1 /* CloudArchive.swift */,
 				1C242DB1C873A65C66E76B3E /* CloudCheckpoint.swift */,
@@ -993,6 +996,7 @@
 				EF149CCD7F4146B6EE5F0E31 /* AssistantTools.swift in Sources */,
 				6F5229BB4EA506F134356E7C /* AssistantWorkbook.swift in Sources */,
 				C1875F378105677DBA1D48AD /* CloudAccount.swift in Sources */,
+				125AC2007000000000000001 /* NativeApple.swift in Sources */,
 				B33972A5EEEB1F7D64F08E6F /* NativeGoogle.swift in Sources */,
 				8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */,
 				15FB864FE374EF8F4FA7F89C /* CloudPanel.swift in Sources */,
