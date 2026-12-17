@@ -311,7 +311,20 @@ extension WritingDesk {
                               insert: { item, box in board.addLesson(item, beside: box) },
                               annotate: { item, box in try board.annotateLesson(item, around: box) },
                               drawing: { board.drawing }, viewport: { board.visible },
-                              insertHandout: { items, anchor in try board.addHandout(items, beside: anchor) },
+                              insertHandout: { items, anchor, paper in
+                                  try board.addHandout(items, beside: anchor, within: paper)
+                              },
+                              studySurface: {
+                                  guard board.ready, !board.isFocused, !board.voice.locked, !board.inkBusy else { return nil }
+                                  if let pages = board.pages {
+                                      let page = board.currentPage
+                                      guard (0..<pages.count).contains(page) else { return nil }
+                                      let id = pages.sheets.indices.contains(page) ? pages.sheets[page].id : nil
+                                      return TutorStudySurface(canvas: library.canvasID, pageID: id,
+                                                              paper: pages.frame(page))
+                                  }
+                                  return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
+                              },
                               summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, page, seconds in
