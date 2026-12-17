@@ -76,6 +76,7 @@ final class InkModelTests: XCTestCase {
                     compare([shape.center.x, shape.center.y, shape.rx, shape.ry, shape.angle],
                             expected.values, expected.kind)
                     XCTAssertFalse(shape.path.isEmpty)
+                    if expected.kind == "line" { XCTAssertEqual(shape.vertices.count, 2) }
                 }
             }
             let knot = model.inkKnot()

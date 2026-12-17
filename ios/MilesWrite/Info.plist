@@ -5,7 +5,7 @@
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>bar.miles.MilesWrite.index</string></array>
     <key>UIBackgroundModes</key><array><string>processing</string></array>
     <key>NSUserActivityTypes</key><array><string>bar.miles.MilesWrite.continue</string></array>
-    <key>NSMicrophoneUsageDescription</key><string>在画板上录制声音，与手写笔记同步回听。录音和转写保存在本机。</string>
+    <key>NSMicrophoneUsageDescription</key><string>在画板录音或使用助教语音输入。语音输入在本机转写，确认发送后才会将问题文字发给助教。</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
