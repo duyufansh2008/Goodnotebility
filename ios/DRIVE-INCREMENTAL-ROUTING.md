@@ -8,3 +8,5 @@ The shared v1 feed, remote file names, change keys, stamps, metadata fields, upl
 **What this is not:** The native client still hashes the input chunks and obtains Drive metadata. A modified v1 document remains a whole record. Uploading only changed pages or bytes of a PDF needs a versioned, cross-client format for content-addressed blobs, references and garbage collection; v1 readers cannot safely reconstruct it from partial records.
 
 **Acceptance checks (not performance measurements):** A whole-feed read followed by a single-notebook read of the same tiny unrelated batch should make one media GET total with a verified checksum; directly querying its owner should still make a second. With no checksum, the unrelated batch must be fetched; with changed bytes/checksum it must be verified. For an inserted or removed chunk preceding unchanged chunks, generated v1 packs and the new Merkle root must equal an export with no Merkle index, including pending retries and tombstones.
+
+The [V2 offline replay lab](DRIVE-V2-REPLAY.md) rehearses immutable byte chunks, resume and conflict retention using local fixtures only. No V2 wire records are published.
