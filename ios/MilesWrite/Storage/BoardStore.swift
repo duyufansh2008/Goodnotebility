@@ -2,7 +2,8 @@ import Foundation
 import CryptoKit
 import PencilKit
 
-struct Board {
+// Immutable snapshots cross from the canvas to background save/backup work.
+struct Board: Sendable {
     // Keep the original origin for 0.1 notebooks. Expand to the right and down as needed.
     static let size = CGSize(width: 8192, height: 8192)
     static let magnification: ClosedRange<CGFloat> = 0.125...8
@@ -269,7 +270,8 @@ struct BoardStore {
         for index in blocks.indices.reversed() where blocks[index].kind == .pdf && blocks[index].pdfSizes == nil {
             // A missing or unreadable source must not lock the entire legacy notebook.
             // expandPDF stages both values and leaves the old spread intact on failure.
-            try? Documents.expandPDF(&blocks[index], drawing: &drawing)
+            let above = Documents.blocksAbove(blocks[index].id, in: blocks)
+            try? Documents.expandPDF(&blocks[index], drawing: &drawing, above: above)
         }
         return Board(drawing: drawing, zoom: file.zoom, center: file.center,
                      blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(), inkGroups: groups, baseline: file.baseline)
@@ -432,7 +434,7 @@ struct BoardStore {
     }
 }
 
-struct Notebook: Identifiable, Codable, Hashable {
+struct Notebook: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var filename: String
@@ -487,7 +489,12 @@ final class Library: ObservableObject {
         var next: [Notebook]
         do {
             next = try Self.index(at: destination)
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // The original single-notebook installation can have Notebook.mwpk
+            // and no index. UUID-named notes/history indicate a real library,
+            // not a fresh install. Do not invent new IDs or overwrite that
+            // workspace's only index path before it can be recovered.
+            try Self.requireFreshWorkspace(at: destination)
             let first = Notebook(id: UUID(), name: String(localized: "画板") + " 1",
                                  filename: "Notebook.mwpk",
                                  waitingForName: !FileManager.default.fileExists(atPath: destination.appending(path: "Notebook.mwpk").path),
@@ -505,6 +512,23 @@ final class Library: ObservableObject {
         current = active
         workspace = key
         Task { await BoardSearchIndex.shared.closeWorkspace() }
+    }
+
+    nonisolated private static func requireFreshWorkspace(at directory: URL) throws {
+        let contents: [URL]
+        do {
+            contents = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return
+        }
+        for file in contents {
+            let name = file.lastPathComponent
+            let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+            if name == "History" ||
+                (parts.count >= 2 && parts[1] == "mwpk" && UUID(uuidString: String(parts[0])) != nil) {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
     }
 
     nonisolated static func index(at directory: URL) throws -> [Notebook] {
@@ -592,8 +616,8 @@ final class Library: ObservableObject {
         try add(board, title: title, activate: false, id: id)
     }
 
-    func create(_ board: Board, title: String) throws {
-        _ = try add(board, title: title, activate: true)
+    func create(_ board: Board, title: String, id: UUID = UUID()) throws {
+        _ = try add(board, title: title, activate: true, id: id)
     }
 
     func importNote(_ board: Board, title: String, source: String) throws {

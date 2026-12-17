@@ -1,3 +1,4 @@
+import CoreText
 import PDFKit
 import PencilKit
 import XCTest
@@ -617,11 +618,68 @@ extension DocsTests {
         XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil))
         XCTAssertNotNil(cache.image(page: 0, edge: 256, ink: nil))
         XCTAssertEqual(cache.cost, cost * 2)
-        let doc = UUID()
+        let doc = PDFRasterCache.Source(block: "a", bytes: Data([1]))
+        let other = PDFRasterCache.Source(block: "b", bytes: Data([1]))
         cache.insert(small, page: 1, edge: 256, ink: nil, document: doc)
-        XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil, document: UUID()))
+        XCTAssertNil(cache.image(page: 1, edge: 256, ink: nil, document: other))
         XCTAssertNotNil(cache.image(page: 1, edge: 256, ink: nil, document: doc))
     }
+
+    @MainActor
+    func testPagedExportWritesSamePageGeometryAndSearchableTextDirectlyToFile() throws {
+        let original = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let source = UIGraphicsPDFRenderer(bounds: original).pdfData { target in
+            target.beginPage()
+            ("Searchable text" as NSString).draw(at: CGPoint(x: 10, y: 10),
+                                                 withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+        }
+        let pages = NotePages(sheets: [NotePages.Sheet(), NotePages.Sheet()])
+        let file = BoardBlock(kind: .pdf, frame: original.offsetBy(dx: 40, dy: 50), data: source, pdfSizes: [original.size])
+        let export = NoteRenderer(Board(blocks: [file], pages: pages), pages: pages)
+        let direct = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: direct) }
+        try export.writePDF(to: direct)
+        let streamed = try XCTUnwrap(PDFDocument(url: direct))
+        let buffered = try XCTUnwrap(PDFDocument(data: export.pdf()))
+        XCTAssertEqual(streamed.pageCount, 2)
+        XCTAssertEqual(streamed.pageCount, buffered.pageCount)
+        for page in 0..<streamed.pageCount {
+            XCTAssertEqual(streamed.page(at: page)?.bounds(for: .mediaBox), buffered.page(at: page)?.bounds(for: .mediaBox))
+            XCTAssertEqual(streamed.page(at: page)?.string, buffered.page(at: page)?.string)
+        }
+        XCTAssertTrue(streamed.page(at: 0)?.string?.contains("Searchable text") == true)
+    }
+
+    @MainActor
+    func testPDFTileSurvivesParserEvictionAndRejectsReplacedSource() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 128, height: 128)
+        func leaf(_ id: String, _ color: UIColor) -> BoardBlock {
+            let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { target in
+                target.beginPage()
+                target.cgContext.setFillColor(color.cgColor)
+                target.cgContext.fill(rect)
+            }
+            var file = BoardBlock(kind: .pdf, frame: rect, data: data, mode: "single")
+            file.id = id
+            return file
+        }
+        let worker = DocumentRasterizer()
+        let first = leaf("first", .red)
+        let initialImage = await worker.image(first, preferredEdge: 128)
+        let initial = try XCTUnwrap(initialImage)
+        _ = await worker.image(leaf("second", .green), preferredEdge: 128)
+        _ = await worker.image(leaf("third", .yellow), preferredEdge: 128)
+        let revisit = await worker.image(first, preferredEdge: 128)
+        XCTAssertTrue(revisit === initial)
+        let replacement = await worker.image(leaf("first", .blue), preferredEdge: 128)
+        XCTAssertNotNil(replacement)
+        XCTAssertFalse(replacement === initial)
+        XCTAssertNotEqual(replacement?.pngData(), initial.pngData())
+        await worker.releasePDF()
+        let afterRelease = await worker.image(first, preferredEdge: 128)
+        XCTAssertFalse(afterRelease === initial)
+    }
+
 }
 
 extension DocsTests {
@@ -707,5 +765,209 @@ extension DocsTests {
             XCTAssertEqual(canvas.drawing.strokes.count, 1)
             canvas.save()
         }
+    }
+}
+
+extension DocsTests {
+    @MainActor
+    func testCopyRestrictedPDFRemainsReadableButIsNotStagedForTutor() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 240, height: 320)
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextOwnerPassword as String: "synthetic-test-owner",
+            kCGPDFContextAllowsCopying as String: false
+        ]
+        func render(_ options: UIGraphicsPDFRendererFormat) -> Data {
+            UIGraphicsPDFRenderer(bounds: bounds, format: options).pdfData { context in
+                context.beginPage()
+                ("laboratory handout" as NSString).draw(at: CGPoint(x: 16, y: 40),
+                                                       withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+            }
+        }
+        let data = render(format)
+        let item = BoardBlock(kind: .pdf, frame: bounds, data: data, pdfSizes: [bounds.size])
+        let pdf = try Documents.document(data)
+        XCTAssertFalse(pdf.allowsCopying, "The synthetic PDF must exercise the author restriction")
+        XCTAssertNotNil(Documents.preview(item, maxSize: bounds.size))
+        XCTAssertEqual(try NotePages.splitPDF(item).map(\.data), [data])
+        XCTAssertFalse(try BoardSearchIndex.entries(Board(blocks: [item])).contains { $0.text.contains("laboratory") })
+        XCTAssertFalse(TutorSources.permitsCanvasCapture([item], in: bounds))
+        XCTAssertTrue(TutorSources.permitsCanvasCapture([item], in: bounds.offsetBy(dx: 800, dy: 0)))
+        XCTAssertThrowsError(try Tutor.previews(item, pages: [1]))
+
+        // Inspect the same JSON that would be passed to the assistant, without making a request.
+        var catalog = TutorCatalog([item], adaptive: true)
+        do {
+            try await catalog.inspectRequested(["ref": 1, "page": 1], current: [item], allowedVideo: nil)
+            XCTFail("Restricted PDF extraction should be rejected before staging text or an image")
+        } catch let error as DocumentError {
+            XCTAssertEqual(error, .pdfExtraction)
+        }
+        let reads = try XCTUnwrap(catalog.json["reads"] as? [TutorJSON])
+        XCTAssertTrue(reads.isEmpty)
+
+        let allowed = BoardBlock(kind: .pdf, frame: bounds, data: render(UIGraphicsPDFRendererFormat()), pdfSizes: [bounds.size])
+        XCTAssertTrue(TutorSources.permitsCanvasCapture([allowed], in: bounds))
+        let detail = try TutorSources.pageDetail(allowed, page: 1)
+        XCTAssertTrue(detail.text?.contains("laboratory") == true)
+        XCTAssertFalse(detail.image.isEmpty)
+    }
+
+    @MainActor
+    func testMixedPDFWithEmbeddedFooterStillNeedsRecognition() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 280, height: 400)
+        let text: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14)]
+        let scanned = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { _ in
+            ("embedded raster text" as NSString).draw(at: CGPoint(x: 8, y: 30), withAttributes: text)
+        }
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            scanned.draw(at: CGPoint(x: 30, y: 100))
+            ("Page 1" as NSString).draw(at: CGPoint(x: 30, y: 370), withAttributes: text)
+            context.beginPage()
+            for y in stride(from: 24, through: 340, by: 21) {
+                ("These are embedded document words" as NSString).draw(at: CGPoint(x: 20, y: y), withAttributes: text)
+            }
+            context.beginPage()
+            scanned.draw(at: CGPoint(x: 30, y: 100))
+        }
+        let pdf = try Documents.extractionPDF(bytes)
+        let mixed = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertTrue(mixed.string?.contains("Page 1") == true)
+        XCTAssertFalse(mixed.string?.contains("embedded raster text") == true)
+        XCTAssertTrue(Documents.needsPDFPageOCR(mixed))
+        XCTAssertFalse(Documents.needsPDFPageOCR(try XCTUnwrap(pdf.page(at: 1))))
+        XCTAssertTrue(Documents.needsPDFPageOCR(try XCTUnwrap(pdf.page(at: 2))))
+    }
+
+    @MainActor
+    func testOverlappingPDFCannotExportOrCollectAnotherDocumentsInk() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            ("Searchable" as NSString).draw(at: CGPoint(x: 20, y: 20),
+                                           withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+        }
+        var lower = BoardBlock(kind: .pdf, frame: bounds, data: data, mode: "single", pdfSizes: [bounds.size])
+        let upper = BoardBlock(kind: .pdf, frame: bounds.offsetBy(dx: 60, dy: 0), data: data,
+                               mode: "single", pdfSizes: [bounds.size])
+        let points = (0..<8).map { i in
+            PKStrokePoint(location: CGPoint(x: 100 + CGFloat(i) * 2, y: 90), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        var world = PKDrawing(strokes: [stroke])
+        let above = Documents.blocksAbove(lower.id, in: [lower, upper])
+        XCTAssertTrue(Documents.focusInk(lower, in: world, above: above).isEmpty)
+        XCTAssertFalse(try Documents.collectPageInk(&lower, drawing: &world, above: above))
+        XCTAssertEqual(world.strokes.map(\.renderBounds), [stroke.renderBounds])
+        XCTAssertEqual(try Documents.annotatedPDF(lower, drawing: world, above: above), data)
+        let exported = try Documents.document(Documents.annotatedPDF(upper, drawing: world))
+        XCTAssertEqual(exported.page(at: 0)?.annotations.count, 1)
+        XCTAssertTrue(exported.string?.contains("Searchable") == true)
+    }
+}
+
+extension DocsTests {
+    func testMarkupDraftIsWorkspaceDocumentPageAndRevisionScoped() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DocumentMarkupDrafts(directory: directory)
+        let bytes = Data([1, 2, 3])
+        let key = DocumentMarkupDrafts.key(scope: "first", document: "doc", page: 2, source: bytes)
+        let another = DocumentMarkupDrafts.key(scope: "second", document: "doc", page: 2, source: bytes)
+        let otherPage = DocumentMarkupDrafts.key(scope: "first", document: "doc", page: 3, source: bytes)
+        let replaced = DocumentMarkupDrafts.key(scope: "first", document: "doc", page: 2, source: Data([1, 2]))
+        let revision = DocumentMarkupDrafts.digest(nil)
+        let different = DocumentMarkupDrafts.digest(bytes)
+        let draft = DocumentMarkupDrafts.Payload(base: revision, ink: bytes)
+        try await store.write(draft, key: key)
+        let reopened = DocumentMarkupDrafts(directory: directory)
+        let restored = try await reopened.read(key, base: revision)
+        XCTAssertEqual(restored, draft)
+        for differentKey in [another, otherPage, replaced] {
+            let unrelated = try await reopened.read(differentKey, base: revision)
+            XCTAssertNil(unrelated)
+        }
+        let stale = try await reopened.read(key, base: different)
+        XCTAssertNil(stale)
+        // Erasing all ink still has a draft; it is not the same as no draft.
+        let empty = DocumentMarkupDrafts.Payload(base: revision, ink: nil)
+        try await reopened.write(empty, key: key)
+        let erased = try await reopened.read(key, base: revision)
+        XCTAssertEqual(erased, empty)
+        try await reopened.remove(key, base: revision)
+        let discarded = try await reopened.read(key, base: revision)
+        XCTAssertNil(discarded)
+    }
+
+    @MainActor
+    func testVariableAndMaskedStrokesHaveAStandardPDFAppearance() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            ("Searchable" as NSString).draw(at: CGPoint(x: 20, y: 20),
+                                           withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+        }
+        let block = BoardBlock(kind: .pdf, frame: bounds, data: data)
+        let points = (0..<10).map { i in
+            let width = 2 + CGFloat(i)
+            return PKStrokePoint(location: CGPoint(x: 40 + CGFloat(i) * 5, y: 85), timeOffset: Double(i) / 60,
+                                 size: CGSize(width: width, height: width), opacity: 0.65, force: 1, azimuth: 0, altitude: 1)
+        }
+        let mask = UIBezierPath(rect: CGRect(x: 36, y: 78, width: 24, height: 14))
+        let stroke = PKStroke(ink: PKInk(.marker, color: .orange),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date()), mask: mask)
+        let exported = try Documents.document(Documents.annotatedPDF(block, drawing: PKDrawing(strokes: [stroke])))
+        let annotations = try XCTUnwrap(exported.page(at: 0)?.annotations)
+        let mark = try XCTUnwrap(annotations.first { $0.type == "Stamp" })
+        XCTAssertTrue(mark.hasAppearanceStream)
+        XCTAssertTrue(mark.bounds.contains(CGPoint(x: 50, y: 215)))
+        XCTAssertTrue(exported.string?.contains("Searchable") == true)
+    }
+
+    func testRestoredTutorFormulasWithFontAlreadyRegistered() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("chat.plist")
+        let answer = #"A $x_1^2$ and $$\frac{a}{b}$$"#
+        let turn = TutorTurn(question: "Q", answer: answer, sources: [], output: nil)
+        try TutorArchive.store([TutorThread(turns: [turn])], url: url)
+
+        // Registration can also fail if another component already loaded this
+        // font. Never unregister a font the test did not register itself.
+        let file = try XCTUnwrap(TutorTextRenderer.mathFontURL(in: .main))
+        let provider = try XCTUnwrap(CGDataProvider(filename: file.path))
+        let font = try XCTUnwrap(CGFont(provider))
+        let registered = CTFontManagerRegisterGraphicsFont(font, nil)
+        defer { if registered { CTFontManagerUnregisterGraphicsFont(font, nil) } }
+        for _ in 0..<2 {
+            TutorTextRenderer.images.removeAllObjects()
+            let saved = try XCTUnwrap(TutorArchive.load(url).first?.turns.first?.answer)
+            XCTAssertEqual(saved, answer)
+            let value = TutorTextRenderer(source: saved, size: 17, color: .black).attributedText()
+            var count = 0
+            value.enumerateAttribute(.attachment, in: NSRange(location: 0, length: value.length)) { item, _, _ in
+                if let attachment = item as? NSTextAttachment {
+                    XCTAssertNotNil(attachment.image)
+                    count += 1
+                }
+            }
+            XCTAssertEqual(count, 2)
+        }
+    }
+
+    func testUnavailableTutorMathPreservesLiteralSource() throws {
+        let raw = #"\[\rule{2pt}{3pt} + x_1 + y_2\]"#
+        let value = TutorTextRenderer(source: raw, size: 17, color: .black).attributedText()
+        XCTAssertEqual(value.string, raw)
+        // Xcode embeds SwiftMath resources in the .xctest bundle too.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = ["CFBundleIdentifier": "bar.miles.tests.empty", "CFBundlePackageType": "BNDL"]
+        try PropertyListEncoder().encode(info).write(to: folder.appendingPathComponent("Info.plist"))
+        let empty = try XCTUnwrap(Bundle(url: folder))
+        XCTAssertNil(TutorTextRenderer.mathFontURL(in: empty))
     }
 }

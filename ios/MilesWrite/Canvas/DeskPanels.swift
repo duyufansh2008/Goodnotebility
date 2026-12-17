@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PencilKit
 
 extension WritingDesk {
@@ -80,6 +81,11 @@ extension WritingDesk {
                 panel = nil
                 if let url { load(url, importedCopy: true) }
             }.ignoresSafeArea()
+        case .backupFolder, .restoreBackup:
+            let restore = target == .restoreBackup
+            BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
+                completeFileBackup(url, restore: restore)
+            }.ignoresSafeArea()
         case .excerpt:
             StudyPage(source: pending) { text in
                 guard !account.workspaceLocked, board.ready, book.id == library.current.id,
@@ -124,7 +130,7 @@ extension WritingDesk {
         guard let selection = searchSelection else { return }
         searchSelection = nil
         guard !account.workspaceLocked else { return }
-        if book.id == selection.book.id {
+        if board.ready, book.id == selection.book.id {
             let id = selection.destination.block
             let previous = board.blocks.first { $0.id == id }
             searchOrigin = (board.boardCenter, board.canvas.zoomScale, previous?.id, previous?.page)
@@ -136,8 +142,11 @@ extension WritingDesk {
         guard !book.archived, book.directory == library.current.directory,
               let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
         perform {
-            if library.current.id == entry.id { navigate(target) }
-            else { try library.open(entry); destination = target }
+            if library.current.id == entry.id && board.ready { navigate(target) }
+            else {
+                if library.current.id != entry.id { try library.open(entry) }
+                destination = NotebookDestination(notebook: entry, value: target)
+            }
             showLibrary = false
         }
     }

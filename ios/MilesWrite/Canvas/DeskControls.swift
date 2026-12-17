@@ -73,37 +73,65 @@ struct DeskLayout {
     let safe: CGRect
     let work: CGRect
     let dock: CGRect
+    let navigation: CGRect
+    let boardPickerWidth: CGFloat
+    let focusButtonWidth: CGFloat
     let edge: ToolbarEdge
     let step: CGFloat
     let scrolls: Bool
 
-    init(size: CGSize, insets: EdgeInsets, edge: ToolbarEdge = .right) {
+    init(size: CGSize, insets: EdgeInsets, edge: ToolbarEdge = .right, paged: Bool = false, focused: Bool = false) {
         let left = max(14, insets.leading), top = max(12, insets.top)
         let width = max(1, size.width - left - max(14, insets.trailing))
         let height = max(1, size.height - top - max(12, insets.bottom))
-        self.init(safe: CGRect(x: left, y: top, width: width, height: height), edge: edge)
+        self.init(safe: CGRect(x: left, y: top, width: width, height: height), edge: edge, paged: paged, focused: focused)
     }
 
-    init(safe: CGRect, edge: ToolbarEdge) {
+    init(safe: CGRect, edge: ToolbarEdge, paged: Bool, focused: Bool) {
         self.safe = safe
         self.edge = edge
+        // Size the leading controls from the safe window, never the dock-dependent work rect.
+        // Keep their existing right-docked sizing, including the compact/paged variants.
+        let navigationWidth = max(1, safe.width - 66)
+        focusButtonWidth = navigationWidth >= 470 ? 142 : 44
+        let focusSpace = focused ? focusButtonWidth + 8 : 0
+        boardPickerWidth = paged && !focused ? 44 : max(44, min(168, navigationWidth - 52 - focusSpace))
+        navigation = CGRect(origin: safe.origin, size: CGSize(width: 52 + boardPickerWidth + focusSpace, height: 48))
+
+        // Give the dock, not the navigation, responsibility for avoiding the corner.
+        // In narrow windows keep a usable scroll lane rather than squeezing tools out.
+        var lane = safe
+        if edge == .left {
+            lane.origin.y = navigation.maxY + 10
+            lane.size.height = max(1, safe.maxY - lane.minY)
+        } else if edge == .top {
+            let start = navigation.maxX + 10
+            if safe.maxX - start >= 52 + 3 * 44 {
+                lane.origin.x = start
+                lane.size.width = safe.maxX - start
+            } else {
+                lane.origin.y = navigation.maxY + 10
+                lane.size.height = max(1, safe.maxY - lane.minY)
+            }
+        }
         let slots = CGFloat(Instrument.allCases.count + 7)
-        let length = edge.horizontal ? safe.width : safe.height
+        let length = edge.horizontal ? lane.width : lane.height
         // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
         step = min(48, max(44, (length - 52) / slots))
         let full = slots * step + 52
         scrolls = full > length + 0.01
         let visible = min(full, length)
         if edge.horizontal {
-            dock = CGRect(x: safe.midX - visible / 2, y: edge == .top ? safe.minY : safe.maxY - 56,
+            dock = CGRect(x: max(lane.minX, safe.midX - visible / 2), y: edge == .top ? lane.minY : safe.maxY - 56,
                           width: visible, height: 56)
         } else {
-            dock = CGRect(x: edge == .left ? safe.minX : safe.maxX - 56, y: safe.midY - visible / 2,
+            dock = CGRect(x: edge == .left ? safe.minX : safe.maxX - 56, y: max(lane.minY, safe.midY - visible / 2),
                           width: 56, height: visible)
         }
-        work = CGRect(x: safe.minX + (edge == .left ? 66 : 0), y: safe.minY + (edge == .top ? 66 : 0),
+        let workTop = edge == .top ? dock.maxY + 10 : safe.minY
+        work = CGRect(x: safe.minX + (edge == .left ? 66 : 0), y: workTop,
                       width: max(1, safe.width - (edge.horizontal ? 0 : 66)),
-                      height: max(1, safe.height - (edge.horizontal ? 66 : 0)))
+                      height: max(1, safe.maxY - (edge == .bottom ? 66 : 0) - workTop))
     }
 
     func nearest(to p: CGPoint) -> ToolbarEdge {
@@ -129,13 +157,11 @@ struct DeskLayout {
             let x = min(work.maxX - width, max(work.minX, dock.minX + offset + (step - width) / 2))
             return CGPoint(x: x, y: edge == .top ? work.minY : work.maxY)
         }
+        let x = edge == .left ? work.minX : work.maxX - width
         let y = min(dock.minY + min(145, max(0, offset - 18)), max(work.minY, work.maxY - 280))
-        return CGPoint(x: edge == .left ? work.minX : work.maxX - width, y: y)
-    }
-
-    func pickerWidth(focused: Bool) -> CGFloat {
-        let reserved: CGFloat = 52 + (focused ? (workWidth >= 470 ? 150 : 52) : 0)
-        return max(44, min(168, workWidth - reserved))
+        // A tall brush palette on a short window must not cover the pinned buttons either.
+        let sharesCorner = x < navigation.maxX && x + width > navigation.minX
+        return CGPoint(x: x, y: sharesCorner ? max(navigation.maxY + 10, y) : y)
     }
 }
 
@@ -152,7 +178,8 @@ extension WritingDesk {
                                         leading: region.minX - window.minX + edges.leading,
                                         bottom: window.maxY - region.maxY + edges.bottom,
                                         trailing: window.maxX - region.maxX + edges.trailing)
-                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge))
+                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge,
+                                                              paged: board.pages != nil, focused: board.isFocused))
             }
             .ignoresSafeArea(.container)
         }
@@ -190,7 +217,7 @@ extension WritingDesk {
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
             }
-            if tutorVisible { tutor(in: size) }
+            if tutorVisible { tutor(in: layout) }
             if let block = sheetInPlace {
                 InlineSheet(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
                     if let result { board.apply(result, centerNew: false) }
@@ -219,10 +246,10 @@ extension WritingDesk {
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
-            boardPicker(width: board.pages != nil && !board.isFocused ? 44 : layout.pickerWidth(focused: board.isFocused))
-            if board.isFocused { exitFocusButton(width: layout.workWidth) }
+            boardPicker(width: layout.boardPickerWidth)
+            if board.isFocused { exitFocusButton(width: layout.focusButtonWidth) }
         }
-        .foregroundStyle(Color.primary).offset(x: layout.work.minX, y: layout.work.minY)
+        .foregroundStyle(Color.primary).offset(x: layout.navigation.minX, y: layout.navigation.minY)
         if board.pages != nil && !board.isFocused {
             HStack(spacing: 6) {
                 history(compact: true)
@@ -286,23 +313,24 @@ extension WritingDesk {
         }
     }
 
+    private func collapseTutor() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+        tutorCollapsed = true
+    }
+
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
-        if !tutorVisible { tutorFocus = focus }
-        tutorPlacement &+= 1
+        if !tutorVisible || focus != nil { tutorFocus = focus }
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
-        if let point = board.summonCenter {
-            tutorAnchor = point
-            board.summonCenter = nil
-        } else { tutorAnchor = nil }
+        board.summonCenter = nil
+        tutorCollapsed = false
         tutorVisible = true
     }
 
-    private func tutor(in size: CGSize) -> some View {
-        TutorFrame(board: board, screen: size, anchor: tutorAnchor,
-                   placement: tutorPlacement) {
+    private func tutor(in layout: DeskLayout) -> some View {
+        TutorFrame(layout:layout, collapsed:tutorCollapsed, wide:tutorWide) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.allBlocks }, apply: { item in
+                              snapshot: { board.tutorSnapshot() }, blocks: { board.allBlocks }, apply: { item in
                                   if board.isFocused, !board.blocks.contains(where: { $0.id == item.id }),
                                      board.allBlocks.contains(where: { $0.id == item.id }) { board.exitFocus() }
                                   board.apply(item)
@@ -327,7 +355,9 @@ extension WritingDesk {
                               }, openGraph: { launch in
                                   tutorVisible = false
                                   graphLaunch = launch
-                              })
+                              }, controller: board, collapse: { collapseTutor() },
+                              expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
+                              expanded: tutorWide, minimized:tutorCollapsed)
         }.id(account.subject)
     }
 
@@ -347,9 +377,9 @@ extension WritingDesk {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "viewfinder")
-                if width >= 470 { Text("退出专注").lineLimit(1) }
+                if width > 44 { Text("退出专注").lineLimit(1) }
             }
-            .frame(width: width >= 470 ? 142 : 44, height: 44)
+            .frame(width: width, height: 44)
             .contentShape(Capsule()).deskMaterial()
         }
         .accessibilityLabel("退出专注").accessibilityIdentifier("focus-exit")
@@ -464,7 +494,7 @@ extension WritingDesk {
                     if let focus = TutorFocus(selectedInk) { showTutor(auto: false, focus: focus) }
                 } label: { icon("text.bubble") }
                 .accessibilityLabel("询问圈选笔迹").accessibilityIdentifier("lasso-tutor")
-                .disabled(tutorVisible)
+                .disabled(tutorVisible && !tutorCollapsed)
                 Button { panel = .recognition } label: {
                     Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
                 }.accessibilityIdentifier("ink-recognize")
@@ -488,7 +518,9 @@ extension WritingDesk {
                     if board.hasLassoLabels {
                         Section("连同圈内文字") { lassoTransforms(includeLabels: true) }
                     }
-                } label: { icon("rotate.right") }.accessibilityLabel("缩放与旋转")
+                } label: { icon("rotate.right") }
+                .accessibilityLabel("圈选笔迹的更多操作")
+                .accessibilityHint("包含加入题目本、缩放和旋转。")
                 Button { board.groupInk(true) } label: { icon("square.stack.3d.up") }.accessibilityLabel("组合笔迹")
                 if board.groupedSelection {
                     Button { board.groupInk(false) } label: { icon("rectangle.on.rectangle.slash") }.accessibilityLabel("取消组合")
@@ -540,7 +572,8 @@ extension WritingDesk {
 
     @ViewBuilder private func toolbar(_ layout: DeskLayout) -> some View {
         if let drag = toolbarDrag {
-            let target = DeskLayout(safe: layout.safe, edge: layout.nearest(to: drag.location))
+            let target = DeskLayout(safe: layout.safe, edge: layout.nearest(to: drag.location),
+                                    paged: board.pages != nil, focused: board.isFocused)
             Capsule().fill(Color.accentColor.opacity(0.12))
                 .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                 .frame(width: target.dock.width, height: target.dock.height)
@@ -632,9 +665,10 @@ extension WritingDesk {
                     .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
                     .allowsHitTesting(false)
             }
-            dockButton("search", "画布助教", step, tutorVisible) {
+            dockButton("search", "画布助教", step, tutorVisible && !tutorCollapsed) {
                 closePopups()
-                showTutor(auto: false)
+                if tutorVisible && !tutorCollapsed { collapseTutor() }
+                else { showTutor(auto:false) }
             }
             dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
         }
