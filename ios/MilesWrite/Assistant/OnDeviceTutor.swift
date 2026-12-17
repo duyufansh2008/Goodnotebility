@@ -154,10 +154,16 @@ enum OnDeviceTutor {
     private static func generate(_ question: String, instructions: String) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
-            let model = SystemLanguageModel.default
-            let session = LanguageModelSession(model: model, instructions: instructions)
             do {
-                return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
+                // The tool-enabled path stays separate: never hold an inference
+                // slot during public lookup or reuse a student’s answer/session.
+                return try await LocalInferenceGate.run(.interactive) {
+                    let current = status()
+                    guard current == .ready else { throw current }
+                    let model = SystemLanguageModel.default
+                    let session = LanguageModelSession(model: model, instructions: instructions)
+                    return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
+                }
             } catch {
                 try Task.checkCancellation()
                 let state = status()

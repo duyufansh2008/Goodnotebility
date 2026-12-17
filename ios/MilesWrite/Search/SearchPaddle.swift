@@ -289,26 +289,33 @@ final class PaddleSearch {
     func scan(_ image: CGImage, frame: CGRect, isolation: isolated (any Actor)? = #isolation) async throws -> [BoardSearchIndex.Entry] {
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         try SearchModel.checkPower()
-        try restoreIfNeeded()
-        if detector == nil {
-            if verifyDetectorOnOpen { try verifyLocal(detectorAsset) }
-            detector = try NoteOCRSession(path: detectorAsset.url.path)
-            verifyDetectorOnOpen = false
-        }
-        guard let detector else { throw SearchModelError.invalid }
-        let scale = min(1, 960 / CGFloat(max(image.width, image.height)))
-        func dim(_ n: Int) -> Int { max(32, Int((CGFloat(n) * scale / 32).rounded()) * 32) }
-        let w = dim(image.width), h = dim(image.height)
         let area = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let regions = try autoreleasepool {
-            Self.regions(try run(image, region: area, width: w, height: h, detect: true, session: detector),
-                         width: w, height: h, medium: model == .quality)
+        let regions = try await LocalInferenceGate.recognition(.background, isolation: isolation) {
+            try SearchModel.checkPower()
+            try self.restoreIfNeeded()
+            if self.detector == nil {
+                if self.verifyDetectorOnOpen { try self.verifyLocal(self.detectorAsset) }
+                self.detector = try NoteOCRSession(path: self.detectorAsset.url.path)
+                self.verifyDetectorOnOpen = false
+            }
+            guard let detector = self.detector else { throw SearchModelError.invalid }
+            let scale = min(1, 960 / CGFloat(max(image.width, image.height)))
+            func dim(_ n: Int) -> Int { max(32, Int((CGFloat(n) * scale / 32).rounded()) * 32) }
+            let w = dim(image.width), h = dim(image.height)
+            return try autoreleasepool {
+                Self.regions(try self.run(image, region: area, width: w, height: h, detect: true, session: detector),
+                             width: w, height: h, medium: self.model == .quality)
+            }
         }
         var output = [BoardSearchIndex.Entry]()
         for box in regions {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
             let crop = box.applying(CGAffineTransform(scaleX: area.width, y: area.height))
-            let line = try autoreleasepool { try read(image, region: crop) }
+            let line = try await LocalInferenceGate.recognition(.background, isolation: isolation) {
+                try SearchModel.checkPower()
+                try self.restoreIfNeeded()
+                return try autoreleasepool { try self.read(image, region: crop) }
+            }
             guard !line.text.isEmpty else { continue }
             let point = CGPoint(x: frame.minX + box.midX * frame.width, y: frame.minY + box.midY * frame.height)
             output.append(.init(text: line.text, label: searchText("图片"), point: point, alternatives: line.alternatives))

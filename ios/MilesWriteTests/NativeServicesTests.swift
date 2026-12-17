@@ -536,3 +536,44 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(library.books.count, 2)
     }
 }
+
+
+extension NativeServicesTests {
+    func testEmbeddingCacheKeyKeepsScopeRevisionAndOriginalUTF8Separate() {
+        func key(_ scope: String, _ revision: Int, _ text: String) -> Data {
+            SemanticSearch.vectorKey(scope: scope, language: "en", revision: revision, dimension: 8, text: text)
+        }
+        XCTAssertEqual(key("a", 1, "same"), key("a", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("b", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("a", 2, "same"))
+        XCTAssertNotEqual(key("a", 1, "é"), key("a", 1, "e\u{301}"))
+    }
+
+    func testInferenceCancellationCannotReleaseAnotherOwner() async throws {
+        let gate = LocalInferenceGate()
+        let (active, entered) = AsyncStream<Void>.makeStream()
+        let (hold, unlock) = AsyncStream<Void>.makeStream()
+        defer { unlock.finish() }
+        let owner = Task {
+            try await LocalInferenceGate.run(.background, gate: gate) {
+                entered.finish()
+                for await _ in hold {}
+                return 1
+            }
+        }
+        for await _ in active {}
+        let waiter = Task {
+            try await LocalInferenceGate.run(.interactive, gate: gate) {
+                XCTFail("Cancelled waiter must not enter")
+            }
+        }
+        waiter.cancel()
+        do { try await waiter.value; XCTFail("Expected cancellation") }
+        catch is CancellationError {}
+        unlock.finish()
+        let first = try await owner.value
+        let next = try await LocalInferenceGate.run(.interactive, gate: gate) { 2 }
+        XCTAssertEqual(first, 1)
+        XCTAssertEqual(next, 2)
+    }
+}
