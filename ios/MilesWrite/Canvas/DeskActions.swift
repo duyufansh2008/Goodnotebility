@@ -35,6 +35,7 @@ extension WritingDesk {
     }
 
     func saveCurrent(failureMessage: String) -> Bool {
+        board.finishCanvasText()
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return canLeaveDesk }
@@ -153,7 +154,7 @@ extension WritingDesk {
         if item.mathGraph != nil { graphLaunch = GraphLaunch(target:item); return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
-        else if item.kind == .text { editingInPlace = item }
+        else if item.kind == .text { board.beginCanvasText(item, existing: true) }
         else { perform { pending = try board.beginReading(item); reading = true } }
     }
 

@@ -148,7 +148,6 @@ struct WritingDesk: View {
     @State var accountSettings = false
     @State var tutorPlacement = 0
     @State var filesOpen = false
-    @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
     @AppStorage("shapeAssist") var shapes = true
     @AppStorage("lowPower") var lowPower = false
@@ -208,7 +207,7 @@ struct WritingDesk: View {
 
     var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        graphLaunch != nil || staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        graphLaunch != nil || staged != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
@@ -255,6 +254,7 @@ struct WritingDesk: View {
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    board.finishCanvasText()
                     OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
@@ -327,7 +327,7 @@ struct WritingDesk: View {
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
                 if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
-                else { board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity() }
+                else { board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity() }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
@@ -356,6 +356,9 @@ struct WritingDesk: View {
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
+            .onChange(of: panel != nil || showSettings || tutorVisible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
+                if covered { board.finishCanvasText() }
+            }
             .onChange(of: board.openSelected) { _, open in
                 if open { board.openSelected = false; openBlock() }
             }
@@ -426,7 +429,7 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.voice.leave() }
+        .onDisappear { board.finishCanvasText(); board.voice.leave() }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }
@@ -443,7 +446,7 @@ struct WritingDesk: View {
             if !enabled { board.exitFocus() }
         }
         .background { if !showLibrary && panel == nil && !reading && !showSettings &&
-            graphLaunch == nil && editingInPlace == nil && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
+            graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
         .statusBarHidden(true)

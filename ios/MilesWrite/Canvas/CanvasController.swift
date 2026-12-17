@@ -237,7 +237,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var drawing: PKDrawing { nativeDrawing }
     var hasUnreportedInk: Bool { observedDrawing != canvas.drawing }
     var mayReload: Bool {
-        ready && !voice.locked && !isFocused && status == .saved && !inkBusy && !hasUnreportedInk && !canvas.isDragging &&
+        ready && !typingOnCanvas && !voice.locked && !isFocused && status == .saved && !inkBusy && !hasUnreportedInk && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -251,6 +251,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var canRedo = false
     @Published private(set) var blocks = [BoardBlock]()
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
+    @Published private(set) var typingOnCanvas = false
+    private var inlineText: CanvasTextSession?
     var editingGraphID: String? { didSet { positionObjects() } }
     @Published var palette = false
     @Published var openSelected = false
@@ -271,6 +273,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var instrument = Instrument.pen {
         didSet {
             if oldValue != instrument {
+                finishCanvasText()
                 inkSelection = nil
                 if instrument != .move { stopSurface() }
                 previous = oldValue
@@ -339,6 +342,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func enterFocus(_ file: BoardBlock) {
+        finishCanvasText()
         guard ready, !isFocused, !inkBusy, !zoomingBoard,
               canvas.drawingGestureRecognizer.state == .possible, moving == nil, transformSource == nil,
               let index = blocks.firstIndex(where: { $0.id == file.id }) else { return }
@@ -357,6 +361,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func exitFocus() {
         guard let focus, !inkBusy else { return }
+        finishCanvasText()
         captureNativeChanges()
         let merged = scene
         let edited = history.canUndo || parkedHistory?.manager.canUndo == true
@@ -795,7 +800,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
-        guard gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
+        guard !typingOnCanvas, gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
         let targets = (0..<2).compactMap { i -> BoardBlock? in
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale - inkOrigin.x, y: p.y / canvas.zoomScale - inkOrigin.y))
@@ -1258,16 +1263,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(result)
     }
 
-    func undo() { inkSelection = nil; history.undo(); updateHistory() }
-    func redo() { inkSelection = nil; history.redo(); updateHistory() }
+    func undo() { finishCanvasText(); inkSelection = nil; history.undo(); updateHistory() }
+    func redo() { finishCanvasText(); inkSelection = nil; history.redo(); updateHistory() }
 
     @objc private func historyEvent() { updateHistory() }
 
     func updateHistory() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let undo = self.history.canUndo
-            let redo = self.history.canRedo
+            let undo = self.history.canUndo || self.inlineText?.hasChanges == true
+            let redo = self.history.canRedo && self.inlineText?.hasChanges != true
             if self.canUndo != undo { self.canUndo = undo }
             if self.canRedo != redo { self.canRedo = redo }
         }
@@ -1367,6 +1372,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         background.position(canvas, offset: worldOffset)
         viewportChanges.send()
+        positionCanvasText()
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
         let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
@@ -1388,7 +1394,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             if hosts[item.id] == nil { mount(item) }
             guard let layer = hosts[item.id]?.view else { continue }
-            layer.isHidden = item.id == editingGraphID
+            layer.isHidden = item.id == editingGraphID || item.id == inlineText?.seed.id
             layer.layer.zPosition = CGFloat(depth)
             // The SwiftUI root still describes the committed block during a
             // gesture. Scale that view without clipping it to a new layout.
@@ -1397,7 +1403,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             layer.transform = CGAffineTransform(rotationAngle: current.rotation)
                 .scaledBy(x: z * rect.width / item.frame.width, y: z * rect.height / item.frame.height)
             if questionCards[item.id] != nil { positionQuestionButton(item.id, layer: layer, depth: depth) }
-            if (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
+            if item.id != inlineText?.seed.id && (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
                 if activeSurface == nil {
                     let host: UIViewController
                     if item.kind == .video { host = UIHostingController(rootView: BoardVideoPlayer(block: item)) }
@@ -1526,6 +1532,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if let editor = inlineText?.editor, let v = touch.view, v === editor || v.isDescendant(of: editor) {
+            return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
+        }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
             // Ignore palm and navigation touches *before* the recognizer starts.
@@ -1557,6 +1566,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
+        finishCanvasText()
         let position = point(gesture)
         let touched = hit(position)
         if let item = touched, questionCards[item.id] != nil {
@@ -1766,7 +1776,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         endReading(input)
     }
 
-    func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false) {
+    func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false, inlineCheckpoint: Bool = false) {
+        if !inlineCheckpoint, inlineText?.seed.id == id { finishCanvasText() }
         guard ready else { return }
         var block = incoming
         if let pages, let value = block { block = pages.fitted(value) }
@@ -1801,7 +1812,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 if history.canUndo || history.canRedo { parkedHistory = (id, old.page, history) }
                 history = Self.makeHistory()
             }
-        } else {
+        } else if !inlineCheckpoint {
             history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
         }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
@@ -2011,6 +2022,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func save() {
         guard ready else { return }
+        flushCanvasText()
         captureNativeChanges()
         guard status != .saved else { return }
         defer { endBackgroundSave() }
@@ -2188,6 +2200,7 @@ extension CanvasController {
     }
 
     func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) {
+        finishCanvasText()
         guard canEditPages, let pages else { return }
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
@@ -2219,5 +2232,258 @@ extension CanvasController {
         }
         editPages(sheets, focus: position, additions: placed)
         instrument = .pen
+    }
+}
+
+// The editor is a transient sibling of PencilKit, not a window/sheet. Its bounds
+// are in document points; the very same world transform as BlockLayer positions it.
+@MainActor private final class CanvasTypingView: UITextView {
+    private let typingHistory = UndoManager()
+    var escape: (() -> Void)?
+    override var undoManager: UndoManager? { typingHistory }
+    override var keyCommands: [UIKeyCommand]? {
+        (super.keyCommands ?? []) + [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))]
+    }
+    @objc private func cancelTyping() {
+        guard markedTextRange == nil else { return }
+        escape?()
+    }
+    override func accessibilityPerformEscape() -> Bool { escape?(); return true }
+}
+
+@MainActor private final class CanvasTextSession {
+    let seed: BoardBlock
+    let original: BoardBlock?
+    let editor = CanvasTypingView()
+    let rich = NativeRichEditor.Coordinator(text: .constant(""))
+    var draft: BoardBlock
+    var checkpoint: Task<Void, Never>?
+    var styledSize: CGFloat?
+    var hasChanges: Bool { draft.text != (original?.text ?? "") }
+    init(_ block: BoardBlock, existing: Bool) {
+        seed = block
+        original = existing ? block : nil
+        draft = block
+    }
+}
+
+extension CanvasController {
+    func beginCanvasText(at point: CGPoint) {
+        guard ready else { return }
+        if let item = hit(point), item.kind == .text {
+            beginCanvasText(item, existing: true, caretAt: point)
+            return
+        }
+        let page = pages.map { $0.frame($0.index(point.y)) }
+        guard page?.contains(point) != false else { return }
+        guard blocks.count < 10_000 else { issue = String(localized: "页数或对象数量超过上限。"); return }
+        let width = min(page?.width ?? 544, max(96, min(544, (page?.maxX ?? visible.maxX) - point.x)))
+        let size = tools.textSize ?? 20
+        let height = max(32, ceil(UIFont.systemFont(ofSize: size).lineHeight) + 12)
+        var frame = CGRect(x: point.x - 6, y: point.y - 6, width: width, height: height)
+        if let page {
+            frame.origin.x = max(page.minX, min(frame.minX, page.maxX - width))
+            frame.origin.y = max(page.minY, min(frame.minY, page.maxY - height))
+        }
+        beginCanvasText(BoardBlock(kind: .text, title: "文字", frame: frame,
+                                   color: tools.textColor ?? "#282828", size: size), existing: false)
+    }
+
+    func beginCanvasText(_ block: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {
+        guard ready, !inkBusy, block.kind == .text, block.valid, questionCards[block.id] == nil else { return }
+        if inlineText?.seed.id == block.id { return }
+        finishCanvasText()
+        if existing && !blocks.contains(where: { $0.id == block.id }) { return }
+        stopSurface()
+        let s = CanvasTextSession(block, existing: existing)
+        let input = s.editor
+        input.isOpaque = false
+        input.backgroundColor = .clear
+        input.isScrollEnabled = false
+        input.textContainerInset = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        input.textContainer.lineFragmentPadding = 0
+        input.smartQuotesType = .no
+        input.smartDashesType = .no
+        input.smartInsertDeleteType = .no
+        input.accessibilityIdentifier = "canvas-editor"
+        input.accessibilityLabel = String(localized: "编辑画布文字")
+        input.delegate = s.rich
+        input.text = block.text
+        s.rich.mount(input)
+        s.rich.canvasChange = { [weak self, weak s] _ in
+            guard let self, let s, self.inlineText === s else { return }
+            self.updateCanvasText(s)
+        }
+        s.rich.canvasEnd = { [weak self, weak s] in
+            guard let self, let s, self.inlineText === s else { return }
+            self.finishCanvasText()
+        }
+        input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
+        inlineText = s
+        typingOnCanvas = true
+        view.addSubview(input)
+        positionObjects()
+        guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
+        if let point {
+            let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
+            if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
+                input.selectedTextRange = input.textRange(from: caret, to: caret)
+            }
+        }
+        if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
+        view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        revealCanvasCaret()
+    }
+
+    private func positionCanvasText() {
+        guard let s = inlineText else { return }
+        let b = s.draft, input = s.editor, z = canvas.zoomScale
+        input.bounds = CGRect(origin: .zero, size: b.frame.size)
+        input.center = CGPoint(x: b.frame.midX * z - worldOffset.x, y: b.frame.midY * z - worldOffset.y)
+        input.transform = CGAffineTransform(rotationAngle: b.rotation).scaledBy(x: z, y: z)
+        // Scrolling/zooming must not re-read a long UITextView string or rerun
+        // Markdown highlighting. BlockContent and the editor share the stored ink.
+        if s.styledSize != b.size {
+            s.styledSize = b.size
+            s.rich.decorate(input, size: b.size, color: b.color.tutorColor ?? .black)
+        }
+    }
+
+    private func updateCanvasText(_ s: CanvasTextSession) {
+        let input = s.editor
+        guard input.markedTextRange == nil else { return }
+        let value = input.text ?? ""
+        guard value != s.draft.text else { return }
+        let base = s.seed
+        // A legacy imported source may exceed the interactive limit. Allow it
+        // to be shortened without ever slicing its Unicode text on entry.
+        let limit = max(16_000, base.text.utf16.count)
+        func reject(_ message: String) {
+            input.text = s.draft.text
+            s.styledSize = s.draft.size
+            s.rich.decorate(input, size: s.draft.size, color: base.color.tutorColor ?? .black)
+            issue = message
+        }
+        guard value.utf16.count <= limit else { reject(String(localized: "文字超过 16000 字符")); return }
+        var next = base
+        if value != base.text {
+            next.text = value
+            next.exerciseCode = nil
+            if next.title == "文字" || next.title == String(base.text.prefix(32)) {
+                next.title = String(value.prefix(32))
+            }
+            // The old export/BlockContent and this editor keep six *document*
+            // points of padding even after a paper fit. Re-measure after each
+            // actual width/font change; assuming height scales would clip lines.
+            func measure(_ b: BoardBlock) -> CGFloat {
+                s.rich.decorate(input, size: b.size, color: b.color.tutorColor ?? .black)
+                s.styledSize = b.size
+                let fit = CGSize(width: b.frame.width, height: .greatestFiniteMagnitude)
+                var height = input.sizeThatFits(fit).height
+                // Markdown or a rendered formula can have a different height
+                // from its editing source. Measure the same attributed content
+                // as the committed block only when it can differ.
+                if value.rangeOfCharacter(from: CharacterSet(charactersIn: "#*_~`$\\[]<>!")) != nil {
+                    let label = UILabel()
+                    label.numberOfLines = 0
+                    label.lineBreakMode = .byWordWrapping
+                    label.attributedText = TutorTextRenderer(source: value, size: b.size, color: .black).attributedText()
+                    height = max(height, 12 + label.sizeThatFits(CGSize(width: max(1, b.frame.width - 12),
+                                                                       height: .greatestFiniteMagnitude)).height)
+                }
+                return max(32, ceil(height))
+            }
+            let page = pages.map { $0.frame($0.index(base.frame.midY)) }
+            var fits = false
+            for _ in 0..<5 {
+                let height = measure(next)
+                guard height.isFinite, height <= 32_768 else { break }
+                let oldCenter = CGPoint(x: next.frame.midX, y: next.frame.midY)
+                let dy = (height - next.frame.height) / 2
+                next.frame.size.height = height
+                next.center(at: CGPoint(x: oldCenter.x - sin(next.rotation) * dy,
+                                        y: oldCenter.y + cos(next.rotation) * dy))
+                guard let pages, let page else { fits = true; break }
+                next.center(at: CGPoint(x: next.frame.midX, y: min(page.maxY, max(page.minY, next.frame.midY))))
+                let fitted = pages.fitted(next)
+                let sameLayout = fitted.frame.width == next.frame.width && fitted.size == next.size
+                next = fitted
+                if sameLayout || measure(next) <= next.frame.height { fits = true; break }
+            }
+            guard fits else {
+                reject(page == nil ? String(localized: "内容超过画板支持的范围") :
+                           String(localized: "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。"))
+                return
+            }
+            guard next.valid else { reject(String(localized: "内容超过画板支持的范围")); return }
+        }
+        s.draft = next
+        positionCanvasText()
+        revealCanvasCaret()
+        updateHistory()
+        // One bounded wake per burst, not one full board mutation per key.
+        if s.checkpoint == nil {
+            s.checkpoint = Task { @MainActor [weak self, weak s] in
+                do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+                guard let self, let s, self.inlineText === s else { return }
+                s.checkpoint = nil
+                self.flushCanvasText()
+            }
+        }
+    }
+
+    private func flushCanvasText() {
+        guard let s = inlineText else { return }
+        // A new empty draft is never a notebook object. Blanking an existing
+        // block retains its original until the user actually leaves the field.
+        if s.draft.text.isEmpty { return }
+        let current = blocks.first { $0.id == s.seed.id }
+        if current != s.draft { change(s.seed.id, to: s.draft, inlineCheckpoint: true) }
+    }
+
+    func finishCanvasText(cancel: Bool = false) {
+        guard let s = inlineText else { return }
+        if !cancel {
+            if s.editor.markedTextRange != nil { s.editor.unmarkText() }
+            updateCanvasText(s)
+        }
+        let after: BoardBlock? = cancel || !s.hasChanges ? s.original : (s.draft.text.isEmpty ? nil : s.draft)
+        inlineText = nil // clear before resignFirstResponder calls its delegate
+        s.checkpoint?.cancel()
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        view.keyboardLayoutGuide.followsUndockedKeyboard = false
+        s.editor.delegate = nil
+        s.editor.resignFirstResponder()
+        s.editor.removeFromSuperview()
+        typingOnCanvas = false
+        if blocks.first(where: { $0.id == s.seed.id }) != after {
+            change(s.seed.id, to: after, inlineCheckpoint: true)
+        }
+        if after != s.original {
+            let id = s.seed.id, before = s.original
+            history.registerUndo(withTarget: self) { $0.change(id, to: before) }
+        }
+        positionObjects()
+        updateHistory()
+    }
+
+    @objc private func typingKeyboardChanged(_ note: Notification) {
+        guard inlineText?.editor.isFirstResponder == true else { return }
+        revealCanvasCaret()
+    }
+
+    private func revealCanvasCaret() {
+        guard let input = inlineText?.editor, input.isFirstResponder, let range = input.selectedTextRange else { return }
+        let kb = view.keyboardLayoutGuide.layoutFrame.intersection(view.bounds)
+        guard !kb.isNull, kb.height > view.safeAreaInsets.bottom + 8 else { return }
+        let caret = input.convert(input.caretRect(for: range.end), to: view)
+        guard caret.maxX > kb.minX, caret.minX < kb.maxX,
+              caret.maxY + 10 > kb.minY, caret.minY < kb.maxY else { return }
+        // Move the paper just enough to see the insertion point, not the field
+        // to some unrelated viewport coordinate. Ordinary pans are untouched.
+        canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x,
+                                        y: canvas.contentOffset.y + caret.maxY + 10 - kb.minY), animated: false)
     }
 }

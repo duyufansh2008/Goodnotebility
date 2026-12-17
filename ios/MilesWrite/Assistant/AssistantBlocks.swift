@@ -468,6 +468,8 @@ struct NativeRichEditor: UIViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+        var canvasChange: ((UITextView) -> Void)?
+        var canvasEnd: (() -> Void)?
         var source: Binding<String>
         private weak var editor: UITextView?
         private var previous: String?
@@ -551,8 +553,11 @@ struct NativeRichEditor: UIViewRepresentable {
             textViewDidChange(view)
         }
 
+        func textViewDidEndEditing(_ textView: UITextView) { canvasEnd?() }
+
         func textViewDidChange(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
+            if let canvasChange { canvasChange(textView); return }
             if textView.text.utf16.count > 16_000 { textView.text = textView.text.tutorLimit(16_000) }
             if textView.text != source.wrappedValue { source.wrappedValue = textView.text }
         }

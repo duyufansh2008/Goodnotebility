@@ -161,6 +161,58 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTypingCheckpointsOneBlockAndOneUndo() throws {
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let prior = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        let p = board.boardCenter
+        board.instrument = .text
+        func editor() throws -> UITextView {
+            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        }
+        func type(_ text: String, into input: UITextView) {
+            input.text = text
+            input.delegate?.textViewDidChange?(input)
+        }
+        board.beginCanvasText(at: p)
+        board.finishCanvasText()
+        XCTAssertTrue(board.blocks.isEmpty)
+        board.beginCanvasText(at: p)
+        let input = try editor()
+        XCTAssertTrue(input.isFirstResponder)
+        type("第一行", into: input)
+        board.save() // a synchronous navigation/save checkpoint need not dismiss the keyboard
+        let first = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(first.text, "第一行")
+        type("第一行\nsecond", into: input)
+        board.instrument = .pen
+        board.save()
+        let saved = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(saved.id, first.id)
+        XCTAssertEqual(saved.text, "第一行\nsecond")
+        XCTAssertFalse(board.typingOnCanvas)
+        board.undo()
+        XCTAssertTrue(board.blocks.isEmpty)
+        board.redo()
+        XCTAssertEqual(board.blocks.first, saved)
+        board.beginCanvasText(saved, existing: true)
+        type("temporary", into: try editor())
+        board.save()
+        board.finishCanvasText(cancel: true)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first, saved)
+        board.undo() // Escape, even after a durable checkpoint, did not consume an undo slot.
+        XCTAssertTrue(board.blocks.isEmpty)
+        board.redo()
+        XCTAssertEqual(board.blocks.first, saved)
+    }
+
+    @MainActor
     func testPencilPanAndFingerOptIn() {
         let controller = openBoard()
         controller.setFingerDrawing(false)
