@@ -809,7 +809,7 @@ extension MathGraph {
         var text = encode() ?? ""
         for layer in editable {
             guard series.count < 24 else { retained.append(layer); continue }
-            var item: [String: Any] = ["name": layer.label, "dashed": layer.dashed]
+            var item: [String: Any] = ["name": layer.label, "dashed": layer.dashed, "color": layer.color]
             if layer.kind == .formula {
                 item["equation"] = layer.text
             } else {
@@ -842,6 +842,7 @@ struct GraphProposal: Decodable {
         let kind: String?
         let points: [[Double]]?
         let dashed: Bool?
+        let color: Int?
         let minX: Double?
         let maxX: Double?
         let openLeft: Bool?
@@ -904,7 +905,7 @@ struct GraphProposal: Decodable {
             let prior = matches.count == 1 ? matches.first : nil
             var layer = GraphLayer(
                 kind: kind, text: series.equation ?? "", label: series.name ?? "",
-                points: points, color: color, dashed: series.dashed ?? false,
+                points: points, color: series.color ?? color, dashed: series.dashed ?? false,
                 lower: series.minX, upper: series.maxX,
                 openLeft: series.openLeft ?? prior?.openLeft ?? false,
                 openRight: series.openRight ?? prior?.openRight ?? false,
@@ -914,7 +915,7 @@ struct GraphProposal: Decodable {
                 layer.points = prior.points
                 layer.showEquation = prior.showEquation
                 layer.showSamples = prior.showSamples
-                layer.color = prior.color
+                layer.color = series.color ?? prior.color
                 layer.dashed = series.dashed ?? prior.dashed
                 layer.label = series.name ?? prior.label
             }
