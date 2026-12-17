@@ -985,13 +985,22 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let needsExport = checkpoint.exportedVersion != local || !checkpoint.pending.isEmpty
         var packs: [Data] = []
         if needsExport {
-            guard let snapshot = try await snapshots.export(book, version: local) else { return }
+            let sameRecords = oldCursor != nil && checkpoint.clock > 0 &&
+                checkpoint.hashes[""] != nil && checkpoint.pending.isEmpty
+                ? try await snapshots.hasSameDriveRecords(book, previouslyExported: checkpoint.exportedVersion, current: local)
+                : false
             guard available() else { return }
-            if !exists, book.waitingForName == true {
-                let original = try book.store.load()
-                if original.drawing.strokes.isEmpty && original.blocks.isEmpty { return }
+            if !sameRecords {
+                guard let snapshot = try await snapshots.export(book, version: local) else { return }
+                guard available() else { return }
+                if !exists, book.waitingForName == true {
+                    let original = try book.store.load()
+                    if original.drawing.strokes.isEmpty && original.blocks.isEmpty { return }
+                }
+                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
             }
-            (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+            // This is a local inspection marker, not a new clock or receipt.
+            // The existing empty pending set and a fresh pull are required.
             checkpoint.exportedVersion = local
         }
         guard available(), try BoardFileVersion(book) == local else { return }
@@ -1373,13 +1382,20 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         }
                         let version = try BoardFileVersion(book)
                         if checkpoint.exportedVersion != version || !checkpoint.pending.isEmpty {
-                            guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
-                                self.dirty = true
-                                self.syncing = false
-                                delay = 2
-                                continue
+                            let sameRecords = previousCursor != nil && checkpoint.clock > 0 &&
+                                checkpoint.hashes[""] != nil && checkpoint.pending.isEmpty
+                                ? try await self.snapshots.hasSameDriveRecords(book,
+                                    previouslyExported: checkpoint.exportedVersion, current: version)
+                                : false
+                            if !sameRecords {
+                                guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
+                                    self.dirty = true
+                                    self.syncing = false
+                                    delay = 2
+                                    continue
+                                }
+                                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
                             }
-                            (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
                             checkpoint.exportedVersion = version
                         }
                     } else {

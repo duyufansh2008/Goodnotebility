@@ -2183,7 +2183,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // scope. Only the next contiguous acknowledgment is eligible.
             let contiguous = durableChanges.last?.commit.after == commit.before
             let event = NotebookChangeSet.Commit(before: commit.before, after: commit.after,
-                checkpoint: commit.checkpoint, scope: contiguous ? commit.scope : .all)
+                checkpoint: commit.checkpoint, scope: contiguous ? commit.scope : .all, center: commit.center)
             changeSequence &+= 1
             if !contiguous { durableChanges.removeAll(keepingCapacity: true) }
             durableChanges.append(NotebookChangeSet(notebookID: id, url: store.url, session: changeSession,
@@ -2191,6 +2191,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 contentRevision: contentRevision, commit: event))
             if durableChanges.count > 32 { durableChanges.removeFirst() }
         } else { durableChanges.removeAll() }
+        NotebookChangeSet.Ledger.shared.publish(durableChanges, at: store.url)
         pendingScope = .viewport
         status = .saved
         if savedContentRevision != contentRevision { savedContentRevision = contentRevision }
@@ -2276,7 +2277,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
                         let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
                         return (ticket, false, .init(before: expected, after: try? sequence.expected(),
-                                                    checkpoint: base.id, scope: delta))
+                                                    checkpoint: base.id, scope: delta, center: center))
                     }
                 }
                 var complete = snapshot
@@ -2288,7 +2289,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let ticket = deferred && hasVersion
                     ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
                 return (ticket, true, .init(before: expected, after: try? sequence.expected(),
-                                             checkpoint: id, scope: scope))
+                                             checkpoint: id, scope: scope, center: complete.center))
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
@@ -2396,7 +2397,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let id = try store.save(snapshot, expected: expected)
                 let advanced = saveSequence.advance(store)
                 let change = NotebookChangeSet.Commit(before: expected, after: try? saveSequence.expected(),
-                                                       checkpoint: id, scope: scope)
+                                                       checkpoint: id, scope: scope, center: snapshot.center)
                 return (id, advanced, change)
             }
             if !isFocused, hasVersion {
