@@ -79,7 +79,7 @@ extension WritingDesk {
                 }
                 fileAction("导出分页 PDF", "doc.richtext") {
                     filesOpen = false
-                    share("pdf", exportPDF)
+                    sharePDF()
                 }
             }
             fileAction("导入本机文件", "square.and.arrow.up") {
@@ -137,7 +137,9 @@ extension WritingDesk {
                 .disabled(busy)
                 fileAction("导出批注 PDF", "square.and.arrow.down") {
                     filesOpen = false
-                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: board.drawing) }
+                    let scene = board.scene
+                    let above = Documents.blocksAbove(pdf.id, in: scene.blocks)
+                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: scene.drawing, above: above) }
                 }
                 .accessibilityIdentifier("file-export-pdf")
             }
@@ -189,7 +191,7 @@ extension WritingDesk {
             }
             Button(fileLabel("导出 PDF"), systemImage: "doc.richtext") {
                 filesOpen = false
-                share("pdf", exportPDF)
+                sharePDF()
             }
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)

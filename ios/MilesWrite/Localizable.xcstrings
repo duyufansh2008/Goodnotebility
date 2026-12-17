@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "无限画布没有整本 PDF。请先选择要导出的文档，或使用「原生备份」保存画布、「导出可见区域 PNG」保存当前视图。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An infinite canvas has no notebook PDF. Select a document to export, use Native Backup to save the canvas, or use Export Visible Area PNG for the current view."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無限畫布沒有整本 PDF。請先選擇要匯出的文件，或使用「原生備份」儲存畫布、「匯出可見區域 PNG」儲存目前的畫面。"
+          }
+        }
+      }
+    },
+    "画板尚未保存。请检查设备剩余空间，保存成功后再继续系统操作。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The board has not been saved. Check free space. The system action will continue after the board is saved."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板尚未儲存。請檢查裝置剩餘空間，儲存成功後再繼續系統操作。"
+          }
+        }
+      }
+    },
+    "圈选笔迹的更多操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More actions for selected ink"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圈選筆跡的更多操作"
+          }
+        }
+      }
+    },
+    "包含加入题目本、缩放和旋转。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes Add to Question Book, Scale, and Rotate."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含加入題目本、縮放和旋轉。"
+          }
+        }
+      }
+    },
+    "新建无限白板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create an infinite whiteboard"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增無限白板"
+          }
+        }
+      }
+    },
+    "在书架中新建白板，不会在当前笔记中插页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creates a whiteboard in the library without inserting a page in this notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在書架中新增白板，不會在目前的筆記中插頁。"
+          }
+        }
+      }
+    },
+    "第 %lld 页，共 %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %1$lld of %2$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %1$lld 頁，共 %2$lld 頁"
+          }
+        }
+      }
+    },
+    "打开题目详情": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open question details"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開題目詳情"
+          }
+        }
+      }
+    },
     "无法定位原批注，请检查原文档和页码。": {
       "extractionState": "manual",
       "localizations": {

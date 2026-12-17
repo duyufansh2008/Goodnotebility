@@ -21,7 +21,9 @@ extension WritingDesk {
                         Divider().frame(width: 12)
                         Text(verbatim: String(pages.count)).foregroundStyle(.secondary)
                     }.frame(width: 42, height: 50).contentShape(Rectangle())
-                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-page-count")
+                }.accessibilityLabel("页面缩略图")
+                    .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
+                    .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1) } label: {
                     Image(systemName: "chevron.down").frame(width: 42, height: 40).contentShape(Rectangle())
                 }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
@@ -49,6 +51,8 @@ extension WritingDesk {
             pageAction("白板", "rectangle.on.easel") {
                 perform { try create(Board()) }
             }
+            .accessibilityLabel("新建无限白板")
+            .accessibilityHint("在书架中新建白板，不会在当前笔记中插页。")
             Divider().frame(height: 20)
             pageAction("横线", "line.3.horizontal") { board.setPattern(.lines) }
             pageAction("网格", "square.grid.3x3") { board.setPattern(.grid) }

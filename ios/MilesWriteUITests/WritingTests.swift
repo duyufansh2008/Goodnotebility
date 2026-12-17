@@ -2,6 +2,61 @@ import XCTest
 
 final class WritingTests: XCTestCase {
     @MainActor
+    func testLeadingControlsStayFixedWhileMovingToolbarAndChangingBrushes() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let home = app.buttons["go-home"].firstMatch
+        let picker = app.buttons["board-picker"].firstMatch
+        let handle = app.descendants(matching: .any)["toolbar-handle"].firstMatch
+        XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let initial = [home.frame, picker.frame]
+        func checkCorner(file: StaticString = #filePath, line: UInt = #line) {
+            for (button, expected) in zip([home, picker], initial) {
+                let frame = button.frame
+                XCTAssertEqual(frame.minX, expected.minX, accuracy: 1, file: file, line: line)
+                XCTAssertEqual(frame.minY, expected.minY, accuracy: 1, file: file, line: line)
+                XCTAssertEqual(frame.width, expected.width, accuracy: 1, file: file, line: line)
+                XCTAssertEqual(frame.height, expected.height, accuracy: 1, file: file, line: line)
+            }
+        }
+
+        // Exercise actual drag and snap, not just a stored dock preference.
+        let edges: [(String, CGVector)] = [("顶部", .init(dx: 0.5, dy: 0.07)),
+            ("左侧", .init(dx: 0.05, dy: 0.5)), ("底部", .init(dx: 0.5, dy: 0.93)),
+            ("右侧", .init(dx: 0.95, dy: 0.5))]
+        for (name, offset) in edges {
+            if handle.value as? String != name {
+                handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: offset))
+            }
+            let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", name), object: handle)
+            XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
+            checkCorner()
+            XCTAssertTrue(home.isHittable && picker.isHittable)
+        }
+
+        app.buttons["tool-fountain"].firstMatch.tap()
+        let pencil = app.buttons["tool-pencil"].firstMatch
+        pencil.tap()
+        XCTAssertTrue(pencil.isSelected)
+        checkCorner()
+        pencil.tap()
+        let palette = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(palette.waitForExistence(timeout: 5))
+        checkCorner()
+        pencil.tap()
+        XCTAssertTrue(palette.waitForNonExistence(timeout: 5))
+        checkCorner()
+    }
+
+    @MainActor
     func testFingerDrawUndoAndReopen() {
         continueAfterFailure = false
         let app = XCUIApplication()

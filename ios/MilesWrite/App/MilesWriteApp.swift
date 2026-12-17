@@ -10,7 +10,7 @@ import VisionKit
 struct MilesWriteApp: App {
     @StateObject private var library = Library()
     @StateObject private var account = CloudAccount()
-    @State private var target: Destination?
+    @State private var target: NotebookDestination?
     @State private var showLibrary = true
 
     init() {
@@ -37,7 +37,8 @@ struct MilesWriteApp: App {
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
-            .onChange(of: library.workspace) { _, _ in
+            .onChange(of: library.workspace) { _, workspace in
+                if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
                 OfflineMaintenance.cancel()
                 target = nil
                 showLibrary = true
@@ -47,7 +48,7 @@ struct MilesWriteApp: App {
             } message: { Text(library.problem ?? "") }
             .task {
                 try? await account.refresh()
-                if !Task.isCancelled { StudyAccess.shared.ready = true }
+                if !Task.isCancelled { StudyAccess.shared.activateRequests(in: library.workspace) }
             }
     }
 }
@@ -91,6 +92,11 @@ struct Destination {
     var pageCoordinates = false
     var recording: RecordingLocation?
     var reviewInk = false
+}
+
+struct NotebookDestination {
+    let notebook: Notebook
+    let value: Destination
 }
 
 struct DeskCanvas: UIViewControllerRepresentable {
@@ -157,7 +163,9 @@ struct WritingDesk: View {
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let book: Notebook
-    @Binding var destination: Destination?
+    @Binding var destination: NotebookDestination?
+    @State private var mountedDesk = false
+    @State private var openingFile: URL?
     @StateObject var board: CanvasController
     @State var panel: DeskPanel?
     @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
@@ -189,7 +197,7 @@ struct WritingDesk: View {
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
-    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>, showLibrary: Binding<Bool>) {
+    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<NotebookDestination?>, showLibrary: Binding<Bool>) {
         self.library = library
         self.account = account
         self.book = book
@@ -198,14 +206,27 @@ struct WritingDesk: View {
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
-    private var editorBusy: Bool {
+    var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
+    // Launch and browse the shelf without asking UIKit to load the current
+    // notebook. Once used, retain the desk to preserve scroll/undo/search state.
+    private var wantsDesk: Bool { !account.workspaceLocked && (!showLibrary || showSettings) }
+    var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
+
+    @ViewBuilder private var mountedContent: some View {
+        if mountedDesk || wantsDesk { desk }
+        else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
+    }
+
     var body: some View {
-        systemActions(desk, busy: editorBusy)
+        systemActions(mountedContent, busy: editorBusy)
+            .onChange(of: wantsDesk, initial: true) { _, wantsDesk in
+                if wantsDesk { mountedDesk = true }
+            }
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
@@ -238,6 +259,7 @@ struct WritingDesk: View {
                     graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil
+                    openingFile = nil
                     board.voice.leave()
                     panel = nil
                     reading = false
@@ -282,7 +304,8 @@ struct WritingDesk: View {
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
-                    load(url)
+                    if board.canLeaveAfterLoad { load(url) }
+                    else { openingFile = url }
                 }
             }
             .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
@@ -304,7 +327,7 @@ struct WritingDesk: View {
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
                 if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
-                else { board.voice.interrupt(); board.inkAssist.cancel(); board.save() }
+                else { board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity() }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
@@ -345,12 +368,24 @@ struct WritingDesk: View {
             .task {
                 observeLocalEdits()
                 bindSync()
-                if let destination {
-                    self.destination = nil
-                    await Task.yield()
-                    navigate(destination)
-                }
             }
+            .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
+                if opened { finishOpen() }
+            }
+    }
+
+    private func finishOpen() {
+        guard library.current.id == book.id, library.current.directory == book.directory else { return }
+        if let destination {
+            self.destination = nil
+            if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
+                navigate(destination.value)
+            }
+        }
+        if let openingFile {
+            self.openingFile = nil
+            load(openingFile)
+        }
     }
 
     private func observeLocalEdits() {

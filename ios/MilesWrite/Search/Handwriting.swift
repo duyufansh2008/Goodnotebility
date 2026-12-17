@@ -148,6 +148,10 @@ extension BoardSearchIndex {
     struct Reading {
         var choices: [String] = []
         var variants: [String] = []
+
+        var searchVariants: [String] {
+            (choices + variants).filter { !BoardSearchIndex.fold($0).isEmpty }
+        }
     }
     func readLine(_ original: PKDrawing, language: String, index: Bool, review: Bool) async throws -> Reading {
         guard !original.strokes.isEmpty else { return Reading() }
@@ -190,9 +194,10 @@ extension BoardSearchIndex {
             add(value.text)
             result.variants.append(contentsOf: value.alternatives)
         }
-        if (legacy && result.choices.isEmpty) || (mode == "vision" && (review || missing)) {
+        if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
+            (mode == "vision" && (review || missing)) {
             try SearchModel.checkPower()
-            let words = try await recognizeInk(drawing)
+            let words = try await recognizeInk(drawing, language: language)
             add(words.map(\.text).joined(separator: " "))
             result.variants.append(contentsOf: words.flatMap(\.alternatives))
         }

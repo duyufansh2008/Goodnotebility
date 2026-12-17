@@ -70,6 +70,32 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(removed.isEmpty)
     }
 
+    @MainActor
+    func testBackgroundPDFIndexYieldsWithoutChangingPageLocations() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 160, height: 200)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { pdf in
+            for page in 0..<19 {
+                pdf.beginPage()
+                ("text \(page)" as NSString).draw(at: CGPoint(x: 10, y: 10),
+                                                 withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+        }
+        let block = BoardBlock(kind: .pdf, title: "Fixture", frame: rect.offsetBy(dx: 40, dy: 60),
+                               data: data, notes: [4: "page note"])
+        let worker = BoardSearchIndex()
+        let foreground = try BoardSearchIndex.entries(Board(blocks: [block]))
+        let recorder = PDFCheckpointRecorder()
+        let background = try await worker.backgroundPDFEntries(block) { await recorder.record() }
+        XCTAssertEqual(background, foreground)
+        XCTAssertEqual(background.last?.page, 18)
+        let checks = await recorder.count
+        XCTAssertGreaterThanOrEqual(checks, 2)
+        do {
+            _ = try await worker.backgroundPDFEntries(block) { throw CancellationError() }
+            XCTFail("An interrupted slice must not return a partial index")
+        } catch is CancellationError {}
+    }
+
     func testPaddleCTCAndDetectorEdges() throws {
         let scores: [Float] = [0.01,0.8,0.19, 0.01,0.85,0.14, 1,0,0, 0.1,0.9,0]
         let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: ["","甲","乙"])
@@ -351,4 +377,53 @@ extension SearchTests {
         let after = await engine.tablesBuilt
         XCTAssertEqual(after, 2)
     }
+}
+
+extension SearchTests {
+    func testRelatedCandidateOutsideRecentLimitAndRecordingIsolation() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        var rows: [String: [BoardSearchIndex.Entry]] = [:]
+        for n in 0..<1_100 {
+            rows["part-\(n)"] = [.init(text: "unrelated paragraph \(n)", label: "later", point: .zero)]
+        }
+        rows["old-handout"] = [.init(text: "Photosynthesis stores light energy in sugars",
+                                     label: "handout", point: .zero, block: "old", page: 5)]
+        rows["recorded-handout"] = [.init(text: "Photosynthesis in private lecture",
+                                          label: "recording", point: .zero, localRecording: true)]
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: rows)
+        let first = try store.passages("book", recordings: false)
+        XCTAssertEqual(first.count, 1024)
+        XCTAssertEqual(first, try store.passages("book", recordings: false))
+        XCTAssertFalse(first.contains { $0.localRecording == true })
+        let hints = try store.relatedCandidates("book", query: "explain photosynthesis", recordings: false)
+        XCTAssertEqual(hints.compactMap(\.page), [5])
+        XCTAssertFalse(hints.contains { $0.localRecording == true })
+        XCTAssertTrue(try store.relatedCandidates("book", query: "explain photosynthesis", recordings: true)
+            .contains { $0.localRecording == true })
+    }
+
+    func testIndexOnlyPencilReadingKeepsSearchableAlternatives() throws {
+        let reading = BoardSearchIndex.Reading(choices: [], variants: [" ", "測試 test"])
+        XCTAssertTrue(reading.choices.isEmpty)
+        XCTAssertEqual(reading.searchVariants, ["測試 test"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let row = BoardSearchIndex.Entry(text: "", label: "ink", point: .zero, alternatives: reading.searchVariants)
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: ["line": [row]])
+        var matched = [BoardSearchIndex.Entry]()
+        try store.candidates("book", query: BoardSearchIndex.fold("测试"), fuzzy: true) {
+            matched += $0
+            return true
+        }
+        XCTAssertEqual(matched, [row])
+        XCTAssertTrue(try store.spotlightText("book").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+}
+
+private actor PDFCheckpointRecorder {
+    private(set) var count = 0
+    func record() { count += 1 }
 }

@@ -17,8 +17,13 @@ struct Recording: Codable, Equatable {
         init(duration: Double, audio: Data) {
             self.duration = duration
             self.audio = audio
-            digest = SHA256.hash(data: audio).map { String(format: "%02x", $0) }.joined()
+            digest = Self.checksum(audio)
         }
+
+        private static func checksum(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Keys.self)
             let duration = try fields.decode(Double.self, forKey: .duration)
@@ -42,7 +47,18 @@ struct Recording: Codable, Equatable {
             try fields.encode(duration, forKey: .duration)
             if let root = encoder.userInfo[Self.folderKey] as? URL {
                 let file = root.appending(path: digest + ".m4a")
-                if (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) != audio.count {
+                let meta = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                let matches: Bool
+                if meta?.isRegularFile == true, meta?.isSymbolicLink == false, meta?.fileSize == audio.count,
+                   let stored = try? Data(contentsOf: file, options: .mappedIfSafe) {
+                    matches = Self.checksum(stored) == digest
+                } else {
+                    matches = false
+                }
+                if !matches {
+                    // The name is only a promise. A previously mapped clip
+                    // can also be invalid after an in-place modification.
+                    guard Self.checksum(audio) == digest else { throw CocoaError(.fileReadCorruptFile) }
                     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                     try audio.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
                 }

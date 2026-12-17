@@ -18,8 +18,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // board edit invalidates it before a native full-drawing undo can run.
     private var parkedHistory: (document: String, page: Int, manager: UndoManager)?
     private var readerSnapshot: BoardBlock?
-    private var writingSnapshot = false
+    private var snapshotInFlight: Int?
     private var needsSnapshot = false
+    private var backgroundSave = UIBackgroundTaskIdentifier.invalid
     private var history = CanvasController.makeHistory()
     override var undoManager: UndoManager? { history }
     let canvas = PKCanvasView()
@@ -100,6 +101,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var editedBlocks = Set<String>()
     var recognizesQuestionsSince = Date()
     var canLeaveAfterLoad: Bool { ready || status == .unreadable }
+    // Before the controller is mounted, no edit can be pending. During the
+    // first layout we still require a successful (or explicitly failed) restore.
+    var canLeaveWithoutLoading: Bool { !isViewLoaded && !restoring }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private var saveDeadline = ContinuousClock.now
@@ -153,7 +157,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             seed = stroke.randomSeed
         }
     }
-    private var originalInk = [InkIdentity: PKInk]()
+    private struct AppearanceKey: Hashable {
+        let identity: InkIdentity
+        let type: String
+        let count: Int
+        let firstX: CGFloat
+        let firstY: CGFloat
+        let lastX: CGFloat
+        let lastY: CGFloat
+
+        init(_ stroke: PKStroke) {
+            identity = InkIdentity(stroke)
+            type = stroke.ink.inkType.rawValue
+            count = stroke.path.count
+            let first = stroke.path.first?.location ?? .zero
+            let last = stroke.path.last?.location ?? .zero
+            firstX = first.x
+            firstY = first.y
+            lastX = last.x
+            lastY = last.y
+        }
+    }
+    private var originalInk = [AppearanceKey: PKInk]()
     private struct NativeContact {
         let start: Int
         let ink: PKInk
@@ -167,22 +192,46 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private nonisolated static func canonicalInk(_ drawing: PKDrawing, origin: CGPoint,
-                                                  originalInk: [InkIdentity: PKInk]) -> PKDrawing {
+                                                  originalInk: [AppearanceKey: PKInk]) -> PKDrawing {
         let native = origin == .zero ? drawing : drawing.transformed(
             using: CGAffineTransform(translationX: -origin.x, y: -origin.y))
         guard !originalInk.isEmpty else { return native }
         var strokes = native.strokes
         for i in strokes.indices {
-            if let ink = originalInk[InkIdentity(strokes[i])] { strokes[i].ink = ink }
+            if let ink = originalInk[AppearanceKey(strokes[i])],
+               Self.sameDisplayColor(strokes[i].ink.color, Paper.displayInk(ink.color, dark: true)) {
+                strokes[i].ink = ink
+            }
         }
         return PKDrawing(strokes: strokes)
     }
 
-    private func displayDrawing(_ source: PKDrawing, remember: Bool) -> PKDrawing {
-        if remember { originalInk.removeAll(keepingCapacity: true) }
-        return Paper.displayDrawing(source, dark: darkPaper) { stroke in
-            if remember { originalInk[InkIdentity(stroke)] = stroke.ink }
+    private nonisolated static func sameDisplayColor(_ first: UIColor, _ second: UIColor) -> Bool {
+        // PencilKit may round-trip equivalent gray or RGB color spaces.
+        first.inkHex == second.inkHex && abs(first.cgColor.alpha - second.cgColor.alpha) < 0.0001
+    }
+
+    private func displayDrawing(_ source: PKDrawing) -> PKDrawing {
+        originalInk.removeAll(keepingCapacity: true)
+        guard darkPaper else { return source }
+        var strokes = source.strokes
+        var keys = Set<AppearanceKey>()
+        var ambiguous = Set<AppearanceKey>()
+        for stroke in strokes {
+            let key = AppearanceKey(stroke)
+            if !keys.insert(key).inserted { ambiguous.insert(key) }
         }
+        for i in strokes.indices {
+            let stroke = strokes[i]
+            let key = AppearanceKey(stroke)
+            let color = Paper.displayInk(stroke.ink.color, dark: true)
+            // The native display can make a black stroke look identical to a
+            // real white one. Fall back to the true color for ambiguous paths.
+            guard !ambiguous.contains(key), !color.isEqual(stroke.ink.color) else { continue }
+            originalInk[key] = stroke.ink
+            strokes[i].ink = PKInk(stroke.ink.inkType, color: color)
+        }
+        return PKDrawing(strokes: strokes)
     }
 
     var drawing: PKDrawing { nativeDrawing }
@@ -296,8 +345,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         parkedHistory = nil
         let original = scene
         let item = blocks[index]
-        let indices = Documents.focusInk(item, in: original.drawing) { point in
-            self.hit(point)?.id == item.id
+        let indices = Documents.focusInk(item, in: original.drawing,
+                                         above: Documents.blocksAbove(item.id, in: original.blocks)) { point in
+            item.supportsMarkup || self.hit(point)?.id == item.id
         }
         focus = Focus(original: original, blockIndex: index, inkIndices: indices, boardHistory: history)
         history = Self.makeHistory()
@@ -318,7 +368,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            original.blocks[index].page != merged.blocks[index].page {
             var anchored = original.blocks[index]
             do {
-                try Documents.collectPageInk(&anchored, drawing: &original.drawing)
+                let above = Documents.blocksAbove(anchored.id, in: original.blocks)
+                try Documents.collectPageInk(&anchored, drawing: &original.drawing, above: above)
                 anchored.page = merged.blocks[index].page
                 if anchored.kind == .pdf { anchored.updatePDFFrame() }
                 try Documents.restorePageInk(&anchored, drawing: &original.drawing)
@@ -995,35 +1046,46 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return item
         }
         guard edits.allSatisfy(\.valid) else { issue = "内容超过画板支持的范围"; return }
-        guard let indices = matchingIndices(selection, in: drawing.strokes) else { return }
         let savedLabels = lassoLabels
         history.beginUndoGrouping()
         defer { history.endUndoGrouping() }
-        transformSelection(by: transform)
+        guard let result = applySelectionTransform(transform) else { return }
         for item in edits { change(item.id, to: item) }
-        let all = drawing.strokes
-        guard let last = indices.last, last < all.count else { return }
-        let updated = indices.map { all[$0] }
-        selectedIndices = indices
-        if !updated.isEmpty {
-            inkSelection = PKDrawing(strokes: updated)
-            lassoLabels = savedLabels
-        }
+        selectedIndices = result.indices
+        inkSelection = PKDrawing(strokes: result.strokes)
+        lassoLabels = savedLabels
     }
 
     func transformSelection(by transform: CGAffineTransform?) {
-        guard let selected = inkSelection else { return }
-        let all = drawing.strokes
-        guard let indices = matchingIndices(selected, in: all) else { inkSelection = nil; return }
-        let strokes = all.enumerated().compactMap { i, stroke -> PKStroke? in
-            guard indices.contains(i) else { return stroke }
-            guard let transform else { return nil }
-            var copy = stroke
-            copy.transform = stroke.transform.concatenating(transform)
-            return copy
+        _ = applySelectionTransform(transform)
+    }
+
+    private func applySelectionTransform(_ transform: CGAffineTransform?) -> (indices: IndexSet, strokes: [PKStroke])? {
+        guard let selected = inkSelection else { return nil }
+        var strokes = drawing.strokes
+        guard let indices = matchingIndices(selected, in: strokes) else { inkSelection = nil; return nil }
+        if let transform {
+            for index in indices {
+                var copy = strokes[index]
+                copy.transform = copy.transform.concatenating(transform)
+                let bounds = copy.renderBounds
+                guard !bounds.isNull, !bounds.isInfinite, bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
+                if let pages {
+                    // A transform must keep every selected stroke. Clipping or dropping one here
+                    // would both lose ink and make the existing selection slots point at other ink.
+                    guard let start = copy.path.first?.location.applying(copy.transform),
+                          pages.frame(pages.index(start.y)).contains(bounds) else {
+                        issue = "所选笔迹不能移出纸张"
+                        return nil
+                    }
+                }
+                strokes[index] = copy
+            }
+        } else {
+            strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
         }
-        inkSelection = nil
-        replaceInk(PKDrawing(strokes: strokes))
+        commitInk(PKDrawing(strokes: strokes))
+        return transform.map { _ in (indices, indices.map { strokes[$0] }) }
     }
 
     private func install(_ drawing: PKDrawing) {
@@ -1035,7 +1097,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func installNative(_ source: PKDrawing, appearanceOnly: Bool = false) {
         let wasAdapted = !originalInk.isEmpty
-        let display = displayDrawing(source, remember: true)
+        let display = displayDrawing(source)
         if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
         if !appearanceOnly { nativeContact = nil }
         let wasApplying = applyingInkAppearance
@@ -1056,17 +1118,27 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func replaceInk(_ next: PKDrawing) {
+        guard let pages else { commitInk(next); return }
+        let cleaned = next.strokes.compactMap { stroke -> PKStroke? in
+            let sheet = pages.frame(pages.index(stroke.renderBounds.midY))
+            return sheet.contains(stroke.renderBounds) ? stroke : pages.bounded(stroke)
+        }
+        commitInk(PKDrawing(strokes: cleaned))
+    }
+
+    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil) {
         let previous = drawing
-        if let pages {
-            let cleaned = next.strokes.compactMap { stroke -> PKStroke? in
-                let sheet = pages.frame(pages.index(stroke.renderBounds.midY))
-                return sheet.contains(stroke.renderBounds) ? stroke : pages.bounded(stroke)
-            }
-            install(PKDrawing(strokes: cleaned))
-            promoteReserveIfNeeded()
-        } else { install(next) }
+        let previousSheets = pages
+        if let restoringSheets, pages != restoringSheets {
+            pages = restoringSheets
+            constrainPages()
+        }
+        install(next)
+        promoteReserveIfNeeded()
         inkSelection = nil
-        history.registerUndo(withTarget: self) { target in target.replaceInk(previous) }
+        history.registerUndo(withTarget: self) { target in
+            target.commitInk(previous, restoringSheets: previousSheets)
+        }
         changed()
         updateHistory()
     }
@@ -1097,7 +1169,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let strokes = view.drawing.strokes
         guard strokes.count > contact.start else { return }
         for stroke in strokes.dropFirst(contact.start) {
-            originalInk[InkIdentity(stroke)] = contact.ink
+            originalInk[AppearanceKey(stroke)] = contact.ink
         }
         // Drawing-change callbacks may arrive before or after the tool-end event.
         if contact.ended {
@@ -1614,7 +1686,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             do {
                 if block.frame != current.frame || block.rotation != current.rotation ||
                     block.page != current.page || block.mode != current.mode {
-                    try Documents.collectPageInk(&old, drawing: &drawing)
+                    let above = Documents.blocksAbove(old.id, in: blocks)
+                    try Documents.collectPageInk(&old, drawing: &drawing, above: above)
                     block.markupInk = old.markupInk
                     try Documents.restorePageInk(&block, drawing: &drawing)
                     let navigation = current.page != incoming.page && current.mode == incoming.mode
@@ -1647,7 +1720,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         var current = input
         var drawing = self.drawing
-        try Documents.collectPageInk(&current, drawing: &drawing)
+        let above = Documents.blocksAbove(current.id, in: blocks)
+        try Documents.collectPageInk(&current, drawing: &drawing, above: above)
         readerSnapshot = current
         return current
     }
@@ -1669,7 +1743,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             baseline?.page = input.page
             if baseline != input {
                 var drawing = self.drawing
-                try Documents.collectPageInk(&before, drawing: &drawing)
+                let above = Documents.blocksAbove(before.id, in: blocks)
+                try Documents.collectPageInk(&before, drawing: &drawing, above: above)
                 if current.kind == .pdf {
                     if current.mode != before.mode { current.rotation = 0 }
                     current.updatePDFFrame()
@@ -1830,9 +1905,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         // A new edit schedules its own save. Do not start a second writer.
         guard firstDirty == nil else { return }
-        guard !writingSnapshot else { needsSnapshot = true; return }
-        writingSnapshot = true
+        guard snapshotInFlight == nil else { needsSnapshot = true; return }
         let current = revision
+        snapshotInFlight = current
         let destination = store
         if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
         let base = baseline
@@ -1863,9 +1938,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 if deferred {
                     snapshot.drawing = Self.canonicalInk(snapshot.drawing, origin: origin, originalInk: palette)
                 }
-                let id = try destination.save(snapshot)
-                try? destination.archiveAutosave()
-                return id
+                return try destination.save(snapshot)
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
@@ -1873,13 +1946,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 if base == nil, case .success = result {
                     self.lastSnapshotMS = (preparation * 1000, elapsed * 1000)
                 }
-                self.writingSnapshot = false
-                if self.needsSnapshot {
-                    self.needsSnapshot = false
-                    if self.status != .saved { self.writeSnapshot() }
+                self.snapshotInFlight = nil
+                let queued = self.needsSnapshot
+                self.needsSnapshot = false
+                if self.revision != current {
+                    if self.status != .saved {
+                        if self.backgroundSave != .invalid { self.expediteAutosave() }
+                        else if queued { self.writeSnapshot() }
+                    } else {
+                        self.endBackgroundSave()
+                    }
                     return
                 }
-                guard self.revision == current else { return }
+                self.endBackgroundSave()
                 switch result {
                 case let .success(id):
                     if let id {
@@ -1890,13 +1969,51 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 case let .failure(error): self.retry(error)
                 }
             }
+            // Acknowledge the atomic replacement without waiting for optional
+            // history bookkeeping. Keep archiving on the same serial queue.
+            if case .success(.some(_)) = result { try? destination.archiveAutosave() }
         }
+    }
+
+    // Start at the inactive transition, before UIKit suspends the app. Unlike
+    // switching notebooks, suspending does not require a synchronous success
+    // veto. All durable writes still go through the same serialized writer.
+    func saveForInactivity() {
+        guard ready else { return }
+        captureNativeChanges()
+        guard status != .saved else { return }
+        if backgroundSave == .invalid {
+            backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Save notebook") {
+                // UIKit calls the expiration handler on the main thread.
+                MainActor.assumeIsolated { self.endBackgroundSave() }
+            }
+            if backgroundSave == .invalid {
+                save()
+                return
+            }
+        }
+        if snapshotInFlight != revision { expediteAutosave() }
+    }
+
+    private func expediteAutosave() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        firstDirty = nil
+        writeSnapshot()
+    }
+
+    private func endBackgroundSave() {
+        guard backgroundSave != .invalid else { return }
+        let token = backgroundSave
+        backgroundSave = .invalid
+        UIApplication.shared.endBackgroundTask(token)
     }
 
     func save() {
         guard ready else { return }
         captureNativeChanges()
         guard status != .saved else { return }
+        defer { endBackgroundSave() }
         pendingSave?.cancel()
         pendingSave = nil
         firstDirty = nil
@@ -2007,10 +2124,16 @@ extension CanvasController {
         guard let pages else { return }
         let first = lastPageStrokeCount ?? observedDrawing.strokes.count
         let incoming = canvas.drawing.strokes
-        guard incoming.count > first else { return }
         checkingBounds = true
         defer { checkingBounds = false }
+        let hadContact = lastPageStrokeCount != nil
         lastPageStrokeCount = nil
+        guard incoming.count > first else {
+            // Native lasso (and native redo) may translate a stroke without
+            // appending one. A virtual sheet with ink must become a real sheet.
+            if hasUnreportedInk || (hadContact && instrument == .lasso) { promoteReserveIfNeeded() }
+            return
+        }
         // Interior strokes stay entirely on PencilKit's normal path.
         let tail = incoming.dropFirst(first)
         if tail.contains(where: { !pages.frame(pages.index($0.renderBounds.midY)).contains($0.renderBounds) }) {

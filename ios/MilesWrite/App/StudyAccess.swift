@@ -18,11 +18,54 @@ final class StudyAccess: ObservableObject {
         let id = UUID()
         let action: Action
     }
-    @Published var request: Request?
-    @Published var ready = false
+    @Published private var requests: [Request] = []
+    @Published private(set) var ready = false
+    private var requestWorkspace: String?
+    @Published private var waitingForSave: UUID?
     private var indexing: Task<Void, Never>?
 
-    func send(_ action: Action) { request = Request(action: action) }
+    var request: Request? { requests.first }
+
+    func send(_ action: Action) { requests.append(Request(action: action)) }
+
+    func updateRequestWorkspace(_ workspace: String) {
+        if let previous = requestWorkspace, previous != workspace {
+            requests.removeAll()
+            waitingForSave = nil
+        }
+        requestWorkspace = workspace
+    }
+
+    func activateRequests(in workspace: String) {
+        updateRequestWorkspace(workspace)
+        ready = true
+    }
+
+    /// The save may fail or the active workspace may change. Only acknowledge
+    /// the same pending request after a successful save and a final scope check.
+    func canDispatchRequest(id: UUID, workspace: String, boardSaved: Bool) -> Bool {
+        ready && requestWorkspace == workspace && request?.id == id &&
+        (waitingForSave != id || boardSaved)
+    }
+
+    func dispatchRequest(id: UUID, workspace: String, boardSaved: Bool,
+                         save: () -> Bool, route: (Action) -> Void) {
+        guard canDispatchRequest(id: id, workspace: workspace, boardSaved: boardSaved),
+              let pending = request else { return }
+        let saved = save()
+        guard requestWorkspace == workspace, request?.id == id else { return }
+        guard saved else {
+            // Wait for the existing save retry (or a successful autosave),
+            // without repeatedly presenting the disk error on every redraw.
+            waitingForSave = id
+            return
+        }
+        // Dequeue just before the synchronous route: some actions replace the
+        // editor or present a sheet while they run.
+        waitingForSave = nil
+        requests.removeFirst()
+        route(pending.action)
+    }
 
     struct Item: Codable, Equatable {
         let id: UUID
@@ -259,16 +302,44 @@ extension WritingDesk {
                 activity.userInfo = ["board": key, "x": Double(center.x), "y": Double(center.y)]
                 activity.requiredUserInfoKeys = ["board", "x", "y"]
             }
-            .task(id: access.ready && !busy && !board.voice.locked && board.canLeaveAfterLoad ? access.request?.id : nil) {
-                guard access.ready, !busy, !board.voice.locked, board.canLeaveAfterLoad, let request = access.request,
-                      !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
-                access.request = nil
-                route(request.action)
-            }
+            .task(id: systemRequestKey(busy: busy)) { await dispatchSystemRequest() }
+    }
+
+    private struct SystemRequestKey: Equatable {
+        let id: UUID
+        let workspace: String
+        let canvas: String
+        // Restart after a successful background save, not immediately after a
+        // failed save (which could otherwise keep retrying a full disk).
+        let saved: Bool
+    }
+
+    private func systemRequestKey(busy: Bool) -> SystemRequestKey? {
+        let workspace = library.workspace
+        let saved = board.status == .saved
+        guard access.ready, !busy, board.issue == nil, library.problem == nil, !board.voice.locked,
+              canLeaveDesk, library.current.id == book.id, let request = access.request,
+              access.canDispatchRequest(id: request.id, workspace: workspace, boardSaved: saved) else { return nil }
+        return SystemRequestKey(id: request.id, workspace: workspace, canvas: library.canvasID, saved: saved)
+    }
+
+    @MainActor
+    private func dispatchSystemRequest() async {
+        guard let pending = systemRequestKey(busy: editorBusy) else { return }
+        // The trace and PencilKit delegate both contribute to inkBusy. Do not
+        // rely on either alone, or on a fixed settling deadline. Only wait while
+        // there is a usable request; changing scenes cancels the task.
+        while board.inkBusy {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard !Task.isCancelled, systemRequestKey(busy: editorBusy) == pending else { return }
+        }
+        guard !Task.isCancelled, systemRequestKey(busy: editorBusy) == pending else { return }
+        access.dispatchRequest(id: pending.id, workspace: pending.workspace, boardSaved: pending.saved, save: {
+            saveCurrent(failureMessage: String(localized: "画板尚未保存。请检查设备剩余空间，保存成功后再继续系统操作。"))
+        }, route: route)
     }
 
     private func route(_ action: StudyAccess.Action) {
-        guard saveCurrent() else { return }
         switch action {
         case .create(let title):
             perform { try library.create(.notebook(), title: title.isEmpty ? Board.noteTitle() : title); showLibrary = false }

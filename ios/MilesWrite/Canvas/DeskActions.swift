@@ -6,20 +6,43 @@ import UniformTypeIdentifiers
 import PDFKit
 import VisionKit
 
+enum NotebookPDFExport {
+    case notebook(NotePages)
+    case attachment(BoardBlock)
+
+    private struct ScopeMissing: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "无限画布没有整本 PDF。请先选择要导出的文档，或使用「原生备份」保存画布、「导出可见区域 PNG」保存当前视图。")
+        }
+    }
+
+    static func scope(pages: NotePages?, selected: BoardBlock?) throws -> Self {
+        if let pages { return .notebook(pages) }
+        if let selected, selected.supportsMarkup { return .attachment(selected) }
+        // An infinite board is not a page. Never label a viewport image (or
+        // an arbitrary attachment) as the user's canvas PDF.
+        throw ScopeMissing()
+    }
+}
+
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
     func saveCurrent() -> Bool {
+        saveCurrent(failureMessage: "画板还没有保存，已取消切换。请检查设备剩余空间。")
+    }
+
+    func saveCurrent(failureMessage: String) -> Bool {
         board.voice.cancelPendingStart()
         board.voice.finish()
-        guard board.ready else { return board.canLeaveAfterLoad }
+        guard board.ready else { return canLeaveDesk }
         guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision
         board.save()
         if board.status == .failed {
-            board.issue = "画板还没有保存，已取消切换。请检查设备剩余空间。"
+            board.issue = failureMessage
             return false
         }
         if prior != board.savedContentRevision { account.didSave() }
@@ -203,7 +226,11 @@ extension WritingDesk {
                             board.apply(copy, centerNew: false)
                         }
                     }
-                    Button("导出批注 PDF") { share("pdf") { try Documents.annotatedPDF(item, drawing: board.drawing) } }
+                    Button("导出批注 PDF") {
+                        let scene = board.scene
+                        let above = Documents.blocksAbove(item.id, in: scene.blocks)
+                        share("pdf") { try Documents.annotatedPDF(item, drawing: scene.drawing, above: above) }
+                    }
                 }
                 Button("移除", role: .destructive) { board.change(item.id, to: nil) }
             } label: { icon("ellipsis") }.accessibilityLabel("更多操作")
@@ -340,19 +367,29 @@ extension WritingDesk {
             }
             do {
                 let ext = url.pathExtension.lowercased()
-                if ext == "mwpk" {
+                if ext == "mwpk" || ext == "mileswrite" {
+                    // Only a dedicated legacy backup extension enters restore;
+                    // ordinary JSON files do not silently become notebooks.
+                    let legacy = ext == "mileswrite"
+                    let limit = legacy ? WebBoard.legacyRecoveryLimit : 2 * 1024 * 1024 * 1024
                     let new = try await Task.detached(priority: .userInitiated) {
-                        let copy = try Documents.importCopy(url, limit: 2 * 1024 * 1024 * 1024)
+                        let copy = try Documents.importCopy(url, limit: limit)
                         defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
                         let url = copy ?? url
                         let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true, info.isSymbolicLink != true,
-                              let size = info.fileSize, size <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }
+                              let size = info.fileSize, size <= limit else { throw WebBoardError.large }
                         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                        return try BoardStore.readBackup(data)
+                        return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
                     }.value
                     guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
-                    try create(new, url.deletingPathExtension().lastPathComponent)
+                    let name = url.deletingPathExtension().lastPathComponent
+                    if legacy {
+                        guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
+                        try account.restoreLegacyBackup(new, title: name, to: library)
+                    } else {
+                        try create(new, name)
+                    }
                 } else {
                     let file = try await Documents.load(url)
                     guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
@@ -362,20 +399,31 @@ extension WritingDesk {
         }
     }
 
-    func exportPDF() throws -> Data {
-        if let pages = board.pages { return NoteRenderer(board.scene, pages: pages).pdf() }
-        let files = board.blocks.filter { $0.kind == .pdf }
-        if let item = board.activeBlock, item.supportsMarkup {
-            return try Documents.annotatedPDF(item, drawing: board.drawing)
-        }
-        if files.count == 1, let item = files.first {
-            return try Documents.annotatedPDF(item, drawing: board.drawing)
-        }
-        let image = board.snapshot()
-        let bounds = CGRect(origin: .zero, size: image.size)
-        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
-            context.beginPage()
-            image.draw(in: bounds)
+    func sharePDF() {
+        guard board.ready else { return }
+        perform {
+            let scope = try NotebookPDFExport.scope(pages: board.pages, selected: board.activeBlock)
+            let scene = board.scene
+            switch scope {
+            case let .notebook(pages):
+                try shareFile("pdf") { url in
+                    let manager = FileManager.default
+                    let draft = url.deletingLastPathComponent().appending(path: UUID().uuidString + ".pdf")
+                    defer { try? manager.removeItem(at: draft) }
+                    // Render to a protected draft; do not present partial bytes
+                    // on interruption or use an unprotected intermediate file.
+                    try Data().write(to: draft, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+                    try NoteRenderer(scene, pages: pages).writePDF(to: draft)
+                    try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
+                    try manager.moveItem(at: draft, to: url)
+                }
+            case let .attachment(item):
+                try shareFile("pdf") { url in
+                    let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
+                                                         above: Documents.blocksAbove(item.id, in: scene.blocks))
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+                }
+            }
         }
     }
 
@@ -383,15 +431,21 @@ extension WritingDesk {
         guard board.ready else { return }
         perform {
             let data = try create()
-            let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
-            let root = FileManager.default.temporaryDirectory.appending(path: sharingFolder)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let url = root.appending(path: String(name.prefix(50)) + "." + ext)
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
-            sharing = url
-            panel = .share
+            try shareFile(ext) { try data.write(to: $0, options: [.atomic, .completeFileProtectionUnlessOpen]) }
         }
     }
+
+    private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
+        let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+        let root = FileManager.default.temporaryDirectory.appending(path: sharingFolder)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let url = root.appending(path: String(name.prefix(50)) + "." + ext)
+        try write(url)
+        sharing = url
+        panel = .share
+    }
+
     func cleanShare() {
         guard let url = sharing, url.deletingLastPathComponent().lastPathComponent == sharingFolder else { return }
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
@@ -404,6 +458,9 @@ extension WritingDesk {
         Task {
             defer { busy = false }
             do {
+                guard TutorSources.permitsCanvasCapture(board.allBlocks, in: board.visible) else {
+                    throw DocumentError.pdfExtraction
+                }
                 let title = try await Tutor.name(account: account,
                     context: "",
                     snapshot: board.snapshot())
