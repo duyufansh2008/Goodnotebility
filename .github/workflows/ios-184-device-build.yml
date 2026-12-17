@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      RELEASE_SHA: 2a9bb9532dfd5091ec4d732bd172cd5c0ce5c997
+      RELEASE_SHA: fc511752df544b2817b0cadc2be61b92b222088e
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
