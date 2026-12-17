@@ -77,8 +77,14 @@ struct MilesWriteApp: App {
                 iCloudBackup.bind(library, account: account)
                 if old != next { iCloudBackup.saved() }
             }
-            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
-            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.generation) { _, _ in
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
+            .onChange(of: account.workspaceLocked) { _, _ in
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
                 iCloudBackup.didChangeAppleAccount()
             }
