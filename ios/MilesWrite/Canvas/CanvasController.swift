@@ -127,6 +127,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private var saveDeadline = ContinuousClock.now
+    private(set) var committingNotebookEdit = false
+    private(set) var lastNotebookEdit: NotebookEditReceipt?
     private var contentRevision = 0
     @Published private(set) var savedContentRevision = 0
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
@@ -265,7 +267,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var drawing: PKDrawing { nativeDrawing }
     var hasUnreportedInk: Bool { observedDrawing != canvas.drawing }
     var mayReload: Bool {
-        ready && !typingOnCanvas && !voice.locked && !isFocused && status == .saved && !inkBusy && !hasUnreportedInk && !canvas.isDragging &&
+        ready && !committingNotebookEdit && !typingOnCanvas && !voice.locked && !isFocused && status == .saved && !inkBusy && !hasUnreportedInk && !canvas.isDragging &&
         !canvas.isDecelerating && !zoomingBoard && !canvas.isZooming && !canvas.isTracking &&
         canvas.drawingGestureRecognizer.state == .possible && selected == nil && inkSelection == nil &&
         !palette && moving == nil && transformSource == nil && pencilMenu == nil
@@ -387,7 +389,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         setContents([item], drawing: PKDrawing(strokes: indices.map { strokes[$0] }))
     }
 
-    func exitFocus() {
+    func exitFocus() { exitFocus(editAlreadyRecorded: false) }
+
+    private func exitFocus(editAlreadyRecorded: Bool) {
         guard let focus, !inkBusy else { return }
         finishCanvasText()
         captureNativeChanges()
@@ -417,7 +421,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if edited {
             history.registerUndo(withTarget: self) { [original] in $0.restoreContents(original) }
             updateHistory()
-            changed()
+            if !editAlreadyRecorded { changed() }
         }
     }
 
@@ -426,6 +430,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func restoreContents(_ state: Board) {
         let previous = scene
         history.registerUndo(withTarget: self) { $0.restoreContents(previous) }
+        if pages != state.pages { pages = state.pages }
         inkGroups = state.inkGroups
         setContents(state.blocks, drawing: state.drawing)
         changed()
@@ -1301,8 +1306,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(result)
     }
 
-    func undo() { finishCanvasText(); inkSelection = nil; history.undo(); updateHistory() }
-    func redo() { finishCanvasText(); inkSelection = nil; history.redo(); updateHistory() }
+    func undo() {
+        guard !committingNotebookEdit else { return }
+        finishCanvasText(); inkSelection = nil; history.undo(); updateHistory()
+    }
+    func redo() {
+        guard !committingNotebookEdit else { return }
+        finishCanvasText(); inkSelection = nil; history.redo(); updateHistory()
+    }
 
     @objc private func historyEvent() { updateHistory() }
 
@@ -1972,6 +1983,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private(set) var lastSnapshotMS: (prepare: Double, write: Double)?
 
     private func writeSnapshot() {
+        guard !committingNotebookEdit else { return }
         captureNativeChanges()
         // A new edit schedules its own save. Do not start a second writer.
         guard firstDirty == nil else { return }
@@ -2084,7 +2096,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // switching notebooks, suspending does not require a synchronous success
     // veto. All durable writes still go through the same serialized writer.
     func saveForInactivity() {
-        guard ready else { return }
+        guard ready, !committingNotebookEdit else { return }
         captureNativeChanges()
         guard status != .saved else { return }
         if backgroundSave == .invalid {
@@ -2115,7 +2127,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func save() {
-        guard ready else { return }
+        guard ready, !committingNotebookEdit else { return }
         flushCanvasText()
         captureNativeChanges()
         guard status != .saved else { return }
@@ -2145,6 +2157,154 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let destination = store
             writes.async { try? destination.archiveAutosave() }
         } catch { retry(error) }
+    }
+}
+
+// One assistant action can change both the object layer and PencilKit. Prepare
+// the entire edit before touching either. Ordinary pencil input, typing and
+// per-document navigation continue to use their existing native histories.
+extension CanvasController {
+    struct NotebookEditReceipt {
+        let id: UUID
+        let revision: Int
+    }
+
+    private struct CompoundEdit {
+        let id = UUID()
+        let focusID: String?
+        let removed: BoardBlock?
+        let index: Int?
+        let added: [BoardBlock]
+        let ink: [PKStroke]
+        let priorStrokeCount: Int
+        let oldPages: NotePages?
+        let newPages: NotePages?
+    }
+
+    // Scoped to this controller's current local board, not a sync ACK.
+    var lastNotebookEditIsDurable: Bool {
+        guard let edit = lastNotebookEdit else { return false }
+        return savedContentRevision >= edit.revision
+    }
+
+    func applyNotebookEdit(removing original: BoardBlock? = nil, adding incoming: [BoardBlock],
+                           appending strokes: [PKStroke] = []) throws {
+        guard ready, !committingNotebookEdit, !typingOnCanvas, !inkBusy, !hasUnreportedInk,
+              !zoomingBoard, !voice.locked, moving == nil, transformSource == nil,
+              !incoming.isEmpty || !strokes.isEmpty else { throw TutorError("请回到原画板再加入讲义。") }
+        guard incoming.allSatisfy({ $0.valid && [.text, .sheet, .image].contains($0.kind) }) else { throw TutorError() }
+        let ids = Set(incoming.map(\.id))
+        let all = allBlocks
+        let removedIndex = original.flatMap { blocks.firstIndex(of: $0) }
+        guard original == nil || removedIndex != nil, ids.count == incoming.count,
+              !all.contains(where: { ids.contains($0.id) }),
+              all.count - (original == nil ? 0 : 1) + incoming.count <= store.blockLimit else { throw TutorError() }
+
+        // Fit/promote on a private value. No reserve sheet leaks if the last
+        // label or stroke is invalid. Never re-clip the user's existing ink.
+        var nextPages = pages
+        func promote(at y: CGFloat) {
+            guard var p = nextPages, p.sheets.count < NotePages.limit,
+                  p.index(y) == p.sheets.count else { return }
+            let pattern = p.pattern(p.sheets.count)
+            p.sheets.append(.init(pattern: pattern))
+            nextPages = p
+        }
+        let added = try incoming.map { source -> BoardBlock in
+            let block = nextPages?.fitted(source) ?? source
+            guard block.valid else { throw TutorError() }
+            promote(at: block.frame.midY)
+            return block
+        }
+        let ink = try strokes.map { source -> PKStroke in
+            guard !source.path.isEmpty, !source.renderBounds.isNull, !source.renderBounds.isInfinite else { throw TutorError() }
+            guard let p = nextPages else { return source }
+            guard let bounded = p.bounded(source), let first = bounded.path.first else { throw TutorError() }
+            promote(at: first.location.applying(bounded.transform).y)
+            return bounded
+        }
+        let count = ink.isEmpty ? 0 : canvas.drawing.strokes.count
+        let edit = CompoundEdit(focusID: focus?.id, removed: original, index: removedIndex, added: added,
+                                ink: ink, priorStrokeCount: count, oldPages: pages, newPages: nextPages)
+        try commitNotebookEdit(edit, undoing: false)
+        // Removing a focused diagram must merge the labels AND ink, not close
+        // focus halfway through the edit. The parent keeps its session undo.
+        if let original, focus?.id == original.id { exitFocus(editAlreadyRecorded: true) }
+    }
+
+    private func commitNotebookEdit(_ edit: CompoundEdit, undoing: Bool, expectedTail: PKDrawing? = nil) throws {
+        let changesPages = edit.oldPages != edit.newPages
+        guard ready, !committingNotebookEdit, !inkBusy, !hasUnreportedInk, focus?.id == edit.focusID,
+              !changesPages || pages == (undoing ? edit.newPages : edit.oldPages) else { throw TutorError() }
+        let ids = Set(edit.added.map(\.id))
+        var next = blocks
+        if undoing {
+            let visible = next.filter { ids.contains($0.id) }
+            guard visible == edit.added else { throw TutorError() }
+            next.removeAll { ids.contains($0.id) }
+            if let original = edit.removed, let index = edit.index {
+                guard index <= next.count, !allBlocks.contains(where: { $0.id == original.id }) else { throw TutorError() }
+                next.insert(original, at: index)
+            }
+        } else {
+            guard !allBlocks.contains(where: { ids.contains($0.id) }) else { throw TutorError() }
+            if let original = edit.removed, let index = edit.index {
+                guard next.indices.contains(index), next[index] == original else { throw TutorError() }
+                next.remove(at: index)
+            }
+            next.append(contentsOf: edit.added)
+        }
+        var nextInk: PKDrawing?
+        if !edit.ink.isEmpty {
+            var existing = drawing.strokes
+            if undoing {
+                guard existing.count == edit.priorStrokeCount + edit.ink.count, let expectedTail,
+                      BoardStore.hasPrefix(Array(existing.suffix(edit.ink.count)), expectedTail) else { throw TutorError() }
+                existing.removeLast(edit.ink.count)
+            } else {
+                guard existing.count == edit.priorStrokeCount else { throw TutorError() }
+                existing.append(contentsOf: edit.ink)
+            }
+            nextInk = PKDrawing(strokes: existing)
+        }
+
+        // No await or fallible work below this line. Publish the complete
+        // object list once, and schedule one autosave for the compound edit.
+        committingNotebookEdit = true
+        defer { committingNotebookEdit = false }
+        let removed = edit.removed.map { [$0] } ?? []
+        let before = undoing ? edit.added : removed
+        let after = undoing ? removed : edit.added
+        blockIndex = nil
+        for item in before {
+            unload(item.id)
+            if onSavedBlocks != nil { editedBlocks.remove(item.id) }
+        }
+        if onSavedBlocks != nil {
+            for item in after where QuestionIntake.changed(from: nil, to: item) { editedBlocks.insert(item.id) }
+        }
+        if let nextInk {
+            install(nextInk)
+            inkSelection = nil
+        }
+        let targetPages = undoing ? edit.oldPages : edit.newPages
+        if changesPages { pages = targetPages }
+        blocks = next
+        if let selected, before.contains(where: { $0.id == selected }) { self.selected = nil }
+        if pages != nil, showPageTools, !after.isEmpty { showPageTools = false }
+        // Compare the canonical tail read back from PencilKit, not the input
+        // stroke transform before translation to/from the scroll origin.
+        let tail: PKDrawing? = (!undoing && nextInk != nil)
+            ? Self.canonicalInk(PKDrawing(strokes: Array(canvas.drawing.strokes.suffix(edit.ink.count))),
+                                origin: inkOrigin, originalInk: originalInk) : nil
+        history.registerUndo(withTarget: self) { target in
+            do { try target.commitNotebookEdit(edit, undoing: !undoing, expectedTail: tail) }
+            catch { target.issue = error.localizedDescription }
+        }
+        changed()
+        lastNotebookEdit = NotebookEditReceipt(id: edit.id, revision: contentRevision)
+        positionObjects()
+        updateHistory()
     }
 }
 
