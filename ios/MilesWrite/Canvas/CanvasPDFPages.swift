@@ -26,7 +26,7 @@ final class CanvasPDFPages {
         return strip
     }
 
-    func position(_ item: BoardBlock, in viewport: CGRect, depth: CGFloat,
+    func position(_ item: BoardBlock, in viewport: CGRect, screen: CGRect, depth: CGFloat,
                   canvas: PKCanvasView, offset: CGPoint, objects: UIView, view: UIView,
                   moving: BoardBlock?, selected: String?) {
         let current = item.id == moving?.id ? moving! : item
@@ -35,6 +35,10 @@ final class CanvasPDFPages {
         let transform = CGAffineTransform(translationX: current.frame.midX, y: current.frame.midY)
             .rotated(by: current.rotation).scaledBy(x: scale, y: scale)
             .translatedBy(x: -item.frame.midX, y: -item.frame.midY)
+        // Preserve the existing short look-ahead while the user is actually
+        // navigating. A page about to scroll into view is demand, not idle work.
+        let navigating = canvas.isDragging || canvas.isDecelerating || canvas.isZooming
+        let demandRect = navigating ? viewport : screen
         let pages = strip(for: item).visible(in: viewport.applying(transform.inverted()))
         if pages.isEmpty && pdfViews[item.id] == nil { return }
         let indices = Set(pages.map { $0.index })
@@ -59,7 +63,12 @@ final class CanvasPDFPages {
             tile.layer.zPosition = depth
             tile.layer.borderColor = view.tintColor.cgColor
             tile.layer.borderWidth = selected == item.id && index == item.page ? 2 / (z * scale) : 0
-            tile.render(item, page: index, edge: max(rect.width, rect.height) * z * scale * view.traitCollection.displayScale)
+            // The outer viewport includes an overscan band. The transformed
+            // bounding box is deliberately conservative for rotated PDFs:
+            // prefer rendering a possibly visible corner to a false deferral.
+            let demanded = rect.applying(transform).intersects(demandRect)
+            tile.render(item, page: index, edge: max(rect.width, rect.height) * z * scale * view.traitCollection.displayScale,
+                        demanded: demanded)
         }
         if !views.isEmpty { pdfViews[item.id] = views }
     }

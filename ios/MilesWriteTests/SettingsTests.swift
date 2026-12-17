@@ -250,6 +250,27 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testSpeculativeWorkYieldsWithoutDisablingVisibleRefinement() {
+        typealias Load = LocalWorkScheduler.Load
+        let constraints: [WritableKeyPath<Load, Bool>] = [
+            \.writing, \.capturing, \.speech, \.warm, \.hot, \.lowPower, \.recovering
+        ]
+        for pressure in constraints {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertTrue(state.shouldWait(.prefetch))
+            state[keyPath: pressure] = false
+            XCTAssertFalse(state.shouldWait(.prefetch))
+        }
+        for pressure in [\Load.warm, \Load.lowPower, \Load.capturing, \Load.speech] {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertFalse(state.shouldWait(.thumbnail))
+        }
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .indexing), LocalWorkScheduler.delay(for: .prefetch))
+    }
+
+    @MainActor
     func testCooperativeWorkPriorities() async throws {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
