@@ -1,0 +1,33 @@
+name: Stage verified Goodnotebility iOS 1.8.4 device build
+on:
+  push:
+    branches: [ci/ios-184-final-device]
+    paths: [.github/workflows/stage-ios-184.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'duyufansh2008/Goodnotebility'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ecd10627fd38ed7f426c2f0499817b97dfc9a9df
+      DEVICE_RUN: '50182740283'
+      TAG: ios-v1.8.4
+    steps:
+      - name: Verify device build and stage unsigned IPA on a draft
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = '59d6cba3edca26ea6304f80d9cd62a57b5c7b3ea'
+          test "$(gh api "repos/$GH_REPO/actions/runs/$DEVICE_RUN" --jq '.conclusion + ":" + .head_sha')" = 'success:7e16d79bbd8ac463249ff84e59fe607bcd7911ec'
+          gh run download "$DEVICE_RUN" --name Goodnotebility-ios-1.8.4-device
+          echo '0ec74c14b8d21112daa7c40bf1109f6629ef6de843d396786e6b7ad42f7bc648  MilesWrite-unsigned.ipa' | sha256sum --check
+          echo 'c056e46777da652664457867860962f4964ad214b5c3a7534e64d248a4c099f3  MilesWrite-unsigned.ipa.sha256' | sha256sum --check
+          sha256sum -c MilesWrite-unsigned.ipa.sha256
+          gh release create "$TAG" --draft --verify-tag --target "$SOURCE_SHA" \
+            --title 'Goodnotebility iOS 1.8.4' --notes "Device build $DEVICE_RUN from $SOURCE_SHA" \
+            MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256
