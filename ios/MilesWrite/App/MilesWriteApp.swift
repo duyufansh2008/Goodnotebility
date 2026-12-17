@@ -1,3 +1,4 @@
+import CloudKit
 import MetricKit
 import TipKit
 import PencilKit
@@ -8,13 +9,21 @@ import VisionKit
 
 @main
 struct MilesWriteApp: App {
-    @StateObject private var library = Library()
+    @StateObject private var library: Library
     @StateObject private var account = CloudAccount()
+    @StateObject private var iCloudBackup = ICloudAutoBackup()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var target: NotebookDestination?
     @State private var showLibrary = true
+    @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
+
+    @State private var showWelcome: Bool
     @State private var studyReturn: StudyReturn?
 
     init() {
+        // Classify before the default Library is created or a launch is recorded.
+        let offer = TutorialLaunch.prepare(defaults: .standard, root: .applicationSupportDirectory)
+        _showWelcome = State(initialValue: offer == .pending)
         // Keep both explicit settings and the pre-upgrade default for existing
         // installations. Do not infer the preferred input from a paired Pencil.
         let defaults = UserDefaults.standard
@@ -23,11 +32,12 @@ struct MilesWriteApp: App {
             FileManager.default.fileExists(atPath: support.appending(path: $0).path)
         }
         let storedPreferences = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) }
-        if UIDevice.current.userInterfaceIdiom == .phone, !installed {
+        if offer == .pending, UIDevice.current.userInterfaceIdiom == .phone, !installed {
             for key in ["fingerDrawing", "practiceFinger"] where storedPreferences?[key] == nil {
                 defaults.set(true, forKey: key)
             }
         }
+        _library = StateObject(wrappedValue: Library())
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
@@ -51,9 +61,21 @@ struct MilesWriteApp: App {
                     showLibrary: $showLibrary, studyReturn: $studyReturn)
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
+            .environmentObject(iCloudBackup)
+            .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
+            .onChange(of: library.books, initial: true) { old, next in
+                iCloudBackup.bind(library, account: account)
+                if old != next { iCloudBackup.saved() }
+            }
+            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
+                iCloudBackup.didChangeAppleAccount()
+            }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, workspace in
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
+                iCloudBackup.bind(library, account: account)
                 OfflineMaintenance.cancel()
                 target = nil
                 studyReturn = nil
@@ -62,6 +84,24 @@ struct MilesWriteApp: App {
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("知道了") {}
             } message: { Text(library.problem ?? "") }
+            .sheet(isPresented: $showWelcome) {
+                SettingsTutorial(firstVisit: true)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    .onAppear {
+                        TutorialLaunch.didShow(defaults: .standard)
+                        // This records display only. It never grants external AI consent.
+                        privacyNoticeSeen = true
+                    }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Established installations go straight to their shelf. If upgrading
+                // from before the privacy notice, show it without blocking editing.
+                if showLibrary && !showWelcome && !privacyNoticeSeen && !account.workspaceLocked {
+                    TutorialPrivacyNotice(acknowledge: { privacyNoticeSeen = true })
+                        .frame(maxWidth: 560).padding(.horizontal)
+                }
+            }
             .task {
                 try? await account.refresh()
                 if !Task.isCancelled { StudyAccess.shared.activateRequests(in: library.workspace) }
@@ -141,11 +181,12 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case pages, importFile, restoreBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
+    case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
 struct WritingDesk: View {
+    @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) private var phase
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
@@ -173,7 +214,7 @@ struct WritingDesk: View {
     @GestureState var toolbarDrag: DragGesture.Value?
     @State var showSettings = false
     @State var accountSettings = false
-    @State var tutorPlacement = 0
+    @State var tutorCollapsed = false
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
@@ -194,6 +235,9 @@ struct WritingDesk: View {
     @State private var mountedDesk = false
     @State private var openingFile: URL?
     @StateObject var board: CanvasController
+    @State var backupTicket: NotebookBackupTicket?
+    @State var backupPickerID: UUID?
+    @State var backupJob: Task<Void, Never>?
     @State var panel: DeskPanel?
     @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
     @State var searchSelection: (book: Notebook, destination: Destination, resume: SearchResume)?
@@ -214,7 +258,7 @@ struct WritingDesk: View {
     @State var importedPDFChoice: BoardBlock?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
-    @State var tutorAnchor: CGPoint?
+    @AppStorage("wideTutorPanel") var tutorWide = false
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
@@ -282,10 +326,21 @@ struct WritingDesk: View {
                 }
             }
             .overlay { if showLibrary { webHome } }
-            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+            .overlay {
+                if account.workspaceLocked {
+                    WorkspaceRecovery(account: account, library: library)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !account.workspaceLocked && library.books.isEmpty {
+                    LocalRecoveryButton(account: account, library: library).padding()
+                }
+            }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
+            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    cancelFileBackup()
                     OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
@@ -385,6 +440,7 @@ struct WritingDesk: View {
                 if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
+                    iCloudBackup.saved()
                     indexRevision += 1
                 }
             }
@@ -473,7 +529,7 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.voice.leave() }
+        .onDisappear { board.voice.leave(); cancelFileBackup() }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }

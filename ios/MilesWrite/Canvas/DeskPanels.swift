@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PencilKit
 
 extension WritingDesk {
@@ -83,10 +84,16 @@ extension WritingDesk {
                 panel = nil
                 if let url { load(url, importedCopy: true) }
             }.ignoresSafeArea()
-        case .restoreBackup:
-            BoardFilePicker { url in
-                panel = nil
-                if let url { load(url, importedCopy: true, backupOnly: true) }
+        case .backupFolder, .restoreBackup:
+            let restore = target == .restoreBackup
+            let pickerID = backupPickerID
+            BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
+                completeFileBackup(url, restore: restore, pickerID: pickerID)
+            }.ignoresSafeArea()
+        case .restoreLegacyBackup:
+            let pickerID = backupPickerID
+            BoardFilePicker(types: [UTType(filenameExtension: "mileswrite") ?? .data], asCopy: true) { url in
+                completeLegacyFileRestore(url, pickerID: pickerID)
             }.ignoresSafeArea()
         case .excerpt:
             StudyPage(source: pending) { text in

@@ -49,19 +49,17 @@ final class PencilTests: XCTestCase {
         }
     }
 
-    func testRealSamplesKeepCorrectionsButExcludePredictions() {
+    func testRealSamplesOnlyAcceptMatchingPendingCorrections() {
         let first = InkSample(point: .zero, time: 1, force: 0.2, altitude: 1, azimuth: 0, roll: 0)
         let corrected = InkSample(point: .zero, time: 1, force: 0.7, altitude: 0.9, azimuth: 2, roll: 1.4)
-        let ghost = InkSample(point: CGPoint(x: 5, y: 5), time: 2, force: 0.8, altitude: 1, azimuth: 0, roll: 0)
         var trace = StrokeTrace()
         trace.append(first, estimate: 40)
-        trace.predict([ghost])
-        trace.revise(first, estimate: 41, final: true)
+        trace.revise(corrected, estimate: 41, final: true)
+        XCTAssertEqual(trace.samples, [first])
+        XCTAssertNil(trace.dirtyIndex)
         trace.revise(corrected, estimate: 40, final: true)
         trace.revise(first, estimate: 40, final: true)
-        trace.finish()
         XCTAssertEqual(trace.samples, [corrected])
-        XCTAssertTrue(trace.preview.isEmpty)
     }
 }
 
@@ -475,7 +473,6 @@ extension PencilTests {
         for style in ["单线", "毛笔"] {
             c.tools.style = style
             XCTAssertTrue(c.observesNativeKnot)
-            XCTAssertFalse(c.trace.needsPredictions)
             c.trace.onContactChanged?(true)
             XCTAssertTrue(c.cursor.inContact)
             c.trace.onContactChanged?(false)
@@ -510,7 +507,7 @@ extension PencilTests {
     }
 
     @MainActor
-    func testIdleMonitorAndNativeToolPredictionPolicy() async throws {
+    func testIdleMonitorAndNativeDrawingTools() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
@@ -519,12 +516,12 @@ extension PencilTests {
         if !c.ready { c.restore() }
         for style in ["铅笔", "钢笔", "单线", "毛笔", "蜡笔", "芦苇笔", "水彩"] {
             c.tools.style = style
-            XCTAssertFalse(c.trace.needsPredictions)
+            XCTAssertTrue(c.canvas.tool is PKInkingTool)
         }
         c.instrument = .marker
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, .marker)
         c.instrument = .eraser
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertTrue(c.canvas.tool is PKEraserTool)
         c.meter.tick(lowPower: false)
         XCTAssertTrue(c.meter.driving)
         try await Task.sleep(for: .milliseconds(500))
@@ -668,7 +665,7 @@ extension PencilTests {
             let copy = try GraphProposal.read(GraphTutor.context(source), base: source).0
             XCTAssertEqual(copy.layers, source.layers)
         }
-        XCTAssertLessThan(GraphTutor.instructions.utf16.count, 1490)
+        XCTAssertLessThan(try XCTUnwrap(TutorCompletion.prompts["graph"]).utf16.count, 1490)
         let half = GraphLayer(kind: .formula, text: "x^2+y^2=9", lower: 0, upper: 3)
         let circle = try XCTUnwrap(GraphFunction(half, source))
         let view = GraphViewport(source, CGSize(width: 640, height: 480))
@@ -846,5 +843,128 @@ extension PencilTests {
         let reopened = try BoardStore(url: url).load()
         XCTAssertEqual(reopened.drawing.strokes.map { $0.ink.color.inkHex }, expected)
         XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
+    }
+
+    func testTutorPlanUsesNativeInkAndPreservesLaterPencilWork() throws {
+        let center = CGPoint(x:520,y:480)
+        let initial = mark(center,PKInk(.pen,color:.black))
+        var board = Board(drawing:PKDrawing(strokes:[initial]),center:center)
+        let focus = try XCTUnwrap(TutorFocus(board.drawing))
+        var planner = TutorPlanner(base:board,focus:focus,catalog:TutorCatalog([]),capture:nil,
+            previous:nil,source:nil,alphabet:[:],accent:"#FF1122")
+        let steps = [TutorStep(action:.highlight,target:"selection"),
+                     TutorStep(action:.circle,target:"row:1",brush:"fountain"),
+                     TutorStep(action:.handwriting,target:"new",brush:"pencil",value:"x=2")]
+        let plan = try planner.build(id:UUID(),steps:steps,seed:MathGraph(),revise:false)
+        let preview = try plan.result(board,count:2)
+        XCTAssertEqual(preview.drawing.strokes[1].ink.inkType,.marker)
+        XCTAssertEqual(preview.drawing.strokes[2].ink.inkType,.fountainPen)
+        let applied = try plan.result(board,count:3)
+        XCTAssertEqual(applied.drawing.strokes.last?.ink.inkType,.pencil)
+        let receipt = TutorReceipt(before:board,after:applied,parts:plan.parts)
+        var later = applied
+        let extra = mark(CGPoint(x:610,y:800),PKInk(.pen,color:.purple))
+        later.drawing = PKDrawing(strokes:later.drawing.strokes + [extra])
+        let restored = try receipt.restoring(later)
+        XCTAssertEqual(restored.drawing.strokes.map(\.groupKey),[initial.groupKey,extra.groupKey])
+        board.drawing = PKDrawing(strokes:[extra])
+        XCTAssertThrowsError(try plan.result(board,count:3))
+        XCTAssertThrowsError(try receipt.restoring(board))
+    }
+
+    @MainActor
+    func testTutorIllustrationSharedSpaceAndPageOrder() throws {
+        var planner = TutorPlanner(base:Board.notebook(),focus:nil,catalog:TutorCatalog([]),capture:nil,
+            previous:nil,source:nil,alphabet:[:],accent:"#2255FF")
+        let plan = try planner.build(id:UUID(),steps:[
+            TutorStep(action:.newPage,target:"new"),
+            TutorStep(action:.rectangle,target:"new",box:[0,0,300,200]),
+            TutorStep(action:.arrow,target:"new",box:[350,0,300,200])
+        ],seed:MathGraph(),revise:false)
+        XCTAssertEqual(plan.parts.last?.page?.sheets.count,2)
+        XCTAssertEqual(plan.parts[1].bounds.midY,plan.parts[2].bounds.midY,accuracy:3)
+        XCTAssertGreaterThan(plan.parts[2].bounds.minX,plan.parts[1].bounds.maxX)
+        XCTAssertNotNil(GraphTutor.literal("请画出 y=x²"))
+        XCTAssertNil(GraphTutor.literal("不要画 y=x²"))
+        XCTAssertNil(GraphTutor.literal("画 y=x² 并右移两格"))
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testTutorUsesSignedWorldCoordinatesOnlyOnInfiniteBoards() throws {
+        let point = CGPoint(x:-900,y:-760)
+        let original = mark(point,PKInk(.pen,color:.black))
+        let board = Board(drawing:PKDrawing(strokes:[original]),center:point)
+        let focus = try XCTUnwrap(TutorFocus(board.drawing))
+        var planner = TutorPlanner(base:board,focus:focus,catalog:TutorCatalog([]),capture:nil,
+                                   previous:nil,source:nil,alphabet:[:],accent:"#3344DD")
+        let draft = try planner.build(id:UUID(),steps:[
+            TutorStep(action:.circle,target:"selection"),
+            TutorStep(action:.move,target:"selection",value:"[-100,-80]"),
+            TutorStep(action:.text,target:"new",value:"Notes")
+        ],seed:MathGraph(),revise:false)
+        XCTAssertTrue(draft.parts.allSatisfy { $0.bounds.maxX < 0 && $0.bounds.maxY < 0 })
+        let applied = try draft.result(board,count:3)
+        XCTAssertEqual(applied.drawing.strokes[0].renderBounds.midX, original.renderBounds.midX-100,accuracy:0.25)
+        XCTAssertEqual(applied.drawing.strokes[0].renderBounds.midY, original.renderBounds.midY-80,accuracy:0.25)
+        let restored = try TutorReceipt(before:board,after:applied,parts:draft.parts).restoring(applied)
+        XCTAssertTrue(BoardStore.hasPrefix(restored.drawing.strokes,board.drawing))
+        XCTAssertTrue(restored.blocks.isEmpty)
+
+        for (scene,region) in [(Board.notebook(), CGRect(x:-120,y:-50,width:80,height:32)),
+                               (Board(), CGRect(x:-1e8,y:0,width:80,height:32)),
+                               (Board(), CGRect(x:0,y:1e8,width:80,height:32))] {
+            var invalid = TutorPlanner(base:scene,focus:nil,catalog:TutorCatalog([]),capture:region,
+                                       previous:nil,source:nil,alphabet:[:],accent:"#3344DD")
+            XCTAssertThrowsError(try invalid.build(id:UUID(),steps:[
+                TutorStep(action:.text,target:"view",box:[0,0,1000,1000],value:"x")
+            ],seed:MathGraph(),revise:false))
+        }
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testAssistMovementRetimesOriginalHoldAndPressureCanShortenIt() {
+        let assist = InkAssist()
+        let start = ProcessInfo.processInfo.systemUptime
+        var holds = 0
+        let timer = assist.schedule(.hold, at: start + 60) { _ in holds += 1 }
+        let initial = timer.fireDate
+        for move in 1...120 {
+            XCTAssertTrue(assist.retimePendingHold(to: start + 60 + Double(move)))
+        }
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), 120, accuracy: 0.05)
+        // A heavier press uses 0.50s rather than 0.72s. The new absolute
+        // deadline may move backwards; use the same timer for that too.
+        XCTAssertTrue(assist.retimePendingHold(to: start + 59.78))
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), -0.22, accuracy: 0.05)
+        timer.fire()
+        timer.fire()
+        XCTAssertEqual(holds, 1)
+        XCTAssertFalse(assist.retimePendingHold(to: start + 61))
+    }
+
+    @MainActor
+    func testAssistMovementAfterCueAndLiftNeverFireOldConfirmation() {
+        let assist = InkAssist()
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        var confirmation: Timer?
+        var confirmations = 0
+        let first = assist.schedule(.hold, at: deadline) { live in
+            confirmation = live.schedule(.confirmation, at: deadline) { _ in confirmations += 1 }
+        }
+        first.fire()
+        XCTAssertEqual(confirmation?.isValid, true)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
+        let moved = assist.schedule(.hold, at: deadline) { _ in XCTFail("Lift cancelled this hold") }
+        XCTAssertEqual(confirmation?.isValid, false)
+        confirmation?.fire()
+        assist.cancel()
+        XCTAssertFalse(moved.isValid)
+        moved.fire()
+        XCTAssertEqual(confirmations, 0)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
     }
 }

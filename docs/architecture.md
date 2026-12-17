@@ -7,7 +7,7 @@
 | 任务 | 网页入口与数据 | 原生入口与数据 |
 | --- | --- | --- |
 | 首页、登录、个人画板 | `app/Entrance.svelte`、`app/Workspace.svelte`、`app/Library.svelte`、`app/access.ts` | `App/HomeView.swift`、`Sync/CloudAccount.swift` |
-| 笔输入、预测、擦除 | `canvas/canvas.ts`、`canvas/navigation.ts`、`ink/ink.ts`、`render/` | `Canvas/CanvasController.swift`、`Ink/PencilTrace.swift`、`Ink/InkTiles.swift` |
+| 笔输入、预测、擦除（Apple 端实时书写与预测由 PencilKit 负责） | `canvas/canvas.ts`、`canvas/navigation.ts`、`ink/ink.ts`、`render/` | `Canvas/CanvasController.swift`、`Ink/PencilTrace.swift`、`Ink/InkTiles.swift` |
 | 选择、移动、撤销 | `canvas/App.svelte`、`canvas/history.ts`、`ink/lasso.ts`、`canvas/scene.ts` | `Canvas/CanvasController.swift`、`Storage/BoardBlock.swift` |
 | PDF、Office、书籍和媒体 | `documents/FilePanel.svelte`、`documents/documents.ts`、`documents/pdf-import.ts`、`documents/export-documents.ts` | `Documents/DocsImport.swift`、`Documents/DocsReader.swift`、`Documents/DocsRender.swift`、`Canvas/CanvasPDFPages.swift` |
 | 本机保存、文件交换 | `storage/storage.ts`、`storage/personal-store.ts`、`storage/board-file.ts` | `Storage/BoardStore.swift`、`Storage/WebBoard.swift` |

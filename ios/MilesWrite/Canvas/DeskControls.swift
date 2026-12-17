@@ -256,7 +256,7 @@ extension WritingDesk {
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
             }
-            if tutorVisible { tutor(in: size) }
+            if tutorVisible { tutor(in: layout) }
             if let block = sheetInPlace {
                 InlineSheet(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
                     if let result { board.apply(result, centerNew: false) }
@@ -360,23 +360,24 @@ extension WritingDesk {
         }
     }
 
+    private func collapseTutor() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+        tutorCollapsed = true
+    }
+
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
-        if !tutorVisible { tutorFocus = focus }
-        tutorPlacement &+= 1
+        if !tutorVisible || focus != nil { tutorFocus = focus }
         if board.instrument == .lasso { board.instrument = .pen }
         tutorAuto = auto
-        if let point = board.summonCenter {
-            tutorAnchor = point
-            board.summonCenter = nil
-        } else { tutorAnchor = nil }
+        board.summonCenter = nil
+        tutorCollapsed = false
         tutorVisible = true
     }
 
-    private func tutor(in size: CGSize) -> some View {
-        TutorFrame(board: board, screen: size, anchor: tutorAnchor,
-                   placement: tutorPlacement) {
+    private func tutor(in layout: DeskLayout) -> some View {
+        TutorFrame(layout:layout, collapsed:tutorCollapsed, wide:tutorWide) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.allBlocks }, apply: { item in
+                              snapshot: { board.tutorSnapshot() }, blocks: { board.allBlocks }, apply: { item in
                                   if board.isFocused, !board.blocks.contains(where: { $0.id == item.id }),
                                      board.allBlocks.contains(where: { $0.id == item.id }) { board.exitFocus() }
                                   board.apply(item)
@@ -401,7 +402,9 @@ extension WritingDesk {
                               }, openGraph: { launch in
                                   tutorVisible = false
                                   graphLaunch = launch
-                              })
+                              }, controller: board, collapse: { collapseTutor() },
+                              expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
+                              expanded: tutorWide, minimized:tutorCollapsed)
         }.id(account.subject)
     }
 
@@ -552,7 +555,7 @@ extension WritingDesk {
                     lassoLabel("问助教", symbol: "text.bubble", words: words)
                 }
                 .accessibilityLabel("询问圈选笔迹").accessibilityIdentifier("lasso-tutor")
-                .disabled(tutorVisible)
+                .disabled(tutorVisible && !tutorCollapsed)
                 Button { collectSelection(ink) } label: {
                     lassoLabel("收进题目本", symbol: "book.pages", words: words)
                 }.accessibilityLabel("收进题目本").accessibilityIdentifier("lasso-add-question")
@@ -734,9 +737,10 @@ extension WritingDesk {
                     .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
                     .allowsHitTesting(false)
             }
-            dockButton("search", "画布助教", step, tutorVisible) {
+            dockButton("search", "画布助教", step, tutorVisible && !tutorCollapsed) {
                 closePopups()
-                showTutor(auto: false)
+                if tutorVisible && !tutorCollapsed { collapseTutor() }
+                else { showTutor(auto:false) }
             }
             dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
         }

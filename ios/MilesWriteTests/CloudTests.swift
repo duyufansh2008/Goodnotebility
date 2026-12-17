@@ -1,4 +1,5 @@
 import PencilKit
+import CryptoKit
 import XCTest
 @testable import MilesWrite
 
@@ -373,15 +374,19 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
     private static var stopped = 0
     private static var waiting = 0
     private static var uploadMethods: [String] = []
+    private static var mediaCount = 0
+    private static var listedChecksum: String?
     private static var partial = false
 
-    static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false) {
+    static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false, checksum: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         Self.offline = offline
         Self.hold = hold
         Self.tokenStatus = tokenStatus
         Self.partial = partial
+        Self.listedChecksum = checksum
+        Self.mediaCount = 0
         stopped = 0
         waiting = 0
         uploadMethods = []
@@ -394,6 +399,12 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
+    }
+
+    static var mediaReads: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return mediaCount
     }
 
     static var reads: Int {
@@ -427,6 +438,8 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         let status = Self.tokenStatus
         let partial = Self.partial
         let recovery = Self.recoveryBatches
+        let checksum = Self.listedChecksum
+        if url.path == "/drive/v3/files/mock" { Self.mediaCount += 1 }
         if url.path == "/drive/v3/changes" { Self.attempts += 1 }
         if url.path == "/upload/drive/v3/files" {
             Self.uploadMethods.append(request.value(forHTTPHeaderField: "Content-Range") ?? url.query ?? "")
@@ -460,7 +473,9 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             }
             var list: [[String: Any]] = []
             if let data {
-                list.append(["file": ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]])
+                var file = ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]
+                file["sha256Checksum"] = checksum
+                list.append(["file": file])
             }
             json = ["newStartPageToken": "incremental", "changes": list]
         case "/drive/v3/files":
@@ -1033,12 +1048,86 @@ extension CloudTests {
         a.pending = ["a"]
         var b = a
         b.merkle = nil
-        let changed = try board(["a","z","c"])
+        let changed = try board(["z","c","a"]) // shifted leaf, shifted pending retry, removal
         let fast = try CloudArchive.delta(title:"X",board:changed,checkpoint:&a)
         let baseline = try CloudArchive.delta(title:"X",board:changed,checkpoint:&b)
         XCTAssertEqual(fast,baseline)
         XCTAssertEqual(a.pending,Set(["a","z","b"]))
         XCTAssertNotEqual(a.merkle?.root,original)
         XCTAssertEqual(a.merkle?.root,b.merkle?.root)
+    }
+}
+
+extension CloudTests {
+    @MainActor
+    func testVerifiedUnrelatedDriveBatchSkipsOnlyRedundantMediaReads() async throws {
+        try await withDriveFixture { account, _, _ in
+            var source = CloudCheckpoint()
+            let packs = try CloudArchive.delta(title: "A", board: textBoard(["a": "One"]), checkpoint: &source)
+            let data = try XCTUnwrap(packs.first)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            DriveSessionStub.update(data, offline: false, checksum: digest)
+            let client = try await account.driveClient(interactive: false)
+            let (_, firstCursor) = try await client.changes(after: "initial")
+            XCTAssertEqual(DriveSessionStub.mediaReads, 1)
+            let other = UUID().uuidString.lowercased()
+            let (empty, secondCursor) = try await client.changes(after: "initial", only: other)
+            XCTAssertTrue(empty.affectedIDs.isEmpty)
+            XCTAssertEqual(firstCursor, secondCursor)
+            XCTAssertEqual(DriveSessionStub.mediaReads, 1)
+            let (positive, _) = try await client.changes(after: "initial", only: source.board)
+            XCTAssertTrue(positive.affectedIDs.contains(source.board))
+            XCTAssertEqual(DriveSessionStub.mediaReads, 2)
+
+            DriveSessionStub.update(data, offline: false) // no trusted metadata
+            _ = try await client.changes(after: "initial", only: other)
+            XCTAssertEqual(DriveSessionStub.mediaReads, 1)
+            DriveSessionStub.update(data, offline: false, checksum: String(repeating: "0", count: 64))
+            do {
+                _ = try await client.changes(after: "initial", only: other)
+                XCTFail("changed checksum must be verified, never skipped")
+            } catch CloudFailure.invalid { }
+            XCTAssertEqual(DriveSessionStub.mediaReads, 1)
+        }
+    }
+
+    @MainActor
+    func testTutorPermissionUsesWorkspaceReceiverAndActualScope() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let permissions = TutorPermissions(defaults: defaults)
+        var prompts: [TutorDisclosure] = []
+        var transmissions = 0
+        func send(_ scope: String, _ receiver: String, _ categories: TutorDisclosure, allow: Bool = true) async throws {
+            try await permissions.authorize(categories, scope: scope, receiver: receiver, label: receiver,
+                                             validate: {}, prompt: { _, delta in prompts.append(delta); return allow })
+            transmissions += 1
+        }
+        let endpoint = "https://fixture.example/v1"
+        do { try await send("guest", endpoint, .question, allow: false); XCTFail("Denied payload was sent") }
+        catch { XCTAssertEqual(transmissions, 0) }
+        try await send("guest", endpoint, .question)
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts, [.question, .question])
+        try await send("guest", endpoint, [.question, .materials])
+        XCTAssertEqual(prompts.last, .materials)
+        XCTAssertFalse(permissions.permits(.question, scope: "other", receiver: endpoint))
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: "https://another.example"))
+        permissions.revoke("guest")
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: endpoint))
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts.count, 4)
+        XCTAssertEqual(transmissions, 4)
+    }
+
+    @MainActor
+    func testTutorDisclosureSeparatesNamingMaterialsAndRecording() {
+        XCTAssertEqual(TutorDisclosure.content(["question":"abc"], naming: false), .question)
+        XCTAssertEqual(TutorDisclosure.content(["context":"abc","pages":["sample"]], naming: true), [.naming, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["recordingSummary":true,"study":"fixture"], naming: false), .transcript)
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"pdf"]]]], naming: false), [.question, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"recording"]]]], naming: false),
+                       [.question, .materials, .transcript])
     }
 }

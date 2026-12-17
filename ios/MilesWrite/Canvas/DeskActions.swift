@@ -27,7 +27,7 @@ enum NotebookPDFExport {
 
 private struct BackupSelectionError: LocalizedError {
     var errorDescription: String? {
-        String(localized: "请选择可编辑的笔记备份（.mwpk 或 .mileswrite）。原笔记不会被覆盖。")
+        String(localized: "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。")
     }
 }
 
@@ -458,10 +458,10 @@ extension WritingDesk {
         }
     }
 
-    func load(_ url: URL, importedCopy: Bool = false, backupOnly: Bool = false) {
-        guard url.isFileURL, !busy else { return }
+    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false) {
+        guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         busy = true
-        let generation = account.generation
+        let context = backupContext
         Task {
             defer {
                 busy = false
@@ -472,9 +472,7 @@ extension WritingDesk {
             do {
                 let ext = url.pathExtension.lowercased()
                 let isBackup = ext == "mwpk" || ext == "mileswrite"
-                if backupOnly && !isBackup {
-                    throw BackupSelectionError()
-                }
+                if legacyBackupOnly && ext != "mileswrite" { throw BackupSelectionError() }
                 if isBackup {
                     // Only a dedicated legacy backup extension enters restore;
                     // ordinary JSON files do not silently become notebooks.
@@ -490,8 +488,8 @@ extension WritingDesk {
                         let data = try Data(contentsOf: url, options: .mappedIfSafe)
                         return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
                     }.value
-                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
-                          generation == account.generation else { return }
+                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    if legacyBackupOnly && (!board.ready || board.inkBusy || board.voice.locked) { return }
                     let name = url.deletingPathExtension().lastPathComponent
                     if legacy {
                         guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
@@ -501,12 +499,11 @@ extension WritingDesk {
                     }
                 } else {
                     let file = try await Documents.load(url)
-                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
-                          generation == account.generation else { return }
+                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
                     try stageDocument(file)
                 }
             } catch {
-                if library.current.id == book.id, generation == account.generation, !account.workspaceLocked {
+                if context == backupContext, !account.workspaceLocked {
                     board.issue = error.localizedDescription
                 }
             }
@@ -548,6 +545,75 @@ extension WritingDesk {
             try shareFile(ext) { try data.write(to: $0, options: [.atomic, .completeFileProtectionUnlessOpen]) }
         }
     }
+    private var backupContext: NotebookBackupTicket {
+        NotebookBackupTicket(book: library.current.id, workspace: library.workspace, generation: account.generation)
+    }
+
+    func beginFileBackup(_ picker: DeskPanel) {
+        guard (picker == .backupFolder || picker == .restoreBackup || picker == .restoreLegacyBackup),
+              !busy, board.ready,
+              !board.inkBusy, !board.voice.locked, !account.workspaceLocked, library.current.id == book.id else { return }
+        filesOpen = false
+        backupTicket = backupContext
+        backupPickerID = UUID()
+        panel = picker
+    }
+
+    func cancelFileBackup() {
+        backupTicket = nil
+        backupPickerID = nil
+        backupJob?.cancel()
+        if panel == .backupFolder || panel == .restoreBackup || panel == .restoreLegacyBackup { panel = nil }
+    }
+
+    private func finishBackupPicker(_ pickerID: UUID?) -> NotebookBackupTicket? {
+        guard let pickerID, pickerID == backupPickerID, let expected = backupTicket else { return nil }
+        backupPickerID = nil
+        backupTicket = nil
+        panel = nil
+        return expected
+    }
+
+    func completeLegacyFileRestore(_ url: URL?, pickerID: UUID?) {
+        guard let expected = finishBackupPicker(pickerID), let url, expected == backupContext,
+              book.id == expected.book, !busy, board.ready, !board.inkBusy, !board.voice.locked,
+              !account.workspaceLocked else { return }
+        load(url, importedCopy: true, legacyBackupOnly: true)
+    }
+
+    func completeFileBackup(_ url: URL?, restore: Bool, pickerID: UUID?) {
+        guard let expected = finishBackupPicker(pickerID) else { return }
+        guard let url, !busy, expected == backupContext, book.id == expected.book, !account.workspaceLocked,
+              board.ready, !board.inkBusy, !board.voice.locked, saveCurrent() else { return }
+        let title = book.name
+        let snapshot = restore ? nil : board.scene
+        busy = true
+        backupJob = Task { @MainActor in
+            defer { busy = false; backupJob = nil }
+            do {
+                if let snapshot {
+                    let destination = try await NotebookBackup.background {
+                        let bytes = try NotebookBackup.archive(snapshot)
+                        return try NotebookBackup.withGrant(url) { try NotebookBackup.write(bytes, to: url, title: title) }
+                    }
+                    try Task.checkCancellation()
+                    guard expected == backupContext, !account.workspaceLocked else { return }
+                    board.issue = String(localized: "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。") + "\n" + destination.lastPathComponent
+                } else {
+                    let copy = try await NotebookBackup.background {
+                        try NotebookBackup.withGrant(url) { try NotebookBackup.read(url) }
+                    }
+                    try Task.checkCancellation()
+                    guard expected == backupContext, !account.workspaceLocked else { return }
+                    try create(copy, url.deletingPathExtension().lastPathComponent)
+                }
+            } catch {
+                guard !Task.isCancelled, expected == backupContext, !account.workspaceLocked else { return }
+                board.issue = error.localizedDescription
+            }
+        }
+    }
+
 
     private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
         let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
@@ -618,10 +684,12 @@ struct ScanCamera: UIViewControllerRepresentable {
 /// Import a provider-owned copy, including cloud files and custom notebook extensions.
 /// Presented through the desk's single sheet so an earlier hidden picker cannot consume the event.
 struct BoardFilePicker: UIViewControllerRepresentable {
+    var types: [UTType] = [.data, .content]
+    var asCopy = true
     let finish: (URL?) -> Void
     func makeCoordinator() -> Delegate { Delegate(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .content], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: asCopy)
         picker.allowsMultipleSelection = false
         picker.delegate = context.coordinator
         return picker

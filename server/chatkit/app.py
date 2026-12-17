@@ -11,14 +11,17 @@ from chatkit.errors import CustomStreamError
 from chatkit.server import ChatKitServer
 from chatkit.store import NotFoundError, Store
 from chatkit.types import ClientEffectEvent, Page, ThreadMetadata
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+published_recipient = "https://totokens.cc/v1"
+model_url = os.environ.get("WRITE_MODEL_URL", published_recipient)
 client = AsyncOpenAI(
-    base_url=os.environ.get("WRITE_MODEL_URL", "https://totokens.cc/v1"),
+    base_url=model_url,
+    http_client=DefaultAsyncHttpxClient(follow_redirects=False),
     api_key=(Path(os.environ["CREDENTIALS_DIRECTORY"]) / "ai-key").read_text().strip(),
     max_retries=0, timeout=75,
 )
@@ -136,6 +139,10 @@ class CanvasChat(ChatKitServer):
 
 async def chat(request: Request):
     context = await request.json()
+    if context.get("requiredRecipient") is not None and (
+        context["requiredRecipient"] != "to-tokens-v1" or model_url.rstrip("/") != published_recipient
+    ):
+        return Response(status_code=503)
     thread_id = context["threadId"]
     params = {"input": {"content": [{"type": "input_text", "text": context["question"] or "解释这张画布"}],
                         "attachments": [], "inference_options": {}}}
@@ -148,4 +155,8 @@ async def chat(request: Request):
     return StreamingResponse(stream, media_type="text/event-stream")
 
 
-app = Starlette(routes=[Route("/chat", chat, methods=["POST"])])
+async def recipient(request: Request):
+    return Response(status_code=204 if model_url.rstrip("/") == published_recipient else 503)
+
+
+app = Starlette(routes=[Route("/chat", chat, methods=["POST"]), Route("/recipient", recipient, methods=["GET"])])
