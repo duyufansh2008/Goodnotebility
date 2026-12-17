@@ -178,9 +178,16 @@ extension WritingDesk {
             Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
             Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
             Divider()
+            Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
+                beginFileBackup(.backupFolder)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
+                beginFileBackup(.restoreBackup)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
             Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
+                    board.finishCanvasText()
                     guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
                     return data
                 }
@@ -196,10 +203,9 @@ extension WritingDesk {
                     sharePDF()
                 }
             }
-            Button("从备份恢复为新副本", systemImage: "doc.on.doc") {
-                filesOpen = false
-                panel = .restoreBackup
-            }
+            Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
+                beginFileBackup(.restoreLegacyBackup)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
