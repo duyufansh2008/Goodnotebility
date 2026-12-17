@@ -3,6 +3,79 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testNotebookDirtyRegionsUseSheetIdentityAndRefuseMixedEdits() throws {
+        var pages = NotePages()
+        pages.sheets.append(.init())
+        let old = pages.frame(0).insetBy(dx: 10, dy: 10)
+        let new = pages.frame(1).insetBy(dx: 10, dy: 10)
+        let r = try XCTUnwrap(NotebookChangeSet.Region.make([old, new], pages: pages, objects: ["moved"]))
+        XCTAssertEqual(r.sheetIDs, Set(pages.sheets.map(\.id)))
+        XCTAssertEqual(r.objectIDs, ["moved"])
+        XCTAssertEqual(r.bounds, old.union(new))
+        XCTAssertNil(NotebookChangeSet.Region.make([pages.frame(2)], pages: pages))
+        XCTAssertNil(NotebookChangeSet.Region.make([.infinite], pages: pages))
+        XCTAssertEqual(NotebookChangeSet.Scope.textObjects(r).adding(.appendedInk(r)), .all)
+    }
+
+    func testDurableTextChangesPreserveSiblingsAndReconcileWhenAFileIsReplaced() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = Notebook(id: UUID(), name: "Board", filename: "test.mwpk", directory: folder)
+        let worker = BoardSearchIndex(), session = UUID()
+        var first = BoardBlock(kind: .text, text: "oldfirst")
+        let kept = BoardBlock(kind: .text, text: "persistentsibling")
+        let removed = BoardBlock(kind: .text, text: "removedsibling")
+        var checkpoint = try book.store.save(Board(blocks: [first, kept, removed]))
+        var files = try book.store.journalFiles()
+        _ = try await worker.update(book, ink: false)
+        func write(_ blocks: [BoardBlock], dirty: [BoardBlock], seq: Int) throws -> NotebookChangeSet {
+            let old = files, prior = checkpoint
+            checkpoint = try book.store.save(Board(blocks: blocks), expected: files)
+            files = try book.store.journalFiles()
+            let region = try XCTUnwrap(NotebookChangeSet.Region.make(dirty.map(\.frame), pages: nil,
+                                                                     objects: Set(dirty.map(\.id))))
+            return NotebookChangeSet(notebookID: book.id, url: book.store.url, session: session, sequence: seq,
+                previousCheckpoint: prior, contentRevision: seq,
+                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region)))
+        }
+        first.text = "newfirst"
+        let a = try write([first, kept, removed], dirty: [first], seq: 1)
+        let b = try write([first, kept], dirty: [removed], seq: 2)
+        XCTAssertNotNil(NotebookChangeSet.coverage([a, b], book: book, from: a.commit.before, through: files))
+        XCTAssertNil(NotebookChangeSet.coverage([b], book: book, from: a.commit.before, through: files))
+        let other = Notebook(id: book.id, name: book.name, filename: book.filename, directory: folder.appending(path: "other"))
+        XCTAssertNil(NotebookChangeSet.coverage([a, b], book: other, from: a.commit.before, through: files))
+        _ = try await worker.update(book, ink: false, changes: [a, b])
+        func cachedIDs(_ word: String) async throws -> [String] {
+            try await worker.search(book, query: word, recognize: false, limit: 5, cachedOnly: true).compactMap(\.block)
+        }
+        let edited = try await cachedIDs("newfirst"), sibling = try await cachedIDs("persistentsibling")
+        let gone = try await cachedIDs("removedsibling"), old = try await cachedIDs("oldfirst")
+        XCTAssertEqual(edited, [first.id]); XCTAssertEqual(sibling, [kept.id])
+        XCTAssertTrue(gone.isEmpty); XCTAssertTrue(old.isEmpty)
+        let replacement = BoardBlock(kind: .text, text: "externalreplacement")
+        _ = try book.store.save(Board(blocks: [replacement]))
+        _ = try await worker.update(book, ink: false, changes: [a, b])
+        let external = try await cachedIDs("externalreplacement"), stale = try await cachedIDs("persistentsibling")
+        XCTAssertEqual(external, [replacement.id]); XCTAssertTrue(stale.isEmpty)
+    }
+
+    func testUnchangedBodyCanAdvanceOnlyTheIndexedVersion() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let row = BoardSearchIndex.Entry(text: "unchanged", label: "text", point: .zero)
+        try store.commit("local", revision: "one", center: .zero, keep: [], changes: ["part": [row]])
+        let moved = CGPoint(x: 12, y: 78)
+        XCTAssertFalse(try store.advanceBody("local", from: "wrong", to: "two", center: moved))
+        XCTAssertTrue(try store.advanceBody("local", from: "one", to: "two", center: moved))
+        XCTAssertEqual(try store.center("local", revision: "two"), moved)
+        XCTAssertEqual(try store.payload("local", fingerprint: "part"), [row])
+        XCTAssertThrowsError(try store.commit("local", revision: "stale", center: .zero, keep: [],
+                                              changes: [:], expectedRevision: "one"))
+        XCTAssertEqual(try store.center("local", revision: "two"), moved)
+    }
+
     func testRuntimeDeadlineCannotEvictReenteredOrOverlappingUsers() {
         var state = SearchRuntimeUse()
         let firstIdle = state.generation

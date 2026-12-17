@@ -129,6 +129,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var saveDeadline = ContinuousClock.now
     private(set) var committingNotebookEdit = false
     private(set) var lastNotebookEdit: NotebookEditReceipt?
+    private let changeSession = UUID()
+    private var changeSequence = 0
+    private var pendingScope = NotebookChangeSet.Scope.viewport
+    private(set) var durableChanges = [NotebookChangeSet]()
     private var contentRevision = 0
     @Published private(set) var savedContentRevision = 0
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
@@ -1881,7 +1885,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         refresh(id)
         positionObjects()
-        changed(navigation: navigation)
+        // A plain text edit is confined to this object's old and new
+        // footprints. Focus, native undo, attachment pages and drawing swaps
+        // can change other coordinate spaces; do not guess their bounds.
+        var scope = NotebookChangeSet.Scope.all
+        let objects = [old, block].compactMap { $0 }
+        if !isFocused, !history.isUndoing, !history.isRedoing, drawing == nil, !navigation,
+           !objects.isEmpty, objects.allSatisfy({ $0.id == id && $0.kind == .text }),
+           let region = NotebookChangeSet.Region.make(objects.map(\.canvasBounds), pages: pages, objects: [id]) {
+            scope = .textObjects(region)
+        }
+        changed(navigation: navigation, scope: scope)
         updateHistory()
     }
 
@@ -1926,10 +1940,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    private func changed(incremental: Bool = false, viewportOnly: Bool = false, navigation: Bool = false) {
+    private func changed(incremental: Bool = false, viewportOnly: Bool = false, navigation: Bool = false,
+                         scope: NotebookChangeSet.Scope = .all) {
         guard ready else { return }
         if !viewportOnly && !navigation { parkedHistory = nil }
-        if !viewportOnly { contentRevision &+= 1; voice.invalidateInk() }
+        if !viewportOnly {
+            pendingScope = pendingScope.adding(scope)
+            contentRevision &+= 1
+            voice.invalidateInk()
+        }
         if !incremental || isFocused {
             baseline = nil
             journalGeneration &+= 1
@@ -1956,7 +1975,21 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    private func saved() {
+    private func saved(_ commit: NotebookChangeSet.Commit) {
+        if let id = store.bookID, commit.after?.base != nil {
+            // Intermediate or superseded writes intentionally have no narrow
+            // scope. Only the next contiguous acknowledgment is eligible.
+            let contiguous = durableChanges.last?.commit.after == commit.before
+            let event = NotebookChangeSet.Commit(before: commit.before, after: commit.after,
+                checkpoint: commit.checkpoint, scope: contiguous ? commit.scope : .all)
+            changeSequence &+= 1
+            if !contiguous { durableChanges.removeAll(keepingCapacity: true) }
+            durableChanges.append(NotebookChangeSet(notebookID: id, url: store.url, session: changeSession,
+                sequence: changeSequence, previousCheckpoint: durableChanges.last?.commit.checkpoint,
+                contentRevision: contentRevision, commit: event))
+            if durableChanges.count > 32 { durableChanges.removeFirst() }
+        } else { durableChanges.removeAll() }
+        pendingScope = .viewport
         status = .saved
         if savedContentRevision != contentRevision { savedContentRevision = contentRevision }
         if !editedBlocks.isEmpty {
@@ -2003,6 +2036,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let zoom = canvas.zoomScale, center = boardCenter
         let start = ProcessInfo.processInfo.systemUptime
         let content = contentRevision
+        let scope = pendingScope
+        let pageLayout = pages
         let viewportOnly = base?.contentRevision == content
         let native = canvas.drawing
         let deferred = !isFocused
@@ -2019,7 +2054,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
             let started = ProcessInfo.processInfo.systemUptime
-            let result = Result<(ticket: JournalBase?, checkpoint: Bool), Error> {
+            let result = Result<(ticket: JournalBase?, checkpoint: Bool, change: NotebookChangeSet.Commit), Error> {
                 let expected = try sequence.expected()
                 if let base {
                     // A viewport save carries forward all committed suffix ink.
@@ -2032,7 +2067,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                         let ticket = sequence.advance(destination)
                             ? JournalBase(id: base.id, native: viewportOnly ? base.native : native,
                                           suffix: suffix, contentRevision: content) : nil
-                        return (ticket, false)
+                        // Only the writer has proved the full saved prefix is
+                        // unchanged. Never infer append geometry from a live
+                        // delegate callback or a mere difference in counts.
+                        let bounds = suffix.dropFirst(base.suffix.count).map(\.renderBounds)
+                        let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
+                        let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
+                        return (ticket, false, .init(before: expected, after: try? sequence.expected(),
+                                                    checkpoint: base.id, scope: delta))
                     }
                 }
                 var complete = snapshot
@@ -2043,7 +2085,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let hasVersion = sequence.advance(destination)
                 let ticket = deferred && hasVersion
                     ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
-                return (ticket, true)
+                return (ticket, true, .init(before: expected, after: try? sequence.expected(),
+                                             checkpoint: id, scope: scope))
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
@@ -2082,7 +2125,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 }
                 self.endBackgroundSave()
                 switch result {
-                case .success: self.saved()
+                case let .success(commit): self.saved(commit.change)
                 case let .failure(error): self.retry(error)
                 }
             }
@@ -2145,15 +2188,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // any queued completion without allowing that completion to restore
         // its older ticket after this serial write.
         do {
-            let (id, hasVersion) = try writes.sync {
-                let id = try store.save(snapshot, expected: saveSequence.expected())
-                return (id, saveSequence.advance(store))
+            let scope = pendingScope
+            let (id, hasVersion, change) = try writes.sync {
+                let expected = try saveSequence.expected()
+                let id = try store.save(snapshot, expected: expected)
+                let advanced = saveSequence.advance(store)
+                let change = NotebookChangeSet.Commit(before: expected, after: try? saveSequence.expected(),
+                                                       checkpoint: id, scope: scope)
+                return (id, advanced, change)
             }
             if !isFocused, hasVersion {
                 baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
             }
             lastCheckpoint = .now
-            saved()
+            saved(change)
             let destination = store
             writes.async { try? destination.archiveAutosave() }
         } catch { retry(error) }
