@@ -241,8 +241,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         first.inkHex == second.inkHex && abs(first.cgColor.alpha - second.cgColor.alpha) < 0.0001
     }
 
-    private func displayDrawing(_ source: PKDrawing) -> PKDrawing {
-        originalInk.removeAll(keepingCapacity: true)
+    private func displayDrawing(_ source: PKDrawing, remember: Bool = true) -> PKDrawing {
+        if remember { originalInk.removeAll(keepingCapacity: true) }
         guard darkPaper else { return source }
         var strokes = source.strokes
         var keys = Set<AppearanceKey>()
@@ -258,7 +258,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // The native display can make a black stroke look identical to a
             // real white one. Fall back to the true color for ambiguous paths.
             guard !ambiguous.contains(key), !color.isEqual(stroke.ink.color) else { continue }
-            originalInk[key] = stroke.ink
+            if remember { originalInk[key] = stroke.ink }
             strokes[i].ink = PKInk(stroke.ink.inkType, color: color)
         }
         return PKDrawing(strokes: strokes)

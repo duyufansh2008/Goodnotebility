@@ -301,6 +301,30 @@ extension Documents {
         }
     }
 
+    /// Persist a page anchor only for a selection wholly owned by one visible PDF page.
+    /// Mixed/free ink keeps its world bounds; overlapping blocks obey the export ownership rule.
+    static func questionPDFAnchor(_ drawing: PKDrawing, in blocks: [BoardBlock]) -> (block: String, page: Int, bounds: CGRect)? {
+        let strokes = drawing.strokes
+        guard let first = strokes.first else { return nil }
+        let extent = drawing.bounds
+        var above = [InkOccluder]()
+        for block in blocks.reversed() {
+            let overlay = InkOccluder(block)
+            defer { above.append(overlay) }
+            guard block.kind == .pdf, block.supportsMarkup, overlay.extent.intersects(extent),
+                  let layout = try? PageLayout(block), let page = layout.owner(of: first),
+                  let frame = layout.frames.first(where: { $0.index == page }) else { continue }
+            guard strokes.allSatisfy({ stroke in
+                let point = inkAnchor(stroke, useStart: layout.strip != nil)
+                return layout.owner(of: stroke) == page && !above.contains(where: { $0.obscures(stroke, at: point) })
+            }), let transform = try? layout.worldToPage(page, frame.rect) else { continue }
+            let local = drawing.transformed(using: transform).bounds
+            guard !local.isNull, !local.isEmpty, local.midX.isFinite, local.midY.isFinite else { return nil }
+            return (block.id, page, local)
+        }
+        return nil
+    }
+
     /// Match annotation export for rotated pages, continuous PDFs and page gutters.
     static func focusInk(_ block: BoardBlock, in drawing: PKDrawing, above: [BoardBlock] = [],
                          contains: (CGPoint) -> Bool = { _ in true }) -> IndexSet {

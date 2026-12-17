@@ -152,6 +152,7 @@ struct Destination {
     var bounds: CGRect?
     var pageCoordinates = false
     var recording: RecordingLocation?
+    var graphFormula: GraphFormulaLocation?
     var reviewInk = false
 }
 
