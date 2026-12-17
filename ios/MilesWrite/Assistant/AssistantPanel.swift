@@ -8,7 +8,7 @@ struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
     let boardID: String
-    let snapshot: () -> UIImage
+    let snapshot: () -> UIImage?
     let blocks: () -> [BoardBlock]
     let apply: (BoardBlock) -> Void
     @Binding var focus: TutorFocus?
@@ -102,7 +102,7 @@ struct AssistantPanel: View {
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
 
-    var body: some View {
+    private var panel: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -139,13 +139,25 @@ struct AssistantPanel: View {
                 }
         }
         .deskGlass(radius: 26)
+    }
+
+    var body: some View {
+        // A minimized panel keeps its session and requests, but no hidden
+        // controls, keyboard or transcript need to remain in the view tree.
+        ZStack {
+            if !minimized { panel }
+        }
         .onChange(of:minimized) { _,hidden in if hidden { dictation.cancel() } }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in dictation.cancel() }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { _ in dictation.cancel() }
         .onChange(of:focus?.id) { _,_ in
             clearPreview()
             pinScreenshot = false
-            refreshCapture()
+            preview = nil
+            capturedArea = nil
+            capturedBoard = nil
+            canvasDescription = ""
+            if showCapture { refreshCapture() }
         }
         .onChange(of:progressCount) { _,_ in showPreview() }
         .sheet(isPresented:$styleSheet) {
@@ -211,8 +223,9 @@ struct AssistantPanel: View {
                     fileName = draft.name
                     pages = draft.pages
                 }
+                // drawHierarchy(afterScreenUpdates: true) forces another
+                // layout during history restoration. Capture only on demand.
                 ready = true
-                refreshCapture()
                 if focus != nil { thread = TutorThread() }
                 if summoned && !didSummon {
                     didSummon = true
@@ -286,10 +299,21 @@ struct AssistantPanel: View {
         added = []
     }
 
+    private func openCapture() {
+        if !pinScreenshot || preview == nil { refreshCapture() }
+        showCapture = true
+    }
+
     private func refreshCapture() {
+        preview = focus?.image ?? snapshot()
+        guard preview != nil else {
+            capturedArea = nil
+            capturedBoard = nil
+            canvasDescription = ""
+            return
+        }
         capturedArea = focus == nil ? viewport() : nil
         capturedBoard = controller?.scene
-        preview = focus?.image ?? snapshot()
         if let focus {
             canvasDescription = focus.context
         } else { canvasDescription = inkContext() }
@@ -301,6 +325,7 @@ struct AssistantPanel: View {
                 if !textOnly, let preview {
                     Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 230)
                         .frame(maxWidth: .infinity)
+                        .accessibilityLabel("本次画面").accessibilityIdentifier("chat-review-image")
                 }
                 Section {
                     if focus == nil {
@@ -312,7 +337,7 @@ struct AssistantPanel: View {
                             Toggle("检索工作区资料", isOn: $inspect).disabled(!includeBoard)
                         }
                     } else {
-                        Button("切换到整个画面") { focus = nil; refreshCapture() }
+                        Button("切换到整个画面") { focus = nil }
                     }
                     Toggle("附带对话历史", isOn: $includeHistory)
                     Toggle("附带个人记忆和笔记", isOn: $includeMemory)
@@ -340,7 +365,7 @@ struct AssistantPanel: View {
                     }
                 }
             }.navigationTitle("本次提问").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("完成") { showCapture = false } }
+                .toolbar { Button("完成") { showCapture = false }.accessibilityIdentifier("chat-review-done") }
         }
     }
 
@@ -400,18 +425,19 @@ struct AssistantPanel: View {
     private var header: some View {
         HStack(spacing:2) {
             Button {
-                if focus == nil && !pinScreenshot { refreshCapture() }
-                showCapture = true
+                openCapture()
             } label: {
                 HStack(spacing:6) {
-                    if let preview, !textOnly {
+                    if let preview = preview ?? focus?.image, !textOnly {
                         Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
                             .clipShape(RoundedRectangle(cornerRadius:6))
+                    } else if !textOnly {
+                        Image(systemName: "viewfinder").frame(width: 28, height: 28)
                     }
                     Text(LocalizedStringKey(textOnly ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹"))
                         .font(.subheadline.weight(.medium)).lineLimit(1)
                 }.frame(minHeight:44)
-            }.accessibilityLabel("检查本次画面").disabled(request != nil)
+            }.accessibilityLabel("检查本次画面").accessibilityIdentifier("chat-capture").disabled(request != nil || !ready)
             Spacer(minLength:0)
             historyMenu.disabled(request != nil || !ready)
             if let expand {
@@ -421,7 +447,7 @@ struct AssistantPanel: View {
                 }.accessibilityLabel(LocalizedStringKey(expanded ? "恢复宽度" : "加宽助教"))
             }
             if let collapse {
-                Button(action:collapse) { Image(systemName:"minus").frame(width:44,height:44) }
+                Button(action:collapse) { Image(systemName:"minus").frame(width:44,height:44).contentShape(Rectangle()) }
                     .accessibilityLabel("收起助教").accessibilityIdentifier("chat-minimize")
             }
             Button {
@@ -518,7 +544,7 @@ struct AssistantPanel: View {
             }
             Button("本机学习", systemImage: "iphone") { offline = true }
             Button("学习笔记", systemImage: "bookmark") { openNotes("") }
-            Button("本次提问", systemImage: "slider.horizontal.3") { showCapture = true }
+            Button("本次提问", systemImage: "slider.horizontal.3", action: openCapture)
             Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
             Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
             if !thread.turns.isEmpty {
@@ -1289,28 +1315,26 @@ struct AssistantPanel: View {
 /// user has already tapped another answer, so compare the original instance.
 private final class TutorSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var current: UUID?
-    private let synthesizer = AVSpeechSynthesizer()
+    private var synthesizer: AVSpeechSynthesizer?
     private var active: AVSpeechUtterance?
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
 
     func read(_ text: String, id: UUID) {
         stop()
+        let voice = synthesizer ?? AVSpeechSynthesizer()
+        voice.delegate = self
+        synthesizer = voice
         let utterance = AVSpeechUtterance(string: text)
         let language = Tutor.language == "en" ? "en-US" : (Tutor.language == "zh-Hant" ? "zh-TW" : "zh-CN")
         utterance.voice = AVSpeechSynthesisVoice(language: language)
         active = utterance
         current = id
-        synthesizer.speak(utterance)
+        voice.speak(utterance)
     }
 
     func stop() {
         active = nil
         current = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        synthesizer?.stopSpeaking(at: .immediate)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

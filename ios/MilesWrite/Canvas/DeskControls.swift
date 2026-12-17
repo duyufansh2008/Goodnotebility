@@ -303,7 +303,7 @@ extension WritingDesk {
     private func tutor(in layout: DeskLayout) -> some View {
         TutorFrame(layout:layout, collapsed:tutorCollapsed, wide:tutorWide) {
             AssistantPanel(account: account, library: library, boardID: (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString,
-                              snapshot: { board.snapshot() }, blocks: { board.allBlocks }, apply: { item in
+                              snapshot: { board.tutorSnapshot() }, blocks: { board.allBlocks }, apply: { item in
                                   if board.isFocused, !board.blocks.contains(where: { $0.id == item.id }),
                                      board.allBlocks.contains(where: { $0.id == item.id }) { board.exitFocus() }
                                   board.apply(item)

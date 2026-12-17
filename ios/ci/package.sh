@@ -42,6 +42,8 @@ unzip -q "$work/package.ipa" -d "$work/inspect"
 app="$work/inspect/Payload/MilesWrite.app"
 plutil -lint "$app/Info.plist"
 [[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]]
+math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
+[[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]]
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == bar.miles.MilesWrite ]]
 [[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]]
 xcrun lipo "$app/MilesWrite" -verify_arch arm64

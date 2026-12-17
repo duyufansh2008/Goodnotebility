@@ -238,6 +238,15 @@ extension SettingsTests {
 }
 
 extension SettingsTests {
+    @MainActor
+    func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {
+        XCTAssertFalse(CanvasController.canCapture(.zero))
+        XCTAssertFalse(CanvasController.canCapture(.null))
+        XCTAssertFalse(CanvasController.canCapture(.infinite))
+        XCTAssertFalse(CanvasController.canCapture(CGRect(x: CGFloat.nan, y: 0, width: 400, height: 500)))
+        XCTAssertTrue(CanvasController.canCapture(CGRect(x: -1400, y: -800, width: 400, height: 500)))
+    }
+
     func testTutorLocalizedActionsAndConfirmation() throws {
         let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
                         "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",

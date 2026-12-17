@@ -1,3 +1,4 @@
+import CoreText
 import PDFKit
 import PencilKit
 import XCTest
@@ -707,5 +708,46 @@ extension DocsTests {
             XCTAssertEqual(canvas.drawing.strokes.count, 1)
             canvas.save()
         }
+    }
+}
+
+extension DocsTests {
+    @MainActor
+    func testRestoredTutorFormulasWithFontAlreadyRegistered() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("chat.plist")
+        let answer = #"A $x_1^2$ and $$\frac{a}{b}$$"#
+        let turn = TutorTurn(question: "Q", answer: answer, sources: [], output: nil)
+        try TutorArchive.store([TutorThread(turns: [turn])], url: url)
+
+        // Registration can also fail if another component already loaded this
+        // font. Never unregister a font the test did not register itself.
+        let file = try XCTUnwrap(TutorTextRenderer.mathFontURL(in: .main))
+        let provider = try XCTUnwrap(CGDataProvider(filename: file.path))
+        let font = try XCTUnwrap(CGFont(provider))
+        let registered = CTFontManagerRegisterGraphicsFont(font, nil)
+        defer { if registered { CTFontManagerUnregisterGraphicsFont(font, nil) } }
+        for _ in 0..<2 {
+            TutorTextRenderer.images.removeAllObjects()
+            let saved = try XCTUnwrap(TutorArchive.load(url).first?.turns.first?.answer)
+            XCTAssertEqual(saved, answer)
+            let value = TutorTextRenderer(source: saved, size: 17, color: .black).attributedText()
+            var count = 0
+            value.enumerateAttribute(.attachment, in: NSRange(location: 0, length: value.length)) { item, _, _ in
+                if let attachment = item as? NSTextAttachment {
+                    XCTAssertNotNil(attachment.image)
+                    count += 1
+                }
+            }
+            XCTAssertEqual(count, 2)
+        }
+    }
+
+    func testUnavailableTutorMathPreservesLiteralSource() {
+        let raw = #"\[\rule{2pt}{3pt} + x_1 + y_2\]"#
+        let value = TutorTextRenderer(source: raw, size: 17, color: .black).attributedText()
+        XCTAssertEqual(value.string, raw)
+        XCTAssertNil(TutorTextRenderer.mathFontURL(in: Bundle(for: DocsTests.self)))
     }
 }

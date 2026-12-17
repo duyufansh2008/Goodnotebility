@@ -1743,6 +1743,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
+    // During window changes the dock can outlive the drawing surface. Never
+    // ask UIKit or PencilKit to render an empty or non-finite viewport.
+    func tutorSnapshot() -> UIImage? {
+        guard isViewLoaded, view.window != nil, canvas.zoomScale.isFinite, canvas.zoomScale > 0,
+              Self.canCapture(view.bounds), Self.canCapture(visible) else { return nil }
+        return snapshot()
+    }
+
+    static func canCapture(_ rect: CGRect) -> Bool {
+        !rect.isNull && !rect.isInfinite && rect.width > 0 && rect.height > 0 &&
+            rect.minX.isFinite && rect.minY.isFinite && rect.maxX.isFinite && rect.maxY.isFinite
+    }
+
     func snapshot() -> UIImage {
         let bounds = view.bounds
         let format = UIGraphicsImageRendererFormat()
