@@ -29,6 +29,9 @@ struct AccountPanel: View {
             }
             Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
             ICloudBackupPanel(backup: iCloudBackup)
+            if NotebookMirror.configured && account.inAccountWorkspace && !account.isAdmin {
+                NotebookMirrorPanel(account: account, library: library).id(account.generation)
+            }
             if account.subject.isEmpty {
                 SettingsCard {
                     Toggle("Google Drive 画板同步", isOn: binding(.boards))
