@@ -26,7 +26,7 @@ class TestLanes(unittest.TestCase):
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')
         self.stub("xcrun", '''case "$1 $2" in
 "simctl list") printf '%s\\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-17-9":[{"name":"iPad","udid":"old"}],"com.apple.CoreSimulator.SimRuntime.iOS-17-10":[{"name":"iPad","udid":"preferred"}]}}';;
-"xcresulttool get") printf '{"result":"Passed","failedTests":0,"passedTests":%s}\\n' "${PASSES:-10}";;
+"xcresulttool get") printf '{"result":"Passed","failedTests":0,"passedTests":%s}\\n' "${PASSES:-8}";;
 *) echo "unexpected: $*" >&2; exit 9;;
 esac''')
         self.stub("xcodebuild", '''printf '%s\\n' "$@" > "$TRACE"
@@ -51,14 +51,14 @@ exit "${BUILD_EXIT:-0}"''')
         args = self.trace.read_text().splitlines()
         self.assertIn("platform=iOS Simulator,id=preferred", args)
         selectors = [arg for arg in args if arg.startswith("-only-testing:")]
-        self.assertEqual(len(set(selectors)), 10)
+        self.assertEqual(len(set(selectors)), 8)
         for selector in selectors:
             target, suite, method = selector.removeprefix("-only-testing:").split("/")
             self.assertEqual(target, "MilesWriteTests")
             self.assertIn(f"func {method}(", (CI.parent / target / f"{suite}.swift").read_text())
 
     def test_missing_tests_and_build_failure_cannot_turn_green(self):
-        for count in ["0", "9"]:
+        for count in ["0", "7"]:
             self.assertNotEqual(self.lane("smoke", PASSES=count).returncode, 0)
         self.assertNotEqual(self.lane("full", PASSES="0").returncode, 0)
         run = self.lane("full", BUILD_EXIT="65")
@@ -66,9 +66,17 @@ exit "${BUILD_EXIT:-0}"''')
         out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
         self.assertIn("build evidence", (self.root / out / "xcodebuild.log").read_text())
 
-    def test_full_has_no_selectors_and_invalid_mode_fails(self):
+    def test_live_ocr_not_part_of_the_release_gate(self):
+        test = "testLivePaddleModelsAndVerifiedCacheReuse"
+        self.assertIn(f"func {test}(", (CI.parent / "MilesWriteTests/SearchTests.swift").read_text())
+        selector = f"MilesWriteTests/SearchTests/{test}"
         self.assertEqual(self.lane("full", PASSES="100").returncode, 0)
-        self.assertNotIn("-only-testing", self.trace.read_text())
+        full = self.trace.read_text()
+        self.assertIn(f"-skip-testing:{selector}", full)
+        self.assertNotIn("-only-testing", full)
+        self.assertEqual(self.lane("ocr", PASSES="1").returncode, 0)
+        self.assertIn(f"-only-testing:{selector}", self.trace.read_text())
+        self.assertNotEqual(self.lane("ocr", PASSES="0").returncode, 0)
         self.assertNotEqual(self.lane("unknown").returncode, 0)
 
     def test_tag_requires_same_sha_trusted_main_and_executed_full_step(self):

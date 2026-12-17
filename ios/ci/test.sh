@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in smoke|full|preview) ;; *) echo "Usage: $0 [smoke|full|preview]" >&2; exit 2;; esac
+case "$suite" in smoke|full|preview|ocr) ;; *) echo "Usage: $0 [smoke|full|preview|ocr]" >&2; exit 2;; esac
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 bundle="$out/Test.xcresult"
@@ -19,28 +19,36 @@ device=$(xcrun simctl list devices available --json | jq -er '
 
 checks=()
 count=0
-if [[ "$suite" == smoke ]]; then
-  # Real save/reopen, queued writes, ink correction, PDF round-trip, conflict
-  # isolation, search invalidation, tutor consent and file interchange. No UI tour.
+live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
+case "$suite" in
+smoke)
+  # Release-critical and offline: real persistence, readable recovery, touch
+  # fidelity, sync conflict, local privacy, and portable notes.
   methods=(
     BoardTests/testFirstOpenThenSaveAndReopen
-    BoardTests/testSaveBeforeSwitchWinsAgainstQueuedSnapshot
-    BoardTests/testBrokenFileCannotBeOverwrittenByBackgroundSave
-    PencilTests/testRealSamplesKeepCorrectionsButExcludePredictions
+    BoardTests/testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk
+    BoardTests/testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes
     InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload
-    DocsTests/testPageInkRoundTripRotationGutterAndCorruptRollback
     CloudTests/testSimultaneousEditRequiresBoundExplicitDecision
-    SearchTests/testCacheReplacedOnAtomicSave
+    SearchTests/testWarmIndexRespectsRecordingAndArchivePrivacy
     TutorContextTests/testOverwriteRequiresSeparateConsent
-    InteropTests/testVersion5ReadAndRejectBrokenChunks
+    InteropTests/testChunkedArchiveRoundTripAndMalformedInput
   )
   count=${#methods[@]}
   for method in "${methods[@]}"; do checks+=("-only-testing:MilesWriteTests/$method"); done
-fi
+  ;;
+ocr)
+  checks=("-only-testing:$live_ocr")
+  count=1
+  ;;
+full|preview)
+  # Release does not depend on reaching a third-party CDN or downloading models.
+  checks=("-skip-testing:$live_ocr")
+  ;;
+esac
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
-# macOS /bin/bash 3.2 treats empty arrays as unbound under set -u.
-xcodebuild test ${checks[@]+"${checks[@]}"} -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+xcodebuild test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath build/TestData -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
 

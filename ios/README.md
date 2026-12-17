@@ -171,15 +171,16 @@ iOS 26 及以上可从普通图片的更多菜单进入「图片批注」。第�
 在带 iPad 模拟器的 macOS 上从仓库根目录运行以下命令。CI 使用 xcode-27 和 Xcode 27.1，模拟器选择脚本需要 jq。
 
 ```sh
-ios/ci/test.sh smoke   # 精选功能、无 UI 截图
-ios/ci/test.sh full    # 两个 XCTest target，含 UI 行为断言
-ios/ci/test.sh preview # 与 full 相同的测试，额外生成预览（只在需要时运行）
+ios/ci/test.sh smoke   # 8 个防止丢数据、隐私泄露或格式不兼容的 XCTest
+ios/ci/test.sh full    # 离线全量，含 UI 行为断言
+ios/ci/test.sh preview # 离线全量加展示附件
+ios/ci/test.sh ocr     # 可联网、有意验证真实 OCR 模型或下载时单独运行
 ios/ci/package.sh unsigned
 cd ios/build
 shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 ```
 
-每次只选择一种测试模式。结果保存在这次输出的 `ios/build/Tests.*/`，可在 Xcode 打开其中的 `Test.xcresult`。断言失败、没有测试实际通过或冒烟用例数量不符都会返回失败；CI 会上传失败日志和可用的结果包。正式预览生成附件和 iPad 截图，不用截图判定测试通过。
+每次只选择一种测试模式。维护者可在[测试审计清单](../docs/ios-test-audit.md)查到每项删、合、新增和降频所保留的覆盖。结果保存在这次输出的 `ios/build/Tests.*/`，可在 Xcode 打开其中的 `Test.xcresult`。断言失败、没有测试实际通过或冒烟用例数量不符都会返回失败；CI 会上传失败日志和可用的结果包。正式预览生成附件和 iPad 截图，不用截图判定测试通过。
 
 真机验证时请保留同一签名身份和应用标识。先用 Apple Pencil 快速写小字、长曲线，再交替使用双指缩放和单指平移，检查有无误触、断笔或视野跳动。打开单指书写后试画和撤销。移动视野至容易辨认的位置，切到后台再关闭并重启，确认笔迹、中心和倍率恢复。模拟器无法判断压感、落笔延迟或手掌防误触的实际体验。
 
@@ -187,7 +188,7 @@ shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 
 设备包使用 CocoaPods。运行 `ios/ci/package.sh` 时，在临时工程中为 GoogleSignIn 10.1.0 与 MLKitDigitalInkRecognition 8.0.0 解析同一套依赖，保留原工程的 SwiftPM 配置。直接打开原工程不含 Digital Ink，便于在没有对应 SDK 架构的环境中开发。
 
-- 同仓 PR 验证合并快照上的冒烟测试和设备编译；不让 fork PR 使用专用 Xcode runner。main 的 iOS 变更运行全套 XCTest。feature/write-ios 和 release/ios-* 分支运行全套测试并保留正式预览。分支推送的未签名 IPA 与校验文件保留 14 天。
+- 同仓 PR 验证合并快照上的冒烟测试和设备编译；不让 fork PR 使用专用 Xcode runner。main 的 iOS 变更运行完整离线 XCTest；真实 OCR 下载不作为分支及标签门槛。feature/write-ios 和 release/ios-* 分支运行全套测试并保留正式预览。分支推送的未签名 IPA 与校验文件保留 14 天。
 - 推送 ios-v* 标签将构建设备包并发布 IPA 和 SHA-256 校验文件。ios-v1.0.0 等纯数字版本为 GitHub 正式版，带后缀的标签为预发布版。只复用本工作流在 main 的成功 push 中对同一 commit 实际跑过的全套 XCTest；找不到证明（包括 API 不可用）就直接测试标签。发布同时要求当前标签的设备包通过。
 - 工作流进入默认分支后，可从 Actions 手动运行。默认不签名。若在 main 勾选 sign，工作流会自动签名并仅上传 Ad Hoc 构建产物，供描述文件中登记的设备使用。签名失败会终止任务。
 

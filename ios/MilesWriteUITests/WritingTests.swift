@@ -25,7 +25,6 @@ final class WritingTests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: end)
         let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
         XCTAssertTrue(ink.waitForExistence(timeout: 4))
-        print("STROKES_AFTER_DRAG", ink.value as? String ?? "missing")
         XCTAssertEqual(ink.value as? String, "1")
         let undo = app.buttons["undo-action"].firstMatch
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
@@ -44,17 +43,6 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 4), .completed)
         let magnification = Int(zoom.value as? String ?? "") ?? 0
         XCTAssertGreaterThan(magnification, 110)
-        print("ZOOM_AFTER_PINCH", magnification)
-        XCUIDevice.shared.press(.home)
-        app.terminate()
-        app.launch()
-        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
-        XCTAssertTrue(recent.waitForExistence(timeout: 12))
-        recent.tap()
-        XCTAssertTrue(ink.waitForExistence(timeout: 10))
-        XCTAssertEqual(Int(zoom.value as? String ?? ""), magnification)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
-
         // Use real UIKit input at the reported 13%, in addition to tests
         // that inject PKStroke values to exercise delegate ordering.
         for _ in 0..<6 {
@@ -70,6 +58,7 @@ final class WritingTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
+        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 12))
         recent.tap()
         XCTAssertTrue(ink.waitForExistence(timeout: 10))
