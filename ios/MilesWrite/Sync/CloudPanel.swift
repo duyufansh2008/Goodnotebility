@@ -9,6 +9,7 @@ struct AccountPanel: View {
     @State private var password = ""
     @State private var disconnecting = false
     @State private var deletionOwner: String?
+    @State private var appleScene = AppleSceneProbe.Reference()
     @State private var showingJournal = false
     @State private var recovering: CloudRecovery?
 
@@ -30,9 +31,15 @@ struct AccountPanel: View {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if CloudAccount.cloudAccountsEnabled {
-                Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+                Group {
+                    if !account.subject.isEmpty { signedIn }
+                    else if account.offersSignIn { signIn }
+                }.disabled(account.working)
             }
             ICloudBackupPanel(backup: iCloudBackup)
+            if CloudAccount.cloudAccountsEnabled && NotebookMirror.configured && account.inAccountWorkspace && !account.isAdmin {
+                NotebookMirrorPanel(account: account, library: library).id(account.generation)
+            }
             if CloudAccount.cloudAccountsEnabled && account.subject.isEmpty {
                 SettingsCard {
                     Toggle("Google Drive 画板同步", isOn: binding(.boards))
@@ -68,19 +75,32 @@ struct AccountPanel: View {
             }
             .interactiveDismissDisabled(account.working)
         }
+        .background(AppleSceneProbe(reference: appleScene).frame(width: 0, height: 0))
         .confirmationDialog("删除 Goodnotebility 账户？", isPresented: Binding(
             get: { deletionOwner != nil }, set: { if !$0 { deletionOwner = nil } }), titleVisibility: .visible,
             presenting: deletionOwner) { owner in
-                Button("确认并验证 Google 账户", role: .destructive) {
-                    deletionOwner = nil
-                    Task { await account.perform { try await account.deleteGoogleAccount(expected: owner) } }
+                if account.usesApple {
+                    Button("确认并验证 Apple 账户", role: .destructive) {
+                        deletionOwner = nil
+                        Task { await account.perform { try await account.deleteAppleAccount(expected: owner, anchor: appleScene.view?.window) } }
+                    }
+                } else {
+                    Button("确认并验证 Google 账户", role: .destructive) {
+                        deletionOwner = nil
+                        Task { await account.perform { try await account.deleteGoogleAccount(expected: owner) } }
+                    }
                 }
                 Button("取消", role: .cancel) { deletionOwner = nil }
             } message: { _ in
-                Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。")
+                if account.usesApple {
+                    Text("删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。")
+                } else {
+                    Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。")
+                }
             }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
         .onAppear { account.accountPanelVisible = true }
+        .task { await account.checkAppleAvailability() }
         .onDisappear { account.accountPanelVisible = false }
         .task { await account.perform { try await account.refresh() } }
         .onChange(of: account.subject) { _, _ in detail = nil }
@@ -90,6 +110,13 @@ struct AccountPanel: View {
 
     @ViewBuilder private var signIn: some View {
         SettingsCard("账户") {
+            if account.appleAvailable {
+                NativeAppleButton { window in
+                    Task { await account.perform { try await account.apple(anchor: window) } }
+                }.frame(height: 48).accessibilityIdentifier("settings-apple")
+                Text("Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             googleButton
             Text("使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -120,7 +147,7 @@ struct AccountPanel: View {
     @ViewBuilder private var signedIn: some View {
         SettingsCard {
             HStack {
-                Label(account.subject == "admin" ? String(localized: "管理员已登录") : "Google Drive",
+                Label(account.subject == "admin" ? String(localized: "管理员已登录") : (account.usesApple ? String(localized: "Apple 账户") : "Google Drive"),
                       systemImage: "person.crop.circle.badge.checkmark")
                     .font(.headline)
                 Spacer()
@@ -153,13 +180,15 @@ struct AccountPanel: View {
                     Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
                 }.accessibilityLabel("账户操作")
             }
-            if account.subject != "admin" && account.inAccountWorkspace {
+            if !account.usesApple && account.subject != "admin" && account.inAccountWorkspace {
                 Divider()
                 Toggle("Google Drive 画板同步", isOn: binding(.boards))
                     .accessibilityIdentifier("sync-all-boards")
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
+                Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 NotabilityButton(account: account, library: library)
                 if account.usesNativeGoogle {

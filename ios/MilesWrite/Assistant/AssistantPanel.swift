@@ -17,7 +17,8 @@ struct AssistantPanel: View {
     let annotate: (BoardBlock, CGRect) throws -> Void
     let drawing: () -> PKDrawing
     let viewport: () -> CGRect?
-    let insertHandout: ([BoardBlock], CGRect?) throws -> Void
+    let insertHandout: ([BoardBlock], CGRect?, CGRect?) throws -> Void
+    let studySurface: () -> TutorStudySurface?
     var summoned = false
     var close: (() -> Void)?
     var search: (() -> Void)?
@@ -114,6 +115,7 @@ struct AssistantPanel: View {
     @State private var interrupted = ""
     @State private var partialCitations = TutorCitationHistory()
     @State private var mediaSeconds: Double?
+    @State private var studySession: TutorStudySession?
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
 
@@ -187,9 +189,18 @@ struct AssistantPanel: View {
                 guard ready, !account.workspaceLocked, draft.generation == account.generation,
                       draft.board == boardID, draft.board == draftID, draft.workspace == library.workspace,
                       draft.book == library.current.id else { throw CloudFailure.identity }
-                try insertHandout(items, draft.turn.anchor)
+                try insertHandout(items, draft.turn.anchor, nil)
                 added.insert(draft.turn.id)
             }
+        }
+        .sheet(item: $studySession) { session in
+            TutorStudyPlan(session: session, current: { studyCurrent(session) }, blocks: blocks,
+                mayUseApple: { studyCurrent(session) && provider == .apple && OnDeviceTutor.status() == .ready },
+                openSource: locate.map { jump -> (String) -> Void in { id in jump(id, 0, nil) } },
+                place: { item in
+                    guard studyCurrent(session) else { throw CloudFailure.identity }
+                    try insertHandout([item], nil, session.surface.paper)
+                })
         }
         .sheet(isPresented: $offline) {
             TutorOfflineDesk(initial: message) { item in insert(item, nil) }
@@ -214,6 +225,7 @@ struct AssistantPanel: View {
             }
         }
         .task(id: boardID) {
+            studySession = nil
             ready = false
             cancel()
             resetTools()
@@ -257,6 +269,7 @@ struct AssistantPanel: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
             guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
+            studySession = nil
             cancel()
             delivery = TutorDelivery()
             interrupted = ""
@@ -281,7 +294,11 @@ struct AssistantPanel: View {
             guard (change.object as? String) == providerScope else { return }
             cancel()
         }
+        .onChange(of: library.canvasID) { _, _ in studySession = nil }
+        .onChange(of: library.workspace) { _, _ in studySession = nil }
+        .onChange(of: account.workspaceLocked) { _, locked in if locked { studySession = nil } }
         .onChange(of: account.generation) { _, _ in
+            studySession = nil
             cancel()
             explicitWeb = false
             contextRequested = false
@@ -397,7 +414,9 @@ struct AssistantPanel: View {
         NavigationStack {
             Form {
                 if appleSelected {
-                    Text("只处理本次文字。开启按需联网后，需要最新资料时可查一次公开来源；不会改用云端模型。")
+                    Text(LocalizedStringKey(appleSearchAvailable
+                        ? "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。"
+                        : "Apple 本机 · 只处理文字，不外发"))
                     if focus != nil { Button("移除圈选") { focus = nil } }
                 } else {
                     if !textOnly, let preview {
@@ -430,8 +449,9 @@ struct AssistantPanel: View {
                             if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
                         }
                     } footer: {
-                        Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
-                        Text(verbatim: destination)
+                        Text("允许查阅画板资料时，助教可收到目录及所需片段。原文件与音频留在本机。")
+                        if !destination.isEmpty { Text("发送给：\(destination)") }
+                        Text("外发前会核对接收方和资料范围，未获授权不会发送。")
                     }
                     if includeBoard && !textOnly && focus == nil {
                         Section("本画板资料") {
@@ -509,15 +529,32 @@ struct AssistantPanel: View {
         if appleSelected {
             preview = nil
             canvasDescription = ""
-            destination = String(localized: "Apple 本机模型")
-        } else if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "管理员默认模型") }
-        else if let profile = try? TutorVault.read(TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)) {
-            destination = (profile.base.host ?? "") + " · " + profile.assistant
+            destination = ""
+        } else if account.inAccountWorkspace && account.isAdmin {
+            destination = String(localized: "App 的助教服务")
+        } else if let profile = try? TutorVault.read(providerScope), let host = profile.base.host {
+            destination = host
             relayEnabled = profile.searchAccess?.enabled == true
             relayReady = relayEnabled && profile.searchAccess?.verification.method != nil &&
                 TutorPermissions.shared.webPermit(scope: providerScope,
                     receiver: TutorPermissions.relayWebReceiver(profile.base), existingConsent: relayEnabled) != nil
         } else { destination = "" }
+    }
+
+    private func studyCurrent(_ session: TutorStudySession) -> Bool {
+        studySession?.id == session.id && ready && request == nil && !account.workspaceLocked && account.generation == session.generation &&
+        library.workspace == session.workspace && activeWorkspace == session.workspace &&
+        activeBook == session.book && library.current.id == session.book && !library.current.archived &&
+        draftID == boardID && studySurface() == session.surface
+    }
+
+    private func openStudyPlan() {
+        guard ready, request == nil, !account.workspaceLocked, activeWorkspace == library.workspace,
+              activeBook == library.current.id, !library.current.archived, draftID == boardID,
+              let surface = studySurface(), let area = viewport() else { return }
+        let options = TutorStudySource.choices(in: blocks(), visible: area, paper: surface.paper)
+        studySession = TutorStudySession(generation: account.generation, workspace: library.workspace,
+                                        book: library.current.id, surface: surface, sources: options)
     }
 
     private var header: some View {
@@ -636,30 +673,35 @@ struct AssistantPanel: View {
 
     private var historyMenu: some View {
         Menu {
-            if let openQuestions { Button("题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
-            Button("错题本", systemImage: "book.closed") { practiceSheet = .library }
-            Button("个人记忆", systemImage: "person.crop.circle") {
-                do { memoryKey = try TutorRoute(account: account).memoryKey }
-                catch { errorText = error.localizedDescription; modelSettings = true }
-            }
-            Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
-                contextRequested = false
-                explicitWeb = true
-            }
-                .disabled(!pages.isEmpty)
-            Button("本机学习", systemImage: "iphone") { offline = true }
-            Button("学习笔记", systemImage: "bookmark") { openNotes("") }
-            Button("本次提问", systemImage: "slider.horizontal.3", action: openCapture)
-            Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
-            Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
-            if !thread.turns.isEmpty {
-                Button("导出对话", systemImage: "square.and.arrow.up") {
-                    do { share = TutorShare(url: try thread.export()) }
-                    catch { errorText = error.localizedDescription }
+            Section("对话") {
+                Button("本次提问资料", systemImage: "slider.horizontal.3", action: openCapture)
+                Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
+                    contextRequested = false
+                    explicitWeb = true
+                }.disabled(!pages.isEmpty)
+                Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
+                Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
+                if !thread.turns.isEmpty {
+                    Button("导出对话", systemImage: "square.and.arrow.up") {
+                        do { share = TutorShare(url: try thread.export()) }
+                        catch { errorText = error.localizedDescription }
+                    }
                 }
             }
-        } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }
-            .accessibilityLabel("历史对话")
+            Section("学习资料") {
+                Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
+                    .disabled(studySurface() == nil || account.workspaceLocked)
+                if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
+                Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
+                Button("个人记忆", systemImage: "person.crop.circle") {
+                    do { memoryKey = try TutorRoute(account: account).memoryKey }
+                    catch { errorText = error.localizedDescription; modelSettings = true }
+                }
+                Button("本机学习", systemImage: "iphone") { offline = true }
+                Button("学习笔记", systemImage: "bookmark") { openNotes("") }
+            }
+        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+            .accessibilityLabel("更多助教操作")
     }
 
     private func select(_ item: TutorThread) {
@@ -686,13 +728,15 @@ struct AssistantPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if thread.turns.isEmpty && request == nil && delivery.retry == nil {
-                        Button {
-                            send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
+                        if !appleSelected {
+                            Button {
+                                send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
                         } label: {
                             Label("讲解当前画面", systemImage: "arrow.up.right")
                                 .font(.body.weight(.medium)).frame(minHeight: 44)
-                        }.disabled(!ready)
-                        if destination.isEmpty {
+                            }.disabled(!ready)
+                        }
+                        if !appleSelected && destination.isEmpty {
                             Button("设置 AI 接口和模型") { modelSettings = true }
                         }
                         Text(LocalizedStringKey(appleSelected
@@ -938,7 +982,7 @@ struct AssistantPanel: View {
                 Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
                 Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request != nil)
                 ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
-            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 24, minHeight: 20) }
+            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
         }.font(.subheadline).buttonStyle(.bordered)
     }
 
@@ -947,10 +991,56 @@ struct AssistantPanel: View {
         catch { errorText = error.localizedDescription }
     }
 
+    // Mirrors the existing authorization-qualified route; this never grants permission or starts a request.
+    private var appleSearchAvailable: Bool {
+        guard appleSelected, !contextRequested, pages.isEmpty, focus == nil, attachment == nil else { return false }
+        let forced = explicitWeb || TutorWeb.command(message) != nil
+        return lookupIntent(query: message, forced: forced) != nil
+    }
+
+    private var sharingSummary: [String] {
+        // Public-tool routing sends only this question. Never describe the private
+        // context switches below as inputs to a search-only request.
+        if !contextRequested, pages.isEmpty,
+           (explicitWeb || TutorWeb.command(message) != nil ||
+            (relayEnabled && focus == nil && attachment == nil && !pinScreenshot && (selectedID == nil || textOnly))) {
+            return [String(localized: "仅文字")]
+        }
+        var items = [String(localized: "提问文字")]
+        if !textOnly {
+            if focus != nil { items.append(String(localized: "圈选笔迹")) }
+            else {
+                // This is a possible-scope disclosure, not a list of already produced images.
+                // A capture is attempted at send time; keep expensive PDF permission checks there.
+                items.append(String(localized: "画面"))
+                if includeBoard { items.append(String(localized: "允许查阅画板资料")) }
+            }
+        }
+        if !pages.isEmpty { items.append(String(localized: "所选附件")) }
+        if includeHistory, !thread.turns.isEmpty { items.append(String(localized: "对话历史")) }
+        if includeMemory { items.append(String(localized: "可用记忆与笔记")) }
+        return items
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !destination.isEmpty {
-                Text(verbatim: destination).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if appleSelected {
+                Button(action: openCapture) {
+                    Label(LocalizedStringKey(appleSearchAvailable ? "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。" : "Apple 本机 · 只处理文字，不外发"), systemImage: "iphone")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(request != nil)
+            } else if !destination.isEmpty {
+                Button(action: openCapture) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("发送给：\(destination)").font(.caption.weight(.semibold))
+                        Text("可能包含：\(sharingSummary.joined(separator: " · "))").font(.caption)
+                        Text("外发前核对授权").font(.caption2)
+                    }
+                    .foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(request != nil)
+                 .accessibilityHint("查看或调整本次提问的资料范围")
             }
             if !pages.isEmpty {
                 HStack {
@@ -989,8 +1079,8 @@ struct AssistantPanel: View {
                     Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
                 } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
                 .accessibilityLabel("选择附件").disabled(request != nil || textOnly || appleSelected)
-                TextField(LocalizedStringKey(appleSelected || relayEnabled && !contextRequested && focus == nil && pages.isEmpty || explicitWeb
-                    ? "输入文字问题" : "询问当前画面"), text: $message, axis: .vertical)
+                TextField(LocalizedStringKey(appleSelected || explicitWeb || (relayEnabled && !contextRequested && focus == nil && pages.isEmpty) ? "输入文字问题" : textOnly ? "输入问题" :
+                    focus == nil ? "询问笔记或输入问题" : "询问圈选内容"), text: $message, axis: .vertical)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("chat-input")
                     .onChange(of: message) { _, value in
