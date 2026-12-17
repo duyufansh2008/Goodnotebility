@@ -322,6 +322,107 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(tooLarge)
     }
 
+    @MainActor
+    func testLegacyRecoveryPairStillRestoresAsACopy() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let checkpoint = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: checkpoint)
+        let legacy = book.store.previousURL
+        try FileManager.default.copyItem(at: book.store.url, to: legacy)
+        try FileManager.default.copyItem(at: book.store.url.appendingPathExtension("ink"),
+                                         to: legacy.appendingPathExtension("ink"))
+        try library.recoverPrevious(book)
+        XCTAssertNotEqual(book.id, library.current.id)
+        XCTAssertEqual(try library.current.store.load().drawing.strokes.count, 2)
+    }
+
+    @MainActor
+    func testUnpublishedRecoverySlotCannotReplaceCompletePriorRevision() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let original = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: original)
+        try book.store.save(Board(zoom: 3))
+        let marker = book.store.previousURL.appendingPathExtension("slot")
+        let published = try XCTUnwrap(Data(contentsOf: marker).first)
+        XCTAssertEqual(published & 2, 2) // The published recovery generation requires its ink journal.
+        let inactive = book.store.previousURL.appendingPathExtension((published & 1) == 0 ? "1" : "0")
+        // Process killed after staging a base but before linking its tail and swapping the pointer.
+        try FileManager.default.linkItem(at: book.store.url, to: inactive)
+        XCTAssertEqual(try book.store.load().zoom, 3)
+        try library.recoverPrevious(book)
+        let copy = try library.current.store.load()
+        XCTAssertEqual(copy.zoom, 2)
+        XCTAssertEqual(copy.drawing.strokes.count, 2)
+        XCTAssertEqual(try book.store.load().zoom, 3)
+    }
+
+    @MainActor
+    func testPublishedRecoveryWithMissingRequiredInkFailsClosed() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let id = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: id)
+        try book.store.save(Board(zoom: 4))
+        let bits = try XCTUnwrap(Data(contentsOf: book.store.previousURL.appendingPathExtension("slot")).first)
+        let active = book.store.previousURL.appendingPathExtension(String(bits & 1))
+        try FileManager.default.removeItem(at: active.appendingPathExtension("ink"))
+        XCTAssertThrowsError(try library.recoverPrevious(book))
+        XCTAssertEqual(library.current.id, book.id)
+        XCTAssertEqual(try book.store.load().zoom, 4)
+    }
+
+    @MainActor
+    func testLateDriveInstallCannotAcknowledgeOrOverwriteAChangedJournal() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        try library.activate(subject: "revision-fixture")
+        let book = library.current
+        let (base, before) = try book.store.saveRevision(Board(drawing: sample()))
+        let local = try book.store.saveSuffix(sample().strokes, zoom: 3, center: .zero, base: base, expected: before)
+        let canvasBefore = library.canvasID
+        XCTAssertThrowsError(try library.installSync(Board(zoom: 5), title: "Stale", expected: book,
+                                                     reason: "merge", replacing: before)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        XCTAssertEqual(library.canvasID, canvasBefore)
+        XCTAssertEqual(library.current.name, book.name)
+        XCTAssertEqual(try book.store.journalFiles(), local)
+        XCTAssertEqual(try book.store.load().drawing.strokes.count, 2)
+        XCTAssertTrue(try library.revisions().isEmpty)
+    }
+
+    func testLateSaveReceiptNeverAdoptsAnotherWritersCheckpoint() throws {
+        let old = try store.saveRevision(Board(zoom: 2))
+        let next = try store.saveRevision(Board(zoom: 3), expected: old.files)
+        XCTAssertNotEqual(old.files, next.files)
+        XCTAssertThrowsError(try store.saveRevision(Board(zoom: 4), expected: old.files)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        XCTAssertEqual(try store.journalFiles(), next.files)
+        XCTAssertEqual(try store.load().zoom, 3)
+    }
+
+    func testTwoWritersFromOneObservedRevisionHaveOnlyOneWinner() async throws {
+        let destination = try XCTUnwrap(store)
+        let observed = try destination.saveRevision(Board()).files
+        let winners = try await withThrowingTaskGroup(of: CGFloat?.self) { group in
+            for zoom in [CGFloat(2), CGFloat(3)] {
+                group.addTask {
+                    do {
+                        _ = try destination.saveRevision(Board(zoom: zoom), expected: observed)
+                        return zoom
+                    } catch is BoardStore.SaveConflict { return nil }
+                }
+            }
+            var accepted: [CGFloat] = []
+            for try await result in group { if let result { accepted.append(result) } }
+            return accepted
+        }
+        XCTAssertEqual(winners.count, 1)
+        XCTAssertEqual(try destination.load().zoom, try XCTUnwrap(winners.first))
+    }
+
     func testFirstOpenThenSaveAndReopen() throws {
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
         try store.save(Board(drawing: sample(), zoom: 2, center: CGPoint(x: 2048, y: 2000)))

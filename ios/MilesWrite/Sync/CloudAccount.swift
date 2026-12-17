@@ -977,7 +977,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             let snapshot = try WebBoard.export(original, visible: .zero)
             let merge = try CloudMerge(pull: changes, base: checkpoint, title: book.name, snapshot: snapshot)
             let (board, title, next) = try merge.apply(to: original, choice: nil)
-            try library.installSync(board, title: title, expected: book, reason: "merge", active: false)
+            try library.installSync(board, title: title, expected: book, reason: "merge", active: false,
+                                    replacing: .init(base: local.base, suffix: local.suffix))
             try write(next, url: url)
             return
         }
@@ -1458,6 +1459,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             throw CloudFailure.conflict
         }
         let snapshot = try source.export()
+        let files = try library.current.store.journalFiles()
         let original = try library.current.store.load()
         let merge = try CloudMerge(pull: changes, base: checkpoint, title: source.title, snapshot: snapshot)
         // Compare item hashes, not the viewport. A pending save, failed write
@@ -1481,7 +1483,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         let (scene, title, next) = try merge.apply(to: original, choice: choice)
         try library.installSync(scene, title: title, expected: library.current,
-                                reason: merge.conflicts.isEmpty ? "merge" : "conflict")
+                                reason: merge.conflicts.isEmpty ? "merge" : "conflict", replacing: files)
         // The new controller reloads the installed native snapshot before
         // re-binding sync. A checkpoint failure replays the old cursor safely.
         try persist(next, url: url)

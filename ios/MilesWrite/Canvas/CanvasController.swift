@@ -15,12 +15,6 @@ private final class CanvasSaveSequence: @unchecked Sendable {
         guard let files else { throw BoardStore.SaveConflict() }
         return files
     }
-
-    @discardableResult
-    func advance(_ store: BoardStore) -> Bool {
-        files = try? store.journalFiles()
-        return files?.base != nil
-    }
 }
 
 @MainActor
@@ -2217,17 +2211,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                         ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix, origin: origin)
                         : nil
                     if let suffix {
-                        try destination.saveSuffix(suffix, zoom: zoom, center: center, base: base.id, expected: expected)
-                        let ticket = sequence.advance(destination)
-                            ? JournalBase(id: base.id, native: viewportOnly ? base.native : native,
-                                          suffix: suffix, contentRevision: content) : nil
+                        let after = try destination.saveSuffix(suffix, zoom: zoom, center: center,
+                                                               base: base.id, expected: expected)
+                        sequence.bind(after)
+                        let ticket = JournalBase(id: base.id, native: viewportOnly ? base.native : native,
+                                                 suffix: suffix, contentRevision: content)
                         // Only the writer has proved the full saved prefix is
                         // unchanged. Never infer append geometry from a live
                         // delegate callback or a mere difference in counts.
                         let bounds = suffix.dropFirst(base.suffix.count).map(\.renderBounds)
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
                         let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
-                        return (ticket, false, .init(before: expected, after: try? sequence.expected(),
+                        return (ticket, false, .init(before: expected, after: after,
                                                     checkpoint: base.id, scope: delta))
                     }
                 }
@@ -2235,11 +2230,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 if deferred {
                     complete.drawing = Self.canonicalInk(native, origin: origin, originalInk: palette)
                 }
-                let id = try destination.save(complete, expected: expected)
-                let hasVersion = sequence.advance(destination)
-                let ticket = deferred && hasVersion
+                let (id, after) = try destination.saveRevision(complete, expected: expected)
+                sequence.bind(after)
+                let ticket = deferred
                     ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
-                return (ticket, true, .init(before: expected, after: try? sequence.expected(),
+                return (ticket, true, .init(before: expected, after: after,
                                              checkpoint: id, scope: scope))
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
@@ -2285,7 +2280,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             // Acknowledge the atomic replacement without waiting for optional
             // history bookkeeping. Keep archiving on the same serial queue.
-            if case let .success(commit) = result, commit.checkpoint { try? destination.archiveAutosave() }
+            if case let .success(commit) = result, commit.checkpoint, let after = commit.change.after {
+                try? destination.archiveAutosave(expected: after)
+            }
         }
     }
 
@@ -2343,21 +2340,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // its older ticket after this serial write.
         do {
             let scope = pendingScope
-            let (id, hasVersion, change) = try writes.sync {
+            let (id, change) = try writes.sync {
                 let expected = try saveSequence.expected()
-                let id = try store.save(snapshot, expected: expected)
-                let advanced = saveSequence.advance(store)
-                let change = NotebookChangeSet.Commit(before: expected, after: try? saveSequence.expected(),
-                                                       checkpoint: id, scope: scope)
-                return (id, advanced, change)
+                let (id, after) = try store.saveRevision(snapshot, expected: expected)
+                saveSequence.bind(after)
+                let change = NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope)
+                return (id, change)
             }
-            if !isFocused, hasVersion {
+            if !isFocused {
                 baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
             }
             lastCheckpoint = .now
             saved(change)
             let destination = store
-            writes.async { try? destination.archiveAutosave() }
+            if let after = change.after { writes.async { try? destination.archiveAutosave(expected: after) } }
         } catch { retry(error) }
     }
 }

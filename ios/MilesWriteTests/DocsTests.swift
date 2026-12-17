@@ -492,12 +492,9 @@ extension DocsTests {
 extension DocsTests {
     @MainActor
     func testFocusEditsOriginalCanvasAndSavesAllFilesAndHiddenInk() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let store = BoardStore(url: url)
-        defer {
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.removeItem(at: store.previousURL)
-        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = BoardStore(url: folder.appending(path: "focus.mwpk"))
+        defer { try? FileManager.default.removeItem(at: folder) }
         let c = CanvasController(store: store)
         c.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         c.view.layoutIfNeeded()
