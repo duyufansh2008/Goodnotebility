@@ -19,6 +19,15 @@ const chat=createServer(async (req,res)=>{
   for await(const bytes of req)data+=bytes;
   context=JSON.parse(data);
   res.writeHead(200,{'Content-Type':'text/event-stream'});
+  if (context.tools.some(t=>t.function.name==='plot_graph')) {
+    res.write('data: '+JSON.stringify({type:'client_effect',name:'canvas.proposal',data:{kind:'plot_graph',graph:'{"series":[{"equation":"y=x^2"}]}'}})+'\n\n');
+  }
+  if (context.tools.some(t=>t.function.name==='canvas_plan')) {
+    res.write('data: '+JSON.stringify({type:'client_effect',name:'canvas.proposal',data:{kind:'canvas_plan',answer:'fixture',operations:[
+      {action:'highlight',target:'pdf:1:5',brush:'marker',width:0,color:'auto',box:[],value:'example'},
+      {action:'circle',target:'view',brush:'fountain',color:'#bb2211',width:2,box:[50,120,30,40],value:''}
+    ]}})+'\n\n');
+  }
   res.end('data: '+JSON.stringify({type:'thread.item.done',item:{type:'assistant_message',content:[{text:'fixture'}]}})+'\n\n');
 });
 try {
@@ -66,7 +75,11 @@ try {
       body:JSON.stringify({question:'explain',history:[],image,threadId:'ee798e01-fc55-4ee7-8562-4ad85731b3e1',
         canvasActions:true,protocol:'chatkit',...data})});
     const text=await response.text();
-    if(response.ok)assert.match(text,/fixture/);
+    if(response.ok){
+      assert.match(text,/fixture/);
+      if(data.intent==='plan')assert.match(text,/canvas_plan.*highlight.*circle/);
+      if(data.intent==='graph')assert.match(text,/plot_graph.*y=x\^2/);
+    }
     return response.status;
   }
   const board={items:[{ref:1,kind:'pdf',name:'example',pages:3}],total:1,reads:[{ref:1,page:1,text:'one'}]};

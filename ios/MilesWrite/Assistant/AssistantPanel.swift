@@ -47,6 +47,8 @@ struct AssistantPanel: View {
     @State private var showingPages = false
     @State private var source: BoardBlock?
     @StateObject private var speech = TutorSpeech()
+    @StateObject private var dictation = TutorDictation()
+    var minimized = false
     @State private var didSummon = false
 
     @Environment(\.dismiss) private var dismiss
@@ -137,6 +139,14 @@ struct AssistantPanel: View {
                 }
         }
         .deskGlass(radius: 26)
+        .onChange(of:minimized) { _,hidden in if hidden { dictation.cancel() } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in dictation.cancel() }
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { _ in dictation.cancel() }
+        .onChange(of:focus?.id) { _,_ in
+            clearPreview()
+            pinScreenshot = false
+            refreshCapture()
+        }
         .onChange(of:progressCount) { _,_ in showPreview() }
         .sheet(isPresented:$styleSheet) {
             TutorStyle(key:boardID,selection:focus?.ink,style:course) { course = $0 }
@@ -234,6 +244,7 @@ struct AssistantPanel: View {
             if !enabled && delivery.pending != nil { cancel() }
         }
         .onDisappear {
+            dictation.cancel()
             clearPreview()
             cancel()
             let wasFocused = focus != nil
@@ -248,6 +259,7 @@ struct AssistantPanel: View {
     }
 
     private func resetTools() {
+        dictation.cancel()
         clearPreview()
         receipt = nil
         course = TutorNotebookStyle()
@@ -524,6 +536,7 @@ struct AssistantPanel: View {
         clearPreview()
         receipt = nil
         speech.stop()
+        dictation.cancel()
         thread = item
         interrupted = ""
         following = true
@@ -797,6 +810,16 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
+            if dictation.active {
+                HStack {
+                    if dictation.listening { Image(systemName:"waveform").foregroundStyle(.red) }
+                    else { ProgressView().controlSize(.small) }
+                    Text(dictation.caption.isEmpty ? String(localized:"本机语音输入") : dictation.caption)
+                        .font(.caption).lineLimit(3)
+                    Spacer()
+                    Button("取消") { dictation.cancel() }
+                }
+            }
             HStack(alignment: .bottom) {
                 Menu {
                     Button("选择附件", systemImage: "folder") { picking = true }
@@ -810,12 +833,27 @@ struct AssistantPanel: View {
                     .onChange(of: message) { _, value in
                         if value.utf16.count > 2_000 { message = value.tutorLimit(2_000) }
                     }
+                if let controller, request == nil {
+                    Button {
+                        if dictation.listening { dictation.finish() }
+                        else if !dictation.active {
+                            speech.stop()
+                            dictation.begin(controller.voice,completion:{ text in
+                                message = (message + (message.isEmpty ? "" : " ") + text).tutorLimit(2000)
+                            },failed:{ errorText = $0 })
+                        }
+                    } label: {
+                        Image(systemName:dictation.listening ? "stop.fill" : "mic")
+                            .foregroundStyle(dictation.listening ? Color.red : Color.accentColor).frame(width:36,height:44)
+                    }.disabled(dictation.active && !dictation.listening)
+                    .accessibilityLabel(LocalizedStringKey(dictation.listening ? "停止" : "本机语音输入"))
+                }
                 if request != nil {
                     Button { cancel() } label: { Image(systemName: "stop.circle.fill").font(.title).frame(width: 40, height: 44) }
                         .accessibilityLabel("停止").accessibilityIdentifier("chat-stop")
                 } else {
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 40, height: 44) }
-                        .accessibilityLabel("发送").accessibilityIdentifier("chat-send").disabled(!ready || (message.tutorTrim.isEmpty && pages.isEmpty))
+                        .accessibilityLabel("发送").accessibilityIdentifier("chat-send").disabled(dictation.active || !ready || (message.tutorTrim.isEmpty && pages.isEmpty))
                 }
             }
         }
@@ -921,7 +959,7 @@ struct AssistantPanel: View {
     }
 
     private func send(input: TutorInput? = nil) {
-        guard ready, request == nil, activeBook == library.current.id,
+        guard ready, !dictation.active, request == nil, activeBook == library.current.id,
               activeWorkspace == library.workspace, draftID == boardID else { return }
         if input == nil, let item = attachment, !pages.isEmpty {
             let requested = TutorSources.requestedPages(message)
@@ -993,6 +1031,8 @@ struct AssistantPanel: View {
         let drawingRequest = chosen == .graph
         let wantsTool = drawingRequest || chosen == .plan
         let seed = sourceGraph?.mathGraph ?? previousGraph ?? MathGraph()
+        let canReviseGraph = sourceGraph != nil && !["新画","另画","另外画","新图","另一张","another graph","new graph"]
+            .contains(where:{ question.lowercased().contains($0) })
         let collect = includePractice && !drawingRequest && QuestionIntake.enabled(context)
         let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         start("正在读取当前画面") {
@@ -1076,7 +1116,7 @@ struct AssistantPanel: View {
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
                 var body: TutorJSON = ["question": outgoing.prompt, "language": Tutor.language,
                     "nativeTutor":2, "intent":chosen.rawValue,"interactive":intent.interactive,"collect":summarize,
-                    "modeRules":intent.directive, "tutorMode":mode, "retryTools":retryTools,
+                    "modeRules":intent.directive, "tutorMode":intent.hintOnly ? "只给提示" : mode, "retryTools":retryTools,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if let picture { body["image"] = picture }
@@ -1088,7 +1128,7 @@ struct AssistantPanel: View {
                 var combined = retained
                 let labels = try combined.merge(catalog)
                 let citations = combined
-                let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
+                var reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
                     if !wantsTool && !progress.tutorTrim.hasPrefix("{") && !Task.isCancelled && delivery.pending?.id == outgoing.id {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
                         let visible = catalog.citedAnswer(TutorFocus.clean(progress), labels: labels)
@@ -1111,6 +1151,9 @@ struct AssistantPanel: View {
                         status = "正在查看资料"
                         continue
                     }
+                }
+                if drawingRequest && reply.proposal == nil, let local = GraphTutor.literal(question) {
+                    reply = try TutorStream.external(text:"",proposal:["kind":"plot_graph","graph":local])
                 }
                 if wantsTool && reply.proposal == nil && !retryTools && rounds < 5 {
                     retryTools = true
@@ -1138,7 +1181,14 @@ struct AssistantPanel: View {
                         var planner = TutorPlanner(base:original,focus:selection,catalog:catalog,capture:capture,
                             previous:useHistory && includeBoard && !textOnly ? receipt : nil,
                             source:sourceGraph,alphabet:course.alphabet,accent:course.accent)
-                        let proposal = try planner.build(id:outgoing.id,steps:steps,seed:seed,revise:isPlot)
+                        if catalog.recognize && imageOCR && !lowPower {
+                            try await planner.readScans(for:steps)
+                            try Task.checkCancellation()
+                            try route.check(account)
+                            guard delivery.pending?.id == outgoing.id, context == library.workspace,
+                                  current.id == library.current.id, catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
+                        }
+                        let proposal = try planner.build(id:outgoing.id,steps:steps,seed:seed,revise:isPlot && canReviseGraph)
                         staged = proposal
                         output = proposal.graph
                         var notes = proposal.parts.map(\.note).filter { !$0.isEmpty }

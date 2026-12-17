@@ -6,6 +6,7 @@ struct TutorIntent {
     enum Route: String { case auto, explain, graph, plan }
     let route: Route
     let interactive: Bool
+    let hintOnly: Bool
     let directive: String
 
     init(_ question: String, continuing: Bool, mode: String = "自动") {
@@ -17,7 +18,8 @@ struct TutorIntent {
         func has(_ words: [String]) -> Bool { words.contains { s.contains($0) } }
         func matches(_ pattern: String) -> Bool { q.range(of: pattern, options: .regularExpression) != nil }
         let noAction = matches(#"(?:别|別|不(?:要|用|必|准|需|想|需要)?|无需|無需|禁止|避免)(?:再|给我|幫我|帮我|自动|自動|直接|去|动手|用.{1,8})?(?:画|畫|绘|繪|作图|作圖|拉直|标|標|圈|批注|批註|写|寫|改|删|刪|擦|动|動|操作|调用|調用)|只(?:要|需)?(?:讲|講|解释|解釋|回答|說明|说明|给提示|給提示|用文字)|\b(?:don't|do not|never|without|no)\s+(?:\w+\s+){0,2}(?:draw|plot|graph|mark|highlight|edit|write|erase|straighten|annotate)\w*|\b(?:just|only)\s+(?:explain|answer|describe)"#)
-        let hint = mode == "只给提示" || has(["只提示","别告诉我答案","不要给答案","先给思路","只給提示","hintonly","onlyahint","justahint"])
+        let hint = mode == "只给提示" || has(["只提示","只给提示","别告诉我答案","不要给答案","先给思路","先給思路","只給提示","hintonly","onlyahint","justahint"])
+        hintOnly = hint
         let mark = has(["圈出","圈起","圆圈","圓圈","画圈","畫圈","标出原文","標出原文","划线","劃線","下划线","底線","荧光","螢光","钢笔","鋼筆","铅笔","鉛筆","单线笔","單線筆","批注","批註","高亮","擦掉","擦除","套索","整理笔迹","整理筆跡","手写一","手寫一","highlight","underline","annotate","circlearound","circlethestep","erasethe","handwrite"])
         let visual = has(["思维导图","思維導圖","关系图","關係圖","流程图","流程圖","时间轴","時間軸","受力图","受力圖","电路图","電路圖","分子结构图","分子結構圖","统计图","統計圖","柱状图","柱狀圖","辅助线","輔助線","示意图","示意圖","mindmap","flowchart","timeline","freebodydiagram","barchart"])
         let verb = has(["画","畫","绘制","繪製","作图","作圖","生成","做一张","做一張","制作","製作","整理草图","整理草圖","拉直","校直","规整","規整","可视化","可視化","straighten","visualize","graphof"]) || matches(#"\b(draw|plot|graph|sketch|diagram|make|create|show|illustrate)\b"#)
@@ -27,11 +29,14 @@ struct TutorIntent {
         if noAction || hint || mode == "仅讲解" || mode == "引导思考" || how && !has(["并画","並畫","帮我画","幫我畫","anddraw"]) {
             route = .explain
         } else if mark || visual && verb || mode == "智能批注" || mode == "逐步板书" || mode == "整理笔记" ||
-            has(["对齐","對齊","取消组合","取消組合","组合笔迹","移到","移动选","移动这","放大选","缩小选","复制选","删除选","画箭头","畫箭頭","波浪线","上一条批注","刚才的批注","新建一页","新建一頁","alignthese","movethis","groupthese","eraseselection"]) {
+            has(["对齐","對齊","取消组合","取消組合","组合笔迹","移到","移动选","移动这","放大选","缩小选","复制选","删除选","画箭头","畫箭頭","波浪线","上一条批注","刚才的批注","请标记","标记重点","做成图表","做成表格","整理成表","画一个表","做成翻卡","做成卡片","帮我排版","复制这","拆散组合","移开这","改成红色","新建一页","新建一頁","alignthese","movethis","groupthese","eraseselection"]) {
             route = .plan
         } else if mode == "数学作图" || verb && math || revise || has(["作图","作圖","画图","畫圖","绘图","繪圖"]) || matches(#"\bplot\s+"#) ||
             (has(["整理"]) && has(["草图","草圖"])) {
             route = .graph
+        } else if has(["帮我画","幫我畫","请画","請畫","给我画","給我畫","绘制","繪製","画一个","画一张","画一幅","画出","畫出","作一张图","drawa","sketchme"]) ||
+                    matches(#"^(?:画|畫|draw\b|sketch\b)"#) {
+            route = .plan
         } else { route = .auto }
 
         interactive = !hint && (mode == "考试复习" || has(["练习","練習","翻卡","互动","互動","交互","测验","測驗","quiz","flashcard","interactive","滑杆","滑桿"]))

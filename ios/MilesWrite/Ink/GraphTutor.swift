@@ -17,6 +17,20 @@ enum GraphTutor {
         TutorIntent(text, continuing: continuing).route == .graph
     }
 
+    /// A local, checked route for an exact equation if a provider returns prose.
+    /// Never guess how to transform a previous graph or transcribe an image.
+    static func literal(_ question: String) -> String? {
+        let raw = question.lowercased().replacingOccurrences(of:" ",with:"")
+            .replacingOccurrences(of:"²",with:"^2").replacingOccurrences(of:"³",with:"^3")
+            .replacingOccurrences(of:"＝",with:"=").replacingOccurrences(of:"−",with:"-")
+        guard raw.count <= 128, let prefix = raw.range(of:#"^(?:请|請)?(?:帮我|幫我|给我|給我)?(?:画出|畫出|画|畫|绘制|繪製|plot|draw|graph)(?:函数|函數)?"#,options:.regularExpression) else { return nil }
+        let expression = String(raw[prefix.upperBound...]).trimmingCharacters(in:CharacterSet(charactersIn:"。！？!?"))
+        guard expression.hasPrefix("y=") || expression.hasPrefix("f(x)=") || expression.hasPrefix("x="),
+              (try? GraphRule(expression)) != nil,
+              let data = try? JSONSerialization.data(withJSONObject:["series":[["equation":expression]]]) else { return nil }
+        return String(decoding:data,as:UTF8.self)
+    }
+
     static func context(_ graph: MathGraph) -> String {
         graph.tutorPayload().text
     }
@@ -37,6 +51,7 @@ enum GraphTutor {
         let reply = try await Tutor.stream(account: account, route: route, body: body) { _ in }
         try route.check(account)
         if !explain, let spec = reply.proposal?["graph"] as? String { return spec }
+        if !explain, reply.proposal == nil, let exact = literal(prompt) { return exact }
         guard reply.proposal == nil else { throw TutorError("请重试，助教未返回可编辑图形。") }
         return reply.answer
     }

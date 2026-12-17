@@ -113,10 +113,12 @@ struct TutorPlanner {
     let source: BoardBlock?
     let alphabet: [String:[[CGPoint]]]
     let accent: String
+    private var scanned = [String:[String:[CGRect]]]()
     private var pages: NotePages?
     private var sheet: Int
     private var occupied: [CGRect]
     private var cursor: CGPoint
+    private var illustration: CGRect?
     private var serial = 0
     private let epoch = Date()
     private var transformed = [Int:PKStroke]()
@@ -146,6 +148,7 @@ struct TutorPlanner {
 
     private mutating func appendSheet() throws {
         guard var next = pages, next.sheets.count < NotePages.limit else { throw TutorError("请在分页笔记中添加新页。") }
+        illustration = nil
         sheet = next.sheets.count
         next.sheets.append(NotePages.Sheet(pattern:next.pattern(sheet)))
         cursor = next.frame(sheet).insetBy(dx:32,dy:32).origin
@@ -267,14 +270,32 @@ struct TutorPlanner {
         return item
     }
 
+    mutating func readScans(for steps: [TutorStep]) async throws {
+        for step in steps where step.valid && step.target.hasPrefix("pdf:") && !step.value.isEmpty && scanned[step.target] == nil {
+            guard scanned.count < 2 else { break }
+            let item = try reference(step)
+            guard item.kind == .pdf, let data = item.data, let page = Int(step.target.split(separator:":").last ?? "") else { continue }
+            scanned[step.target] = (try? await BoardSearchIndex.tutorLines(data,page:page-1)) ?? [:]
+            try Task.checkCancellation()
+        }
+    }
+
     private func pdf(_ step: TutorStep) throws -> ([CGRect],CGAffineTransform) {
         let file = try reference(step)
         guard file.kind == .pdf, let number = Int(step.target.split(separator:":").last ?? ""),
               let pdf = try? Documents.document(file.data), let page = pdf.page(at:number-1),
               let map = Documents.tutorTransform(page:number-1,in:file) else { throw TutorError("请先打开要标注的原页。") }
         let rect = CGRect(origin:.zero,size:Documents.pageSize(page))
-        if !step.box.isEmpty { return ([step.rect(in:rect)],map) }
+        guard rect.width > 0, rect.height > 0, rect.width <= 32768, rect.height <= 32768 else { throw TutorError() }
+        let quoteActions: Set<TutorStep.Action> = [.highlight,.circle,.underline,.double,.dash,.wave,.rectangle]
+        if !step.box.isEmpty && (!quoteActions.contains(step.action) || step.value.tutorTrim.isEmpty) {
+            return ([step.rect(in:rect)],map)
+        }
+        guard quoteActions.contains(step.action) else { throw TutorError("请先读取目标页，再进行标注。") }
         let quote = step.value.tutorTrim
+        if !quote.isEmpty, let matches = scanned[step.target]?[quote], matches.count == 1 {
+            return (matches,map)
+        }
         guard !quote.isEmpty, let text = page.string as NSString?, let ref = page.pageRef else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。") }
         let match = text.range(of:quote)
         guard match.location != NSNotFound, match == text.range(of:quote,options:.backwards),
@@ -289,7 +310,13 @@ struct TutorPlanner {
     private mutating func anchor(_ step: TutorStep, size: CGSize) throws -> CGRect {
         let rect: CGRect
         switch step.target {
-        case "new": rect = try free(size)
+        case "new":
+            if step.box.isEmpty { rect = try free(size) }
+            else {
+                if illustration == nil { illustration = try free(CGSize(width:640,height:440)) }
+                guard let illustration else { throw TutorError() }
+                rect = illustration
+            }
         case "view":
             guard let capture, !step.box.isEmpty else { throw TutorError() }
             rect = capture
@@ -357,7 +384,12 @@ struct TutorPlanner {
         default:
             let nib = try TutorNib(step,height:24,accent:accent)
             let boxes: [CGRect], map: CGAffineTransform
-            if step.target.hasPrefix("pdf:") { (boxes,map) = try pdf(step) }
+            if step.target.hasPrefix("pdf:") {
+                (boxes,map) = try pdf(step)
+                if scanned[step.target]?[step.value.tutorTrim] != nil {
+                    part.note = String(localized:"扫描页按本机识别结果定位，请核对标注。")
+                }
+            }
             else {
                 let tall = [.rectangle,.triangle,.circle,.path,.brace].contains(step.action)
                 boxes = [try anchor(step,size:CGSize(width:tall ? 260 : 420,height:tall ? 156 : 46))]
@@ -387,10 +419,16 @@ struct TutorPlanner {
     mutating func build(id: UUID, steps: [TutorStep], seed: MathGraph, revise: Bool) throws -> TutorDraft {
         guard (1...24).contains(steps.count), steps.allSatisfy(\.valid) else { throw TutorError() }
         var parts = [TutorPart]()
+        var graphs = 0
+        var points = 0
         for step in steps {
+            if step.action == .graph { graphs += 1 }
+            guard graphs <= 4 else { throw TutorError("请减少一次板书的内容。") }
             var part = try make(step,seed:seed,revise:revise && steps.count == 1)
+            points += part.ink.reduce(0) { $0 + $1.path.count }
+            guard points <= 160000 else { throw TutorError("请减少一次板书的内容。") }
             let box = part.bounds
-            guard !box.isEmpty, box.minX >= 0, box.minY >= 0, box.maxX < 1e8, box.maxY < 1e8 else { throw TutorError("请先留出一块空白区域。") }
+            guard part.objects.allSatisfy(\.valid), !box.isEmpty, box.minX >= 0, box.minY >= 0, box.maxX < 1e8, box.maxY < 1e8 else { throw TutorError("请先留出一块空白区域。") }
             if let paper = pages {
                 for b in part.objects.map(\.canvasBounds) + part.ink.map(\.renderBounds) {
                     let index = paper.index(b.midY)
@@ -399,7 +437,7 @@ struct TutorPlanner {
                 }
             }
             part.page = pages
-            occupied.append(box)
+            if step.action != .newPage { occupied.append(box) }
             parts.append(part)
         }
         return TutorDraft(id:id,original:base,parts:parts)

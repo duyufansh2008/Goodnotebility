@@ -119,9 +119,10 @@ async function handle(req,res){
       if(v2){
         const reads=available.filter(t=>['inspect','read_pages','search'].includes(t.function.name));
         const selected=intent==='graph'?nativeTools.slice(0,1):intent==='plan'?nativeTools.slice(1):nativeTools;
-        available=responding?[]:intent==='explain'?reads:
+        const repairing=data.retryTools===true && (intent==='plan' || intent==='graph');
+        available=responding?[]:repairing?selected:intent==='explain'?reads:
           intent==='auto'?[...available,...selected]:[...reads,...selected];
-        guidance=[nativePrompts.core,permittedUse,tutorLanguage(language),
+        guidance=[nativePrompts.core,permittedUse,tutorLanguage(language),nativePrompts.subjects,
           typeof data.tutorMode==='string' && Object.hasOwn(nativeModes,data.tutorMode)?nativeModes[data.tutorMode]:'',
           data.image?'':"No canvas screenshot. Images are attachments and inspected sources only.",
           context?boardInstructions:'',study?studyInstructions:'',

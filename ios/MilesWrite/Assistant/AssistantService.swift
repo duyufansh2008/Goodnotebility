@@ -806,7 +806,8 @@ extension TutorProvider {
                    var messages = message["messages"] as? [TutorJSON], !messages.isEmpty {
                     let names = TutorStep.Action.allCases.map(\.rawValue).joined(separator: ",")
                     messages[0]["content"] = (messages[0]["content"] as? String ?? "") + "\n" +
-                        (TutorCompletion.prompts["fallback"] ?? "") + "\n" + names
+                        (TutorCompletion.prompts["fallback"] ?? "") + "\n" + names +
+                        "\nEvery step requires all seven fields. Example: {\"action\":\"circle\",\"target\":\"row:1\",\"brush\":\"fountain\",\"color\":\"auto\",\"width\":0,\"box\":[],\"value\":\"\"}"
                     message["messages"] = messages
                 }
             } catch TutorCompatibility.streaming where stream {

@@ -770,3 +770,50 @@ extension PencilTests {
         }
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testTutorPlanUsesNativeInkAndPreservesLaterPencilWork() throws {
+        let center = CGPoint(x:520,y:480)
+        let initial = mark(center,PKInk(.pen,color:.black))
+        var board = Board(drawing:PKDrawing(strokes:[initial]),center:center)
+        let focus = try XCTUnwrap(TutorFocus(board.drawing))
+        var planner = TutorPlanner(base:board,focus:focus,catalog:TutorCatalog([]),capture:nil,
+            previous:nil,source:nil,alphabet:[:],accent:"#FF1122")
+        let steps = [TutorStep(action:.highlight,target:"selection"),
+                     TutorStep(action:.circle,target:"row:1",brush:"fountain"),
+                     TutorStep(action:.handwriting,target:"new",brush:"pencil",value:"x=2")]
+        let plan = try planner.build(id:UUID(),steps:steps,seed:MathGraph(),revise:false)
+        let preview = try plan.result(board,count:2)
+        XCTAssertEqual(preview.drawing.strokes[1].ink.inkType,.marker)
+        XCTAssertEqual(preview.drawing.strokes[2].ink.inkType,.fountainPen)
+        let applied = try plan.result(board,count:3)
+        XCTAssertEqual(applied.drawing.strokes.last?.ink.inkType,.pencil)
+        let receipt = TutorReceipt(before:board,after:applied,parts:plan.parts)
+        var later = applied
+        let extra = mark(CGPoint(x:610,y:800),PKInk(.pen,color:.purple))
+        later.drawing = PKDrawing(strokes:later.drawing.strokes + [extra])
+        let restored = try receipt.restoring(later)
+        XCTAssertEqual(restored.drawing.strokes.map(\.groupKey),[initial.groupKey,extra.groupKey])
+        board.drawing = PKDrawing(strokes:[extra])
+        XCTAssertThrowsError(try plan.result(board,count:3))
+        XCTAssertThrowsError(try receipt.restoring(board))
+    }
+
+    @MainActor
+    func testTutorIllustrationSharedSpaceAndPageOrder() throws {
+        var planner = TutorPlanner(base:Board.notebook(),focus:nil,catalog:TutorCatalog([]),capture:nil,
+            previous:nil,source:nil,alphabet:[:],accent:"#2255FF")
+        let plan = try planner.build(id:UUID(),steps:[
+            TutorStep(action:.newPage,target:"new"),
+            TutorStep(action:.rectangle,target:"new",box:[0,0,300,200]),
+            TutorStep(action:.arrow,target:"new",box:[350,0,300,200])
+        ],seed:MathGraph(),revise:false)
+        XCTAssertEqual(plan.parts.last?.page?.sheets.count,2)
+        XCTAssertEqual(plan.parts[1].bounds.midY,plan.parts[2].bounds.midY,accuracy:3)
+        XCTAssertGreaterThan(plan.parts[2].bounds.minX,plan.parts[1].bounds.maxX)
+        XCTAssertNotNil(GraphTutor.literal("请画出 y=x²"))
+        XCTAssertNil(GraphTutor.literal("不要画 y=x²"))
+        XCTAssertNil(GraphTutor.literal("画 y=x² 并右移两格"))
+    }
+}

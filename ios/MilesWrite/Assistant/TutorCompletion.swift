@@ -17,6 +17,7 @@ struct TutorCompletion {
     static func guidance(_ body: TutorJSON) -> String {
         let intent = body["intent"] as? String ?? "auto"
         var parts = [prompts["core"], body["modeRules"] as? String]
+        if intent == "explain" { parts.append("Only explain or clarify. Do not draw or modify the board.") }
         if intent != "explain" {
             parts.append(prompts["tools"])
             parts.append(prompts["graph"])
@@ -53,6 +54,9 @@ struct TutorCompletion {
         }
         return definitions.filter { definition in
             guard let name = (definition["function"] as? TutorJSON)?["name"] as? String else { return false }
+            if native, body["retryTools"] as? Bool == true, ["graph","plan"].contains(intent) {
+                return name == (intent == "graph" ? "plot_graph" : "canvas_plan")
+            }
             if native && intent != "auto" && !["search","inspect","read_pages"].contains(name) {
                 return (name == "plot_graph" && intent == "graph") || (name == "canvas_plan" && intent == "plan")
             }

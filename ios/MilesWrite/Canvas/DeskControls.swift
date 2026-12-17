@@ -330,7 +330,7 @@ extension WritingDesk {
                                   graphLaunch = launch
                               }, controller: board, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
-                              expanded: tutorWide)
+                              expanded: tutorWide, minimized:tutorCollapsed)
         }.id(account.subject)
     }
 
