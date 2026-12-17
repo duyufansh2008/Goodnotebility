@@ -10,7 +10,6 @@ struct InkSample: Codable, Equatable {
 
 struct StrokeTrace {
     private(set) var samples: [InkSample] = []
-    private(set) var preview: [InkSample] = []
     private(set) var dirtyIndex: Int?
     mutating func acknowledged() { dirtyIndex = nil }
     private var corrections = [Int: Int]()
@@ -25,8 +24,6 @@ struct StrokeTrace {
         samples[i] = sample
         if final { corrections.removeValue(forKey: estimate) }
     }
-    mutating func predict(_ points: [InkSample]) { preview = points }
-    mutating func finish() { preview.removeAll() }
 }
 
 /// Scalar port of canvas.ts and ink.ts. Positions are in board units, angles in radians,
@@ -62,9 +59,7 @@ struct InkModel {
     var frameDuration: TimeInterval = 1.0 / 60
     private(set) var raw = [InkSample]()
     private(set) var points = [InkSample]()
-    private(set) var predicted = [InkSample]()
     private(set) var stableCount = 0
-    private(set) var predictionExpiry: TimeInterval = 0
     private(set) var holdDeadline: TimeInterval?
 
     // Track source indexes separately because coalesced packets often repeat their parent.
@@ -89,8 +84,7 @@ struct InkModel {
     /// the first corrected source index. Returns the first dirty point (include its predecessor
     /// when joining segments). Only the pen's newest real sample depends on the next callback.
     @discardableResult
-    mutating func update(_ samples: [InkSample], predictions: [InkSample] = [], now: TimeInterval? = nil,
-                         ending: Bool = false, changedFrom: Int? = nil, presentationTime: TimeInterval? = nil) -> Int {
+    mutating func update(_ samples: [InkSample], ending: Bool = false, changedFrom: Int? = nil) -> Int {
         let first = max(0, min(consumed, samples.count, changedFrom ?? consumed))
         if first < consumed {
             while let last = sourceIndexes.last, last >= first {
@@ -135,12 +129,6 @@ struct InkModel {
             points.append(instrument == .pen ? steadyPoint(index) : raw[index])
         }
         stableCount = ending || instrument != .pen || raw.isEmpty ? raw.count : max(1, raw.count - 1)
-        let timestamp = samples.last?.time ?? 0
-        predictionExpiry = timestamp + 2 * frameDuration
-        predicted.removeAll(keepingCapacity: true)
-        if !ending, !predictions.isEmpty, (now ?? timestamp) < predictionExpiry {
-            predicted = forecast(predictions, presentationTime: presentationTime)
-        }
         return dirty
     }
 
@@ -176,56 +164,6 @@ struct InkModel {
         let point = CGPoint(x: sample.point.x - dy / length * shift,
                             y: sample.point.y + dx / length * shift)
         return sample.moved(to: point, time: sample.time)
-    }
-
-    // Predicted coordinates stay separate. Preserve the last measured pressure and pose.
-    private func forecast(_ future: [InkSample], presentationTime: TimeInterval?) -> [InkSample] {
-        guard raw.count >= 2, let tip = raw.last, frameDuration > 0 else { return [] }
-        let first = max(0, raw.count - 9)
-        let minTravel = 0.5 / zoom
-        var anchor = raw.count - 2
-        while anchor >= first {
-            let p = raw[anchor].point
-            if hypot(tip.point.x - p.x, tip.point.y - p.y) >= minTravel { break }
-            anchor -= 1
-        }
-        guard anchor >= first else { return [] }
-        let previous = raw[anchor]
-        let dx = tip.point.x - previous.point.x, dy = tip.point.y - previous.point.y
-        let distance = hypot(dx, dy)
-        // Clip UIKit's preview to the upcoming presentation. Never extrapolate past its last sample.
-        var horizon = frameDuration
-        if let presentationTime, presentationTime.isFinite {
-            horizon = min(horizon, presentationTime - tip.time)
-            guard horizon > 0 else { return [] }
-        }
-        for i in stride(from: anchor - 1, through: first, by: -1) {
-            let ax = previous.point.x - raw[i].point.x, ay = previous.point.y - raw[i].point.y
-            let before = hypot(ax, ay)
-            guard before >= minTravel else { continue }
-            horizon *= TimeInterval(max(0, min(1, (ax * dx + ay * dy) / (distance * before))))
-            break
-        }
-        let until = tip.time + horizon
-        let ratio = CGFloat(horizon / max(0.001, tip.time - previous.time))
-        var remaining = min(24 / zoom, distance * ratio)
-        var from = tip
-        var result = [InkSample]()
-        for next in future {
-            guard next.time > from.time, next.time.isFinite else { continue }
-            let vx = next.point.x - from.point.x, vy = next.point.y - from.point.y
-            let length = hypot(vx, vy)
-            guard length.isFinite, length > 0, vx * dx + vy * dy > 0 else { break }
-            let portion = CGFloat((until - from.time) / (next.time - from.time))
-            let f = min(1, portion, remaining / length)
-            guard f > 0 else { break }
-            let point = CGPoint(x: from.point.x + vx * f, y: from.point.y + vy * f)
-            from = tip.moved(to: point, time: from.time + (next.time - from.time) * TimeInterval(f))
-            result.append(from)
-            if f < 1 || from.time >= until { break }
-            remaining -= length
-        }
-        return result
     }
 
     func nib(_ sample: InkSample) -> Nib {
