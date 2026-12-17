@@ -25137,6 +25137,873 @@
           }
         }
       }
+    },
+    "iCloud 自动备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Automatic Backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 自動備份"
+          }
+        }
+      }
+    },
+    "使用系统已登录的 iCloud，将当前空间的已保存笔记备份到应用专用的私人存储。这不是同步，不会覆盖笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up saved notes in this workspace to the app’s private storage in the iCloud account used by this device. This isn’t sync and won’t overwrite notes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用系統已登入的 iCloud，將目前空間中已儲存的筆記備份至 App 專用的私人儲存空間。這不是同步，不會覆寫筆記。"
+          }
+        }
+      }
+    },
+    "正在检查 iCloud 账户…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the iCloud account…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查 iCloud 帳戶…"
+          }
+        }
+      }
+    },
+    "已检测到系统 iCloud 账户": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud account available on this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已偵測到系統 iCloud 帳戶"
+          }
+        }
+      }
+    },
+    "正在备份到 iCloud…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backing up to iCloud…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在備份至 iCloud…"
+          }
+        }
+      }
+    },
+    "有已保存的修改等待备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved changes are waiting for backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有已儲存的修改正在等待備份"
+          }
+        }
+      }
+    },
+    "最近一次获 iCloud 确认": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last confirmed by iCloud"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次獲 iCloud 確認"
+          }
+        }
+      }
+    },
+    "部分笔记超过 128 MB，未自动备份。可在画板菜单手动导出。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some notes exceed 128 MB and weren’t backed up automatically. You can export them from the board menu."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分筆記超過 128 MB，未自動備份。可在畫板選單手動匯出。"
+          }
+        }
+      }
+    },
+    "部分本机笔记暂无法验证，未备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some local notes couldn’t be verified and weren’t backed up."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分本機筆記暫時無法驗證，未備份。"
+          }
+        }
+      }
+    },
+    "重新检查 iCloud": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check iCloud Again"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新檢查 iCloud"
+          }
+        }
+      }
+    },
+    "查看 iCloud 备份与恢复副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View iCloud Backups and Restore Copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 iCloud 備份與還原副本"
+          }
+        }
+      }
+    },
+    "开启 iCloud 自动备份？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on iCloud Automatic Backup?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟 iCloud 自動備份？"
+          }
+        }
+      }
+    },
+    "开启 iCloud 自动备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On iCloud Automatic Backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟 iCloud 自動備份"
+          }
+        }
+      }
+    },
+    "会把当前空间的笔迹、文字和附件备份到这台设备当前的 iCloud，占用你的 iCloud 存储。关闭后不会删除已有备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up this workspace’s handwriting, text and attachments to the iCloud account on this device. Backups count toward your storage. Turning this off won’t delete existing backups."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "會將目前空間的筆跡、文字和附件備份至此裝置目前的 iCloud，並佔用你的 iCloud 儲存空間。關閉後不會刪除現有備份。"
+          }
+        }
+      }
+    },
+    "当前空间还没有 iCloud 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This workspace has no iCloud backups yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前空間還沒有 iCloud 備份。"
+          }
+        }
+      }
+    },
+    "iCloud 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 備份"
+          }
+        }
+      }
+    },
+    "将这份备份恢复为副本？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore this backup as a copy?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將這份備份還原為副本？"
+          }
+        }
+      }
+    },
+    "恢复为副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore as a Copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還原為副本"
+          }
+        }
+      }
+    },
+    "新副本会添加到当前空间，原画板保持不变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new copy will be added to this workspace without changing the original."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新副本會加入目前空間，原畫板保持不變。"
+          }
+        }
+      }
+    },
+    "无法读取 iCloud 备份，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read iCloud backups. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取 iCloud 備份，請稍後再試。"
+          }
+        }
+      }
+    },
+    "已恢复为新副本，可在画板列表中打开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored as a new copy. Open it from the board list."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已還原為新副本，可在畫板列表中打開。"
+          }
+        }
+      }
+    },
+    "无法恢复此备份。未覆盖本机笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t restore this backup. No local notes were overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法還原這份備份。未覆寫本機筆記。"
+          }
+        }
+      }
+    },
+    "此安装未配置 iCloud 自动备份。仍可手动导出笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installation isn’t configured for iCloud Automatic Backup. You can still export notes manually."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安裝未設定 iCloud 自動備份。仍可手動匯出筆記。"
+          }
+        }
+      }
+    },
+    "未检测到 iCloud 登录，请在系统设置中检查 Apple 账户。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No iCloud sign-in was found. Check your Apple Account in Settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未偵測到 iCloud 登入，請在系統設定中檢查 Apple 帳戶。"
+          }
+        }
+      }
+    },
+    "系统不允许访问此应用的 iCloud 存储，请检查系统设置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access to this app’s iCloud storage is restricted. Check system settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統不允許存取此 App 的 iCloud 儲存空間，請檢查系統設定。"
+          }
+        }
+      }
+    },
+    "iCloud 暂不可用，待恢复后重试。笔记仍保存在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud is temporarily unavailable. Try again when it’s back. Notes are still saved on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 暫時無法使用，待恢復後再試。筆記仍儲存在本機。"
+          }
+        }
+      }
+    },
+    "iCloud 账户或工作空间已变化，请重新检查。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The iCloud account or workspace changed. Check again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 帳戶或工作空間已變更，請重新檢查。"
+          }
+        }
+      }
+    },
+    "尚未联网，暂未备份。笔记仍保存在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No connection yet. Notes are still saved on this device and are waiting for backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未連線，暫未備份。筆記仍儲存在本機。"
+          }
+        }
+      }
+    },
+    "iCloud 空间不足。释放空间后重新检查；本机笔记不受影响。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud storage is full. Free up space and check again. Local notes aren’t affected."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 儲存空間不足。釋出空間後重新檢查，本機筆記不受影響。"
+          }
+        }
+      }
+    },
+    "此备份超过自动备份的大小限制。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note exceeds the automatic backup size limit."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這份備份超過自動備份的大小限制。"
+          }
+        }
+      }
+    },
+    "无法验证这份备份。未覆盖本机笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify this backup. No local notes were overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證這份備份。未覆寫本機筆記。"
+          }
+        }
+      }
+    },
+    "（iCloud 副本）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (iCloud Copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（iCloud 副本）"
+          }
+        }
+      }
+    },
+    "Google Drive 画板同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive Board Sync"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 畫板同步"
+          }
+        }
+      }
+    },
+    "开启时会使用 Google 登录。游客笔记不会自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this on uses Google sign-in. Guest notes aren’t automatically uploaded."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟時會使用 Google 登入。訪客筆記不會自動上載。"
+          }
+        }
+      }
+    },
+    "助教提供方": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant provider"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教供應方"
+          }
+        }
+      }
+    },
+    "Apple 本机模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple on-device model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型"
+          }
+        }
+      }
+    },
+    "自定义模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂模型"
+          }
+        }
+      }
+    },
+    "输入文字问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a text question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入文字問題"
+          }
+        }
+      }
+    },
+    "正在本机回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answering on this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在本機回答"
+          }
+        }
+      }
+    },
+    "移除圈选": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove selection"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除圈選"
+          }
+        }
+      }
+    },
+    "本机问答需要 iOS 或 iPadOS 26 或更高版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device answers require iOS or iPadOS 26 or later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機問答需要 iOS 或 iPadOS 26 或更新版本。"
+          }
+        }
+      }
+    },
+    "此设备不支持 Apple Intelligence。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn’t support Apple Intelligence."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置不支援 Apple Intelligence。"
+          }
+        }
+      }
+    },
+    "请在系统设置中启用 Apple Intelligence。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Apple Intelligence in system settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在系統設定中啟用 Apple Intelligence。"
+          }
+        }
+      }
+    },
+    "系统的本机模型尚未就绪，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The system model isn’t ready yet. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統的本機模型尚未就緒，請稍後再試。"
+          }
+        }
+      }
+    },
+    "本机模型不支持当前语言。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model doesn’t support the current language."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型不支援目前語言。"
+          }
+        }
+      }
+    },
+    "本机模型暂不可用。未改用在线服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model is unavailable. No online service was used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型暫時無法使用。未改用線上服務。"
+          }
+        }
+      }
+    },
+    "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the text in this question is used. The canvas, attachments and history aren’t included. Once ready, the model works offline and never falls back to the cloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只處理本次輸入的文字，不讀取畫布、附件或歷史。模型就緒後可離線使用，不會改用雲端。"
+          }
+        }
+      }
+    },
+    "Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Apple on-device model supports text only. Remove attachments or selections and type a question, or switch to the custom provider yourself."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型僅支援文字。請移除附件或圈選，輸入問題，或自行切換到自訂模型。"
+          }
+        }
+      }
+    },
+    "本机模型未能完成回答，请修改或缩短问题。未发送到云端。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model couldn’t finish. Rephrase or shorten the question. Nothing was sent to the cloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型未能完成回答，請修改或縮短問題。未傳送到雲端。"
+          }
+        }
+      }
+    },
+    "请缩短问题后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shorten your question and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請縮短問題後再試。"
+          }
+        }
+      }
+    },
+    "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup written to the selected location. If you chose iCloud Drive, check its upload status in Files."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份已寫入所選位置。若選擇了 iCloud Drive，請在「檔案」中查看上載狀態。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

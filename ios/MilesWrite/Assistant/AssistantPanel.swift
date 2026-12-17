@@ -44,6 +44,9 @@ struct AssistantPanel: View {
     @State private var showHistory = false
     @State private var modelSettings = false
     @State private var destination = ""
+    @State private var appleSelected = false
+    private var providerScope: String { TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace) }
+    private var provider: TutorModelChoice { TutorModelChoice.read(providerScope) }
     @State private var showingPages = false
     @State private var source: BoardBlock?
     @StateObject private var speech = TutorSpeech()
@@ -106,7 +109,7 @@ struct AssistantPanel: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if focus != nil {
+            if focus != nil && !appleSelected {
                 focusActions
                 if localOCR && !textOnly { selectionReview }
             }
@@ -230,9 +233,17 @@ struct AssistantPanel: View {
                 if summoned && !didSummon {
                     didSummon = true
                     thread = TutorThread()
-                    send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")))
+                    send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
                 }
             } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
+            guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
+            cancel()
+            delivery = TutorDelivery()
+            interrupted = ""
+            edit = nil
+            refreshDestination()
         }
         .onChange(of: account.generation) { _, _ in
             cancel()
@@ -310,6 +321,7 @@ struct AssistantPanel: View {
     }
 
     private func refreshCapture() {
+        guard provider != .apple else { preview = nil; capturedArea = nil; capturedBoard = nil; canvasDescription = ""; return }
         if let focus {
             preview = permittedFocusImage(focus)
             canvasDescription = focus.context
@@ -328,44 +340,49 @@ struct AssistantPanel: View {
     private var captureSheet: some View {
         NavigationStack {
             Form {
-                if !textOnly, let preview {
-                    Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 230)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("本次画面").accessibilityIdentifier("chat-review-image")
-                }
-                Section {
-                    if focus == nil {
-                        Toggle("仅文字", isOn: $textOnly).disabled(!pages.isEmpty)
-                        if !textOnly {
-                            Toggle("固定当前截图", isOn: $pinScreenshot)
-                            Button("刷新当前画面") { refreshCapture() }
-                            Toggle("按需查看本画板资料", isOn: $includeBoard)
-                            Toggle("检索工作区资料", isOn: $inspect).disabled(!includeBoard)
+                if appleSelected {
+                    Text("仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。")
+                    if focus != nil { Button("移除圈选") { focus = nil } }
+                } else {
+                    if !textOnly, let preview {
+                        Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 230)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("本次画面").accessibilityIdentifier("chat-review-image")
+                    }
+                    Section {
+                        if focus == nil {
+                            Toggle("仅文字", isOn: $textOnly).disabled(!pages.isEmpty)
+                            if !textOnly {
+                                Toggle("固定当前截图", isOn: $pinScreenshot)
+                                Button("刷新当前画面") { refreshCapture() }
+                                Toggle("按需查看本画板资料", isOn: $includeBoard)
+                                Toggle("检索工作区资料", isOn: $inspect).disabled(!includeBoard)
+                            }
+                        } else {
+                            Button("切换到整个画面") { focus = nil }
                         }
-                    } else {
-                        Button("切换到整个画面") { focus = nil }
+                        Toggle("附带对话历史", isOn: $includeHistory)
+                        Toggle("附带个人记忆和笔记", isOn: $includeMemory)
+                        if QuestionIntake.enabled(library.workspace) {
+                            Toggle("收录到题目本", isOn: $includePractice)
+                            if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
+                        }
+                    } footer: {
+                        Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
+                        Text(verbatim: destination)
                     }
-                    Toggle("附带对话历史", isOn: $includeHistory)
-                    Toggle("附带个人记忆和笔记", isOn: $includeMemory)
-                    if QuestionIntake.enabled(library.workspace) {
-                        Toggle("收录到题目本", isOn: $includePractice)
-                        if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                } footer: {
-                    Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
-                    Text(verbatim: destination)
-                }
-                if includeBoard && !textOnly && focus == nil {
-                    Section("本画板资料") {
-                        let directory = TutorCatalog(TutorSources.catalog(blocks(), question: message, selected: selectedID,
-                                                                          video: nil, visible: viewport()), adaptive: true)
-                        ForEach(Array(directory.items.enumerated()), id: \.element.id) { index, item in
-                            HStack {
-                                Text(verbatim: directory.name(at: index)).lineLimit(2)
-                                Spacer()
-                                if item.supportsMarkup {
-                                    Text("\(Documents.pageCount(item)) 页").foregroundStyle(.secondary)
-                                } else if item.kind == .recording { Image(systemName: "waveform") }
+                    if includeBoard && !textOnly && focus == nil {
+                        Section("本画板资料") {
+                            let directory = TutorCatalog(TutorSources.catalog(blocks(), question: message, selected: selectedID,
+                                                                              video: nil, visible: viewport()), adaptive: true)
+                            ForEach(Array(directory.items.enumerated()), id: \.element.id) { index, item in
+                                HStack {
+                                    Text(verbatim: directory.name(at: index)).lineLimit(2)
+                                    Spacer()
+                                    if item.supportsMarkup {
+                                        Text("\(Documents.pageCount(item)) 页").foregroundStyle(.secondary)
+                                    } else if item.kind == .recording { Image(systemName: "waveform") }
+                                }
                             }
                         }
                     }
@@ -424,7 +441,12 @@ struct AssistantPanel: View {
     }
 
     private func refreshDestination() {
-        if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "管理员默认模型") }
+        appleSelected = provider == .apple
+        if appleSelected {
+            preview = nil
+            canvasDescription = ""
+            destination = String(localized: "Apple 本机模型")
+        } else if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "管理员默认模型") }
         else if let profile = try? TutorVault.read(TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)) {
             destination = (profile.base.host ?? "") + " · " + profile.assistant
         } else { destination = "" }
@@ -436,13 +458,13 @@ struct AssistantPanel: View {
                 openCapture()
             } label: {
                 HStack(spacing:6) {
-                    if let preview = preview ?? focus?.selectionImage, !textOnly {
+                    if !appleSelected, !textOnly, let preview = preview ?? focus?.selectionImage {
                         Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
                             .clipShape(RoundedRectangle(cornerRadius:6))
-                    } else if !textOnly {
+                    } else if !appleSelected && !textOnly {
                         Image(systemName: "viewfinder").frame(width: 28, height: 28)
                     }
-                    Text(LocalizedStringKey(textOnly ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹"))
+                    Text(LocalizedStringKey(textOnly || appleSelected ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹"))
                         .font(.subheadline.weight(.medium)).lineLimit(1)
                 }.frame(minHeight:44)
             }.accessibilityLabel("检查本次画面").accessibilityIdentifier("chat-capture").disabled(request != nil || !ready)
@@ -590,7 +612,7 @@ struct AssistantPanel: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if thread.turns.isEmpty && request == nil && delivery.retry == nil {
                         Button {
-                            send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")))
+                            send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
                         } label: {
                             Label("讲解当前画面", systemImage: "arrow.up.right")
                                 .font(.body.weight(.medium)).frame(minHeight: 44)
@@ -598,7 +620,9 @@ struct AssistantPanel: View {
                         if destination.isEmpty {
                             Button("设置 AI 接口和模型") { modelSettings = true }
                         }
-                        Text("助教按需查阅画板文件与录音转写。点左上角查看提问范围。")
+                        Text(LocalizedStringKey(appleSelected
+                            ? "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。"
+                            : "助教按需查阅画板文件与录音转写。点左上角查看提问范围。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(thread.turns) { turn in
@@ -859,8 +883,8 @@ struct AssistantPanel: View {
                     PhotosPicker(selection: $photo, matching: .images) { Label("从照片选择", systemImage: "photo") }
                     Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
                 } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
-                .accessibilityLabel("选择附件").disabled(request != nil || textOnly)
-                TextField("询问当前画面", text: $message, axis: .vertical)
+                .accessibilityLabel("选择附件").disabled(request != nil || textOnly || appleSelected)
+                TextField(LocalizedStringKey(appleSelected ? "输入文字问题" : "询问当前画面"), text: $message, axis: .vertical)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("chat-input")
                     .onChange(of: message) { _, value in
@@ -991,8 +1015,43 @@ struct AssistantPanel: View {
         }
     }
 
-    private func send(input: TutorInput? = nil) {
-        guard ready, !dictation.active, request == nil, activeBook == library.current.id,
+    private func send(input: TutorInput? = nil, canvasRequest: Bool = false) {
+        guard !dictation.active, !account.workspaceLocked else { return }
+        provider.route(apple: { sendApple(input, canvas: canvasRequest) }, custom: { sendCustom(input: input) })
+    }
+
+    private func sendApple(_ input: TutorInput?, canvas: Bool) {
+        guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
+              draftID == boardID, !account.workspaceLocked else { return }
+        let outgoing = input ?? TutorInput(text: message, name: fileName, pages: pages)
+        do { try OnDeviceTutor.checkInput(outgoing, canvas: canvas, selection: focus != nil) }
+        catch { errorText = error.localizedDescription; return }
+        guard delivery.begin(outgoing) else { return }
+        let scope = providerScope, book = library.current.id, generation = account.generation, threadID = thread.id
+        if input == nil { message = "" }
+        partial = ""
+        interrupted = ""
+        edit = nil
+        start("正在本机回答") {
+            let answer = try await OnDeviceTutor.ask(outgoing.text)
+            try Task.checkCancellation()
+            guard !account.workspaceLocked, generation == account.generation, scope == providerScope,
+                  provider == .apple, book == library.current.id, thread.id == threadID, draftID == boardID else {
+                throw CloudFailure.identity
+            }
+            let turn = TutorTurn(id: outgoing.id, question: outgoing.question, answer: answer,
+                                 sources: [], output: nil, providerID: OnDeviceTutor.providerID, excludeFromPractice: true)
+            delivery.complete(outgoing.id)
+            thread.turns.append(turn)
+            thread.updated = Date()
+            history.removeAll { $0.id == thread.id }
+            history.insert(thread, at: 0)
+            save()
+        }
+    }
+
+    private func sendCustom(input: TutorInput?) {
+        guard ready, request == nil, activeBook == library.current.id,
               activeWorkspace == library.workspace, draftID == boardID else { return }
         if input == nil, let item = attachment, !pages.isEmpty {
             let requested = TutorSources.requestedPages(message)
