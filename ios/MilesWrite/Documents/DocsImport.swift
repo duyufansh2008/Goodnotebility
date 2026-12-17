@@ -22,50 +22,107 @@ enum DocumentError: String, LocalizedError {
     var errorDescription: String? { rawValue }
 }
 
-enum Documents {
-    static let maxBytes = 128 * 1024 * 1024
+/// An operation-scoped snapshot, independent of a document provider after the accessor returns.
+struct CoordinatedImportSnapshot: Sendable {
+    let file: URL
+    private let directory: URL
 
-    // A provider may replace, hydrate or revoke a file during an async decode.
-    // Coordinate only the snapshot. Quick Look and AVFoundation use our own URL.
-    static func importCopy(_ url: URL, limit: Int) throws -> URL? {
-        guard url.isFileURL else { throw DocumentError.unsupported }
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
-        if url.resolvingSymlinksInPath().path.hasPrefix(home) { return nil }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let copy = root.appendingPathComponent(url.lastPathComponent)
-        var coordinationError: NSError?
-        var outcome: Result<Void, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { source in
-            outcome = Result {
-                try Task.checkCancellation()
-                let file = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
-                guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
-                guard let size = file.fileSize, size <= limit else { throw DocumentError.large }
-                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-                try FileManager.default.copyItem(at: source, to: copy)
-                let attrs = try copy.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
-                guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, attrs.fileSize == size else {
-                    throw DocumentError.invalid
-                }
-            }
+    func discard() { try? FileManager.default.removeItem(at: directory) }
+
+    /// Caller owns any security scope. Never derive content from the original URL inside the accessor.
+    static func make(_ selected: URL, limit: Int, oversized: Error) throws -> Self {
+        try Task.checkCancellation()
+        let name = selected.lastPathComponent
+        guard selected.isFileURL, !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+            throw DocumentError.invalid
         }
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [
+            .posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen
+        ])
+        let file = directory.appendingPathComponent(name, isDirectory: false)
+        let snapshot = Self(file: file, directory: directory)
         do {
-            if let coordinationError { throw coordinationError }
-            guard let outcome else { throw DocumentError.invalid }
-            try outcome.get()
-            return copy
+            var error: NSError?
+            var result: Result<Void, Error>?
+            NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: selected, options: .withoutChanges,
+                                                            error: &error) { currentURL in
+                result = Result { try stream(currentURL, into: file, limit: limit, oversized: oversized) }
+            }
+            if let error { throw error }
+            guard let result else { throw DocumentError.invalid }
+            try result.get()
+            try Task.checkCancellation()
+            return snapshot
         } catch {
-            try? FileManager.default.removeItem(at: root)
+            snapshot.discard()
             throw error
         }
     }
 
-    static func load(_ original: URL) async throws -> BoardBlock {
-        let copy = try importCopy(original, limit: maxBytes)
-        defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
-        let url = copy ?? original
+    private static func stream(_ source: URL, into target: URL, limit: Int, oversized: Error) throws {
+        try Task.checkCancellation()
+        let fd = source.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_size > 0 else { throw DocumentError.invalid }
+        guard info.st_size <= Int64(limit) else { throw oversized }
+        try Data().write(to: target, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+        let output = try FileHandle(forWritingTo: target)
+        do {
+            var remaining = Int(info.st_size)
+            while remaining > 0 {
+                try Task.checkCancellation()
+                let count = min(1 << 20, remaining)
+                let written = try autoreleasepool {
+                    guard let bytes = try input.read(upToCount: count), !bytes.isEmpty
+                    else { throw DocumentError.invalid }
+                    try output.write(contentsOf: bytes)
+                    return bytes.count
+                }
+                remaining -= written
+            }
+            // File providers can publish incomplete contents; never accept truncation or a longer file.
+            guard try input.read(upToCount: 1)?.isEmpty != false else { throw DocumentError.invalid }
+            try output.close()
+        } catch {
+            try? output.close()
+            throw error
+        }
+    }
+}
+
+enum Documents {
+    static let maxBytes = 128 * 1024 * 1024
+
+    // Only reuse a copy with known provenance inside our temporary directory.
+    // An open-in-place URL or a SwiftUI fileImporter selection always takes the coordinated path.
+    static func importCopy(_ url: URL, limit: Int, ownedTemporaryCopy: Bool = false) throws -> CoordinatedImportSnapshot? {
+        guard url.isFileURL else { throw DocumentError.unsupported }
+        if ownedTemporaryCopy {
+            let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+            if url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(temp + "/") { return nil }
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let oversized: Error = limit == maxBytes ? DocumentError.large : CocoaError(.fileReadTooLarge)
+        return try CoordinatedImportSnapshot.make(url, limit: limit, oversized: oversized)
+    }
+
+    static func load(_ original: URL, ownedTemporaryCopy: Bool = false) async throws -> BoardBlock {
+        let copy = try await NotebookBackup.background {
+            try importCopy(original, limit: maxBytes, ownedTemporaryCopy: ownedTemporaryCopy)
+        }
+        defer { copy?.discard() }
+        try Task.checkCancellation()
+        let url = copy?.file ?? original
         let file = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
         guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
         guard let size = file.fileSize, size <= maxBytes else { throw DocumentError.large }

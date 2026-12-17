@@ -71,35 +71,14 @@ enum NotebookBackup {
         return try outcome.get()
     }
 
-    /// Make an owned byte snapshot while coordinated; never retain a live provider mapping.
+    /// Caller holds the grant. Release the coordinated provider read before decoding the private snapshot.
     static func read(_ url: URL) throws -> Board {
         guard url.isFileURL, url.pathExtension.lowercased() == "mwpk" else { throw DocumentError.unsupported }
-        var coordination: NSError?
-        var outcome: Result<Data, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordination) { source in
-            outcome = Result {
-                try Task.checkCancellation()
-                let props = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-                guard props.isRegularFile == true, props.isSymbolicLink != true,
-                      let bytes = props.fileSize, bytes > 0 else { throw DocumentError.invalid }
-                guard bytes <= limit else { throw CocoaError(.fileReadTooLarge) }
-                let file = try FileHandle(forReadingFrom: source)
-                defer { try? file.close() }
-                var snapshot = Data()
-                while snapshot.count < bytes {
-                    try Task.checkCancellation()
-                    guard let chunk = try file.read(upToCount: min(1 << 20, bytes - snapshot.count)), !chunk.isEmpty
-                    else { throw DocumentError.invalid }
-                    snapshot.append(chunk)
-                }
-                guard (try file.read(upToCount: 1))?.isEmpty != false else { throw DocumentError.invalid }
-                return snapshot
-            }
-        }
-        if let coordination { throw coordination }
-        guard let outcome else { throw DocumentError.invalid }
+        let copy = try CoordinatedImportSnapshot.make(url, limit: limit, oversized: CocoaError(.fileReadTooLarge))
+        defer { copy.discard() }
+        let data = try Data(contentsOf: copy.file, options: .mappedIfSafe)
         try Task.checkCancellation()
-        return try BoardStore.readBackup(outcome.get())
+        return try BoardStore.readBackup(data)
     }
 
     /// Cancellation is observed at the file-operation checkpoints, including when a delayed accessor starts.

@@ -137,6 +137,43 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try Documents.delimited(Data(String(repeating: ",", count: 12).utf8), separator: ","))
     }
 
+    func testCoordinatedSnapshotIsIndependentAndCleanupCannotRemoveSource() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("handout.pdf")
+        let original = Data(repeating: 7, count: (1 << 20) + 5)
+        try original.write(to: source)
+        let snapshot = try XCTUnwrap(Documents.importCopy(source, limit: original.count))
+        defer { snapshot.discard() }
+        XCTAssertNotEqual(snapshot.file, source)
+        XCTAssertEqual(snapshot.file.lastPathComponent, source.lastPathComponent)
+        let newer = Data("new revision".utf8)
+        try newer.write(to: source, options: .atomic)
+        XCTAssertEqual(try Data(contentsOf: snapshot.file), original)
+        snapshot.discard()
+        XCTAssertFalse(fm.fileExists(atPath: snapshot.file.path))
+        XCTAssertEqual(try Data(contentsOf: source), newer)
+        XCTAssertNil(try Documents.importCopy(source, limit: original.count, ownedTemporaryCopy: true))
+    }
+
+    func testCoordinatedSnapshotRefusesOversizeAndDirectoryWithoutChangingEither() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("exam.mwpk")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: source)
+        XCTAssertThrowsError(try CoordinatedImportSnapshot.make(source, limit: 2, oversized: DocumentError.large)) {
+            XCTAssertEqual($0 as? DocumentError, .large)
+        }
+        XCTAssertThrowsError(try CoordinatedImportSnapshot.make(root, limit: 32, oversized: DocumentError.large))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["exam.mwpk"])
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testInvalidFileFailsWithoutSaving() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -376,7 +376,7 @@ extension WritingDesk {
                     Task { @MainActor in
                         defer { busy = false; try? FileManager.default.removeItem(at: root) }
                         do {
-                            let item = try await Documents.load(local)
+                            let item = try await Documents.load(local, ownedTemporaryCopy: true)
                             guard !Task.isCancelled, importStillCurrent(generation) else { return }
                             try stageDocument(item)
                         } catch {
@@ -501,17 +501,18 @@ extension WritingDesk {
                     // Only a dedicated legacy backup extension enters restore;
                     // ordinary JSON files do not silently become notebooks.
                     let legacy = ext == "mileswrite"
-                    let limit = legacy ? WebBoard.legacyRecoveryLimit : 2 * 1024 * 1024 * 1024
-                    let new = try await Task.detached(priority: .userInitiated) {
-                        let copy = try Documents.importCopy(url, limit: limit)
-                        defer { if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
-                        let url = copy ?? url
-                        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                    let limit = legacy ? WebBoard.legacyRecoveryLimit : NotebookBackup.limit
+                    let new = try await NotebookBackup.background {
+                        let copy = try Documents.importCopy(url, limit: limit, ownedTemporaryCopy: importedCopy)
+                        defer { copy?.discard() }
+                        let input = copy?.file ?? url
+                        let info = try input.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true, info.isSymbolicLink != true,
                               let size = info.fileSize, size <= limit else { throw WebBoardError.large }
-                        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                        let data = try Data(contentsOf: input, options: .mappedIfSafe)
+                        try Task.checkCancellation()
                         return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
-                    }.value
+                    }
                     guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
                     if legacyBackupOnly && (!board.ready || board.inkBusy || board.voice.locked) { return }
                     let name = url.deletingPathExtension().lastPathComponent
@@ -522,7 +523,7 @@ extension WritingDesk {
                         try create(new, name)
                     }
                 } else {
-                    let file = try await Documents.load(url)
+                    let file = try await Documents.load(url, ownedTemporaryCopy: importedCopy)
                     guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
                     try stageDocument(file)
                 }
