@@ -178,7 +178,8 @@ final class RecordingSession: ObservableObject {
         guard let board, let block = board.recordingDraft ?? board.blocks.first(where: { isCapturing($0.id) }) else { return }
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
     }
-    var locked: Bool { capturing || preparing || !busy.isEmpty }
+    @Published var dictating = false
+    var locked: Bool { dictating || capturing || preparing || !busy.isEmpty }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
     var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }
@@ -644,7 +645,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func seek(_ time: Double, start: Bool = false) {
-        guard let note else { return }
+        guard !dictating, let note else { return }
         let play = start || playing
         elapsed = min(note.duration, max(0, time))
         if elapsed >= note.duration { pause(); return }
