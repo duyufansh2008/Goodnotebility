@@ -426,7 +426,7 @@ extension WritingDesk {
         }
     }
 
-    private func stageDocument(_ item: BoardBlock) throws {
+    func stageDocument(_ item: BoardBlock) throws {
         guard item.kind == .pdf, board.pages != nil else { staged = item; return }
         if Documents.pageCount(item) > 1 { importedPDFChoice = item }
         else { try board.insertPages([NotePages.singleImportPage(item)]) }

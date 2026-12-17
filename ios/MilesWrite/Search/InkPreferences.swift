@@ -47,8 +47,8 @@ struct InkPreferences: View {
             if mode == "small" || mode == "medium" {
                 Text("选择后下载识别器。手动转写和疑似漏字时在本机复核。").font(.footnote).foregroundStyle(.secondary)
                 if !InkOptions.enabled && !images {
-                    if let transfer = documents.transfer { SearchTransferView(transfer: transfer) }
-                    if let error = documents.error { Button(error) { documents.retry += 1 } }
+                    // Manual transcription uses the same explicit source selection as search.
+                    DocumentOCRStatus()
                 }
             }
             if mode == "small" || mode == "medium" || images {

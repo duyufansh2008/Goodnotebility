@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "正在从 Apple 下载识别文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading recognition files from Apple"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在從 Apple 下載辨識檔案"
+          }
+        }
+      }
+    },
+    "此识别模型尚未安装。请选择下载来源，笔记仍可离线使用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose where to download the missing recognition files. Your notes still work offline."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此辨識模型尚未安裝。請選擇下載來源，筆記仍可離線使用。"
+          }
+        }
+      }
+    },
+    "从 Apple 下载": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download from Apple"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Apple 下載"
+          }
+        }
+      }
+    },
+    "从原模型来源下载": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download from the original model sources"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從原模型來源下載"
+          }
+        }
+      }
+    },
     "录音文稿": {
       "extractionState": "manual",
       "localizations": {

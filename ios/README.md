@@ -230,3 +230,11 @@ shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 ### 助教回归核对
 
 合成题在 `tests/fixtures/tutor-cases.json`。将同一版本的合成题原始回答保存为包含 `id`、`answer` 和可选的 `firstTextMS`、`requests` 的 JSON 数组，再从仓库根目录运行 `node scripts/tutor-evaluation.mjs replies.json`。用例包含简繁英、首错行、题干不足、分步提示、多页引用和录音段落。脚本只在本机核对标记、关键词和计时，不读取应用历史，不调用模型。完整解题质量仍需人工判断。运行 `node tests/assistant/tutor-evaluation.mjs` 可验证评分器能识别错误样例。
+
+### 文档面板：跨 App 拖放
+
+- 将**一个 PDF 或一张图片**拖到「导入文件」那一行，不是拖到书架或画布。单击仍打开原来的文件选择器。分页、放置和撤销沿用原导入路径。可编辑备份仍从原入口恢复为新副本，不会被拖放替换。
+- 所选讲义的「分享或拖出原始 PDF」输出原件，包括原件本身的内容和元数据；不包括本笔记的覆盖笔迹、录音或其他附件。想带上自己的批注请用旁边原有的「批注 PDF」。系统分享目标和拖放接收方须支持 PDF。
+- 拖入仅请求一个明确放置的类型；按实际内容校验，最多 128 MiB。图片预览限制为 1800 像素，单边超 65536 像素或超过 1.2 亿像素的图片不走快捷拖入。系统传来的文件只读，导入返回前已取出独立内容。关闭面板、切换空间或切换笔记后不再接受迟到的结果；不访问剪贴板，也不向服务器提交内容。
+- 实现参见 Apple 的 [FileRepresentation](https://developer.apple.com/documentation/coretransferable/filerepresentation)、[DataRepresentation](https://developer.apple.com/documentation/coretransferable/datarepresentation) 和 [loadTransferable](https://developer.apple.com/documentation/foundation/nsitemprovider/loadtransferable(type:completionhandler:))。原始讲义已在内存，导出直接提供 PDF 数据，不暴露原件 URL，也没有应用自行清理过早的临时导出文件。
+- 待真机确认：iPad 分屏从「文件」/「照片」拖入、长按将原始 PDF 拖至另一 App、VoiceOver 轻点分享；慢速提供方期间取消或切换笔记。该改动未编译、未运行测试或生成 IPA。

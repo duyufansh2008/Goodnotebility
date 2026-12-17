@@ -90,12 +90,12 @@ enum TutorHandout {
 
     /// Try a full vertical column beside the selection, then the nearest clear column.
     /// No partial insert if there is no room, or any proposed object is stale or invalid.
-    static func layout(_ parts: [BoardBlock], near origin: CGPoint, occupied: [CGRect]) throws -> [BoardBlock] {
+    static func layout(_ parts: [BoardBlock], near origin: CGPoint, occupied: [CGRect], within paper: CGRect? = nil) throws -> [BoardBlock] {
         guard (1...40).contains(parts.count), parts.allSatisfy({ $0.valid && [.text, .sheet, .image].contains($0.kind) }),
               Set(parts.map(\.id)).count == parts.count else { throw TutorError() }
         let width = parts.map { $0.frame.width }.max() ?? 0
         let height = parts.reduce(CGFloat.zero) { $0 + $1.frame.height + 20 } - 20
-        let canvas = CGRect(origin: .zero, size: Board.size).insetBy(dx: 20, dy: 20)
+        let canvas = (paper ?? CGRect(origin: .zero, size: Board.size)).insetBy(dx: 20, dy: 20)
         guard width <= canvas.width, height <= canvas.height else { throw TutorError("讲义过长，请分段加入。") }
         let x = min(max(canvas.minX, origin.x), canvas.maxX - width)
         let y = min(max(canvas.minY, origin.y), canvas.maxY - height)
@@ -136,8 +136,8 @@ enum TutorHandout {
 }
 
 extension CanvasController {
-    func addHandout(_ items: [BoardBlock], beside anchor: CGRect?) throws {
-        guard ready, !isFocused else {
+    func addHandout(_ items: [BoardBlock], beside anchor: CGRect?, within paper: CGRect? = nil) throws {
+        guard ready, !isFocused, items.allSatisfy({ item in !blocks.contains(where: { $0.id == item.id }) }) else {
             throw TutorError("请回到原画板再加入讲义。")
         }
         let near = anchor.map { CGPoint(x: $0.maxX + 28, y: $0.minY) }
@@ -154,7 +154,7 @@ extension CanvasController {
             if ink.strokes.count < 5000 { obstacles += ink.strokes.map(\.renderBounds) }
             else { obstacles.append(ink.bounds) }
         }
-        let arranged = try TutorHandout.layout(items, near: near, occupied: obstacles)
+        let arranged = try TutorHandout.layout(items, near: near, occupied: obstacles, within: paper)
         try applyNotebookEdit(adding: arranged)
         if let top = arranged.first {
             go(to: CGPoint(x: top.frame.midX, y: top.frame.minY + visible.height * 0.36))

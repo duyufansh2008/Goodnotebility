@@ -17,7 +17,8 @@ struct AssistantPanel: View {
     let annotate: (BoardBlock, CGRect) throws -> Void
     let drawing: () -> PKDrawing
     let viewport: () -> CGRect?
-    let insertHandout: ([BoardBlock], CGRect?) throws -> Void
+    let insertHandout: ([BoardBlock], CGRect?, CGRect?) throws -> Void
+    let studySurface: () -> TutorStudySurface?
     var summoned = false
     var close: (() -> Void)?
     var search: (() -> Void)?
@@ -114,6 +115,7 @@ struct AssistantPanel: View {
     @State private var interrupted = ""
     @State private var partialCitations = TutorCitationHistory()
     @State private var mediaSeconds: Double?
+    @State private var studySession: TutorStudySession?
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
 
@@ -187,9 +189,18 @@ struct AssistantPanel: View {
                 guard ready, !account.workspaceLocked, draft.generation == account.generation,
                       draft.board == boardID, draft.board == draftID, draft.workspace == library.workspace,
                       draft.book == library.current.id else { throw CloudFailure.identity }
-                try insertHandout(items, draft.turn.anchor)
+                try insertHandout(items, draft.turn.anchor, nil)
                 added.insert(draft.turn.id)
             }
+        }
+        .sheet(item: $studySession) { session in
+            TutorStudyPlan(session: session, current: { studyCurrent(session) }, blocks: blocks,
+                mayUseApple: { studyCurrent(session) && provider == .apple && OnDeviceTutor.status() == .ready },
+                openSource: locate.map { jump -> (String) -> Void in { id in jump(id, 0, nil) } },
+                place: { item in
+                    guard studyCurrent(session) else { throw CloudFailure.identity }
+                    try insertHandout([item], nil, session.surface.paper)
+                })
         }
         .sheet(isPresented: $offline) {
             TutorOfflineDesk(initial: message) { item in insert(item, nil) }
@@ -214,6 +225,7 @@ struct AssistantPanel: View {
             }
         }
         .task(id: boardID) {
+            studySession = nil
             ready = false
             cancel()
             resetTools()
@@ -257,6 +269,7 @@ struct AssistantPanel: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
             guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
+            studySession = nil
             cancel()
             delivery = TutorDelivery()
             interrupted = ""
@@ -281,7 +294,11 @@ struct AssistantPanel: View {
             guard (change.object as? String) == providerScope else { return }
             cancel()
         }
+        .onChange(of: library.canvasID) { _, _ in studySession = nil }
+        .onChange(of: library.workspace) { _, _ in studySession = nil }
+        .onChange(of: account.workspaceLocked) { _, locked in if locked { studySession = nil } }
         .onChange(of: account.generation) { _, _ in
+            studySession = nil
             cancel()
             explicitWeb = false
             contextRequested = false
@@ -524,6 +541,22 @@ struct AssistantPanel: View {
         } else { destination = "" }
     }
 
+    private func studyCurrent(_ session: TutorStudySession) -> Bool {
+        studySession?.id == session.id && ready && request == nil && !account.workspaceLocked && account.generation == session.generation &&
+        library.workspace == session.workspace && activeWorkspace == session.workspace &&
+        activeBook == session.book && library.current.id == session.book && !library.current.archived &&
+        draftID == boardID && studySurface() == session.surface
+    }
+
+    private func openStudyPlan() {
+        guard ready, request == nil, !account.workspaceLocked, activeWorkspace == library.workspace,
+              activeBook == library.current.id, !library.current.archived, draftID == boardID,
+              let surface = studySurface(), let area = viewport() else { return }
+        let options = TutorStudySource.choices(in: blocks(), visible: area, paper: surface.paper)
+        studySession = TutorStudySession(generation: account.generation, workspace: library.workspace,
+                                        book: library.current.id, surface: surface, sources: options)
+    }
+
     private var header: some View {
         HStack(spacing:2) {
             Button {
@@ -656,6 +689,8 @@ struct AssistantPanel: View {
                 }
             }
             Section("学习资料") {
+                Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
+                    .disabled(studySurface() == nil || account.workspaceLocked)
                 if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
                 Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
                 Button("个人记忆", systemImage: "person.crop.circle") {

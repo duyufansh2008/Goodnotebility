@@ -174,6 +174,44 @@ final class LocalWorkScheduler: ObservableObject {
         neighbourInFlight = false
         signalWaiters()
     }
+    // A serial actor does not bound memory across awaits. Several automatic
+    // callers can otherwise retain different decoded Boards while waiting for
+    // Vision, PencilKit or the search store. Reserve one *logical* working set
+    // before loading, not a guessed CPU/GPU percentage or a byte limit on a book.
+    private var notebookOwner: UUID?
+    private var notebookQueue = [(id: UUID, signal: AsyncStream<Void>.Continuation)]()
+
+    /// Only for automatic extraction. The operation must not re-enter this
+    /// permit. User search/rebuild, saves, sync, PencilKit and PDF use no slot.
+    func withAutomaticNotebook(_ operation: @MainActor () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        let id = UUID()
+        if notebookOwner == nil {
+            notebookOwner = id
+        } else {
+            let (stream, signal) = AsyncStream<Void>.makeStream()
+            notebookQueue.append((id, signal))
+            // Task cancellation also ends iteration. No polling, semaphore or
+            // lock around a suspended operation; a release wakes one waiter.
+            for await _ in stream {}
+        }
+        defer { releaseNotebook(id) }
+        try Task.checkCancellation()
+        try await operation()
+    }
+
+    private func releaseNotebook(_ id: UUID) {
+        guard notebookOwner == id else {
+            // Cancellation before handoff: do not release the real owner.
+            notebookQueue.removeAll { $0.id == id }
+            return
+        }
+        guard !notebookQueue.isEmpty else { notebookOwner = nil; return }
+        let next = notebookQueue.removeFirst()
+        notebookOwner = next.id
+        next.signal.finish()
+    }
+
     private var recovery: Task<Void, Never>?
     @Published private(set) var recovering = false
     @Published private(set) var speechCount = 0
@@ -339,12 +377,16 @@ enum OfflineMaintenance {
             for book in books where !book.archived {
                 guard eligible() else { return false }
                 try SearchModel.checkPower()
-                try await LocalWorkScheduler.shared.checkpoint(.indexing)
-                try await worker.update(book, ink: false, background: true)
-                // A cold launch must not cache a degraded pass as a full
-                // Paddle result. Let the normal foreground pass load the model.
-                if eligible(), InkOptions.enabled, InkOptions.mode == "pencil" || InkOptions.mode == "vision" {
-                    try await worker.update(book, ink: true, background: true)
+                try await LocalWorkScheduler.shared.withAutomaticNotebook {
+                    try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                    // An expiration, unlock or foreground transition can happen in the queue.
+                    guard eligible() else { throw CancellationError() }
+                    try await worker.update(book, ink: false, background: true)
+                    // A cold launch must not cache a degraded pass as a full
+                    // Paddle result. Let the normal foreground pass load the model.
+                    if eligible(), InkOptions.enabled, InkOptions.mode == "pencil" || InkOptions.mode == "vision" {
+                        try await worker.update(book, ink: true, background: true)
+                    }
                 }
             }
             return true
