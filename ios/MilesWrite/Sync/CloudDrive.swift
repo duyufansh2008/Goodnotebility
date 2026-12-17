@@ -2,6 +2,38 @@ import PencilKit
 import CryptoKit
 import Foundation
 
+/// A bounded session hint. Positive matches still need the actual batch, and
+/// a skip is only valid for this Drive file at this exact server digest & size.
+struct DriveBatchRoutes {
+    struct Key: Hashable {
+        let id: String
+        let bytes: Int
+        let digest: String
+        init?(id: String, bytes: Int, digest: String?) {
+            guard !id.isEmpty, id.utf8.count <= 256, bytes > 0,
+                  let digest, digest.utf8.count == 64 else { return nil }
+            let hex = digest.lowercased()
+            guard hex.utf8.count == 64, hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            self.id = id; self.bytes = bytes; self.digest = hex
+        }
+    }
+
+    private let capacity: Int
+    private var keys = [Key]()
+    private var next = 0
+    private var values = [Key:Set<String>]()
+    init(capacity: Int = 512) { self.capacity = min(512, max(1, capacity)) }
+    subscript(_ key: Key) -> Set<String>? { values[key] }
+    mutating func record(_ ids: Set<String>, for key: Key) {
+        guard ids.count <= 48 else { return }
+        if values[key] == nil {
+            if keys.count < capacity { keys.append(key) }
+            else { values.removeValue(forKey: keys[next]); keys[next] = key; next = (next + 1) % capacity }
+        }
+        values[key] = ids
+    }
+}
+
 struct CloudDrive {
     struct Grant: Decodable {
         let subject: String
@@ -158,6 +190,36 @@ struct CloudDrive {
         return try await media(url, size: size, hash: file.sha256Checksum)
     }
 
+    @MainActor private func checkRouteAccess() throws {
+        try Task.checkCancellation()
+        guard !notes, !grant.subject.isEmpty, !grant.token.isEmpty,
+              account.acceptsDrive(subject: grant.subject, generation: generation) else { throw CloudFailure.identity }
+    }
+
+    @MainActor private func knownBoards(_ key: DriveBatchRoutes.Key) throws -> Set<String>? {
+        try checkRouteAccess()
+        return account.driveBatchRoutes[key]
+    }
+
+    @MainActor private func rememberBoards(_ ids: Set<String>, for key: DriveBatchRoutes.Key) throws {
+        try checkRouteAccess()
+        account.driveBatchRoutes.record(ids, for: key)
+    }
+
+    /// Use only membership established by a prior authenticated, checksum-
+    /// verified read and successful apply. Never infer a receipt or cursor from
+    /// membership. Files without checksums follow the original download path.
+    private func applyFile(_ file: BatchFile, size: Int, only board: String?,
+                           to archive: inout CloudArchive) async throws -> Bool {
+        let key = DriveBatchRoutes.Key(id: file.id, bytes: size, digest: file.sha256Checksum)
+        if let key, let board, let ids = try await knownBoards(key), !ids.contains(board) { return false }
+        let batch = try await read(file, size: size)
+        try Task.checkCancellation()
+        let ids = try archive.applyAndIndex(batch, only: board)
+        if let key { try await rememberBoards(ids, for: key) }
+        return board.map { ids.contains($0) } ?? !ids.isEmpty
+    }
+
     func archive(only board: String? = nil) async throws -> CloudArchive {
         let files = try await batchFiles()
         return try await archive(only: board, files: files, limit: CloudArchive.limit, indexed: false)
@@ -176,10 +238,16 @@ struct CloudDrive {
             let size = try file.validatedSize()
             guard Int64(size) <= remaining else { throw CloudFailure.exceeded }
             remaining -= Int64(size)
-            let bytes = try await read(file, size: size)
-            for id in try CloudArchive.boardIDs(inBatch: bytes) {
-                result[id, default: []].append(file)
+            let key = DriveBatchRoutes.Key(id: file.id, bytes: size, digest: file.sha256Checksum)
+            let ids: Set<String>
+            if let key, let known = try await knownBoards(key) { ids = known }
+            else {
+                let bytes = try await read(file, size: size)
+                // This lightweight discovery decoder is not a validation proof.
+                // Do not seed the routing cache from recovery-only metadata.
+                ids = try CloudArchive.boardIDs(inBatch: bytes)
             }
+            for id in ids { result[id, default: []].append(file) }
         }
         return result
     }
@@ -201,8 +269,7 @@ struct CloudDrive {
             if board == nil || indexed {
                 guard size <= remaining else { throw CloudFailure.exceeded }
             }
-            let batch = try await read(file, size: size)
-            if try result.apply(batch, only: board) {
+            if try await applyFile(file, size: size, only: board, to: &result) {
                 guard size <= remaining else { throw CloudFailure.exceeded }
                 remaining -= size
             } else if indexed {
@@ -416,11 +483,10 @@ extension CloudDrive {
                       file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
                     throw CloudFailure.exceeded
                 }
-                let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
-                let batch = try await media(url, size: size, hash: file.sha256Checksum)
+                let batch = BatchFile(id: file.id, name: file.name, size: file.size, sha256Checksum: file.sha256Checksum)
                 // A shared changes feed includes every notebook. Do not
                 // accumulate other boards or charge them to this board's cap.
-                if try archive.apply(batch, only: board) {
+                if try await applyFile(batch, size: size, only: board, to: &archive) {
                     guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
                     bytes += size
                 }
