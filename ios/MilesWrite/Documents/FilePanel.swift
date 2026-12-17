@@ -70,14 +70,14 @@ extension WritingDesk {
                 Divider().padding(.horizontal, 6)
             }
 
-            if board.pages != nil && !board.isFocused {
-                fileAction("新内容", "plus.circle") {
+            if let pages = board.pages, !board.isFocused {
+                fileAction("页面操作", "plus.circle") {
                     filesOpen = false
                     board.showPageTools = true
                     board.selected = nil
                     board.inkSelection = nil
                 }
-                fileAction("导出分页 PDF", "doc.richtext") {
+                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext") {
                     filesOpen = false
                     sharePDF()
                 }
@@ -135,7 +135,7 @@ extension WritingDesk {
                 .padding(.horizontal, 5)
                 .accessibilityIdentifier("file-pdf-layout")
                 .disabled(busy)
-                fileAction("导出批注 PDF", "square.and.arrow.down") {
+                fileAction(String(localized: "分享《\(pdf.title)》批注 PDF"), "square.and.arrow.up") {
                     filesOpen = false
                     let scene = board.scene
                     let above = Documents.blocksAbove(pdf.id, in: scene.blocks)
@@ -152,7 +152,7 @@ extension WritingDesk {
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }
-            fileAction("导出整个画布", "square.and.arrow.down") {
+            fileAction("保存可编辑备份", "externaldrive") {
                 filesOpen = false
                 share("mwpk") { try BoardStore.encode(board.scene) }
             }
@@ -178,20 +178,27 @@ extension WritingDesk {
             Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
             Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
             Divider()
-            Button(fileLabel("原生备份"), systemImage: "externaldrive") {
-                filesOpen = false
-                share("mwpk") { try BoardStore.encode(board.scene) }
-            }
-            Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
+            Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
                     guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
                     return data
                 }
             }
-            Button(fileLabel("导出 PDF"), systemImage: "doc.richtext") {
+            if let pages = board.pages {
+                Button("分享整本 PDF · \(pages.sheets.count) 页", systemImage: "doc.richtext") {
+                    filesOpen = false
+                    sharePDF()
+                }
+            } else if let selected = board.activeBlock, selected.supportsMarkup {
+                Button("分享《\(selected.title)》批注 PDF", systemImage: "doc.richtext") {
+                    filesOpen = false
+                    sharePDF()
+                }
+            }
+            Button("从备份恢复为新副本", systemImage: "doc.on.doc") {
                 filesOpen = false
-                sharePDF()
+                panel = .restoreBackup
             }
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
@@ -228,11 +235,12 @@ extension WritingDesk {
             if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
             else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
             else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
-            Text(title).lineLimit(1).truncationMode(.middle)
+            Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .frame(height: 44)
-        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .padding(.vertical, 2).padding(.horizontal, 14)
         .foregroundStyle(Color.primary)
         .contentShape(Rectangle())
     }

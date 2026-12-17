@@ -12,8 +12,22 @@ struct MilesWriteApp: App {
     @StateObject private var account = CloudAccount()
     @State private var target: NotebookDestination?
     @State private var showLibrary = true
+    @State private var studyReturn: StudyReturn?
 
     init() {
+        // Keep both explicit settings and the pre-upgrade default for existing
+        // installations. Do not infer the preferred input from a paired Pencil.
+        let defaults = UserDefaults.standard
+        let support = URL.applicationSupportDirectory
+        let installed = ["Library.json", "Notebook.mwpk", "Workspaces"].contains {
+            FileManager.default.fileExists(atPath: support.appending(path: $0).path)
+        }
+        let storedPreferences = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) }
+        if UIDevice.current.userInterfaceIdiom == .phone, !installed {
+            for key in ["fingerDrawing", "practiceFinger"] where storedPreferences?[key] == nil {
+                defaults.set(true, forKey: key)
+            }
+        }
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
@@ -33,7 +47,8 @@ struct MilesWriteApp: App {
     }
 
     private var mainDesk: some View {
-        WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
+        WritingDesk(library: library, account: account, book: library.current, destination: $target,
+                    showLibrary: $showLibrary, studyReturn: $studyReturn)
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
@@ -41,6 +56,7 @@ struct MilesWriteApp: App {
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
                 OfflineMaintenance.cancel()
                 target = nil
+                studyReturn = nil
                 showLibrary = true
             }
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
@@ -99,6 +115,11 @@ struct NotebookDestination {
     let value: Destination
 }
 
+enum StudyReturn {
+    case question(UUID)
+    case search(SearchResume)
+}
+
 struct DeskCanvas: UIViewControllerRepresentable {
     let controller: CanvasController
     @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
@@ -120,7 +141,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case pages, importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
+    case pages, importFile, restoreBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
@@ -135,12 +156,18 @@ struct WritingDesk: View {
     @State var showingIntro = false
     @AppStorage("writeAppearance") var appearance = "system"
     @Binding var showLibrary: Bool
+    @Binding var studyReturn: StudyReturn?
+    @State var searchResume: SearchResume?
+    @State var questionResume: UUID?
+    @State var collectedQuestion: TutorMistake?
+    @State var collectingQuestion = false
     @State var showQuestions = false
     @State var questionSeed: TutorFocus?
     @State var tutorVisible = false
     @State var tutorAuto = false
     @State var tutorFocus: TutorFocus?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.dynamicTypeSize) var deskTypeSize
     @Namespace var lens
     @AppStorage("toolbarEdge") var toolbarEdge: ToolbarEdge = .right
     @GestureState var toolbarDrag: DragGesture.Value?
@@ -169,7 +196,7 @@ struct WritingDesk: View {
     @StateObject var board: CanvasController
     @State var panel: DeskPanel?
     @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
-    @State var searchSelection: (book: Notebook, destination: Destination)?
+    @State var searchSelection: (book: Notebook, destination: Destination, resume: SearchResume)?
     @State var pending = BoardBlock(kind: .text)
     @State var confirmLessonExport = false
     @State var sharing: URL?
@@ -184,6 +211,8 @@ struct WritingDesk: View {
     @State var title = ""
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
+    @State var importedPDFChoice: BoardBlock?
+    @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @State var tutorAnchor: CGPoint?
     @State var sheetInPlace: BoardBlock?
@@ -197,18 +226,20 @@ struct WritingDesk: View {
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
-    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<NotebookDestination?>, showLibrary: Binding<Bool>) {
+    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<NotebookDestination?>, showLibrary: Binding<Bool>,
+         studyReturn: Binding<StudyReturn?>) {
         self.library = library
         self.account = account
         self.book = book
         self._destination = destination
         self._showLibrary = showLibrary
+        self._studyReturn = studyReturn
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
     var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        graphLaunch != nil || staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
+        graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
@@ -259,6 +290,12 @@ struct WritingDesk: View {
                     graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil
+                    searchResume = nil
+                    questionResume = nil
+                    studyReturn = nil
+                    collectedQuestion = nil
+                    importedPDFChoice = nil
+                    importPickerDismissing = false
                     openingFile = nil
                     board.voice.leave()
                     panel = nil
@@ -269,10 +306,11 @@ struct WritingDesk: View {
                     photo = nil
                 }
             }
-            .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil }) {
-                QuestionBoard(library: library, account: account, seed: questionSeed, locate: { item, target in
+            .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil; questionResume = nil }) {
+                QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
+                              locate: { item, target, card in
                     tutorVisible = false
-                    openResult(item, target)
+                    if openResult(item, target) { studyReturn = .question(card) }
                 }, compose: { prompt in
                     let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
@@ -308,6 +346,15 @@ struct WritingDesk: View {
                     else { openingFile = url }
                 }
             }
+            .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
+                get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
+            ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
+                Button("把 \(Documents.pageCount(file)) 页插入笔记") { insertHandoutPages(file) }
+                Button("保留整份作一份讲义") { placeWholeHandout(file) }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
+            }
             .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
                 Button("导出 HTML 文件") { exportLesson() }
                 Button("取消", role: .cancel) {}
@@ -322,7 +369,7 @@ struct WritingDesk: View {
             } message: {
                 Text("画板名称最多 100 个字符")
             }
-            .alert("Goodnotebility", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
+            .alert("未能完成操作", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in

@@ -126,6 +126,15 @@ struct NotePages: Codable, Equatable {
         return copy
     }
 
+    // Preserve the original bytes even when a one-page import is sized to match the note.
+    static func singleImportPage(_ item: BoardBlock) -> BoardBlock {
+        var copy = item
+        let size = Documents.fit(item.frame.size, in: Self.size)
+        copy.frame = CGRect(origin: .zero, size: size)
+        copy.pdfSizes = [size]
+        return copy
+    }
+
     /// Split source pages off the main thread. Each block keeps PDF bytes so
     /// the existing tile renderer, reader, search and document tools still work.
     static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {

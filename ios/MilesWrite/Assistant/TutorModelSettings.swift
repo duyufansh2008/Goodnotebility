@@ -16,6 +16,21 @@ struct TutorModelSettings: View {
     @State private var saved = false
     @State private var originalAddress = ""
     @State private var discovery: Task<Void, Never>?
+    @State private var initialAssistant = ""
+    @State private var initialNaming = ""
+    @State private var initialBrief = ""
+
+    private var edited: Bool {
+        endpoint != originalAddress || !secret.isEmpty || selectedAssistant != initialAssistant ||
+        selectedNaming != initialNaming || brief != initialBrief
+    }
+
+    private var canSave: Bool {
+        discovery == nil && !account.workspaceLocked && scope == currentScope &&
+        models.contains(selectedAssistant) && models.contains(namingModel)
+    }
+
+    private var namingModel: String { selectedNaming.isEmpty ? selectedAssistant : selectedNaming }
 
     private var admin: Bool { account.isAdmin && account.inAccountWorkspace }
     private var currentScope: String {
@@ -35,40 +50,51 @@ struct TutorModelSettings: View {
                     if !models.isEmpty {
                         Section("选择模型") {
                             modelPicker("助教模型", id: "assistant-model", selection: $selectedAssistant)
-                            modelPicker("命名模型", id: "naming-model", selection: $selectedNaming)
-                            Picker("简短纯文字提问", selection: $brief) {
-                                Text("使用助教模型").tag("")
-                                ForEach(models, id: \.self) { model in Text(verbatim: model).tag(model) }
-                            }.pickerStyle(.navigationLink)
                         }
                         Section {
-                            Button("检查助教模型能力") { probe() }
-                                .disabled(discovery != nil || selectedAssistant.isEmpty)
-                            if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
-                        } footer: {
-                            Text("只发三个测试样例，不发送笔记。接口可能计费。仅无历史的简短纯文字问题使用可选模型。")
+                            DisclosureGroup("高级模型选项") {
+                                Picker("命名模型", selection: $selectedNaming) {
+                                    Text("使用助教模型").tag("")
+                                    ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
+                                }.pickerStyle(.navigationLink).accessibilityIdentifier("naming-model")
+                                Picker("简短纯文字提问", selection: $brief) {
+                                    Text("使用助教模型").tag("")
+                                    ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
+                                }.pickerStyle(.navigationLink)
+                                Button("检查助教模型能力") { probe() }
+                                    .disabled(discovery != nil || selectedAssistant.isEmpty)
+                                if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
+                                Text("检查只发三个测试样例，不发送笔记。接口可能计费。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     if !errorText.isEmpty {
                         Text(errorText).foregroundStyle(.red).accessibilityIdentifier("model-error")
                     }
                     Section {
-                        Button("保存模型配置") { save() }
-                            .disabled(discovery != nil || !models.contains(selectedAssistant) || !models.contains(selectedNaming)
-                                      || account.workspaceLocked || currentScope != scope)
-                            .accessibilityIdentifier("models-save")
                         if saved {
                             Button("移除接口和密钥", role: .destructive) { removing = true }
                         }
                     } footer: {
-                        Text("提问和请求 AI 命名时，当前画面、输入内容和所选资料会直接发送到此接口。请使用支持图片输入的模型。")
+                        if edited && !canSave && discovery == nil {
+                            Text(LocalizedStringKey(models.isEmpty ? "填写接口和密钥，获取模型列表后再保存。" : "请选择助教模型。"))
+                        }
+                        Text("提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。")
                     }
                 }
             }
             .navigationTitle("AI 模型")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                if edited && !admin {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { save() }.disabled(!canSave).accessibilityIdentifier("models-save")
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                }
             }
             .confirmationDialog("移除当前空间的接口和密钥？", isPresented: $removing, titleVisibility: .visible) {
                 Button("移除", role: .destructive) {
@@ -91,6 +117,9 @@ struct TutorModelSettings: View {
                     models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
                     selectedAssistant = profile.assistant
                     selectedNaming = profile.naming
+                    initialAssistant = selectedAssistant
+                    initialNaming = selectedNaming
+                    initialBrief = brief
                 }
             } catch { errorText = error.localizedDescription }
         }
@@ -171,7 +200,7 @@ struct TutorModelSettings: View {
                 try Task.checkCancellation()
                 guard currentScope == scope, !admin else { return }
                 models = fetched
-                if !models.contains(selectedAssistant) { selectedAssistant = "" }
+                if !models.contains(selectedAssistant) { selectedAssistant = models.count == 1 ? models[0] : "" }
                 if !models.contains(selectedNaming) { selectedNaming = "" }
                 if !models.contains(brief) { brief = "" }
             } catch is CancellationError {}
@@ -234,13 +263,13 @@ struct TutorModelSettings: View {
 
     private func save() {
         do {
-            guard models.contains(selectedAssistant), models.contains(selectedNaming) else { return }
+            guard canSave else { return }
             let token = try key()
             let previous = try TutorVault.read(scope)
             let id = previous?.base.absoluteString == endpoint && previous?.token == token &&
                 previous?.assistant == selectedAssistant && (previous?.briefModel ?? "") == brief ? previous?.id : nil
             var profile = try TutorProfile(endpoint: endpoint, key: token, assistant: selectedAssistant,
-                                           naming: selectedNaming, id: id ?? UUID())
+                                           naming: namingModel, id: id ?? UUID())
             if !brief.isEmpty && models.contains(brief) { profile.briefModel = brief }
             try TutorVault.save(profile, scope: scope)
             secret = ""

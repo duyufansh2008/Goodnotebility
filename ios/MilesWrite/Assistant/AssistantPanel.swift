@@ -328,8 +328,8 @@ struct AssistantPanel: View {
                         if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
                     }
                 } footer: {
-                    Text("开启后，助教会收到本画板资料目录，按需查阅文件、视频帧和录音转写。原文件与音频留在本机。")
-                    Text(verbatim: destination)
+                    Text("允许查阅画板资料时，助教可收到目录及所需片段。原文件与音频留在本机。")
+                    if !destination.isEmpty { Text("发送给：\(destination)") }
                 }
                 if includeBoard && !textOnly && focus == nil {
                     Section("本画板资料") {
@@ -400,33 +400,38 @@ struct AssistantPanel: View {
     }
 
     private func refreshDestination() {
-        if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "管理员默认模型") }
-        else if let profile = try? TutorVault.read(TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)) {
-            destination = (profile.base.host ?? "") + " · " + profile.assistant
+        if account.inAccountWorkspace && account.isAdmin { destination = String(localized: "App 的助教服务") }
+        else if let profile = try? TutorVault.read(TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)),
+                let host = profile.base.host {
+            destination = host
         } else { destination = "" }
     }
 
     private var historyMenu: some View {
         Menu {
-            if let openQuestions { Button("题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
-            Button("错题本", systemImage: "book.closed") { practiceSheet = .library }
-            Button("个人记忆", systemImage: "person.crop.circle") {
-                do { memoryKey = try TutorRoute(account: account).memoryKey }
-                catch { errorText = error.localizedDescription; modelSettings = true }
-            }
-            Button("本机学习", systemImage: "iphone") { offline = true }
-            Button("学习笔记", systemImage: "bookmark") { openNotes("") }
-            Button("本次提问", systemImage: "slider.horizontal.3") { showCapture = true }
-            Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
-            Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
-            if !thread.turns.isEmpty {
-                Button("导出对话", systemImage: "square.and.arrow.up") {
-                    do { share = TutorShare(url: try thread.export()) }
-                    catch { errorText = error.localizedDescription }
+            Section("对话") {
+                Button("本次提问资料", systemImage: "slider.horizontal.3") { showCapture = true }
+                Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
+                Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
+                if !thread.turns.isEmpty {
+                    Button("导出对话", systemImage: "square.and.arrow.up") {
+                        do { share = TutorShare(url: try thread.export()) }
+                        catch { errorText = error.localizedDescription }
+                    }
                 }
             }
-        } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }
-            .accessibilityLabel("历史对话")
+            Section("学习资料") {
+                if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
+                Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
+                Button("个人记忆", systemImage: "person.crop.circle") {
+                    do { memoryKey = try TutorRoute(account: account).memoryKey }
+                    catch { errorText = error.localizedDescription; modelSettings = true }
+                }
+                Button("本机学习", systemImage: "iphone") { offline = true }
+                Button("学习笔记", systemImage: "bookmark") { openNotes("") }
+            }
+        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+            .accessibilityLabel("更多助教操作")
     }
 
     private func select(_ item: TutorThread) {
@@ -673,7 +678,7 @@ struct AssistantPanel: View {
                 Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
                 Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request != nil)
                 ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
-            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 24, minHeight: 20) }
+            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
         }.font(.subheadline).buttonStyle(.bordered)
     }
 
@@ -682,10 +687,36 @@ struct AssistantPanel: View {
         catch { errorText = error.localizedDescription }
     }
 
+    private var sharingSummary: [String] {
+        var items = [String(localized: "提问文字")]
+        if !textOnly {
+            if focus != nil { items.append(String(localized: "圈选笔迹")) }
+            else {
+                if preview != nil { items.append(String(localized: "画面")) }
+                if includeBoard { items.append(String(localized: "允许查阅画板资料")) }
+            }
+        }
+        if !pages.isEmpty { items.append(String(localized: "所选附件")) }
+        if includeHistory, !thread.turns.isEmpty { items.append(String(localized: "对话历史")) }
+        if includeMemory { items.append(String(localized: "可用记忆与笔记")) }
+        return items
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !destination.isEmpty {
-                Text(verbatim: destination).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Button {
+                    if focus == nil && !pinScreenshot { refreshCapture() }
+                    showCapture = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("发送给：\(destination)").font(.caption.weight(.semibold))
+                        Text("可能包含：\(sharingSummary.joined(separator: " · "))").font(.caption)
+                    }
+                    .foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(request != nil)
+                 .accessibilityHint("查看或调整本次提问的资料范围")
             }
             if !pages.isEmpty {
                 HStack {
@@ -704,7 +735,8 @@ struct AssistantPanel: View {
                     Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
                 } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
                 .accessibilityLabel("选择附件").disabled(request != nil || textOnly)
-                TextField("询问当前画面", text: $message, axis: .vertical)
+                TextField(LocalizedStringKey(textOnly ? "输入问题" : focus == nil ? "询问笔记或输入问题" : "询问圈选内容"),
+                          text: $message, axis: .vertical)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("chat-input")
                     .onChange(of: message) { _, value in

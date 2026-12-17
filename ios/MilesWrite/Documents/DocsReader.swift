@@ -119,7 +119,12 @@ struct DocumentReader: View {
                     }
                     if source != nil || (block.supportsMarkup && count > 0) {
                         Menu {
-                            if let source { ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") } }
+                            if let source {
+                                ShareLink(item: source) {
+                                    Label(LocalizedStringKey(block.kind == .pdf && count == 1 ? "分享此页 PDF" : "分享原文件"),
+                                          systemImage: "square.and.arrow.up")
+                                }
+                            }
                             if block.supportsMarkup && count > 0 {
                                 Button {
                                     if block.kind == .pdf { exportPDF() }
