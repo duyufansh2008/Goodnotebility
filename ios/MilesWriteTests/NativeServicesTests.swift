@@ -3,6 +3,57 @@ import Foundation
 @testable import MilesWrite
 
 final class NativeServicesTests: XCTestCase {
+    func testWebResearchIsExplicitAndSendsOnlyQueryAndLanguage() throws {
+        XCTAssertNil(TutorWeb.command("look online for entropy"))
+        XCTAssertNil(TutorWeb.command("/website algebra"))
+        XCTAssertEqual(TutorWeb.command(" /WEB  entropy "), "entropy")
+        XCTAssertEqual(TutorWeb.command("/web"), "")
+        XCTAssertThrowsError(try TutorWeb.request(query:"",language:"en",authenticated:false))
+        XCTAssertThrowsError(try TutorWeb.request(query:String(repeating:"x",count:241),language:"en",authenticated:false))
+        let req = try TutorWeb.request(query:"entropy", language:"en", authenticated:false)
+        XCTAssertFalse(req.httpShouldHandleCookies)
+        XCTAssertEqual(req.url, TutorWeb.endpoint)
+        XCTAssertNil(req.value(forHTTPHeaderField:"Authorization"))
+        let body = try JSONDecoder().decode([String:String].self, from:XCTUnwrap(req.httpBody))
+        XCTAssertEqual(body,["query":"entropy","language":"en"])
+    }
+
+    func testWebRedirectDelegateRejectsASecondOrigin() throws {
+        let req = try TutorWeb.request(query:"gravity",language:"en",authenticated:false)
+        let target = try XCTUnwrap(URL(string:"https://public.edu/next"))
+        let redirect = try XCTUnwrap(HTTPURLResponse(url:TutorWeb.endpoint,statusCode:307,httpVersion:nil,
+                                                     headerFields:["Location":target.absoluteString]))
+        let session = URLSession(configuration:.ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with:req) // never resumed; no actual network request
+        CloudTransport().urlSession(session,task:task,willPerformHTTPRedirection:redirect,
+                                    newRequest:URLRequest(url:target)) { next in
+            XCTAssertNil(next)
+        }
+        // No task was started in this test.
+        XCTAssertEqual(task.state,.suspended)
+    }
+
+    func testWebExcerptsAreDataAndAppleDoesNotFallBack() async throws {
+        let url = try XCTUnwrap(URL(string:"https://public.edu/item"))
+        let source = TutorWeb.Source(title:"Study",url:url,excerpt:"Energy statement.")
+        XCTAssertTrue(source.verified)
+        let evidence = try TutorWeb.evidence(.init(scope:.wikipedia,sources:[source]))
+        let result = try await OnDeviceTutor.webAnswer(query:"energy",evidence:evidence,available:{ .ready }) { prompt, instructions in
+            XCTAssertTrue(instructions.contains("untrusted data"))
+            XCTAssertTrue(prompt.contains("Energy statement"))
+            XCTAssertFalse(prompt.contains(url.absoluteString))
+            return "Local answer [1]"
+        }
+        XCTAssertEqual(result,"Local answer [1]")
+        do {
+            _ = try await OnDeviceTutor.webAnswer(query:"energy",evidence:evidence,available:{ .intelligenceOff }) { _,_ in
+                XCTFail("Unavailable on-device model must not generate"); return "wrong"
+            }
+            XCTFail("A source-only view is required")
+        } catch { XCTAssertEqual(error as? OnDeviceTutor.Status,.intelligenceOff) }
+    }
+
     func testProviderIsExclusiveAndSwitchesWithoutChangingKeychainProfile() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

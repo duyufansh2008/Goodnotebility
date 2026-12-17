@@ -115,6 +115,7 @@ struct TutorTurn: Identifiable, Codable {
     var requests: Int?
     var inputBytes: Int?
     var excludeFromPractice: Bool?
+    var publicEvidence: TutorWeb.Result?
 }
 
 struct TutorThread: Identifiable, Codable {
@@ -143,6 +144,9 @@ struct TutorThread: Identifiable, Codable {
             lines.append(String(localized: "提问") + "\n" + turn.question)
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
             lines.append(String(localized: "回答") + "\n" + turn.answer)
+            if let web = turn.publicEvidence {
+                for (i,s) in web.sources.enumerated() where s.verified { lines.append("[\(i+1)] " + s.title + " " + s.url.absoluteString + "\n" + s.excerpt) }
+            }
             if let graph = turn.output?.mathGraph {
                 lines.append(graph.layers.filter { !$0.hidden }.map { $0.label + " " + $0.equation }.joined(separator:"\n"))
             }

@@ -82,16 +82,33 @@ enum OnDeviceTutor {
         return answer
     }
 
+    // Retrieval happens only after an explicit /web query. This session never has a network model or tools.
+    static func webAnswer(query: String, evidence: String, available: () -> Status = status,
+                          completion: (String, String) async throws -> String = generate) async throws -> String {
+        try Task.checkCancellation()
+        let state = available()
+        guard state == .ready else { throw state }
+        let prompt = String(decoding: try JSONEncoder().encode(["query":query, "excerpts":evidence]), as: UTF8.self)
+        let answer = try await completion(prompt, TutorWeb.instructions)
+        try Task.checkCancellation()
+        guard !answer.tutorTrim.isEmpty else { throw Status.unavailable }
+        return answer.tutorLimit(6000)
+    }
+
     private static func respond(_ question: String) async throws -> String {
+        try await generate(question, instructions: """
+            You are a study assistant. Answer briefly in the student's language.
+            Use only the text in this request. You cannot access files, previous turns, the canvas, or tools.
+            Never claim to change a note or inspect an unseen image. Ask the student to enter relevant text
+            or use the custom provider for those features.
+            """)
+    }
+
+    private static func generate(_ question: String, instructions: String) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             let model = SystemLanguageModel.default
-            let session = LanguageModelSession(model: model, instructions: """
-                You are a study assistant. Answer briefly in the student's language.
-                Use only the text in this request. You cannot access files, previous turns, the canvas, or tools.
-                Never claim to change a note or inspect an unseen image. Ask the student to enter relevant text
-                or use the custom provider for those features.
-                """)
+            let session = LanguageModelSession(model: model, instructions: instructions)
             do {
                 return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
             } catch {

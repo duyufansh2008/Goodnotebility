@@ -174,5 +174,5 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
       db.exec('COMMIT');return reply({versions});
     }catch(err){db.exec('ROLLBACK');throw err;}
   }
-  return {route,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
+  return {route,session,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
 }

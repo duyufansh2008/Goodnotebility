@@ -423,6 +423,8 @@ struct AssistantPanel: View {
                 do { memoryKey = try TutorRoute(account: account).memoryKey }
                 catch { errorText = error.localizedDescription; modelSettings = true }
             }
+            Button("联网查公开资料（仅发送查询）", systemImage: "globe") { message = "/web " }
+                .disabled(!message.tutorTrim.isEmpty || !pages.isEmpty)
             Button("本机学习", systemImage: "iphone") { offline = true }
             Button("学习笔记", systemImage: "bookmark") { openNotes("") }
             Button("本次提问", systemImage: "slider.horizontal.3") { showCapture = true }
@@ -479,6 +481,8 @@ struct AssistantPanel: View {
                         citations(turn)
                         if turn.isEdit == true {
                             GroupBox("预览修改") { Text(turn.answer).textSelection(.enabled) }
+                        } else if turn.publicEvidence != nil {
+                            Text(verbatim: turn.answer).textSelection(.enabled)
                         } else { TutorAnswer(text: turn.answer) }
                         if let block = turn.output {
                             if block.kind == .sheet {
@@ -559,6 +563,19 @@ struct AssistantPanel: View {
 
     @ViewBuilder
     private func citations(_ turn: TutorTurn) -> some View {
+        if let web = turn.publicEvidence {
+            Text(LocalizedStringKey(web.scope == .wikipedia ? "公开来源：维基百科" : "公开来源：网页搜索")).font(.caption)
+            ForEach(Array(web.sources.enumerated()), id: \.offset) { i, row in
+                if row.verified {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Link(destination: row.url) {
+                            Text(verbatim: "[\(i+1)] " + row.title + " · " + (row.url.host ?? ""))
+                        }
+                        Text(verbatim: row.excerpt).lineLimit(4).textSelection(.enabled)
+                    }.font(.caption)
+                }
+            }
+        }
         let refs = turn.references ?? []
         let files = turn.sources.filter { label in !refs.contains { $0.label == label } }
         if !files.isEmpty {
@@ -708,6 +725,10 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
+            if TutorWeb.command(message) != nil {
+                Text(LocalizedStringKey(appleSelected ? "仅公开查询会联网；Apple 模型在本机整理摘录。" : "仅公开查询会联网；当前模型只收到查询和公开摘录。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack(alignment: .bottom) {
                 Menu {
                     Button("选择附件", systemImage: "folder") { picking = true }
@@ -833,7 +854,59 @@ struct AssistantPanel: View {
 
     private func send(input: TutorInput? = nil, canvasRequest: Bool = false) {
         guard !account.workspaceLocked else { return }
+        if !canvasRequest, let query = TutorWeb.command(input?.text ?? message) {
+            sendWeb(query: query, input: input)
+            return
+        }
         provider.route(apple: { sendApple(input, canvas: canvasRequest) }, custom: { sendCustom(input: input) })
+    }
+
+    private func sendWeb(query: String, input: TutorInput?) {
+        guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
+              draftID == boardID, !account.workspaceLocked else { return }
+        guard (input?.pages ?? pages).isEmpty else {
+            errorText = String(localized: "联网查询不发送附件。请移除附件后重试。"); return
+        }
+        let outgoing = input ?? TutorInput(text: message)
+        let req: URLRequest
+        do { req = try TutorWeb.request(query: query, language: Tutor.language, authenticated: account.inAccountWorkspace) }
+        catch { errorText = error.localizedDescription; return }
+        guard delivery.begin(outgoing) else { return }
+        let choice = provider, scope = providerScope, generation = account.generation, book = library.current.id, tid = thread.id
+        let unchanged = {
+            !account.workspaceLocked && generation == account.generation && scope == providerScope && choice == provider &&
+            book == library.current.id && tid == thread.id && draftID == boardID && delivery.pending?.id == outgoing.id
+        }
+        if input == nil { message = "" }
+        partial = ""; interrupted = ""; edit = nil
+        start("正在查找公开资料") {
+            try Task.checkCancellation()
+            guard unchanged() else { throw CloudFailure.identity }
+            let result = try await TutorWeb.lookup(req, session: account.session)
+            try Task.checkCancellation()
+            guard unchanged() else { throw CloudFailure.identity }
+            var answer = String(localized: "没有找到可核对的公开摘录。请换个关键词。")
+            if !result.sources.isEmpty {
+                status = "正在整理公开资料"
+                do { answer = try await TutorWeb.summarize(query: query, result: result, choice: choice, account: account) }
+                catch {
+                    try Task.checkCancellation()
+                    answer = choice == .apple
+                        ? String(localized: "Apple 本机模型未能完成讲解。仅列出公开摘录，未改用云端模型。")
+                        : String(localized: "当前模型未能完成讲解。仅列出公开摘录。")
+                }
+            }
+            try Task.checkCancellation()
+            guard unchanged() else { throw CloudFailure.identity }
+            let turn = TutorTurn(id: outgoing.id, question: outgoing.question, answer: answer, sources: [], output: nil,
+                                 providerID: "public-research-v1", excludeFromPractice: true, publicEvidence: result)
+            delivery.complete(outgoing.id)
+            thread.turns.append(turn)
+            thread.updated = Date()
+            history.removeAll { $0.id == thread.id }
+            history.insert(thread, at: 0)
+            save()
+        }
     }
 
     private func sendApple(_ input: TutorInput?, canvas: Bool) {
