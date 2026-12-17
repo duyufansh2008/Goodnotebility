@@ -6,6 +6,20 @@ import UIKit
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
+    func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
+        var slot = RecordingWorkSlot()
+        let original = slot.begin()
+        let replacement = slot.begin()
+        XCTAssertFalse(slot.owns(original))
+        XCTAssertFalse(slot.finish(original))
+        XCTAssertTrue(slot.owns(replacement))
+        slot.invalidate()
+        XCTAssertFalse(slot.finish(replacement))
+        let completed = slot.begin()
+        XCTAssertTrue(slot.finish(completed))
+        XCTAssertFalse(slot.owns(completed))
+    }
+
     func testCaptureLimitIsAppliedBeforeWritingTheLastBuffer() {
         let old = 82800.03
         let frames = AudioCapture.frameBudget(existing: old)
