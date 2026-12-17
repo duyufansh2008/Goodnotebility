@@ -292,7 +292,13 @@ struct WritingDesk: View {
         self._destination = destination
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
-        _board = StateObject(wrappedValue: CanvasController(store: book.store))
+        let identity = library.canvasID, workspace = library.workspace
+        _board = StateObject(wrappedValue: CanvasController(store: book.store) { [weak library, weak account] in
+            guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
+                  library.workspace == workspace, library.canvasID == identity,
+                  library.current.id == book.id, library.current.directory == book.directory else { return nil }
+            return account.generation
+        })
     }
 
     var editorBusy: Bool {
@@ -361,8 +367,14 @@ struct WritingDesk: View {
                 }
             }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
-            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
+            .onChange(of: account.generation) { _, _ in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
+                cancelFileBackup()
+            }
             .onChange(of: account.workspaceLocked) { _, locked in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
                 if locked {
                     board.finishCanvasText()
                     cancelFileBackup()

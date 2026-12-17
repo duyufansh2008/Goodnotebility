@@ -43,6 +43,64 @@ final class BoardTests: XCTestCase {
     }
 
 
+    // A valid file receipt alone does not authorize a different owner, nor
+    // can a partial/opening read be allowed to re-encode unrecognized fields.
+    @MainActor
+    func testOpeningReadPreservesOpaqueNonresidentDataAndRejectsOtherOwners() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in .init() }
+        let items = pages.sheets.indices.map { i in
+            BoardBlock(kind: .text, frame: CGRect(x: 10, y: pages.frame(i).minY + 10, width: 100, height: 40),
+                       text: String(i))
+        }
+        let defaults = UserDefaults.standard, old = defaults.object(forKey: PagedOpening.flag)
+        defer {
+            if let old { defaults.set(old, forKey: PagedOpening.flag) }
+            else { defaults.removeObject(forKey: PagedOpening.flag) }
+        }
+        defaults.set(true, forKey: PagedOpening.flag)
+        let id = try target.save(Board(center: CGPoint(x: 384, y: pages.frame(8).midY),
+                                       blocks: items, pages: pages), sharePDF: false)
+        let original = try Data(contentsOf: target.url)
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: original, options: [], format: nil)
+            as? [String: Any])
+        var payloads = try XCTUnwrap(root["blocks"] as? [[String: Any]])
+        let opaque = Data([0x69, 0xff, 0, 0x52])
+        payloads[29]["futureBlockMetadata"] = opaque
+        root["blocks"] = payloads
+        root["futureNotebookMetadata"] = opaque
+        let bytes = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try bytes.write(to: target.url, options: .atomic)
+        PagedOpening.remember(store: target, checkpoint: id)
+        let files = try target.journalFiles()
+        let ticket = try XCTUnwrap(PagedOpening.ticket(store: target, files: files))
+        let selected = try PagedOpening.read(store: target, ticket: ticket, files: files)
+        XCTAssertEqual(selected.range, 7...9)
+        XCTAssertEqual(try Data(contentsOf: target.url), bytes)
+
+        // Simulate two logical owners referencing the same inode. The read
+        // entry point must reject a replayed ticket, not just the hint lookup.
+        var other = target
+        other.bookID = UUID()
+        XCTAssertEqual(try other.journalFiles(), files)
+        XCTAssertThrowsError(try PagedOpening.read(store: other, ticket: ticket, files: files))
+        XCTAssertEqual(try Data(contentsOf: target.url), bytes)
+
+        let corruptProjection = Data([0x44, 0x45, 0x41, 0x44])
+        root["openingPageWindow"] = corruptProjection
+        let damaged = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try damaged.write(to: target.url, options: .atomic)
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: ticket, files: files))
+        PagedOpening.remember(store: target, checkpoint: id)
+        let changed = try target.journalFiles()
+        let current = try XCTUnwrap(PagedOpening.ticket(store: target, files: changed))
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: current, files: changed))
+        XCTAssertEqual(try target.load().blocks, items)  // canonical data remains readable
+        XCTAssertEqual(try Data(contentsOf: target.url), damaged)
+    }
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()

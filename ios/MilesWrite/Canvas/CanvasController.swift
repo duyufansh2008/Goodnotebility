@@ -76,6 +76,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var openingReadOnly = false
     private var openingTask: Task<Void, Never>?
     private var openingEpoch = UUID()
+    private let openingOwnerGeneration: @MainActor () -> UInt64?
     private weak var openingSurface: OpeningPaperView?
     private var observingHistory = false
     private var restoring = false
@@ -458,8 +459,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
-    init(store: BoardStore) {
+    init(store: BoardStore, openingOwnerGeneration: @escaping @MainActor () -> UInt64? = { 0 }) {
         self.store = store
+        self.openingOwnerGeneration = openingOwnerGeneration
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
     }
@@ -625,12 +627,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func restore() {
-        guard !ready, !restoring else { return }
+        guard !ready, !restoring, let owner = openingOwnerGeneration() else { return }
         restoring = true
         do {
             let openedFiles = try store.journalFiles()
             if let ticket = PagedOpening.ticket(store: store, files: openedFiles) {
-                beginOpening(ticket, files: openedFiles)
+                beginOpening(ticket, files: openedFiles, owner: owner)
                 return
             }
             defer { restoring = false }
@@ -721,7 +723,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         positionObjects()
     }
 
-    private func beginOpening(_ ticket: PagedOpening.Ticket, files: BoardStore.JournalFiles) {
+    private func beginOpening(_ ticket: PagedOpening.Ticket, files: BoardStore.JournalFiles, owner: UInt64) {
         let epoch = UUID(), source = store
         openingEpoch = epoch
         openingReadOnly = true
@@ -733,6 +735,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         openingTask = Task { [weak self] in
             let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
             guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+            guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
             if let preview, let surface = self?.openingSurface, (try? source.journalFiles()) == files {
                 surface.show(preview)
             }
@@ -741,12 +744,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             do {
                 let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
                 guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
                 try self.installOpenedBoard(loaded, files: revision)
                 self.finishOpening()
                 if self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
             } catch {
                 guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
                 self.finishOpening()
+                guard self.openingOwnerGeneration() == owner else { return }
                 self.canvas.isUserInteractionEnabled = false
                 self.status = .unreadable
             }

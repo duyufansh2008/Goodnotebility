@@ -1096,19 +1096,44 @@ enum PagedOpening {
         let paper: Paper
         let openingPageWindow: Data
     }
-    private static let slotsKey = CodingUserInfoKey(rawValue: "MWPagedOpeningSlots.v1")!
-    private struct Selection: Decodable {
+    private static let checkpointKey = CodingUserInfoKey(rawValue: "MWPagedOpeningCheckpoint.v1")!
+
+    // Decode the header and selected slots from the SAME root decoder. Asking
+    // PropertyListDecoder to decode the entire mapped plist twice creates two
+    // independent parser passes even if only a few blocks are instantiated.
+    private struct OpeningArchive: Decodable {
+        let header: Envelope
+        let range: ClosedRange<Int>
+        let window: Manifest
         let assets: [String: String]?
         var blocks = [BoardBlock]()
         enum Key: String, CodingKey { case blocks, assets }
+
         init(from decoder: Decoder) throws {
+            let head = try Envelope(from: decoder)
+            guard let expected = decoder.userInfo[PagedOpening.checkpointKey] as? UUID,
+                  [4, 5].contains(head.version), head.baseline == expected,
+                  Board.magnification.contains(head.zoom), head.center.x.isFinite, head.center.y.isFinite,
+                  abs(head.center.x) < 1e8, abs(head.center.y) < 1e8,
+                  (24...1024).contains(head.pages.sheets.count), head.pages.valid,
+                  head.openingPageWindow.count <= PagedOpening.inkLimit + 8192 else { throw DocumentError.invalid }
+            let m = try PropertyListDecoder().decode(Manifest.self, from: head.openingPageWindow)
+            guard m.version == 1, m.ink.count <= PagedOpening.inkLimit, m.slots.count <= 16,
+                  (1...3).contains(m.sheets.count), m.first >= 0,
+                  m.first <= head.pages.sheets.count - m.sheets.count else { throw DocumentError.invalid }
+            let selected = m.first...(m.first + m.sheets.count - 1)
+            guard selected.contains(head.pages.index(head.center.y)),
+                  head.pages.sheets[selected].map(\.id) == m.sheets else { throw DocumentError.invalid }
+            header = head
+            range = selected
+            window = m
             let c = try decoder.container(keyedBy: Key.self)
             assets = try c.decodeIfPresent([String: String].self, forKey: .assets)
-            guard let slots = decoder.userInfo[PagedOpening.slotsKey] as? [Slot] else { throw DocumentError.invalid }
-            if slots.isEmpty { return }
+            guard (assets?.count ?? 0) <= 2048 else { throw DocumentError.invalid }
+            if m.slots.isEmpty { return }
             var list = try c.nestedUnkeyedContainer(forKey: .blocks)
             guard let count = list.count, count <= 2048 else { throw DocumentError.invalid }
-            for slot in slots {
+            for slot in m.slots {
                 try Task.checkCancellation()
                 guard slot.i >= list.currentIndex, slot.i < count else { throw DocumentError.invalid }
                 while list.currentIndex < slot.i { _ = try list.superDecoder() }
@@ -1148,26 +1173,18 @@ enum PagedOpening {
     }
 
     static func read(store: BoardStore, ticket: Ticket, files: BoardStore.JournalFiles) throws -> ProjectedPages {
-        guard files.base == ticket.file, files.suffix == nil, try store.journalFiles() == files else {
+        // Inode/mtime/size are content provenance, not workspace authority:
+        // account copies or migrated notebooks can be hard-linked on disk.
+        guard identity(store)?.owner == ticket.owner,
+              files.base == ticket.file, files.suffix == nil, try store.journalFiles() == files else {
             throw BoardStore.SaveConflict()
         }
         try Task.checkCancellation()
         let source = try Data(contentsOf: store.url, options: .mappedIfSafe)
         let d = PropertyListDecoder()
-        let head = try d.decode(Envelope.self, from: source)
-        guard [4,5].contains(head.version), head.baseline == ticket.checkpoint,
-              Board.magnification.contains(head.zoom), head.center.x.isFinite, head.center.y.isFinite,
-              head.pages.valid, (24...1024).contains(head.pages.sheets.count),
-              head.openingPageWindow.count <= inkLimit + 8192 else { throw DocumentError.invalid }
-        let window = try d.decode(Manifest.self, from: head.openingPageWindow)
-        guard window.version == 1, window.ink.count <= inkLimit, window.slots.count <= 16,
-              (1...3).contains(window.sheets.count), window.first >= 0,
-              window.first <= head.pages.sheets.count - window.sheets.count else { throw DocumentError.invalid }
-        let range = window.first...(window.first + window.sheets.count - 1)
-        guard range.contains(head.pages.index(head.center.y)),
-              head.pages.sheets[range].map(\.id) == window.sheets else { throw DocumentError.invalid }
-        d.userInfo[slotsKey] = window.slots
-        let selected = try d.decode(Selection.self, from: source)
+        d.userInfo[checkpointKey] = ticket.checkpoint
+        let selected = try d.decode(OpeningArchive.self, from: source)
+        let head = selected.header, window = selected.window
         var blocks = selected.blocks, remaining = budget
         for i in blocks.indices {
             try Task.checkCancellation()
@@ -1183,6 +1200,6 @@ enum PagedOpening {
         guard ink.pages == nil, ink.blocks.isEmpty, ink.drawing.strokes.count <= 384,
               try store.journalFiles() == files else { throw DocumentError.invalid }
         return ProjectedPages(content: Board(drawing: ink.drawing, zoom: head.zoom, center: head.center,
-                                             blocks: blocks, paper: head.paper, pages: head.pages), range: range)
+                                             blocks: blocks, paper: head.paper, pages: head.pages), range: selected.range)
     }
 }
