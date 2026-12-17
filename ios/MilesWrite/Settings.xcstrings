@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "分块存储实验": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chunk storage lab"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分塊儲存實驗"
+          }
+        }
+      }
+    },
+    "仅处理已保存的本机笔记，不替换原件。不会读取外置录音或共享 PDF。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifies a saved local notebook without replacing it. External recordings and shared PDFs are not read."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只處理已儲存的本機筆記，不取代原件。不會讀取外置錄音或共用 PDF。"
+          }
+        }
+      }
+    },
+    "核对分块快照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify chunk snapshot"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核對分塊快照"
+          }
+        }
+      }
+    },
+    "已核对：%lld 个笔迹块，新写 %lld 个资源，复用 %lld 个资源。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified: %lld ink chunks, %lld new resources, %lld reused resources."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已核對：%lld 個筆跡區塊，新寫 %lld 個資源，重用 %lld 個資源。"
+          }
+        }
+      }
+    },
+    "未生成快照：笔记可能仍在保存、超过实验上限或依赖外置资源。原件未改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No snapshot was committed. The notebook may be changing, exceed the lab limit, or require external assets. The original is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未產生快照：筆記可能仍在儲存、超過實驗上限或依賴外置資源。原件未改變。"
+          }
+        }
+      }
+    },
     "识别与搜索": {
       "extractionState": "manual",
       "localizations": {
