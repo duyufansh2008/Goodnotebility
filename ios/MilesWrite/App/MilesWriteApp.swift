@@ -51,6 +51,7 @@ struct MilesWriteApp: App {
                     showLibrary: $showLibrary, studyReturn: $studyReturn)
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
+            .onAppear { NotebookShortcutAccess.shared.bind(library: library, account: account) }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, workspace in
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }

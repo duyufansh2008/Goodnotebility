@@ -432,7 +432,10 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
-        SettingsCard(String(localized: "系统集成")) { SystemPreferences(book: library.current) }
+        SettingsCard(String(localized: "系统集成")) {
+            SystemPreferences(book: library.current)
+            NotebookShortcutPreference(library: library, account: account)
+        }
         card("画板") {
             toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
             note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
