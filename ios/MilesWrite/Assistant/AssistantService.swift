@@ -115,6 +115,7 @@ struct TutorTurn: Identifiable, Codable {
     var requests: Int?
     var inputBytes: Int?
     var excludeFromPractice: Bool?
+    var publicEvidence: TutorWeb.Result?
     var nativeSteps: [TutorStep]?
     var toolName: String?
     var nativeReport: String?
@@ -146,6 +147,13 @@ struct TutorThread: Identifiable, Codable {
             lines.append(String(localized: "提问") + "\n" + turn.question)
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
             lines.append(String(localized: "回答") + "\n" + turn.answer)
+            if let web = turn.publicEvidence {
+                for (i, source) in web.sources.enumerated() where source.verifiedLink {
+                    var entry = "[\(i + 1)] " + source.title + " " + source.url.absoluteString
+                    if source.verified { entry += "\n" + source.excerpt }
+                    lines.append(entry)
+                }
+            }
             if let graph = turn.output?.mathGraph {
                 lines.append(graph.layers.filter { !$0.hidden }.map { $0.label + " " + $0.equation }.joined(separator:"\n"))
             }
@@ -246,7 +254,18 @@ final class TutorPermissions {
     typealias Prompt = @MainActor (_ destination: String, _ types: TutorDisclosure) async throws -> Bool
     private let defaults: UserDefaults
     private var pending = false
-    private var revision: UInt64 = 0
+    static let revoked = Notification.Name("bar.miles.write.tutor.permissionsRevoked")
+    struct WebPermit: Equatable, Sendable {
+        let scope: String
+        let receiver: String
+        let epoch: String?
+        let recipientRevision: String?
+    }
+
+    // The settings below only identify data processors; they are not credentials or notes.
+    static let appleWebReceiver = "public-web:miles.bar:apple"
+    static let managedWebReceiver = "public-web:miles.bar:managed"
+    static func relayWebReceiver(_ base: URL) -> String { "public-web:relay:" + base.absoluteString }
     init(defaults: UserDefaults) { self.defaults = defaults }
 
     private func storageKey(_ scope: String) -> String { "TutorDisclosure.v1." + scope }
@@ -262,9 +281,44 @@ final class TutorPermissions {
         TutorDisclosure(rawValue: grants(scope)[receiverKey(receiver)] ?? 0).isSuperset(of: data)
     }
 
+    func epoch(_ scope: String) -> String? {
+        defaults.string(forKey: storageKey(scope) + ".epoch")
+    }
+
+    private func webKey(_ scope: String, _ receiver: String) -> String {
+        storageKey(scope) + ".publicWeb." + receiverKey(receiver)
+    }
+
+    /// Before the first revocation, an existing user opt-in or a deliberate one-shot may be used.
+    /// Once revoked, only fresh settings authorization for this exact receiver can permit dispatch.
+    func webPermit(scope: String, receiver: String, existingConsent: Bool) -> WebPermit? {
+        let epoch = epoch(scope)
+        let saved = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String]
+        if let saved {
+            guard saved["allowed"] == "1", saved["epoch"] == (epoch ?? ""), let revision = saved["revision"] else { return nil }
+            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision)
+        }
+        guard existingConsent, epoch == nil else { return nil }
+        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil)
+    }
+
+    func setWeb(_ allowed: Bool, scope: String, receiver: String) {
+        defaults.set(["allowed": allowed ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
+                     forKey: webKey(scope, receiver))
+        if !allowed { NotificationCenter.default.post(name: Self.revoked, object: scope) }
+    }
+
+    func checkWeb(_ permit: WebPermit) throws {
+        try Task.checkCancellation()
+        guard webPermit(scope: permit.scope, receiver: permit.receiver, existingConsent: true) == permit else {
+            throw TutorError("已撤回此空间的外部 AI 授权。请在 AI 模型设置中恢复联网。")
+        }
+    }
+
     func revoke(_ scope: String) {
-        revision &+= 1
+        defaults.set(UUID().uuidString, forKey: storageKey(scope) + ".epoch")
         defaults.removeObject(forKey: storageKey(scope))
+        NotificationCenter.default.post(name: Self.revoked, object: scope)
     }
 
     func authorize(_ data: TutorDisclosure, scope: String, receiver: String, label: String,
@@ -272,13 +326,13 @@ final class TutorPermissions {
         try validate()
         guard !permits(data, scope: scope, receiver: receiver) else { return }
         guard !pending else { throw TutorError("请先完成打开的 AI 隐私确认。") }
-        let stamp = revision, key = receiverKey(receiver)
+        let stamp = epoch(scope), key = receiverKey(receiver)
         let old = TutorDisclosure(rawValue: grants(scope)[key] ?? 0)
         pending = true
         defer { pending = false }
         guard try await prompt(label, data.subtracting(old)) else { throw TutorError("未发送。可继续离线书写。") }
         try validate()
-        guard stamp == revision else { throw CancellationError() }
+        guard stamp == epoch(scope) else { throw CancellationError() }
         var updated = grants(scope)
         updated[key] = old.union(data).rawValue
         defaults.set(updated, forKey: storageKey(scope))
@@ -464,26 +518,34 @@ enum Tutor {
 
     @MainActor
     static func stream(account: CloudAccount, route: TutorRoute, body: TutorJSON,
+                       webDispatch: TutorWeb.DispatchCheck? = nil,
                        update: @MainActor (String) -> Void) async throws -> TutorStream {
+        try webDispatch?()
         let permission = try await route.approve(body, naming: false, account: account)
+        let validate: @MainActor () throws -> Void = {
+            try webDispatch?()
+            try permission()
+        }
         if let profile = route.personal {
-            let response = try await TutorProvider.respond(profile, naming: false, body: body, verify: permission) { text in
+            let response = try await TutorProvider.respond(profile, naming: false, body: body, verify: validate) { text in
                 if route.isCurrent(account) { update(text) }
             }
-            try route.check(account)
+            try validate()
             return response
         }
-        try permission()
-        let response = try await adminStream(session: account.session, subject: route.subject, body: body) { text in
+        let response = try await adminStream(session: account.session, subject: route.subject, body: body, verify: validate) { text in
             if route.isCurrent(account) { update(text) }
         }
-        try route.check(account)
+        try validate()
         return response
     }
 
-    private static func adminStream(session: URLSession, subject: String, body: TutorJSON,
+    @MainActor private static func adminStream(session: URLSession, subject: String, body: TutorJSON,
+                                    verify: @MainActor () throws -> Void,
                                     update: @MainActor (String) -> Void) async throws -> TutorStream {
         let outgoing = try request("ask", body, admin: subject)
+        try verify()
+        try Task.checkCancellation()
         let (result, response) = try await session.bytes(for: outgoing)
         try check(response, type: "text/event-stream")
         var stream = TutorStream()
@@ -523,6 +585,7 @@ struct TutorProfile: Codable, Equatable {
     let assistant: String
     let naming: String
     var briefModel: String? = nil
+    var searchAccess: TutorRelayWeb.Access? = nil
 
     init(endpoint: String, key: String, assistant: String, naming: String, id: UUID = UUID()) throws {
         base = try TutorProvider.endpoint(endpoint)
@@ -538,6 +601,7 @@ struct TutorProfile: Codable, Equatable {
     func checked() throws -> TutorProfile {
         var copy = try TutorProfile(endpoint: base.absoluteString, key: token, assistant: assistant, naming: naming, id: id)
         if let briefModel, TutorProvider.validModel(briefModel) { copy.briefModel = briefModel }
+        copy.searchAccess = searchAccess
         return copy
     }
 }
@@ -620,10 +684,15 @@ struct TutorRoute {
         let data = TutorDisclosure.content(body, naming: naming)
         let receiver = personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1"
         let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
+        let permissions = TutorPermissions.shared, epoch = TutorPermissions.shared.epoch(scope)
+        let validate: @MainActor () throws -> Void = {
+            try self.check(account)
+            guard permissions.epoch(self.scope) == epoch else { throw CancellationError() }
+        }
         if personal == nil && !naming {
             // Verify the managed provider without sending content or credentials
             // before asking permission (old/unconfigured backends fail closed).
-            try check(account)
+            try validate()
             let url = URL(string: "https://miles.bar/write/api/ios/ai-recipient")!
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
             req.httpShouldHandleCookies = false
@@ -633,11 +702,11 @@ struct TutorRoute {
                 throw TutorError("暂时无法核实 AI 接收方，未发送。")
             }
         }
-        try await TutorPermissions.shared.authorize(data, scope: scope, receiver: receiver, label: label,
-            validate: { try check(account) }, prompt: TutorPermissions.ask)
+        try await permissions.authorize(data, scope: scope, receiver: receiver, label: label,
+            validate: validate, prompt: TutorPermissions.ask)
         return {
-            try self.check(account)
-            guard TutorPermissions.shared.permits(data, scope: scope, receiver: receiver) else {
+            try validate()
+            guard permissions.permits(data, scope: self.scope, receiver: receiver) else {
                 throw TutorError("已撤回外部 AI 权限。")
             }
         }
@@ -677,7 +746,7 @@ enum TutorProvider {
         else { throw TutorError("请输入不含密钥、参数或账号信息的 HTTPS 接口地址。") }
         var path = parts.path
         while path.hasSuffix("/") { path.removeLast() }
-        for suffix in ["/chat/completions", "/models"] where path.hasSuffix(suffix) {
+        for suffix in ["/chat/completions", "/models", "/responses"] where path.hasSuffix(suffix) {
             path.removeLast(suffix.count)
         }
         parts.path = path.isEmpty ? "/v1" : path
