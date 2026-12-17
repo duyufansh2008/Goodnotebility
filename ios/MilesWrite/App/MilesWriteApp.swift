@@ -293,6 +293,16 @@ struct WritingDesk: View {
                 }
             }
             .overlay { if showLibrary { webHome } }
+            #if DEBUG
+            .background {
+                if NotebookChunkLab.shadowEnabled {
+                    NotebookShadowCheckpoint(book: book, scope: library.workspace, generation: account.generation,
+                                             savedRevision: board.savedContentRevision,
+                                             eligible: showLibrary && !editorBusy && !lowPower &&
+                                                library.current.id == book.id && !library.books.isEmpty)
+                }
+            }
+            #endif
             .overlay {
                 if account.workspaceLocked {
                     WorkspaceRecovery(account: account, library: library)

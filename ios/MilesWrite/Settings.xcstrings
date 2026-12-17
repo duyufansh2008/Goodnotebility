@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "核对上一版（不恢复）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify previous revision (no restore)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核對上一版（不還原）"
+          }
+        }
+      }
+    },
+    "上一版已从分块重建并核对（%lld 字节），未覆盖当前笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified the previous revision from its chunks (%lld bytes). Your current notebook was not replaced."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一版已從分塊重建並核對（%lld 位元組），未覆蓋目前筆記。"
+          }
+        }
+      }
+    },
+    "没有可核对的上一版，或缓存不可读。当前笔记未改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No previous revision is available to verify, or the cache is unreadable. Your notebook was not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可核對的上一版，或快取無法讀取。目前筆記未改變。"
+          }
+        }
+      }
+    },
     "分块存储实验": {
       "extractionState": "manual",
       "localizations": {
