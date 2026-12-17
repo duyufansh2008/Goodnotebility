@@ -7,7 +7,8 @@ import UIKit
 final class PaddleSearch {
     let model: SearchModel
     private var detector: NoteOCRSession?
-    private let detectorPath: String
+    private let detectorAsset: SearchAsset
+    private var verifyDetectorOnOpen = false
     private var recognizer: NoteOCRSession?
     private var longLines: NoteOCRSession?
     private var failedLongLines = false
@@ -21,7 +22,11 @@ final class PaddleSearch {
         (model == .small || model == .medium) && (UserDefaults.standard.object(forKey: "ocrCoreML") as? Bool ?? true)
     }
     var matchesPreference: Bool { requestedCoreML == Self.prefersCoreML(model) }
-    private let reviewer: NoteOCRSession?
+    private var reviewer: NoteOCRSession?
+    private let reviewAsset: SearchAsset?
+    private var parked = false
+    private var declinedCoreML = false
+    private(set) var needsRepair = false
     private let dictionary: [String]
 
     final class Reading {
@@ -55,19 +60,58 @@ final class PaddleSearch {
         guard files.count == needed else { throw SearchModelError.invalid }
         self.model = model
         dictionary = try JSONDecoder().decode([String].self, from: Data(contentsOf: files[0].url))
-        detectorPath = files[1].url.path
+        detectorAsset = files[1]
         recognizerAsset = files[2]
         requestedCoreML = Self.prefersCoreML(model)
+        reviewAsset = model == .quality ? files[3] : nil
+        try loadRecognizers()
+    }
+
+    /// Keep only the small dictionary, verified asset identities and provider preference.
+    /// Called by the owning actor with no active recognition operation.
+    func park() {
+        detector = nil
+        shortLines = nil
+        longLines = nil
+        recognizer = nil
+        reviewer = nil
+        parked = true
+        verifyDetectorOnOpen = true
+    }
+
+    /// No download here. A purged/changed asset must go through explicit preparation again.
+    func restoreIfNeeded() throws {
+        guard parked else { return }
+        try SearchModel.checkPower()
+        try verifyLocal(recognizerAsset)
+        if let reviewAsset { try verifyLocal(reviewAsset) }
+        try loadRecognizers()
+        parked = false
+    }
+
+    private func verifyLocal(_ asset: SearchAsset) throws {
+        do {
+            guard try asset.verified(asset.url) else { throw SearchModelError.invalid }
+        } catch is CancellationError { throw CancellationError() }
+        catch { needsRepair = true; throw error }
+    }
+
+    private func loadRecognizers() throws {
         let timing = BoardSignposts.begin("OCR session")
         defer { BoardSignposts.end("OCR session", timing) }
-        if requestedCoreML, let accelerated = try? NoteOCRSession(path: files[2].url.path, preferCoreML: true) {
-            shortLines = accelerated
-        } else {
-            recognizer = try NoteOCRSession(path: files[2].url.path)
+        var accelerated: NoteOCRSession?
+        if requestedCoreML && !declinedCoreML {
+            accelerated = try? NoteOCRSession(path: recognizerAsset.url.path, preferCoreML: true)
         }
-        UserDefaults.standard.set(shortLines != nil, forKey: "ocrCoreMLRegistered")
+        let cpu: NoteOCRSession? = accelerated == nil ? try NoteOCRSession(path: recognizerAsset.url.path) : nil
         try SearchModel.checkPower()
-        reviewer = model == .quality ? try NoteOCRSession(path: files[3].url.path) : nil
+        let second = try reviewAsset.map { try NoteOCRSession(path: $0.url.path) }
+        // Publish only after every mandatory graph opened successfully.
+        shortLines = accelerated
+        recognizer = cpu
+        reviewer = second
+        declinedCoreML = requestedCoreML && accelerated == nil
+        UserDefaults.standard.set(accelerated != nil, forKey: "ocrCoreMLRegistered")
     }
 
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
@@ -161,7 +205,8 @@ final class PaddleSearch {
     }
 
     func readLine(_ image: CGImage) throws -> Reading {
-        try read(image, region: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try restoreIfNeeded()
+        return try read(image, region: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
 
     private func read(_ image: CGImage, region: CGRect) throws -> Reading {
@@ -182,6 +227,7 @@ final class PaddleSearch {
             } catch {
                 // A failed provider is retired for this model's lifetime. Retry
                 // this same region on the normal CPU session below.
+                declinedCoreML = true
                 self.shortLines = nil
                 UserDefaults.standard.set(false, forKey: "ocrCoreMLRegistered")
             }
@@ -243,8 +289,11 @@ final class PaddleSearch {
     func scan(_ image: CGImage, frame: CGRect, isolation: isolated (any Actor)? = #isolation) async throws -> [BoardSearchIndex.Entry] {
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         try SearchModel.checkPower()
+        try restoreIfNeeded()
         if detector == nil {
-            detector = try NoteOCRSession(path: detectorPath)
+            if verifyDetectorOnOpen { try verifyLocal(detectorAsset) }
+            detector = try NoteOCRSession(path: detectorAsset.url.path)
+            verifyDetectorOnOpen = false
         }
         guard let detector else { throw SearchModelError.invalid }
         let scale = min(1, 960 / CGFloat(max(image.width, image.height)))
