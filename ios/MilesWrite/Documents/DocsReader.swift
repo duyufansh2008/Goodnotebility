@@ -799,6 +799,13 @@ private struct MarkupCanvas: UIViewRepresentable {
         var lastDrawing = PKDrawing()
         var didEdit: (() -> Void)?
 
+        func canvasViewDidBeginUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: true)
+        }
+        func canvasViewDidEndUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: false)
+        }
+
         func canvasViewDrawingDidChange(_ view: PKCanvasView) {
             guard view.drawing != lastDrawing else { return }
             lastDrawing = view.drawing

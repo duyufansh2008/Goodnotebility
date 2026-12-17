@@ -1412,13 +1412,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         positionCanvasText()
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
-        let viewport = visible.insetBy(dx: -120/z, dy: -120/z)
+        let screen = visible
+        let viewport = screen.insetBy(dx: -120/z, dy: -120/z)
         let visibleItems = candidates(in: viewport, includeMoving: true)
         let ids = Set(visibleItems.map { $0.1.id })
         for id in Set(hosts.keys).union(pdfPages.mountedIDs) where !ids.contains(id) { unload(id) }
         for (depth, item) in visibleItems {
             if item.pdfSizes != nil {
-                pdfPages.position(item, in: viewport, depth: CGFloat(depth),
+                pdfPages.position(item, in: viewport, screen: screen, depth: CGFloat(depth),
                                   canvas: canvas, offset: worldOffset, objects: objects, view: view,
                                   moving: moving, selected: selected)
                 continue
