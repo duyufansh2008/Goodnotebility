@@ -73,6 +73,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var needsToolRefresh = false
     var inkBusy: Bool { usingTool || settlingTool || trace.trackingInput }
     let inkSurface = UIView()  // Non-interactive assistant cue only.
+    @Published private(set) var openingReadOnly = false
+    private var openingTask: Task<Void, Never>?
+    private var openingEpoch = UUID()
+    private weak var openingSurface: OpeningPaperView?
+    private var observingHistory = false
     private var restoring = false
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
@@ -608,98 +613,158 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func restoreIfNeeded() {
         guard !ready, !restoring, status != .unreadable, !canvas.bounds.isEmpty else { return }
-        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
-                     .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
-                                                    name: name, object: nil)
+        if !observingHistory {
+            observingHistory = true
+            for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
+                         .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
+                                                        name: name, object: nil)
+            }
         }
         restore()
     }
 
     func restore() {
-        guard !ready, !restoring, status != .unreadable else { return }
+        guard !ready, !restoring else { return }
         restoring = true
-        defer { restoring = false }
         do {
             let openedFiles = try store.journalFiles()
-            var board = try store.load()
-            guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
-            writes.sync { saveSequence.bind(openedFiles) }
-            for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
-                // Web archives and interrupted reader sessions can contain page-local ink.
-                // Leave damaged annotations intact instead of refusing the rest of the board.
-                if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
-                    // Checkpoint the restored layer before any new strokes can be journaled above it.
-                    board.baseline = nil
-                }
+            if let ticket = PagedOpening.ticket(store: store, files: openedFiles) {
+                beginOpening(ticket, files: openedFiles)
+                return
             }
-            // The saved viewport is only one part of a board. A new stroke or
-            // document placed well above or left of it must remain reachable
-            // when the board reopens. Keep the origin fixed during editing.
-            var extent = board.drawing.bounds
-            for block in board.blocks { extent = extent.union(block.canvasBounds) }
-            let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
-                                  y: board.center.y - canvas.bounds.height / (2 * board.zoom))
-            func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
-                let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
-                return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
-            }
-            inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
-            pages = board.pages
-            if pages != nil { inkOrigin = .zero }
-            trace.worldOrigin = inkOrigin
-            canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
-            paper = board.paper
-            tools = board.tools
-            instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
-            inkGroups = board.inkGroups
-            blockIndex = nil
-            blocks = board.blocks
-            install(board.drawing)
-            canvas.accessibilityValue = String(board.drawing.strokes.count)
-            if let pages {
-                pageViewport = canvas.bounds.size
-                canvas.showsVerticalScrollIndicator = true
-                showPageTools = board.blocks.isEmpty && board.drawing.strokes.isEmpty
-                let fit = NotePages.fit(pageViewport)
-                if board.center == .zero {
-                    board.zoom = fit
-                    board.center = CGPoint(x: NotePages.size.width / 2,
-                                           y: (pageViewport.height / 2 - topSpace) / fit)
-                } else { board.zoom = max(fit, board.zoom) }
-                canvas.minimumZoomScale = fit
-                canvas.contentSize = CGSize(width: NotePages.size.width, height: pages.frame(pages.count - 1).maxY)
-            }
-            canvas.zoomScale = board.zoom
-            trace.zoom = canvas.zoomScale
-            updateMargins()
-            canvas.contentOffset = CGPoint(x: (board.center.x + inkOrigin.x) * board.zoom - canvas.bounds.width / 2,
-                                           y: (board.center.y + inkOrigin.y) * board.zoom - canvas.bounds.height / 2)
-            if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
-               board.center == Board().center, board.zoom == 1 {
-                let gap: CGFloat = 24
-                canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
-                                               y: (canvas.contentOffset.y/gap).rounded()*gap)
-            }
-            constrainPages()
-            canvas.isUserInteractionEnabled = true
-            zoomPercent = Int((board.zoom * 100).rounded())
-            if let id = board.baseline {
-                baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
-            }
-            alignInkSurface()
-            measuredOrigin = canvas.bounds.origin
-            measuredZoom = canvas.zoomScale
-            ready = true
-            status = .saved
-            voice.recover()
-            canvas.delegate = self
-            history.removeAllActions()
-            positionObjects()
+            defer { restoring = false }
+            try installOpenedBoard(store.load(), files: openedFiles)
         } catch {
+            restoring = false
             canvas.isUserInteractionEnabled = false
             status = .unreadable
         }
+    }
+
+    /// This is the sole writable admission path. Never pass a preview board
+    /// here: the input has gone through BoardStore.load and journal replay.
+    private func installOpenedBoard(_ complete: Board, files openedFiles: BoardStore.JournalFiles) throws {
+        var board = complete
+        guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
+        writes.sync { saveSequence.bind(openedFiles) }
+        for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
+            // Web archives and interrupted reader sessions can contain page-local ink.
+            // Leave damaged annotations intact instead of refusing the rest of the board.
+            if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
+                // Checkpoint the restored layer before any new strokes can be journaled above it.
+                board.baseline = nil
+            }
+        }
+        // The saved viewport is only one part of a board. A new stroke or
+        // document placed well above or left of it must remain reachable
+        // when the board reopens. Keep the origin fixed during editing.
+        var extent = board.drawing.bounds
+        for block in board.blocks { extent = extent.union(block.canvasBounds) }
+        let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
+                              y: board.center.y - canvas.bounds.height / (2 * board.zoom))
+        func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
+            let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
+            return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
+        }
+        inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
+        pages = board.pages
+        if pages != nil { inkOrigin = .zero }
+        trace.worldOrigin = inkOrigin
+        canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
+        paper = board.paper
+        tools = board.tools
+        instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
+        inkGroups = board.inkGroups
+        blockIndex = nil
+        blocks = board.blocks
+        install(board.drawing)
+        canvas.accessibilityValue = String(board.drawing.strokes.count)
+        if let pages {
+            pageViewport = canvas.bounds.size
+            canvas.showsVerticalScrollIndicator = true
+            showPageTools = board.blocks.isEmpty && board.drawing.strokes.isEmpty
+            let fit = NotePages.fit(pageViewport)
+            if board.center == .zero {
+                board.zoom = fit
+                board.center = CGPoint(x: NotePages.size.width / 2,
+                                       y: (pageViewport.height / 2 - topSpace) / fit)
+            } else { board.zoom = max(fit, board.zoom) }
+            canvas.minimumZoomScale = fit
+            canvas.contentSize = CGSize(width: NotePages.size.width, height: pages.frame(pages.count - 1).maxY)
+        }
+        canvas.zoomScale = board.zoom
+        trace.zoom = canvas.zoomScale
+        updateMargins()
+        canvas.contentOffset = CGPoint(x: (board.center.x + inkOrigin.x) * board.zoom - canvas.bounds.width / 2,
+                                       y: (board.center.y + inkOrigin.y) * board.zoom - canvas.bounds.height / 2)
+        if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
+           board.center == Board().center, board.zoom == 1 {
+            let gap: CGFloat = 24
+            canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
+                                           y: (canvas.contentOffset.y/gap).rounded()*gap)
+        }
+        constrainPages()
+        canvas.isUserInteractionEnabled = true
+        zoomPercent = Int((board.zoom * 100).rounded())
+        if let id = board.baseline {
+            baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
+        }
+        alignInkSurface()
+        measuredOrigin = canvas.bounds.origin
+        measuredZoom = canvas.zoomScale
+        ready = true
+        status = .saved
+        voice.recover()
+        canvas.delegate = self
+        history.removeAllActions()
+        positionObjects()
+    }
+
+    private func beginOpening(_ ticket: PagedOpening.Ticket, files: BoardStore.JournalFiles) {
+        let epoch = UUID(), source = store
+        openingEpoch = epoch
+        openingReadOnly = true
+        canvas.isUserInteractionEnabled = false
+        let surface = OpeningPaperView(frame: view.bounds)
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(surface)
+        openingSurface = surface
+        openingTask = Task { [weak self] in
+            let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
+            guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+            if let preview, let surface = self?.openingSurface, (try? source.journalFiles()) == files {
+                surface.show(preview)
+            }
+            // Even an invalid/missing projection never makes the real notebook
+            // unreadable. Always take the existing authoritative loader next.
+            do {
+                let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
+                guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                try self.installOpenedBoard(loaded, files: revision)
+                self.finishOpening()
+                if self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
+            } catch {
+                guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                self.finishOpening()
+                self.canvas.isUserInteractionEnabled = false
+                self.status = .unreadable
+            }
+        }
+    }
+
+    private func finishOpening() {
+        openingSurface?.removeFromSuperview()
+        openingReadOnly = false
+        restoring = false
+        openingTask = nil
+    }
+
+    func cancelOpeningWindow() {
+        guard openingReadOnly else { return }
+        openingEpoch = UUID()
+        openingTask?.cancel()
+        finishOpening()
     }
 
     private func updateMargins() {

@@ -7,6 +7,42 @@ import SQLite3
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
+    @MainActor
+    func testOpeningWindowIsBoundedAndCannotReplaceTheCompleteNotebook() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in NotePages.Sheet() }
+        let objects = pages.sheets.indices.map { i in
+            BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(i).minY + 60, width: 180, height: 50),
+                       text: "sheet-\(i)")
+        }
+        let book = Board(center: CGPoint(x: 384, y: pages.frame(12).midY), blocks: objects, pages: pages)
+        let defaults = UserDefaults.standard, old = defaults.object(forKey: PagedOpening.flag)
+        defer { if let old { defaults.set(old, forKey: PagedOpening.flag) }
+                else { defaults.removeObject(forKey: PagedOpening.flag) } }
+        defaults.set(true, forKey: PagedOpening.flag)
+        let id = try target.save(book, sharePDF: false)
+        let files = try target.journalFiles()
+        let ticket = try XCTUnwrap(PagedOpening.ticket(store: target, files: files))
+        let window = try PagedOpening.read(store: target, ticket: ticket, files: files)
+        XCTAssertEqual(window.range, 11...13)
+        let renderer = try XCTUnwrap(window.renderer())
+        XCTAssertEqual(renderer.scene.blocks.map(\.id), [objects[11], objects[12], objects[13]].map(\.id))
+        XCTAssertEqual(try target.load().blocks, objects)
+        let portable = try BoardStore.encode(target.load())
+        let dictionary = try XCTUnwrap(PropertyListSerialization.propertyList(from: portable, options: [], format: nil) as? [String: Any])
+        XCTAssertNil(dictionary["openingPageWindow"])
+        XCTAssertEqual(try BoardStore.readBackup(portable).blocks.map(\.id), objects.map(\.id))
+        // A matching base plus a NEW viewport/ink suffix is a different revision.
+        try target.saveSuffix([], zoom: 1, center: pages.frame(24).origin, base: id)
+        XCTAssertNil(PagedOpening.ticket(store: target, files: try target.journalFiles()))
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: ticket, files: files))
+        XCTAssertEqual(try target.load().center, pages.frame(24).origin)
+        XCTAssertNil(try PagedOpening.capture(Board()))
+    }
+
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()

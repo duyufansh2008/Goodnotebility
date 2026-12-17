@@ -178,6 +178,9 @@ struct DeskCanvas: UIViewControllerRepresentable {
     let fingerDrawing: Bool
     let hover, lowPower, meter, shapes, gesture, summon: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
+    static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
+        controller.cancelOpeningWindow()
+    }
     func updateUIViewController(_ c: CanvasController, context: Context) {
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
@@ -295,7 +298,7 @@ struct WritingDesk: View {
     var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
-        account.workspaceLocked || phase != .active
+        account.workspaceLocked || phase != .active || board.openingReadOnly
     }
 
     // Launch and browse the shelf without asking UIKit to load the current
@@ -304,7 +307,7 @@ struct WritingDesk: View {
     var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
 
     @ViewBuilder private var mountedContent: some View {
-        if mountedDesk || wantsDesk { desk }
+        if mountedDesk || wantsDesk { desk.disabled(board.openingReadOnly) }
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
     }
 
