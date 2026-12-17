@@ -845,6 +845,7 @@ extension PencilTests {
         XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
     }
 
+    @MainActor
     func testTutorPlanUsesNativeInkAndPreservesLaterPencilWork() throws {
         let center = CGPoint(x:520,y:480)
         let initial = mark(center,PKInk(.pen,color:.black))
