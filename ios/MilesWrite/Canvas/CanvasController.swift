@@ -1071,31 +1071,137 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(PKDrawing(strokes: all))
     }
 
+    // A lasso transformation edits selected PencilKit slots and optional legacy
+    // text labels, not a whole notebook. Keep only their inverses in history.
+    private struct LassoLabelEdit {
+        let index: Int
+        let before: BoardBlock
+        let after: BoardBlock
+    }
+
+    private struct LassoEdit {
+        let id = UUID()
+        let focusID: String?
+        let indices: IndexSet
+        let labels: [LassoLabelEdit]
+        let sheetCount: Int?
+        let promotedSheet: NotePages.Sheet?
+    }
+
+    private var canApplyLassoEdit: Bool {
+        ready && !committingNotebookEdit && !typingOnCanvas && !inkBusy && !hasUnreportedInk &&
+        !zoomingBoard && !voice.locked && moving == nil && transformSource == nil
+    }
+
     func transformLasso(scale: CGFloat = 1, angle: CGFloat = 0, includeLabels: Bool) {
-        guard let selection = inkSelection, !selection.bounds.isEmpty, scale.isFinite, scale > 0,
-              angle.isFinite, max(selection.bounds.width, selection.bounds.height) * scale <= 32768 else { return }
-        let labels = includeLabels ? blocks.filter { lassoLabels.contains($0.id) } : []
-        let bounds = labels.reduce(selection.bounds) { $0.union($1.canvasBounds) }
+        guard canApplyLassoEdit, let selection = inkSelection, !selection.bounds.isEmpty,
+              scale.isFinite, scale > 0, angle.isFinite, scale != 1 || angle != 0,
+              max(selection.bounds.width, selection.bounds.height) * scale <= 32768 else { return }
+        let labels = includeLabels ? blocks.enumerated().filter { lassoLabels.contains($0.element.id) } : []
+        guard !includeLabels || (labels.count == lassoLabels.count &&
+            labels.allSatisfy { $0.element.kind == .text && $0.element.exerciseCode == nil }) else { return }
+        let bounds = labels.reduce(selection.bounds) { $0.union($1.element.canvasBounds) }
         let transform = CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
             .rotated(by: angle).scaledBy(x: scale, y: scale).translatedBy(x: -bounds.midX, y: -bounds.midY)
-        let edits = labels.map { original in
+
+        var promote = false
+        func fits(_ rect: CGRect) -> Bool {
+            guard !rect.isNull, !rect.isInfinite, rect.midX.isFinite, rect.midY.isFinite else { return false }
+            guard let pages else { return true }
+            let index = pages.index(rect.midY)
+            guard pages.frame(index).contains(rect) else { return false }
+            if index == pages.sheets.count { promote = true }
+            return true
+        }
+        var edits: [LassoLabelEdit] = []
+        for (index, original) in labels {
             var item = original
             let center = CGPoint(x: item.frame.midX, y: item.frame.midY).applying(transform)
             item.frame.size = CGSize(width: item.frame.width * scale, height: item.frame.height * scale)
             item.center(at: center)
             item.size *= scale
             item.rotation += angle
-            return item
+            // Fitting each label separately would shear the group at a paper edge.
+            guard item.valid, fits(item.canvasBounds) else { issue = "内容超过画板支持的范围"; return }
+            edits.append(LassoLabelEdit(index: index, before: original, after: item))
         }
-        guard edits.allSatisfy(\.valid) else { issue = "内容超过画板支持的范围"; return }
-        let savedLabels = lassoLabels
-        history.beginUndoGrouping()
-        defer { history.endUndoGrouping() }
-        guard let result = applySelectionTransform(transform) else { return }
-        for item in edits { change(item.id, to: item) }
-        selectedIndices = result.indices
-        inkSelection = PKDrawing(strokes: result.strokes)
-        lassoLabels = savedLabels
+        var replacements = selection.strokes
+        for i in replacements.indices {
+            replacements[i].transform = replacements[i].transform.concatenating(transform)
+            guard fits(replacements[i].renderBounds) else { issue = "所选笔迹不能移出纸张"; return }
+        }
+        let newSheet = promote ? pages.map { NotePages.Sheet(pattern: $0.pattern($0.sheets.count)) } : nil
+        let edit = LassoEdit(focusID: focus?.id, indices: selectedIndices, labels: edits,
+                             sheetCount: pages?.sheets.count, promotedSheet: newSheet)
+        applyLassoEdit(edit, expected: selection, replacingWith: PKDrawing(strokes: replacements),
+                       reverse: false, keepSelection: true)
+    }
+
+    private func applyLassoEdit(_ edit: LassoEdit, expected: PKDrawing, replacingWith replacement: PKDrawing,
+                                reverse: Bool, keepSelection: Bool = false) {
+        guard canApplyLassoEdit, focus?.id == edit.focusID else { return }
+        var nextPages = pages
+        if let sheet = edit.promotedSheet {
+            guard var paper = nextPages, let count = edit.sheetCount else { return }
+            if reverse {
+                guard paper.sheets.count == count + 1, paper.sheets.last == sheet else { return }
+                paper.sheets.removeLast()
+            } else {
+                guard paper.sheets.count == count, count < NotePages.limit else { return }
+                paper.sheets.append(sheet)
+            }
+            nextPages = paper
+        } else if pages?.sheets.count != edit.sheetCount { return }
+
+        var nextInk = drawing.strokes
+        let target = replacement.strokes
+        guard let last = edit.indices.last, last < nextInk.count,
+              edit.indices.count == expected.strokes.count, edit.indices.count == target.count,
+              BoardStore.hasPrefix(edit.indices.map { nextInk[$0] }, expected) else { return }
+        var nextBlocks = blocks
+        for label in edit.labels {
+            guard nextBlocks.indices.contains(label.index),
+                  nextBlocks[label.index] == (reverse ? label.after : label.before) else { return }
+            nextBlocks[label.index] = reverse ? label.before : label.after
+        }
+        for (slot, stroke) in zip(edit.indices, target) { nextInk[slot] = stroke }
+        if reverse, edit.promotedSheet != nil, let pages, let index = edit.sheetCount {
+            let sheet = pages.frame(index)
+            // Do not demote a sheet if anything else now lives on it, including
+            // content hidden by a focus session.
+            guard !nextBlocks.contains(where: { sheet.intersects($0.canvasBounds) }),
+                  !nextInk.contains(where: { sheet.intersects($0.renderBounds) }) else { return }
+            if let focus {
+                guard !focus.original.blocks.contains(where: { $0.id != focus.id && sheet.intersects($0.canvasBounds) }),
+                      !focus.original.drawing.strokes.enumerated().contains(where: {
+                          !focus.inkIndices.contains($0.offset) && sheet.intersects($0.element.renderBounds)
+                      }) else { return }
+            }
+        }
+
+        // No fallible work from here to publication. The registered closure
+        // captures the touched slots, never nextInk, nextBlocks or the whole board.
+        committingNotebookEdit = true
+        defer { committingNotebookEdit = false }
+        install(PKDrawing(strokes: nextInk))
+        if edit.promotedSheet != nil { pages = nextPages; constrainPages() }
+        if !edit.labels.isEmpty {
+            blockIndex = nil
+            blocks = nextBlocks
+            for label in edit.labels { refresh(label.before.id) }
+            if showPageTools { showPageTools = false }
+        }
+        let native = canvas.drawing.strokes
+        let actual = Self.canonicalInk(PKDrawing(strokes: edit.indices.map { native[$0] }),
+                                       origin: inkOrigin, originalInk: originalInk)
+        if keepSelection { inkSelection = actual } else { inkSelection = nil }
+        history.registerUndo(withTarget: self) { target in
+            target.applyLassoEdit(edit, expected: actual, replacingWith: expected, reverse: !reverse)
+        }
+        changed()
+        lastNotebookEdit = NotebookEditReceipt(id: edit.id, revision: contentRevision)
+        positionObjects()
+        updateHistory()
     }
 
     func transformSelection(by transform: CGAffineTransform?) {
@@ -1306,13 +1412,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(result)
     }
 
+    // Refuse a transiently unsafe history request before UndoManager pops the
+    // inverse. Finishing typing still checkpoints the IME exactly as before.
+    private func prepareHistoryNavigation() -> Bool {
+        guard !committingNotebookEdit, !inkBusy, !zoomingBoard, moving == nil,
+              transformSource == nil, !voice.locked else { return false }
+        finishCanvasText()
+        captureNativeChanges()
+        guard !hasUnreportedInk else { return false }
+        inkSelection = nil
+        return true
+    }
+
     func undo() {
-        guard !committingNotebookEdit else { return }
-        finishCanvasText(); inkSelection = nil; history.undo(); updateHistory()
+        guard prepareHistoryNavigation() else { return }
+        history.undo(); updateHistory()
     }
     func redo() {
-        guard !committingNotebookEdit else { return }
-        finishCanvasText(); inkSelection = nil; history.redo(); updateHistory()
+        guard prepareHistoryNavigation() else { return }
+        history.redo(); updateHistory()
     }
 
     @objc private func historyEvent() { updateHistory() }
