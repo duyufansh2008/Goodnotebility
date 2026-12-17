@@ -13,7 +13,7 @@ extension WritingDesk {
             }
             VStack(spacing: 0) {
                 Button { board.showPage(board.currentPage - 1) } label: {
-                    Image(systemName: "chevron.up").frame(width: 42, height: 40).contentShape(Rectangle())
+                    Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button { panel = .pages } label: {
                     VStack(spacing: 4) {
@@ -21,9 +21,11 @@ extension WritingDesk {
                         Divider().frame(width: 12)
                         Text(verbatim: String(pages.count)).foregroundStyle(.secondary)
                     }.frame(width: 42, height: 50).contentShape(Rectangle())
-                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-page-count")
+                }.accessibilityLabel("页面缩略图")
+                    .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
+                    .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1) } label: {
-                    Image(systemName: "chevron.down").frame(width: 42, height: 40).contentShape(Rectangle())
+                    Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
             }
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
@@ -44,15 +46,13 @@ extension WritingDesk {
 
     private var pageTools: some View {
         HStack(spacing: 3) {
-            Text("新内容").font(.caption.weight(.medium)).foregroundStyle(accent)
-                .padding(.vertical, 4).padding(.horizontal, 9).background(accent.opacity(0.09), in: Capsule())
-            pageAction("白板", "rectangle.on.easel") {
-                perform { try create(Board()) }
+            pageAction("在下方插入空白页", "plus") {
+                guard let pages = board.pages else { return }
+                var sheets = pages.sheets
+                let index = min(board.currentPage + 1, sheets.count)
+                sheets.insert(NotePages.Sheet(), at: index)
+                board.editPages(sheets, focus: index)
             }
-            Divider().frame(height: 20)
-            pageAction("横线", "line.3.horizontal") { board.setPattern(.lines) }
-            pageAction("网格", "square.grid.3x3") { board.setPattern(.grid) }
-            pageAction("点", "ellipsis.rectangle") { board.setPattern(.dots) }
             Divider().frame(height: 20)
             pageAction("导入", "square.and.arrow.down") { panel = .importFile }
             if VNDocumentCameraViewController.isSupported {
@@ -65,8 +65,9 @@ extension WritingDesk {
                 Button("点阵纸") { board.setPattern(.dots) }
                 Divider()
                 Button("纸张设置") { showSettings = true }
+                Button("另建无限白板", systemImage: "rectangle.on.easel") { perform { try create(Board()) } }
             } label: {
-                Label("模板", systemImage: "rectangle.split.3x1")
+                Label("本页纸张", systemImage: "rectangle.split.3x1")
                     .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
             }
         }

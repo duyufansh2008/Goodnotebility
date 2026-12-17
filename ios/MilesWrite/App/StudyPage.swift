@@ -112,7 +112,7 @@ struct StudyPage: View {
         if page.kind == .pdf, let bytes = page.data {
             let index = page.page
             let embedded = await Task.detached(priority: .userInitiated) {
-                guard let document = PDFDocument(data: bytes), document.allowsCopying else { return nil as String? }
+                guard let document = try? Documents.extractionPDF(bytes) else { return nil as String? }
                 return document.page(at: index)?.string ?? ""
             }.value
             guard let embedded, !Task.isCancelled else {

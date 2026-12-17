@@ -13,6 +13,7 @@ enum DocumentError: String, LocalizedError {
     case spreadsheet = "可编辑表格支持 60 行、12 列，每格最多 240 个字符。"
     case residualInk = "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。"
     case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
+    case pdfExtraction = "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。"
     case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
     case slides = "演示文稿超过 120 页，请拆分后导入。"
     var errorDescription: String? { rawValue }
@@ -198,7 +199,9 @@ enum Documents {
     }
 
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        // Only the requested, orientation-correct thumbnail needs decoded pixels.
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -210,9 +213,51 @@ enum Documents {
     }
 
     static func document(_ data: Data?) throws -> PDFDocument {
-        guard let data, let pdf = PDFDocument(data: data), !pdf.isLocked,
-              (1...1000).contains(pdf.pageCount) else { throw DocumentError.pdf }
+        guard let data else { throw DocumentError.pdf }
+        return try validatedPDF(PDFDocument(data: data))
+    }
+
+    /// Only pass the reader's own protected snapshot, never a mutable provider URL.
+    static func readerPDF(snapshot: URL?, fallback data: Data?) throws -> PDFDocument {
+        if let snapshot, let valid = try? validatedPDF(PDFDocument(url: snapshot)) { return valid }
+        // The OS may purge temporary files; an already-open note still owns its original bytes.
+        return try document(data)
+    }
+
+    private static func validatedPDF(_ candidate: PDFDocument?) throws -> PDFDocument {
+        guard let pdf = candidate, !pdf.isLocked, (1...1000).contains(pdf.pageCount) else {
+            throw DocumentError.pdf
+        }
         return pdf
+    }
+
+    // Display and PDFView accessibility are independent of content extraction.
+    // App search, OCR and online tutor attachments share the author's copy policy.
+    static func permitsPDFExtraction(_ pdf: PDFDocument) -> Bool {
+        !pdf.isLocked && pdf.allowsCopying
+    }
+
+    static func extractionPDF(_ data: Data?) throws -> PDFDocument {
+        let pdf = try document(data)
+        guard permitsPDFExtraction(pdf) else { throw DocumentError.pdfExtraction }
+        return pdf
+    }
+
+    // Sample the vertical bands occupied by embedded text. Checking only for
+    // an empty string misses scans with a real-text header, footer or page number.
+    static func needsPDFPageOCR(_ page: PDFPage) -> Bool {
+        let count = page.numberOfCharacters
+        guard count >= 96 else { return true }
+        let paper = page.bounds(for: .cropBox)
+        guard paper.height.isFinite, paper.height > 0 else { return false }
+        var bands = Set<Int>()
+        for index in stride(from: 0, to: count, by: max(1, count / 256)) {
+            let box = page.characterBounds(at: index).intersection(paper)
+            guard !box.isEmpty, !box.isNull else { continue }
+            bands.insert(min(7, Int((box.midY - paper.minY) / paper.height * 8)))
+            if bands.count >= 4 { return false }
+        }
+        return true
     }
 
     static func pageSize(_ page: PDFPage) -> CGSize {

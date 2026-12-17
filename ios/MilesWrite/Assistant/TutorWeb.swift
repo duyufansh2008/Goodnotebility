@@ -52,7 +52,12 @@ enum TutorWeb {
         return req
     }
 
-    static func lookup(_ req: URLRequest, session: URLSession) async throws -> Result {
+    typealias DispatchCheck = @MainActor @Sendable () throws -> Void
+
+    @MainActor static func lookup(_ req: URLRequest, session: URLSession, validate: DispatchCheck) async throws -> Result {
+        guard req.url == endpoint, req.httpMethod == "POST" else { throw TutorError() }
+        try validate()
+        try Task.checkCancellation()
         let (stream,response) = try await session.bytes(for: req, delegate: CloudTransport())
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw TutorError() }
         if http.statusCode == 429 { throw TutorError("提问过于频繁，请稍后再试") }
@@ -64,6 +69,7 @@ enum TutorWeb {
             if data.count % 1024 == 0 { try Task.checkCancellation() }
             data.append(byte)
         }
+        try validate()
         let result = try JSONDecoder().decode(Result.self, from: data)
         guard result.sources.count <= 3, result.sources.allSatisfy(\.verified) else { throw TutorError() }
         return result
@@ -78,34 +84,23 @@ enum TutorWeb {
     }
 
     @MainActor static func summarize(query: String, result: Result, choice: TutorModelChoice,
-                                     account: CloudAccount) async throws -> String {
+                                     account: CloudAccount, validate: @escaping DispatchCheck) async throws -> String {
+        try validate()
         let data = try evidence(result)
         if choice == .apple {
             return try await OnDeviceTutor.webAnswer(query: query, evidence: data)
         }
         let route = try TutorRoute(account: account)
         try route.check(account)
-        let answer: String
-        if let profile = route.personal {
-            let input = String(decoding: try JSONEncoder().encode(["query": query, "excerpts": data]), as: UTF8.self)
-            let messages = [["role":"system","content":instructions], ["role":"user","content":input]]
-            let body: TutorJSON = ["model":profile.assistant,"messages":messages,"stream":false]
-            let req = try TutorProvider.request(base:profile.base,key:profile.token,body:body)
-            let bytes = try await TutorProvider.exchange(req,limit:196608)
-            struct Reply: Decodable {
-                struct Choice: Decodable { struct Message: Decodable { let content: String }; let message: Message }
-                let choices: [Choice]
-            }
-            guard let text = try JSONDecoder().decode(Reply.self, from:bytes).choices.first?.message.content else { throw TutorError() }
-            answer = text
-        } else {
-            let body: TutorJSON = ["question":query, "study":data, "history":[], "pages":[], "webEvidence":true,
-                                   "language":Tutor.language, "threadId":UUID().uuidString.lowercased(),
-                                   "protocol":"chatkit","textOnly":true,"canvasActions":false]
-            let reply = try await Tutor.stream(account:account,route:route,body:body) { _ in }
-            guard reply.proposal == nil else { throw TutorError() }
-            answer = reply.answer
-        }
+        // A saved personal relay does its own query-only search; first-party results never go there.
+        guard route.personal == nil else { throw CloudFailure.identity }
+        let body: TutorJSON = ["question":query, "study":data, "history":[], "pages":[], "webEvidence":true,
+                               "language":Tutor.language, "threadId":UUID().uuidString.lowercased(),
+                               "protocol":"chatkit","textOnly":true,"canvasActions":false]
+        let reply = try await Tutor.stream(account:account,route:route,body:body,webDispatch:validate) { _ in }
+        guard reply.proposal == nil else { throw TutorError() }
+        let answer = reply.answer
+        try validate()
         try route.check(account)
         guard !answer.tutorTrim.isEmpty else { throw TutorError() }
         return answer.tutorLimit(6000)

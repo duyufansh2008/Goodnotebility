@@ -92,6 +92,13 @@ enum WebBoard {
         return data
     }
 
+    static let legacyRecoveryLimit = limit
+
+    static func readLegacyBackup(_ data: Data) throws -> Board {
+        guard data.count <= legacyRecoveryLimit else { throw WebBoardError.large }
+        return try read(data, viewport: .zero)
+    }
+
     static func read(_ data: Data, viewport: CGSize) throws -> Board {
         guard data.count <= 2 * 1024 * 1024 * 1024 else { throw WebBoardError.large }
         var view: Object?
@@ -310,7 +317,8 @@ enum WebBoard {
     static func partitionPDFInk(_ scene: Board) throws -> Board {
         var copy = scene
         for i in copy.blocks.indices.reversed() where copy.blocks[i].kind == .pdf {
-            try Documents.collectPageInk(&copy.blocks[i], drawing: &copy.drawing)
+            let above = Documents.blocksAbove(copy.blocks[i].id, in: copy.blocks)
+            try Documents.collectPageInk(&copy.blocks[i], drawing: &copy.drawing, above: above)
         }
         return copy
     }

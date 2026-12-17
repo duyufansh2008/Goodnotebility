@@ -66,8 +66,6 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         trace.delegate = self
         // The shared document format describes erasing by trajectory. Only
         // observe that gesture, and only publish it if PencilKit changed ink.
-        trace.observePredictions = false
-        trace.needsPredictions = false
         trace.onEnd = { [weak self] stroke, _ in
             guard let self, self.drawingTool == .eraser else { return }
             self.pendingErase = stroke.samples.map { sample in
@@ -114,6 +112,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     private var sequence = 0
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        LocalWorkScheduler.shared.nativeContact(canvasView, active: true)
         publishInk()
         usingTool = true
         sequence &+= 1
@@ -127,6 +126,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        LocalWorkScheduler.shared.nativeContact(canvasView, active: false)
         usingTool = false
         publishInk()
         let current = sequence

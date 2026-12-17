@@ -148,6 +148,10 @@ extension BoardSearchIndex {
     struct Reading {
         var choices: [String] = []
         var variants: [String] = []
+
+        var searchVariants: [String] {
+            (choices + variants).filter { !BoardSearchIndex.fold($0).isEmpty }
+        }
     }
     func readLine(_ original: PKDrawing, language: String, index: Bool, review: Bool) async throws -> Reading {
         guard !original.strokes.isEmpty else { return Reading() }
@@ -185,14 +189,19 @@ extension BoardSearchIndex {
         }
         if index { try requireInkEngine() }
         if ["small", "medium"].contains(mode), review || missing || legacy,
-           let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing),
-           let value = try? engine.readLine(image) {
-            add(value.text)
-            result.variants.append(contentsOf: value.alternatives)
+           let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing) {
+            // A cold indexed pass cannot commit a system-only fallback under a
+            // Paddle fingerprint if its installed files have disappeared.
+            if index { try engine.restoreIfNeeded() }
+            if let value = try? engine.readLine(image) {
+                add(value.text)
+                result.variants.append(contentsOf: value.alternatives)
+            }
         }
-        if (legacy && result.choices.isEmpty) || (mode == "vision" && (review || missing)) {
+        if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
+            (mode == "vision" && (review || missing)) {
             try SearchModel.checkPower()
-            let words = try await recognizeInk(drawing)
+            let words = try await recognizeInk(drawing, language: language)
             add(words.map(\.text).joined(separator: " "))
             result.variants.append(contentsOf: words.flatMap(\.alternatives))
         }
@@ -205,7 +214,8 @@ extension BoardSearchIndex {
         guard !selected.strokes.isEmpty else { return [] }
         try SearchModel.checkPower()
         manualRequests += 1
-        defer { manualRequests -= 1 }
+        beginRuntime(.ocr)
+        defer { manualRequests -= 1; endRuntime(.ocr) }
         let hints = try InkCorrections.load(book)
         let language = InkOptions.language(book)
         var rows = [[String]]()

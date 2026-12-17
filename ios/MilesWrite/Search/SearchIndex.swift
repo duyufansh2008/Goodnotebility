@@ -33,6 +33,17 @@ struct SearchHit: Identifiable {
     }
 }
 
+/// Tickets arbitrate only the lifetime of an already-loaded working set.
+/// Requests and their scheduling remain the responsibility of the existing callers.
+struct SearchRuntimeUse {
+    private(set) var users = 0
+    private(set) var generation: UInt64 = 0
+    mutating func invalidate() { generation &+= 1 }
+    mutating func enter() { invalidate(); users += 1 }
+    mutating func leave() { precondition(users > 0); users -= 1 }
+    func canRetire(_ ticket: UInt64) -> Bool { users == 0 && generation == ticket }
+}
+
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
 /// Keys include file identity because an autosave atomically replaces the previous file.
 actor BoardSearchIndex {
@@ -49,8 +60,72 @@ actor BoardSearchIndex {
         var bounds: CGRect?
         var boundary: Int?
     }
+    enum Runtime: Hashable, Sendable { case ocr, related }
+    private var uses = [Runtime: SearchRuntimeUse]()
+    private var timers = [Runtime: Task<Void, Never>]()
+    private var retirementRequested = Set<Runtime>()
+    private var discardOCRWhenIdle = false
+
+    private func cancelDeadline(_ runtime: Runtime) {
+        timers.removeValue(forKey: runtime)?.cancel()
+        uses[runtime, default: SearchRuntimeUse()].invalidate()
+    }
+
+    func beginRuntime(_ runtime: Runtime) {
+        timers.removeValue(forKey: runtime)?.cancel()
+        uses[runtime, default: SearchRuntimeUse()].enter()
+    }
+
+    func endRuntime(_ runtime: Runtime) {
+        uses[runtime, default: SearchRuntimeUse()].leave()
+        guard uses[runtime]?.users == 0 else { return }
+        if retirementRequested.remove(runtime) != nil { releaseRuntime(runtime) }
+        else { scheduleDeadline(runtime) }
+    }
+
+    private func scheduleDeadline(_ runtime: Runtime) {
+        cancelDeadline(runtime)
+        let loaded = runtime == .ocr ? engine != nil : semantic != nil
+        guard loaded, let state = uses[runtime], state.users == 0 else { return }
+        let ticket = state.generation
+        timers[runtime] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(180), tolerance: .seconds(15)) }
+            catch { return }
+            await self?.retireIdle(runtime, ticket: ticket)
+        }
+    }
+
+    private func retireIdle(_ runtime: Runtime, ticket: UInt64) {
+        guard uses[runtime]?.canRetire(ticket) == true else { return }
+        timers[runtime] = nil
+        releaseRuntime(runtime)
+    }
+
+    private func retireWhenIdle(_ runtime: Runtime) {
+        cancelDeadline(runtime)
+        if uses[runtime]?.users == 0 { releaseRuntime(runtime) }
+        else { retirementRequested.insert(runtime) }
+    }
+
+    private func releaseRuntime(_ runtime: Runtime) {
+        switch runtime {
+        case .ocr:
+            if discardOCRWhenIdle {
+                engine = nil
+                discardOCRWhenIdle = false
+            } else { engine?.park() }
+        case .related: clearRelated()
+        }
+    }
+
     private var semantic: SemanticSearch?
-    func clearRelated() { semantic = nil }
+    private var semanticPassages = [(scope: String, entries: [Entry])]()
+    func clearRelated() {
+        cancelDeadline(.related)
+        retirementRequested.remove(.related)
+        semantic = nil
+        semanticPassages.removeAll()
+    }
     private var index: SearchStore?
     private var epoch = 0
     private var store: SearchStore {
@@ -84,17 +159,22 @@ actor BoardSearchIndex {
     }
     private var preparation = 0
     func retireEngine() {
+        // Reject outdated index commits immediately. Do not pull the graph out
+        // from under an interleaved foreground/manual recognition request.
+        preparation += 1
+        discardOCRWhenIdle = true
+        retireWhenIdle(.ocr)
+        retireWhenIdle(.related)
         attachments.removeAll()
         grouping = nil
-        preparation += 1
-        engine = nil
     }
 
     func closeWorkspace() {
+        retireWhenIdle(.ocr)
         epoch += 1
         attachments.removeAll()
         grouping = nil
-        semantic = nil
+        clearRelated()
         index = nil
     }
 
@@ -104,8 +184,15 @@ actor BoardSearchIndex {
             engine = nil
             return
         }
-        if engine?.model == model, engine?.matchesPreference == true,
-           !InkOptions.images || engine?.includesImages == true { return }
+        if engine?.model == model, engine?.needsRepair == false, engine?.matchesPreference == true,
+           !InkOptions.images || engine?.includesImages == true {
+            // Foreground resumed before the suspended job let go.
+            if discardOCRWhenIdle {
+                discardOCRWhenIdle = false
+                retirementRequested.remove(.ocr)
+            }
+            return
+        }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let attempt = preparation
         engine = nil
@@ -115,6 +202,9 @@ actor BoardSearchIndex {
         guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
+        discardOCRWhenIdle = false
+        retirementRequested.remove(.ocr)
+        scheduleDeadline(.ocr)
     }
 
     func removeModels() throws {
@@ -197,6 +287,7 @@ actor BoardSearchIndex {
     }
 
     func disable() throws {
+        cancelDeadline(.ocr)
         preparation += 1
         engine = nil
         try clearIndex()
@@ -206,7 +297,7 @@ actor BoardSearchIndex {
         epoch += 1
         attachments.removeAll()
         grouping = nil
-        semantic = nil
+        clearRelated()
         index = nil
         let folder = SearchStore.folder
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
@@ -244,14 +335,14 @@ actor BoardSearchIndex {
             if InkOptions.images { stamp += "-images" }
             stamp += UserDefaults.standard.string(forKey: "inkRevision." + scope(book)) ?? ""
         }
-        if !ink { stamp += "-cue-v2-pdf-permissions" }
+        stamp += ink ? "-image-v2" : "-cue-v2-pdf-permissions"
         return stamp + Locale.preferredLanguages.joined(separator: ",")
     }
 
     private func profile(_ book: Notebook) -> String {
         let language = InkOptions.language(book)
         let pack = InkOptions.mode == "google" ? UserDefaults.standard.string(forKey: "inkPackRevision") ?? "" : ""
-        return ["layout3", inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
+        return ["layout4", inkVersion, language, InkOptions.mode, pack, Locale.preferredLanguages.joined(separator: ",")].joined(separator: "-")
     }
 
     private var inkVersion: String {
@@ -310,6 +401,8 @@ actor BoardSearchIndex {
         defer { BoardSignposts.end("Index update", interval) }
         var parts = Parts(previous: refresh ? [] : try store.fingerprints(id), since: intake?.since)
         if ink {
+            beginRuntime(.ocr)
+            defer { endRuntime(.ocr) }
             try await recognizeBoard(board, book: book, key: id, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
@@ -352,6 +445,12 @@ actor BoardSearchIndex {
                             copy.point = point
                             return copy
                         }
+                    } else if background {
+                        parts.changes[positioned] = try await backgroundPDFEntries(item) {
+                            try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                            guard generation == self.epoch else { throw CancellationError() }
+                            guard try self.revision(book, ink: false) == version else { throw SearchModelError.changed }
+                        }
                     } else { parts.changes[positioned] = try Self.entries(Board(blocks: [item])) }
                 } else if !parts.reuse(tag) { parts.changes[tag] = try Self.entries(Board(blocks: [item])) }
             }
@@ -372,6 +471,7 @@ actor BoardSearchIndex {
                 try Task.checkCancellation()
                 guard QuestionIntake.enabled(intake.scope) else { break }
                 let events = line.entries.flatMap { row -> [QuestionEvent] in
+                    guard !row.text.isEmpty else { return [] } // Search-only alternatives are not authoritative ink.
                     let source = QuestionSource(book: book.id, block: row.block, page: row.page, bounds: row.bounds, pageCoordinates: row.block != nil)
                     return QuestionIntake.fromText(row.text, source: source, uncertain: true)
                 }
@@ -435,9 +535,11 @@ actor BoardSearchIndex {
                 if let snippet = Self.excerpt(row.text, matching: query) {
                     hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
                                           block: row.block, page: row.page, bounds: row.bounds, recording: row.recording))
-                } else if recognize, similar.count < limit,
-                          row.alternatives.contains(where: { Self.fold($0).contains(query) }) || Self.near(Self.fold(row.text), query) {
-                    similar.append(SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
+                } else if recognize, similar.count < limit {
+                    let alternative = row.alternatives.lazy.compactMap { Self.excerpt($0, matching: query) }.first
+                    guard alternative != nil || Self.near(Self.fold(row.text), query) else { continue }
+                    let snippet = row.text.isEmpty ? (alternative ?? "") : String(row.text.prefix(128))
+                    similar.append(SearchHit(book: book, snippet: snippet, label: row.label,
                                              point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds, recording: row.recording))
                 }
             }
@@ -456,13 +558,22 @@ actor BoardSearchIndex {
         guard try store.center(indexKey, revision: stamp) != nil else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         guard generation == epoch else { throw CancellationError() }
+        beginRuntime(.related)
+        defer { endRuntime(.related) }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
-        let passages = try store.passages(indexKey, excluding: Self.fold(query), recordings: includeRecordings).filter {
-            includeRecordings || ($0.localRecording != true && $0.recording == nil)
+        let scope = indexKey + ":" + stamp + (includeRecordings ? ":all" : ":tutor")
+        let passages: [Entry]
+        if let cached = semanticPassages.firstIndex(where: { $0.scope == scope }) {
+            passages = semanticPassages.remove(at: cached).entries
+        } else {
+            passages = try store.passages(indexKey, recordings: includeRecordings)
         }
-        let found = try await engine.ranked(passages, query: query,
-            scope: indexKey + ":" + stamp + (includeRecordings ? ":all" : ":tutor"))
+        semanticPassages.append((scope, passages))
+        if semanticPassages.count > 4 { semanticPassages.removeFirst() }
+        let extra = try store.relatedCandidates(indexKey, query: query, recordings: includeRecordings)
+        let found = try await engine.ranked(passages, query: query, scope: scope,
+                                            extra: extra, excluding: Self.fold(query))
         guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
             throw CancellationError()
         }
@@ -514,6 +625,37 @@ actor BoardSearchIndex {
         return nil
     }
 
+    /// Cooperative background slices; the immutable PDF stays with the index actor.
+    /// The caller still commits the entire matching revision, never a partial prefix.
+    func backgroundPDFEntries(_ item: BoardBlock, checkpoint: () async throws -> Void) async throws -> [Entry] {
+        guard item.kind == .pdf else { return try Self.entries(Board(blocks: [item])) }
+        var metadata = item
+        metadata.data = nil
+        var output = try Self.entries(Board(blocks: [metadata]))
+        // Use the same copy-permission gate as all other text extraction.
+        guard let pdf = try? Documents.extractionPDF(item.data) else { return output }
+        let count = pdf.pageCount
+        let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
+        var sliceStart = ContinuousClock.now
+        var slicePages = 0
+        for i in 0..<count {
+            try Task.checkCancellation()
+            if slicePages >= 8 || (slicePages > 0 && sliceStart.duration(to: .now) >= .milliseconds(20)) {
+                try await checkpoint()
+                try Task.checkCancellation()
+                sliceStart = .now
+                slicePages = 0
+            }
+            autoreleasepool {
+                if let text = pdf.page(at: i)?.string, !text.isEmpty {
+                    output.append(Entry(text: text, label: "PDF", point: center, block: item.id, page: i))
+                }
+            }
+            slicePages += 1
+        }
+        return output
+    }
+
     static func entries(_ board: Board) throws -> [Entry] {
         var output: [Entry] = []
         for item in board.blocks {
@@ -545,7 +687,7 @@ actor BoardSearchIndex {
             case .sheet:
                 for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), searchText("表格 · 行 %d", index + 1)) }
             case .pdf:
-                if let pdf = try? Documents.document(item.data), pdf.allowsCopying {
+                if let pdf = try? Documents.extractionPDF(item.data) {
                     for i in 0..<pdf.pageCount {
                         try Task.checkCancellation()
                         autoreleasepool { add(pdf.page(at: i)?.string ?? "", "PDF", i) }
@@ -767,12 +909,12 @@ actor BoardSearchIndex {
                 let result: Reading
                 if correction != nil { result = Reading() }
                 else { result = try await readLine(line, language: language, index: true, review: false) }
-                var results = [Entry]()
-                if let text = correction ?? hints.rank(result.choices).first {
-                    let variants = result.choices.filter { $0 != text } + result.variants
-                    results = [Entry(text: text, label: label, point: point, block: block?.id,
-                                     page: page, alternatives: variants, bounds: row.bounds)]
-                }
+                let text = correction ?? hints.rank(result.choices).first ?? ""
+                let variants = result.searchVariants.filter { $0 != text }
+                let results = text.isEmpty && variants.isEmpty ? [] : [
+                    Entry(text: text, label: label, point: point, block: block?.id,
+                          page: page, alternatives: variants, bounds: row.bounds)
+                ]
                 if let since = parts.since, row.strokes.allSatisfy({ $0.path.creationDate >= since }) {
                     parts.newRows.append((results, line))
                 }
@@ -787,7 +929,8 @@ actor BoardSearchIndex {
             let gap = b.minX - a.maxX
             guard abs(a.midY - b.midY) <= h * 0.38, gap >= -h * 0.2, gap <= h * 1.35 else { continue }
             let pair = "pair:" + before + "|" + id
-            guard !parts.reuse(pair), let left = try entry(before), let right = try entry(id) else { continue }
+            guard !parts.reuse(pair), let left = try entry(before), let right = try entry(id),
+                  !left.text.isEmpty, !right.text.isEmpty else { continue }
             let prefix = String(left.text.suffix(16)), suffix = String(right.text.prefix(16))
             let box = a.union(b)
             let location = block == nil ? CGPoint(x: box.midX, y: box.midY) : point
@@ -804,7 +947,8 @@ actor BoardSearchIndex {
             if !documents[index].canvasBounds.intersects(world.bounds) { continue }
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
             // A broken embedded file cannot block indexing unrelated board handwriting.
-            do { try Documents.collectPageInk(&documents[index], drawing: &world) }
+            let above = Documents.blocksAbove(documents[index].id, in: board.blocks)
+            do { try Documents.collectPageInk(&documents[index], drawing: &world, above: above) }
             catch { continue }
         }
         try await handwriting(world, book: book, id: key, hints: hints, into: &parts)
@@ -817,7 +961,7 @@ actor BoardSearchIndex {
                 }
             }
             guard InkOptions.images, let engine, engine.includesImages, engine.model == InkOptions.model, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
-            let imageKey = "\(engine.model.rawValue):\(item.id):" + attachmentDigest(data)
+            let imageKey = "image-v2:\(engine.model.rawValue):\(item.id):" + attachmentDigest(data)
             if parts.reuse(imageKey) { continue }
             var rows = [Entry]()
             if item.kind == .image {
@@ -826,17 +970,20 @@ actor BoardSearchIndex {
                         Entry(text: $0.text, label: searchText("图片"), point: $0.point, block: item.id, alternatives: $0.alternatives)
                     }
                 }
-            } else if let pdf = try? Documents.document(data) {
+            } else if let pdf = try? Documents.extractionPDF(data) {
                 for pageIndex in 0..<pdf.pageCount {
                     try await LocalWorkScheduler.shared.checkpoint(.recognition)
                     try SearchModel.checkPower()
                     let image: CGImage? = autoreleasepool {
                         guard let page = pdf.page(at: pageIndex),
-                              page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false else { return nil }
+                              Documents.needsPDFPageOCR(page) else { return nil }
                         return page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage
                     }
                     if let image {
+                        let embedded = Self.fold(pdf.page(at: pageIndex)?.string ?? "")
                         for result in try await engine.scan(image, frame: item.frame) {
+                            let match = Self.fold(result.text)
+                            guard !match.isEmpty, !embedded.contains(match) else { continue }
                             rows.append(Entry(text: result.text, label: searchText("扫描件"),
                                               point: CGPoint(x: item.frame.midX, y: item.frame.midY), block: item.id,
                                               page: pageIndex, alternatives: result.alternatives))
@@ -861,7 +1008,7 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    func recognizeInk(_ drawing: PKDrawing) async throws -> [Entry] {
+    func recognizeInk(_ drawing: PKDrawing, language: String) async throws -> [Entry] {
         var entries: [Entry] = []
         for cell in Self.inkTiles(drawing) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
@@ -882,19 +1029,37 @@ actor BoardSearchIndex {
                     context.cgContext.endTransparencyLayer()
                 }
                 if let bitmap = image.cgImage {
-                    entries += try Self.recognize(bitmap, frame: tile).filter { cell.contains($0.point) }
+                    entries += try Self.recognize(bitmap, frame: tile, language: language).filter { cell.contains($0.point) }
                 }
             }
         }
         return entries
     }
 
-    static func tutorText(_ image: CGImage) throws -> String {
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        return try recognize(image, frame: bounds).map(\.text).joined(separator: " ")
+    /// Reuse the local recognizer only on a scanned, already inspected page.
+    /// Positions stay on the device in crop-box display coordinates.
+    static func tutorLines(_ data: Data, page index: Int) async throws -> [String:[CGRect]] {
+        try Task.checkCancellation()
+        let document = try Documents.extractionPDF(data)
+        guard let page = document.page(at:index), page.string?.tutorTrim.isEmpty != false else { return [:] }
+        try SearchModel.checkPower()
+        let size = Documents.pageSize(page)
+        let factor = min(2,1400 / max(1,size.width,size.height))
+        guard let image = page.thumbnail(of:CGSize(width:size.width*factor,height:size.height*factor),for:.cropBox).cgImage else { return [:] }
+        let entries = try recognize(image,frame:CGRect(origin:.zero,size:size))
+        var lines = [String:[CGRect]]()
+        for entry in entries {
+            if let bounds = entry.bounds { lines[entry.text.tutorTrim,default:[]].append(bounds) }
+        }
+        return lines
     }
 
-    private static func recognize(_ image: CGImage, frame: CGRect) throws -> [Entry] {
+    static func tutorText(_ image: CGImage, separator: String = " ") throws -> String {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        return try recognize(image, frame: bounds).map(\.text).joined(separator: separator)
+    }
+
+    private static func recognize(_ image: CGImage, frame: CGRect, language: String = "mixed") throws -> [Entry] {
         try SearchModel.checkPower()
         let process = ProcessInfo.processInfo
         guard !process.isLowPowerModeEnabled, process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
@@ -903,8 +1068,16 @@ actor BoardSearchIndex {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         let supported = try request.supportedRecognitionLanguages()
-        let preferred = ["zh-Hans", "zh-Hant", "en-US"].filter { supported.contains($0) }
+        let codes: [String]
+        switch language {
+        case "mixed": codes = ["zh-Hans", "zh-Hant", "en-US"]
+        case "auto": codes = []
+        case "en", "en-US": codes = ["en-US"]
+        default: codes = [language, "en-US"]
+        }
+        let preferred = codes.filter { supported.contains($0) }
         if !preferred.isEmpty { request.recognitionLanguages = preferred }
+        if language == "auto" { request.automaticallyDetectsLanguage = true }
         request.preferBackgroundProcessing = true
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         try Task.checkCancellation()

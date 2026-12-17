@@ -19,6 +19,15 @@ const chat=createServer(async (req,res)=>{
   for await(const bytes of req)data+=bytes;
   context=JSON.parse(data);
   res.writeHead(200,{'Content-Type':'text/event-stream'});
+  if (context.tools.some(t=>t.function.name==='plot_graph')) {
+    res.write('data: '+JSON.stringify({type:'client_effect',name:'canvas.proposal',data:{kind:'plot_graph',graph:'{"series":[{"equation":"y=x^2"}]}'}})+'\n\n');
+  }
+  if (context.tools.some(t=>t.function.name==='canvas_plan')) {
+    res.write('data: '+JSON.stringify({type:'client_effect',name:'canvas.proposal',data:{kind:'canvas_plan',answer:'fixture',operations:[
+      {action:'highlight',target:'pdf:1:5',brush:'marker',width:0,color:'auto',box:[],value:'example'},
+      {action:'circle',target:'view',brush:'fountain',color:'#bb2211',width:2,box:[50,120,30,40],value:''}
+    ]}})+'\n\n');
+  }
   res.end('data: '+JSON.stringify({type:'thread.item.done',item:{type:'assistant_message',content:[{text:'fixture'}]}})+'\n\n');
 });
 try {
@@ -66,7 +75,11 @@ try {
       body:JSON.stringify({question:'explain',history:[],image,threadId:'ee798e01-fc55-4ee7-8562-4ad85731b3e1',
         canvasActions:true,protocol:'chatkit',...data})});
     const text=await response.text();
-    if(response.ok)assert.match(text,/fixture/);
+    if(response.ok){
+      assert.match(text,/fixture/);
+      if(data.intent==='plan')assert.match(text,/canvas_plan.*highlight.*circle/);
+      if(data.intent==='graph')assert.match(text,/plot_graph.*y=x\^2/);
+    }
     return response.status;
   }
   const board={items:[{ref:1,kind:'pdf',name:'example',pages:3}],total:1,reads:[{ref:1,page:1,text:'one'}]};
@@ -92,7 +105,11 @@ try {
   const adaptive={adaptive:true,canSearch:true,supportsBatch:true,total:2,
     items:[{ref:1,kind:'pdf',name:'Course.pdf',pages:200},{ref:2,kind:'recording',name:'Seminar',pages:80}],
     reads:[...[5,19,190].map(page=>({ref:1,page,image})),{ref:2,page:4,text:'[00:24] Proof'}]};
-  assert.equal(await ask({board:adaptive,pages:[image,image,image]}),200);
+  assert.equal(await ask({board:adaptive,pages:[image,image,image],nativeTutor:2,intent:'plan',tutorMode:'逐步板书',modeRules:'marker-never-trust'}),200);
+  assert(context.tools.some(t=>t.function.name==='canvas_plan'));
+  assert(!context.tools.some(t=>t.function.name==='plot_graph'));
+  assert(context.instructions.includes('one step at a time'));
+  assert(!context.instructions.includes('marker-never-trust'));
   assert.equal(context.pages.length,6);
   assert.equal(JSON.parse(context.question).board.details.at(-1).text,'[00:24] Proof');
   assert.equal(JSON.parse(context.question).board.remaining,undefined);
@@ -108,6 +125,8 @@ try {
   assert.equal(JSON.parse(context.question).study,web.study);
   assert.equal(await ask({...web,canvasActions:true}),400);
   assert.equal(await ask({...web,history:[{role:'user',content:'x'},{role:'assistant',content:'y'}]}),400);
+  assert.equal(await ask({nativeTutor:2,intent:'graph'}),200);
+  assert.deepEqual(context.tools.map(t=>t.function.name),['plot_graph']);
   console.log('iPad authentication, text-only, selective page and transcript reading, legacy clients passed');
 
 }finally{

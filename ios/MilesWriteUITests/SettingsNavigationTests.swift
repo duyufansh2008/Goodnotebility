@@ -5,7 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testFilesTutorialAndJournalReturnToBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -17,23 +17,22 @@ final class SettingsNavigationTests: XCTestCase {
             return control
         }
         func capture(_ name: String) {
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = name
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            attachPreview(app, name)
         }
 
         button("tool-text").tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.20)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 6))
-        editor.tap()
+        XCTAssertFalse(app.buttons["text-done"].exists)
+        XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
         XCTAssertEqual(editor.value as? String, "Miles")
         capture("Inline text")
-        button("text-cancel").tap()
+        button("tool-pencil").tap() // no confirmation or second toolbar tap
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
-        button("tool-pencil").tap()
+        button("undo-action").tap()
+        button("redo-action").tap()
         button("tool-search").tap()
         XCTAssertTrue(button("chat-close").isHittable)
         capture("Canvas assistant")
@@ -49,6 +48,10 @@ final class SettingsNavigationTests: XCTestCase {
         button("tool-settings").tap()
         let close = button("settings-close")
         capture("Paper settings")
+        let about = app.buttons["settings-page-info.circle"].firstMatch
+        let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+        for _ in 0..<4 where !about.isHittable && strip.exists { strip.swipeLeft() }
+        button("settings-page-info.circle").tap()
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
         tutorial.tap()
@@ -63,6 +66,74 @@ final class SettingsNavigationTests: XCTestCase {
         button("返回主页").tap()
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         close.tap()
+        XCTAssertTrue(button("tool-pencil").isHittable)
+    }
+}
+
+extension SettingsNavigationTests {
+    @MainActor
+    func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages", "(zh-Hans)"]
+        for skip in [true, false] {
+            // Simulate a fresh, still-pending offer without deleting anybody's boards.
+            app.launchArguments = base + ["-nativeTutorial.firstOffer", "pending"]
+            app.launch()
+            let close = app.buttons["tutorial-close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 12))
+            XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
+            if skip {
+                close.tap()
+            } else {
+                let next = app.buttons["tutorial-next"].firstMatch
+                for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
+                    XCTAssertTrue(app.staticTexts[title].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                    next.tap()
+                }
+            }
+            let create = app.buttons["library-create"].firstMatch
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            app.terminate()
+            app.launchArguments = base
+            app.launch()
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertFalse(close.exists)
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testOpenMinimizeReopenTutorFromToolbar() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        func button(_ id: String) -> XCUIElement {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 15), "Missing \(id)")
+            return control
+        }
+        button("library-create").tap()
+        for round in 0..<2 {
+            button("tool-search").tap()
+            let close = button("chat-close")
+            XCTAssertTrue(close.isHittable)
+            if round == 1 {
+                button("chat-capture").tap()
+                XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))
+                button("chat-review-done").tap()
+            }
+            let minimize = button("chat-minimize")
+            XCTAssertTrue(minimize.isHittable)
+            minimize.tap()
+            XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
+            XCTAssertEqual(app.state, .runningForeground)
+            button("tool-search").tap()
+            button("chat-close").tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
 }

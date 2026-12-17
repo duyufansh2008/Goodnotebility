@@ -102,7 +102,7 @@ enum OnDeviceTutor {
     }
 
     static func withPublicSearch(_ question: String, request: URLRequest, session: URLSession,
-                                 validate: @escaping @Sendable () async throws -> Void) async throws -> (String, TutorWeb.Result?) {
+                                 validate: @escaping TutorWeb.DispatchCheck) async throws -> (String, TutorWeb.Result?) {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             try await validate()
@@ -110,7 +110,7 @@ enum OnDeviceTutor {
             guard state == .ready else { throw state }
             let attempt = ApplePublicLookup {
                 try await validate()
-                let result = try await TutorWeb.lookup(request, session: session)
+                let result = try await TutorWeb.lookup(request, session: session, validate: validate)
                 try await validate()
                 return result
             }

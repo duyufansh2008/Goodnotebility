@@ -70,16 +70,16 @@ extension WritingDesk {
                 Divider().padding(.horizontal, 6)
             }
 
-            if board.pages != nil && !board.isFocused {
-                fileAction("新内容", "plus.circle") {
+            if let pages = board.pages, !board.isFocused {
+                fileAction("页面操作", "plus.circle") {
                     filesOpen = false
                     board.showPageTools = true
                     board.selected = nil
                     board.inkSelection = nil
                 }
-                fileAction("导出分页 PDF", "doc.richtext") {
+                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext") {
                     filesOpen = false
-                    share("pdf", exportPDF)
+                    sharePDF()
                 }
             }
             fileAction("导入本机文件", "square.and.arrow.up") {
@@ -135,9 +135,11 @@ extension WritingDesk {
                 .padding(.horizontal, 5)
                 .accessibilityIdentifier("file-pdf-layout")
                 .disabled(busy)
-                fileAction("导出批注 PDF", "square.and.arrow.down") {
+                fileAction(String(localized: "分享《\(pdf.title)》批注 PDF"), "square.and.arrow.up") {
                     filesOpen = false
-                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: board.drawing) }
+                    let scene = board.scene
+                    let above = Documents.blocksAbove(pdf.id, in: scene.blocks)
+                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: scene.drawing, above: above) }
                 }
                 .accessibilityIdentifier("file-export-pdf")
             }
@@ -150,7 +152,7 @@ extension WritingDesk {
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }
-            fileAction("导出整个画布", "square.and.arrow.down") {
+            fileAction("保存可编辑备份", "externaldrive") {
                 filesOpen = false
                 share("mwpk") { try BoardStore.encode(board.scene) }
             }
@@ -176,27 +178,34 @@ extension WritingDesk {
             Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
             Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
             Divider()
-            Button(fileLabel("原生备份"), systemImage: "externaldrive") {
-                filesOpen = false
-                share("mwpk") { try BoardStore.encode(board.scene) }
-            }
             Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
                 beginFileBackup(.backupFolder)
             }.disabled(!board.ready || board.inkBusy || board.voice.locked)
             Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
                 beginFileBackup(.restoreBackup)
             }.disabled(!board.ready || board.inkBusy || board.voice.locked)
-            Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
+            Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
+                    board.finishCanvasText()
                     guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
                     return data
                 }
             }
-            Button(fileLabel("导出 PDF"), systemImage: "doc.richtext") {
-                filesOpen = false
-                share("pdf", exportPDF)
+            if let pages = board.pages {
+                Button("分享整本 PDF · \(pages.sheets.count) 页", systemImage: "doc.richtext") {
+                    filesOpen = false
+                    sharePDF()
+                }
+            } else if let selected = board.activeBlock, selected.supportsMarkup {
+                Button("分享《\(selected.title)》批注 PDF", systemImage: "doc.richtext") {
+                    filesOpen = false
+                    sharePDF()
+                }
             }
+            Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
+                beginFileBackup(.restoreLegacyBackup)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
@@ -232,11 +241,12 @@ extension WritingDesk {
             if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
             else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
             else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
-            Text(title).lineLimit(1).truncationMode(.middle)
+            Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .frame(height: 44)
-        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .padding(.vertical, 2).padding(.horizontal, 14)
         .foregroundStyle(Color.primary)
         .contentShape(Rectangle())
     }

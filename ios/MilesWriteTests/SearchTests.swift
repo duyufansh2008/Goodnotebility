@@ -3,6 +3,25 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testRuntimeDeadlineCannotEvictReenteredOrOverlappingUsers() {
+        var state = SearchRuntimeUse()
+        let firstIdle = state.generation
+        state.enter()
+        state.enter()
+        let busyTicket = state.generation
+        state.leave()
+        XCTAssertFalse(state.canRetire(busyTicket))
+        state.leave()
+        XCTAssertFalse(state.canRetire(firstIdle))
+        state.invalidate() // rescheduling the deadline supersedes any queued callback
+        let latest = state.generation
+        XCTAssertFalse(state.canRetire(busyTicket))
+        XCTAssertTrue(state.canRetire(latest))
+        state.enter()
+        state.leave()
+        XCTAssertFalse(state.canRetire(latest))
+    }
+
     func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
         for model in [SearchModel.small, .medium, .quality] {
             for file in SearchAsset.suite(model) {
@@ -48,13 +67,6 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(entries.first { $0.text.contains("rice") }?.block, sheet.id)
     }
 
-    func testNoVisionForBlankBoardAndNoArchivedResults() async throws {
-        let archived = Notebook(id: UUID(), name: "hidden", filename: UUID().uuidString, archived: true)
-        let matches = try await BoardSearchIndex.shared.search(archived, query: "hidden", recognize: false, limit: 5)
-        XCTAssertTrue(matches.isEmpty)
-        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
-    }
-
     func testCacheReplacedOnAtomicSave() async throws {
         let id = UUID()
         let book = Notebook(id: id, name: "board", filename: id.uuidString + ".mwpk")
@@ -68,6 +80,32 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(after.count, 1)
         let removed = try await worker.search(book, query: "before", recognize: false, limit: 5)
         XCTAssertTrue(removed.isEmpty)
+    }
+
+    @MainActor
+    func testBackgroundPDFIndexYieldsWithoutChangingPageLocations() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 160, height: 200)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { pdf in
+            for page in 0..<19 {
+                pdf.beginPage()
+                ("text \(page)" as NSString).draw(at: CGPoint(x: 10, y: 10),
+                                                 withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+        }
+        let block = BoardBlock(kind: .pdf, title: "Fixture", frame: rect.offsetBy(dx: 40, dy: 60),
+                               data: data, notes: [4: "page note"])
+        let worker = BoardSearchIndex()
+        let foreground = try BoardSearchIndex.entries(Board(blocks: [block]))
+        let recorder = PDFCheckpointRecorder()
+        let background = try await worker.backgroundPDFEntries(block) { await recorder.record() }
+        XCTAssertEqual(background, foreground)
+        XCTAssertEqual(background.last?.page, 18)
+        let checks = await recorder.count
+        XCTAssertGreaterThanOrEqual(checks, 2)
+        do {
+            _ = try await worker.backgroundPDFEntries(block) { throw CancellationError() }
+            XCTFail("An interrupted slice must not return a partial index")
+        } catch is CancellationError {}
     }
 
     func testPaddleCTCAndDetectorEdges() throws {
@@ -157,21 +195,17 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(primary.reviewed(by: truncated).text, "中因文字")
     }
 
-    func testPaddleSmallRealDetectionAndRecognition() async throws {
-        let result = try await readSample("12345678", using: .small)
-        let digits = result.filter { $0.isNumber }
-        XCTAssertTrue(digits.contains("12345678"), "PP-OCRv6 Small returned \(result)")
-    }
-
-    func testPaddleMediumRealChineseRecognition() async throws {
-        let result = try await readSample("中国文字", using: .medium)
-        let compact = result.filter { !$0.isWhitespace }
-        XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
-    }
-
-    func testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse() async throws {
-        let result = try await readSample("中国文字", using: .quality)
-        XCTAssertTrue(result.filter { !$0.isWhitespace }.contains("中国文字"), "PP-OCRv6 Enhanced returned \(result)")
+    func testLivePaddleModelsAndVerifiedCacheReuse() async throws {
+        let cases: [(SearchModel, String)] = [(.small, "12345678"), (.medium, "中国文字"), (.quality, "中国文字")]
+        for (model, text) in cases {
+            do {
+                let result = try await readSample(text, using: model)
+                let compact = model == .small ? result.filter(\.isNumber) : result.filter { !$0.isWhitespace }
+                XCTAssertTrue(compact.contains(text), "PP-OCRv6 \(model) returned \(result)")
+            } catch {
+                XCTFail("PP-OCRv6 \(model) could not recognize the fixture: \(error)")
+            }
+        }
         try await SearchAsset.download(.quality) { transfer in
             XCTAssertEqual(transfer.phase, .checking, "A verified cache must not trigger a new transfer")
         }
@@ -259,7 +293,8 @@ extension SearchTests {
         XCTAssertTrue(cues.allSatisfy { $0.page == nil && $0.block == card.id && $0.localRecording == true })
     }
 
-    func testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex() async throws {
+    func testWarmIndexRespectsRecordingAndArchivePrivacy() async throws {
+        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -278,7 +313,13 @@ extension SearchTests {
         let filtered = try await worker.search(book, query: "private", recognize: false, limit: 5,
                                                includeRecordings: false)
         XCTAssertTrue(filtered.isEmpty)
+        let cached = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertEqual(cached.count, local.count, "The privacy assertion below must exercise a populated cache")
         book.archived = true
+        // Check before prune: a cache populated while the book was visible is
+        // precisely where a missing archive guard would expose private text.
+        let archived = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertTrue(archived.isEmpty)
         try await worker.prune([book], includeInk: false)
     }
 
@@ -351,4 +392,53 @@ extension SearchTests {
         let after = await engine.tablesBuilt
         XCTAssertEqual(after, 2)
     }
+}
+
+extension SearchTests {
+    func testRelatedCandidateOutsideRecentLimitAndRecordingIsolation() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        var rows: [String: [BoardSearchIndex.Entry]] = [:]
+        for n in 0..<1_100 {
+            rows["part-\(n)"] = [.init(text: "unrelated paragraph \(n)", label: "later", point: .zero)]
+        }
+        rows["old-handout"] = [.init(text: "Photosynthesis stores light energy in sugars",
+                                     label: "handout", point: .zero, block: "old", page: 5)]
+        rows["recorded-handout"] = [.init(text: "Photosynthesis in private lecture",
+                                          label: "recording", point: .zero, localRecording: true)]
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: rows)
+        let first = try store.passages("book", recordings: false)
+        XCTAssertEqual(first.count, 1024)
+        XCTAssertEqual(first, try store.passages("book", recordings: false))
+        XCTAssertFalse(first.contains { $0.localRecording == true })
+        let hints = try store.relatedCandidates("book", query: "explain photosynthesis", recordings: false)
+        XCTAssertEqual(hints.compactMap(\.page), [5])
+        XCTAssertFalse(hints.contains { $0.localRecording == true })
+        XCTAssertTrue(try store.relatedCandidates("book", query: "explain photosynthesis", recordings: true)
+            .contains { $0.localRecording == true })
+    }
+
+    func testIndexOnlyPencilReadingKeepsSearchableAlternatives() throws {
+        let reading = BoardSearchIndex.Reading(choices: [], variants: [" ", "測試 test"])
+        XCTAssertTrue(reading.choices.isEmpty)
+        XCTAssertEqual(reading.searchVariants, ["測試 test"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let row = BoardSearchIndex.Entry(text: "", label: "ink", point: .zero, alternatives: reading.searchVariants)
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: ["line": [row]])
+        var matched = [BoardSearchIndex.Entry]()
+        try store.candidates("book", query: BoardSearchIndex.fold("测试"), fuzzy: true) {
+            matched += $0
+            return true
+        }
+        XCTAssertEqual(matched, [row])
+        XCTAssertTrue(try store.spotlightText("book").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+}
+
+private actor PDFCheckpointRecorder {
+    private(set) var count = 0
+    func record() { count += 1 }
 }

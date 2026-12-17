@@ -126,10 +126,22 @@ struct NotePages: Codable, Equatable {
         return copy
     }
 
+    // Preserve the original bytes even when a one-page import is sized to match the note.
+    static func singleImportPage(_ item: BoardBlock) -> BoardBlock {
+        var copy = item
+        let size = Documents.fit(item.frame.size, in: Self.size)
+        copy.frame = CGRect(origin: .zero, size: size)
+        copy.pdfSizes = [size]
+        return copy
+    }
+
     /// Split source pages off the main thread. Each block keeps PDF bytes so
     /// the existing tile renderer, reader, search and document tools still work.
     static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {
         let pdf = try Documents.document(item.data)
+        // Preserve author permissions and original bytes rather than copying
+        // protected content into a new, unrestricted PDF. It remains readable.
+        if !Documents.permitsPDFExtraction(pdf) || !pdf.allowsDocumentAssembly { return [item] }
         var total = 0
         return try (0..<pdf.pageCount).map { index -> BoardBlock in
             try Task.checkCancellation()
@@ -149,6 +161,18 @@ struct NotePages: Codable, Equatable {
         }
     }
 
+    // All notebook sheets share the same paper dimensions. Keep one vector path
+    // in page coordinates, never a bitmap or a cache keyed by page/zoom/tone.
+    private static let dotPath: CGPath = {
+        let path = CGMutablePath()
+        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
+            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                path.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+            }
+        }
+        return path
+    }()
+
     static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
         g.saveGState()
         defer { g.restoreGState() }
@@ -163,15 +187,14 @@ struct NotePages: Codable, Equatable {
         g.setFillColor(mark)
         g.setStrokeColor(mark)
         g.setLineWidth(0.85)
+        if paper.pattern == .dots {
+            g.addPath(dotPath)
+            g.fillPath()
+            return
+        }
         for y in stride(from: CGFloat(24), to: size.height, by: 24) {
-            if paper.pattern == .dots {
-                for x in stride(from: CGFloat(24), to: size.width, by: 24) {
-                    g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
-                }
-            } else {
-                g.move(to: CGPoint(x: 0, y: y))
-                g.addLine(to: CGPoint(x: size.width, y: y))
-            }
+            g.move(to: CGPoint(x: 0, y: y))
+            g.addLine(to: CGPoint(x: size.width, y: y))
         }
         if paper.pattern == .grid {
             for x in stride(from: CGFloat(24), to: size.width, by: 24) {
@@ -179,7 +202,7 @@ struct NotePages: Codable, Equatable {
                 g.addLine(to: CGPoint(x: x, y: size.height))
             }
         }
-        if paper.pattern == .dots { g.fillPath() } else { g.strokePath() }
+        g.strokePath()
     }
 }
 
@@ -199,14 +222,27 @@ struct NoteRenderer {
         objects = Dictionary(grouping: scene.blocks) { pages.index($0.frame.midY) }
     }
 
+    private static let pdfBounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
+
     func pdf() -> Data {
-        let bounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
-        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { output in
-            for i in pages.sheets.indices {
-                autoreleasepool {
-                    output.beginPage()
-                    draw(i, in: output.cgContext, width: bounds.width, raster: 2)
-                }
+        UIGraphicsPDFRenderer(bounds: Self.pdfBounds).pdfData { drawPDF($0) }
+    }
+
+    // The share path can write directly to a staging URL instead of keeping
+    // the complete encoded PDF in RAM in addition to its page render buffers.
+    // Both paths intentionally use the same UIKit renderer for visual fidelity.
+    func writePDF(to url: URL) throws {
+        try Task.checkCancellation()
+        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { drawPDF($0, cancellable: true) }
+        try Task.checkCancellation()
+    }
+
+    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false) {
+        for i in pages.sheets.indices {
+            if cancellable && Task.isCancelled { break }
+            autoreleasepool {
+                output.beginPage()
+                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2)
             }
         }
     }

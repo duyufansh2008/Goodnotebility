@@ -1,11 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AccountPanel: View {
+    @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
     @State private var username = ""
     @State private var password = ""
     @State private var disconnecting = false
+    @State private var deletionOwner: String?
     @State private var showingJournal = false
     @State private var recovering: CloudRecovery?
 
@@ -26,7 +29,18 @@ struct AccountPanel: View {
             } else if !account.message.isEmpty {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+            if CloudAccount.cloudAccountsEnabled {
+                Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+            }
+            ICloudBackupPanel(backup: iCloudBackup)
+            if CloudAccount.cloudAccountsEnabled && account.subject.isEmpty {
+                SettingsCard {
+                    Toggle("Google Drive 画板同步", isOn: binding(.boards))
+                        .accessibilityIdentifier("sync-all-boards")
+                    Text("开启时会使用 Google 登录。游客笔记不会自动上传。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.disabled(account.working)
+            }
             if account.subject.isEmpty {
                 SettingsCard("这台设备") {
                     Button("当前画板的历史版本") { detail = .history }
@@ -54,13 +68,24 @@ struct AccountPanel: View {
             }
             .interactiveDismissDisabled(account.working)
         }
+        .confirmationDialog("删除 Goodnotebility 账户？", isPresented: Binding(
+            get: { deletionOwner != nil }, set: { if !$0 { deletionOwner = nil } }), titleVisibility: .visible,
+            presenting: deletionOwner) { owner in
+                Button("确认并验证 Google 账户", role: .destructive) {
+                    deletionOwner = nil
+                    Task { await account.perform { try await account.deleteGoogleAccount(expected: owner) } }
+                }
+                Button("取消", role: .cancel) { deletionOwner = nil }
+            } message: { _ in
+                Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。")
+            }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
         .onAppear { account.accountPanelVisible = true }
         .onDisappear { account.accountPanelVisible = false }
         .task { await account.perform { try await account.refresh() } }
         .onChange(of: account.subject) { _, _ in detail = nil }
         .onChange(of: account.visitingGuest) { _, _ in detail = nil }
-        .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+        .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account, library: library) } }
     }
 
     @ViewBuilder private var signIn: some View {
@@ -118,6 +143,9 @@ struct AccountPanel: View {
                         }
                     }
                     if account.drive { Button("断开 Google Drive", role: .destructive) { disconnecting = true } }
+                    if account.inAccountWorkspace && account.subject != "admin" {
+                        Button("删除 Goodnotebility 账户", role: .destructive) { deletionOwner = account.subject }
+                    }
                     Button("退出登录", role: .destructive) {
                         Task { await account.perform { try await account.logout() } }
                     }
@@ -127,11 +155,13 @@ struct AccountPanel: View {
             }
             if account.subject != "admin" && account.inAccountWorkspace {
                 Divider()
-                Toggle("同步所有画板", isOn: binding(.boards))
+                Toggle("Google Drive 画板同步", isOn: binding(.boards))
                     .accessibilityIdentifier("sync-all-boards")
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
+                Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 NotabilityButton(account: account, library: library)
                 if account.usesNativeGoogle {
@@ -182,13 +212,13 @@ struct AccountPanel: View {
             if !enabled || account.drive {
                 account.setSync(kind, enabled: enabled)
             } else {
-                let owner = account.subject
                 Task {
                     await account.perform {
-                        try await account.google()
-                        guard owner == account.subject, account.drive, account.inAccountWorkspace else {
-                            throw CloudFailure.identity
-                        }
+                        if account.subject.isEmpty { try await account.google() }
+                        let owner = account.subject
+                        guard !owner.isEmpty, account.inAccountWorkspace, !account.isAdmin else { throw CloudFailure.identity }
+                        if !account.drive { try await account.google() }
+                        guard owner == account.subject, account.drive, account.inAccountWorkspace else { throw CloudFailure.identity }
                         account.setSync(kind, enabled: true)
                     }
                 }
@@ -292,6 +322,7 @@ private struct GuestBoardPicker: View {
 
 struct WorkspaceRecovery: View {
     @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
     var body: some View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
@@ -301,10 +332,129 @@ struct WorkspaceRecovery: View {
                 Text("未能保存原画板或读取目标目录。原有数据已保留，请检查设备空间和文件权限后重试。")
                     .multilineTextAlignment(.center)
                 Button("重试切换") { account.retryWorkspace() }.buttonStyle(.borderedProminent)
+                LocalRecoveryButton(account: account, library: library)
             }.padding(30).frame(maxWidth: 450)
         }
         .interactiveDismissDisabled()
         .privacySensitive()
+    }
+}
+
+// Shown only for the failed, intended workspace. The ordinary shelf is unchanged.
+struct LocalRecoveryButton: View {
+    @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
+    @State private var showing = false
+
+    var body: some View {
+        if let key = library.failedWorkspace, key == account.intendedWorkspaceKey {
+            Button("查找本机历史副本", systemImage: "clock.arrow.circlepath") { showing = true }
+                .buttonStyle(.bordered)
+                .sheet(isPresented: $showing) {
+                    LocalRecoveryPicker(account: account, library: library, key: key, generation: account.generation)
+                        .id(account.generation)
+                }
+        }
+    }
+}
+
+private struct LocalRecoveryFile: FileDocument {
+    static let type = UTType(exportedAs: "bar.miles.write.board")
+    static let readableContentTypes = [type]
+    let bytes: Data
+    init(bytes: Data) { self.bytes = bytes }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        bytes = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }
+}
+
+private struct LocalRecoveryPicker: View {
+    @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
+    let key: String
+    let generation: UInt64
+    @Environment(\.dismiss) private var dismiss
+    @State private var entries = [Library.RecoveryEntry]()
+    @State private var loaded = false
+    @State private var problem = ""
+    @State private var job: Task<Void, Never>?
+    @State private var document: LocalRecoveryFile?
+    @State private var fileName = ""
+    @State private var exporting = false
+
+    private var current: Bool {
+        library.failedWorkspace == key && key == account.intendedWorkspaceKey && generation == account.generation
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。")
+                    if !problem.isEmpty { Text(problem) }
+                    if !loaded || job != nil { ProgressView() }
+                    if loaded && entries.isEmpty && problem.isEmpty {
+                        Text("未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。")
+                    }
+                    ForEach(entries) { entry in
+                        Button {
+                            export(entry)
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(entry.date, format: .dateTime.year().month().day().hour().minute().second())
+                                Text(historyReason(entry.reason) + " · " + String(entry.book.uuidString.prefix(8)))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.disabled(job != nil || !current)
+                    }
+                }
+            }
+            .navigationTitle("本机历史副本")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .privacySensitive()
+        .task(id: generation) {
+            guard current else { return }
+            do {
+                let found = try await library.recoveryEntries(for: key)
+                guard current, !Task.isCancelled else { return }
+                entries = found
+            } catch {
+                guard current, !Task.isCancelled else { return }
+                problem = String(localized: "无法读取本机历史。请解锁设备后重试；原文件未改动。")
+            }
+            loaded = true
+        }
+        .onDisappear { job?.cancel() }
+        .onChange(of: exporting) { _, presented in if !presented { document = nil } }
+        .onChange(of: current) { _, valid in if !valid { job?.cancel(); dismiss() } }
+        .fileExporter(isPresented: $exporting, document: document, contentType: LocalRecoveryFile.type, defaultFilename: fileName) { result in
+            document = nil
+            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
+                problem = String(localized: "副本未保存。原文件未改动。")
+            }
+        }
+    }
+
+    private func export(_ entry: Library.RecoveryEntry) {
+        guard current, job == nil else { return }
+        problem = ""
+        job = Task {
+            defer { job = nil }
+            do {
+                let data = try await library.recoveryCopy(entry, for: key)
+                guard current, !Task.isCancelled else { return }
+                // Never suggest the source filename or expose titles to a provider by default.
+                fileName = "Recovered-" + UUID().uuidString
+                document = LocalRecoveryFile(bytes: data)
+                exporting = true
+            } catch {
+                guard current, !Task.isCancelled else { return }
+                problem = String(localized: "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。")
+            }
+        }
     }
 }
 
@@ -355,7 +505,7 @@ private struct BoardHistoryPanel: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(entry.created.formatted(date: .abbreviated, time: .standard))
-                        Text(reason(entry.reason) + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
+                        Text(historyReason(entry.reason) + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -374,7 +524,7 @@ private struct BoardHistoryPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(entry.created.formatted(date: .abbreviated, time: .standard)).font(.headline)
-                        Text(reason(entry.reason)).foregroundStyle(.secondary)
+                        Text(historyReason(entry.reason)).foregroundStyle(.secondary)
                         if let preview {
                             Image(uiImage: preview.image).resizable().scaledToFit()
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -422,15 +572,17 @@ private struct BoardHistoryPanel: View {
         catch { notice = error.localizedDescription }
     }
 
-    private func reason(_ key: String) -> String {
-        switch key {
-        case "auto": return String(localized: "自动保存")
-        case "cloud": return String(localized: "含远端冲突项")
-        case "merge": return String(localized: "自动合并前")
-        case "conflict": return String(localized: "解决冲突前")
-        case "removed": return String(localized: "云端删除前")
-        default: return String(localized: "手动保存")
-        }
+
+}
+
+private func historyReason(_ key: String) -> String {
+    switch key {
+    case "auto": return String(localized: "自动保存")
+    case "cloud": return String(localized: "含远端冲突项")
+    case "merge": return String(localized: "自动合并前")
+    case "conflict": return String(localized: "解决冲突前")
+    case "removed": return String(localized: "云端删除前")
+    default: return String(localized: "手动保存")
     }
 }
 

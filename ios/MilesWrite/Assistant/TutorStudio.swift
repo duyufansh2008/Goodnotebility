@@ -155,9 +155,7 @@ extension CanvasController {
             else { obstacles.append(ink.bounds) }
         }
         let arranged = try TutorHandout.layout(items, near: near, occupied: obstacles, within: paper)
-        undoManager?.beginUndoGrouping()
-        defer { undoManager?.endUndoGrouping() }
-        for block in arranged { change(block.id, to: block) }
+        try applyNotebookEdit(adding: arranged)
         if let top = arranged.first {
             go(to: CGPoint(x: top.frame.midX, y: top.frame.minY + visible.height * 0.36))
         }

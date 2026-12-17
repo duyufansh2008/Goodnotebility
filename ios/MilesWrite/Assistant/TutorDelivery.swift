@@ -14,6 +14,7 @@ struct TutorLookupIntent: Equatable {
     let scope: String
     let generation: UInt64
     let providerRevision: String?
+    var permit: TutorPermissions.WebPermit? = nil
 }
 
 struct TutorInput: Identifiable, Equatable {
