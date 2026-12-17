@@ -822,6 +822,124 @@ extension BoardTests {
     }
 
     @MainActor
+    private func awaitAutosave(_ board: CanvasController) async throws {
+        for _ in 0..<100 where board.status != .saved {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertEqual(board.status, .saved)
+    }
+
+    @MainActor
+    func testNativeAppendAndViewportAutosavesKeepCumulativeInk() async throws {
+        let seed = sample()
+        try store.save(Board(drawing: seed))
+        let checkpoint = try Data(contentsOf: store.url)
+        let board = openBoard()
+        if !board.ready { board.restore() }
+
+        for dx in [CGFloat(32), 64] {
+            board.canvasViewDidBeginUsingTool(board.canvas)
+            var live = board.canvas.drawing
+            let nib = sample().transformed(using: CGAffineTransform(translationX: board.inkOrigin.x + dx,
+                                                                    y: board.inkOrigin.y)).strokes[0]
+            live.strokes.append(nib)
+            board.canvas.drawing = live
+            board.canvasViewDrawingDidChange(board.canvas)
+            board.canvasViewDidEndUsingTool(board.canvas)
+            try await awaitAutosave(board)
+            XCTAssertEqual(try Data(contentsOf: store.url), checkpoint)
+            let saved = try store.load()
+            XCTAssertEqual(saved.drawing.strokes.count, dx == 32 ? 2 : 3)
+            let stroke = try XCTUnwrap(saved.drawing.strokes.last)
+            let first = try XCTUnwrap(stroke.path.first)
+            XCTAssertEqual(first.location.applying(stroke.transform).x, 4080 + dx, accuracy: 0.01)
+        }
+
+        let revision = board.savedContentRevision
+        board.setZoom(1.75)
+        try await awaitAutosave(board)
+        XCTAssertEqual(try Data(contentsOf: store.url), checkpoint)
+        let afterPan = try store.load()
+        XCTAssertEqual(afterPan.drawing.strokes.count, 3)
+        XCTAssertEqual(afterPan.zoom, 1.75, accuracy: 0.01)
+        XCTAssertEqual(board.savedContentRevision, revision)
+    }
+
+    @MainActor
+    func testNativeAppendWithCorrectionInSavedTailWritesNewCheckpoint() async throws {
+        try store.save(Board(drawing: sample()))
+        let checkpoint = try Data(contentsOf: store.url)
+        let board = openBoard()
+        if !board.ready { board.restore() }
+
+        board.canvasViewDidBeginUsingTool(board.canvas)
+        var first = board.canvas.drawing
+        first.strokes.append(sample().transformed(using: CGAffineTransform(
+            translationX: board.inkOrigin.x, y: board.inkOrigin.y)).strokes[0])
+        board.canvas.drawing = first
+        board.canvasViewDrawingDidChange(board.canvas)
+        board.canvasViewDidEndUsingTool(board.canvas)
+        try await awaitAutosave(board)
+        XCTAssertEqual(try Data(contentsOf: store.url), checkpoint)
+
+        // Simulate a delayed correction on a previously journaled stroke
+        // arriving in the same native transaction as an additional stroke.
+        board.canvasViewDidBeginUsingTool(board.canvas)
+        var corrected = board.canvas.drawing
+        corrected.strokes[1].transform = corrected.strokes[1].transform.translatedBy(x: 25, y: 0)
+        corrected.strokes.append(first.strokes[1])
+        board.canvas.drawing = corrected
+        board.canvasViewDrawingDidChange(board.canvas)
+        board.canvasViewDidEndUsingTool(board.canvas)
+        try await awaitAutosave(board)
+        XCTAssertNotEqual(try Data(contentsOf: store.url), checkpoint)
+        XCTAssertTrue(store.journalStamp.isEmpty)
+        let loaded = try store.load()
+        XCTAssertEqual(loaded.drawing.strokes.count, 3)
+        let changed = loaded.drawing.strokes[1]
+        XCTAssertEqual(try XCTUnwrap(changed.path.first).location.applying(changed.transform).x, 4105, accuracy: 0.01)
+    }
+
+    func testJournalLimitIncludesExistingTailAndRejectsOldTicket() throws {
+        let ink = sample()
+        let base = try store.save(Board(drawing: ink))
+        let oldTicket = try store.journalFiles()
+        var larger = ink
+        larger.strokes.append(contentsOf: ink.strokes)
+        let last = try XCTUnwrap(ink.strokes.last)
+        XCTAssertEqual(BoardStore.cumulativeSuffix(larger, after: ink,
+                                                     keeping: Array(repeating: last, count: 127), origin: .zero)?.count, 128)
+        XCTAssertNil(BoardStore.cumulativeSuffix(larger, after: ink,
+                                                  keeping: Array(repeating: last, count: 128), origin: .zero))
+        try store.saveSuffix(ink.strokes, zoom: 2, center: .zero, base: base, expected: oldTicket)
+        XCTAssertThrowsError(try store.saveSuffix([], zoom: 3, center: .zero, base: base, expected: oldTicket))
+        XCTAssertEqual(try store.load().drawing.strokes.count, 2)
+        XCTAssertEqual(try store.load().zoom, 2)
+        let previous = try store.journalFiles()
+        _ = try store.save(Board(drawing: larger, zoom: 4))
+        XCTAssertThrowsError(try store.saveSuffix([], zoom: 5, center: .zero, base: base, expected: previous))
+        XCTAssertThrowsError(try store.save(Board(drawing: ink, zoom: 5), expected: previous)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        XCTAssertEqual(try store.load().zoom, 4)
+    }
+
+    @MainActor
+    func testReopenedJournalCompactsBeforeAnotherSave() async throws {
+        let base = try store.save(Board(drawing: sample()))
+        try store.saveSuffix(sample().strokes, zoom: 2, center: CGPoint(x: 4080, y: 4100), base: base)
+        XCTAssertNil(try store.load().baseline)
+        let reopened = openBoard()
+        if !reopened.ready { reopened.restore() }
+        reopened.setZoom(2.5)
+        try await awaitAutosave(reopened)
+        let saved = try store.load()
+        XCTAssertEqual(saved.drawing.strokes.count, 2)
+        XCTAssertEqual(saved.zoom, 2.5, accuracy: 0.01)
+        XCTAssertTrue(store.journalStamp.isEmpty)
+    }
+
+    @MainActor
     func testViewportSaveDoesNotHidePendingContentOrTriggerIndexing() async throws {
         try store.save(Board())
         let board = openBoard()
