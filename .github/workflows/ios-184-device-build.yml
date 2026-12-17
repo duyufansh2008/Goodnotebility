@@ -1,7 +1,7 @@
 name: Goodnotebility iOS 1.8.4 device build
 on:
   push:
-    branches: [ci/ios-v1.8.4-device-only]
+    branches: [ci/ios-184-final-device]
     paths: [.github/workflows/ios-184-device-build.yml]
 
 permissions:
@@ -13,11 +13,11 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      RELEASE_SHA: fc511752df544b2817b0cadc2be61b92b222088e
+      RELEASE_SHA: f610e4154833069284304280f398999fd5403f53
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: refs/tags/ios-v1.8.4
+          ref: f610e4154833069284304280f398999fd5403f53
           persist-credentials: false
       - name: Confirm release source
         run: |
@@ -26,7 +26,7 @@ jobs:
           git show -s --format='Release source %H %s' HEAD | tee -a "$GITHUB_STEP_SUMMARY"
           xcodebuild -version
       - name: Build and verify unsigned device IPA
-        run: GITHUB_RUN_NUMBER=259 ios/ci/package.sh unsigned
+        run: GITHUB_RUN_NUMBER=261 ios/ci/package.sh unsigned
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Goodnotebility-ios-1.8.4-device
