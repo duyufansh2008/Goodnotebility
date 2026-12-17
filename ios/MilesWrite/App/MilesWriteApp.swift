@@ -55,6 +55,9 @@ struct MilesWriteApp: App {
         WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
             ReferenceWindow(ticket: ticket.wrappedValue, library: library, account: account)
         }
+        WindowGroup("笔记对照", id: NotebookReferenceRoute.group, for: NotebookReferenceRoute.self) { route in
+            NotebookReferenceWindow(route: route.wrappedValue, library: library, account: account)
+        }
     }
 
     private var mainDesk: some View {

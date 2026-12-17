@@ -559,6 +559,8 @@ private struct HomeDemoCanvas: UIViewRepresentable {
 }
 
 private struct PersonalShelf: View {
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
@@ -756,6 +758,14 @@ private struct PersonalShelf: View {
 
     private func categoryMenu(_ item: Notebook, categories: [String]) -> some View {
         Menu {
+            if supportsMultipleWindows && UIDevice.current.userInterfaceIdiom == .pad {
+                Button("在新窗口只读对照", systemImage: "rectangle.on.rectangle") {
+                    let route = NotebookReferenceRoute(item.id, library: library, account: account)
+                    guard route.resolve(in: library, account: account) != nil else { return }
+                    openWindow(id: NotebookReferenceRoute.group, value: route)
+                }
+                .disabled(account.workspaceLocked)
+            }
             Button("重命名", systemImage: "pencil") { proposedName = item.name; renaming = item }
             Divider()
             ForEach(categories, id: \.self) { label in
