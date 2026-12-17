@@ -7,6 +7,7 @@ struct AccountPanel: View {
     @State private var username = ""
     @State private var password = ""
     @State private var disconnecting = false
+    @State private var deletionOwner: String?
     @State private var showingJournal = false
     @State private var recovering: CloudRecovery?
 
@@ -27,15 +28,19 @@ struct AccountPanel: View {
             } else if !account.message.isEmpty {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+            if CloudAccount.cloudAccountsEnabled {
+                Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+            }
             ICloudBackupPanel(backup: iCloudBackup)
-            if account.subject.isEmpty {
+            if CloudAccount.cloudAccountsEnabled && account.subject.isEmpty {
                 SettingsCard {
                     Toggle("Google Drive 画板同步", isOn: binding(.boards))
                         .accessibilityIdentifier("sync-all-boards")
                     Text("开启时会使用 Google 登录。游客笔记不会自动上传。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.disabled(account.working)
+            }
+            if account.subject.isEmpty {
                 SettingsCard("这台设备") {
                     Button("当前画板的历史版本") { detail = .history }
                         .accessibilityIdentifier("board-history")
@@ -62,6 +67,17 @@ struct AccountPanel: View {
             }
             .interactiveDismissDisabled(account.working)
         }
+        .confirmationDialog("删除 Goodnotebility 账户？", isPresented: Binding(
+            get: { deletionOwner != nil }, set: { if !$0 { deletionOwner = nil } }), titleVisibility: .visible,
+            presenting: deletionOwner) { owner in
+                Button("确认并验证 Google 账户", role: .destructive) {
+                    deletionOwner = nil
+                    Task { await account.perform { try await account.deleteGoogleAccount(expected: owner) } }
+                }
+                Button("取消", role: .cancel) { deletionOwner = nil }
+            } message: { _ in
+                Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。")
+            }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
         .onAppear { account.accountPanelVisible = true }
         .onDisappear { account.accountPanelVisible = false }
@@ -126,6 +142,9 @@ struct AccountPanel: View {
                         }
                     }
                     if account.drive { Button("断开 Google Drive", role: .destructive) { disconnecting = true } }
+                    if account.inAccountWorkspace && account.subject != "admin" {
+                        Button("删除 Goodnotebility 账户", role: .destructive) { deletionOwner = account.subject }
+                    }
                     Button("退出登录", role: .destructive) {
                         Task { await account.perform { try await account.logout() } }
                     }

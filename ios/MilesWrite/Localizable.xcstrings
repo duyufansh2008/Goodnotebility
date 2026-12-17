@@ -26004,6 +26004,422 @@
           }
         }
       }
+    },
+    "问题文字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題文字"
+          }
+        }
+      }
+    },
+    "截图、附件页面或所选笔记资料": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshots, attachment pages, or selected note content"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截圖、附件頁面或所選筆記資料"
+          }
+        }
+      }
+    },
+    "对话历史": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation history"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話記錄"
+          }
+        }
+      }
+    },
+    "画板文字、图形数据或启用的学习记忆": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board text, graph data, or enabled study memory"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板文字、圖形資料或啟用的學習記憶"
+          }
+        }
+      }
+    },
+    "所选录音的转写文字（不含音频）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text from selected recordings (not audio)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選錄音的轉寫文字（不含音訊）"
+          }
+        }
+      }
+    },
+    "用于命名的笔记文字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note text used for naming"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於命名的筆記文字"
+          }
+        }
+      }
+    },
+    "请先完成打开的 AI 隐私确认。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First finish the open AI privacy prompt."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成已開啟的 AI 私隱確認。"
+          }
+        }
+      }
+    },
+    "未发送。可继续离线书写。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing sent. You can keep writing offline."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未傳送。可繼續離線書寫。"
+          }
+        }
+      }
+    },
+    "请从当前书写窗口重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again from your active writing window."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請從使用中的書寫視窗重試。"
+          }
+        }
+      }
+    },
+    "请关闭其他提示后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the other alert and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請關閉其他提示後重試。"
+          }
+        }
+      }
+    },
+    "允许发送给外部 AI？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send data to external AI?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要向外部 AI 傳送資料嗎？"
+          }
+        }
+      }
+    },
+    "接收方：%@\n资料：%@\n仅在你使用这些功能时发送。可在「AI 模型」撤回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recipient: %@\nData: %@\nOnly sent when you use these features. Revoke in AI Models."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收方：%@\n資料：%@\n只在你使用這些功能時傳送。可在「AI 模型」撤回。"
+          }
+        }
+      }
+    },
+    "保持本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep on Device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留在本機"
+          }
+        }
+      }
+    },
+    "允许发送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Sending"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許傳送"
+          }
+        }
+      }
+    },
+    "暂时无法核实 AI 接收方，未发送。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify the AI recipient. Nothing was sent."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法核實 AI 接收方，未傳送。"
+          }
+        }
+      }
+    },
+    "已撤回外部 AI 权限。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External AI permission has been revoked."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤回外部 AI 權限。"
+          }
+        }
+      }
+    },
+    "本机笔记与隐私": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Notes and Privacy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機筆記與私隱"
+          }
+        }
+      }
+    },
+    "开始使用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Started"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始使用"
+          }
+        }
+      }
+    },
+    "无需登录即可写笔记。如果提供云端同步，你可以选择是否开启。发给外部 AI 前会说明并征求同意。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take notes without signing in. Where available, cloud sync is optional. We ask before sharing with external AI."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毋須登入即可寫筆記。若提供雲端同步，你可自行選用。向外部 AI 傳送資料前會說明並徵求同意。"
+          }
+        }
+      }
+    },
+    "撤回此空间的外部 AI 授权": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke External AI Permission in This Workspace"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回這個空間的外部 AI 授權"
+          }
+        }
+      }
+    },
+    "撤回后停止新的发送。已发送的数据应按服务商政策处理；本机笔记不受影响。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoking stops new transfers. Already-sent data is handled under the provider's policy. Local notes are unaffected."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回後不再傳送新資料。已傳送的資料由服務商按其政策處理；本機筆記不受影響。"
+          }
+        }
+      }
+    },
+    "删除 Goodnotebility 账户？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Goodnotebility Account?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除 Goodnotebility 帳戶嗎？"
+          }
+        }
+      }
+    },
+    "确认并验证 Google 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm and Verify Google Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認並驗證 Google 帳戶"
+          }
+        }
+      }
+    },
+    "删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove your server sessions and stored Google authorizations. Notes on this device and in Google Drive are kept. You will be signed out and must verify the current Google account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除你的伺服器登入階段及已儲存的 Google 授權。不會刪除本機或 Google 雲端硬碟的筆記。你將登出，並須重新驗證目前的 Google 帳戶。"
+          }
+        }
+      }
+    },
+    "删除 Goodnotebility 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Goodnotebility Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除 Goodnotebility 帳戶"
+          }
+        }
+      }
+    },
+    "服务端账户数据已删除。本机和 Google Drive 的笔记未删除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server account data was deleted. Notes on this device and in Google Drive were kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "伺服器帳戶資料已刪除。本機和 Google 雲端硬碟的筆記已保留。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

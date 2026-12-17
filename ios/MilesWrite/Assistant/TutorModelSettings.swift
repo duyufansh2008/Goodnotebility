@@ -28,6 +28,14 @@ struct TutorModelSettings: View {
         NavigationStack {
             Form {
                 Section {
+                    Button("撤回此空间的外部 AI 授权", role: .destructive) {
+                        TutorPermissions.shared.revoke(currentScope)
+                    }
+                    Link("隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
+                } footer: {
+                    Text("撤回后停止新的发送。已发送的数据应按服务商政策处理；本机笔记不受影响。")
+                }
+                Section {
                     Picker("助教提供方", selection: Binding(get: { provider }, set: { next in
                         guard !account.workspaceLocked, currentScope == scope else { return }
                         discovery?.cancel()
@@ -93,7 +101,11 @@ struct TutorModelSettings: View {
             .confirmationDialog("移除当前空间的接口和密钥？", isPresented: $removing, titleVisibility: .visible) {
                 Button("移除", role: .destructive) {
                     guard currentScope == scope, !admin else { return }
-                    do { try TutorVault.remove(scope); dismiss() }
+                    do {
+                        try TutorVault.remove(scope)
+                        TutorPermissions.shared.revoke(scope)
+                        dismiss()
+                    }
                     catch { errorText = error.localizedDescription }
                 }
                 Button("取消", role: .cancel) {}

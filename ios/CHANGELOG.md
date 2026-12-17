@@ -1,5 +1,8 @@
 # Goodnotebility for iOS 更新日志
 
+## 未发布
+
+- iPhone/iPad 上架准备：本机优先分发、文件时间戳的隐私用途声明、外部 AI 的分范围许可与撤回，以及经 Google 重新核实的账户删除。只有手动归档入口，不自动上传或发布。
 ## 待发布
 
 - 已配置 CloudKit 的安装可在「账户」中独立开启 iCloud 私人自动备份；关闭不影响 Google Drive 或本机笔记。

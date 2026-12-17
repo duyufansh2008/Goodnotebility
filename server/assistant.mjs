@@ -1,7 +1,7 @@
 import {nativeTools,nativePrompts,nativeModes} from './native-tutor.mjs';
 import {requestLanguage} from '../shared/language.ts';
 import {translate} from '../src/locales/i18n.ts';
-import {streamChatKit} from './chatkit-proxy.mjs';
+import {confirmedNativeRecipient,streamChatKit} from './chatkit-proxy.mjs';
 import { openAccess } from './access.mjs';
 import {tools,boardContext,boardInstructions,interactivePrompt,studyInstructions} from './canvas-tools.mjs';
 import {randomUUID} from 'node:crypto';
@@ -45,6 +45,10 @@ function readImage(value) {
   return false;
 }
 async function handle(req,res){
+  if(req.url==='/write/api/ios/ai-recipient' && req.method==='GET'){
+    if(!await confirmedNativeRecipient())throw fail(503,'无法核实 AI 接收方');
+    res.end(JSON.stringify({recipient:'to-tokens-v1'}));return;
+  }
   const adminRoute=req.url==='/write/api/admin/ask' || req.url==='/write/api/admin/name';
   const naming=req.url==='/write/api/name' || req.url==='/write/api/admin/name';
   if(!adminRoute && !naming && req.url!=='/write/api/ask')return access.route(req,res);
@@ -139,6 +143,7 @@ async function handle(req,res){
         question:context || study?JSON.stringify({question,attachmentPages:pages.length,board:context?.context,study}):question,
         toolResults:{plot_graph:local('数学作图'),canvas_plan:local('预览修改'),read_pages:local('正在读取…'),search:local('正在读取…'),inspect:local('正在读取…'),edit:local('预览修改'),text:local('文字已准备好'),diagram:local('教学图已生成'),sheet:local('Excel 已生成'),previous:local('上一条回答已准备好')},
         streamError:local('AI 回答中断，请重试'),
+        ...(adminRoute && req.headers['x-write-model-recipient']==='to-tokens-v1' && {requiredRecipient:'to-tokens-v1'}),
         history:data.history.map(({role,content})=>({role,content})),image:data.image,pages:context?[...pages,...context.pages]:pages,
         instructions:v2?guidance:recording?instructions:native?instructions+'\n'+interactivePrompt+(study?'\n'+studyInstructions:'')+(context?'\n'+boardInstructions:'')+(omitCapture?'\n本轮没有截图。图片从附件开始，随后是已读预览。不要假设看到了画面。':''):instructions,
         tools:adminRoute && !data.history.length?available.filter(t=>t.function.name!=='previous'):available},
