@@ -1,6 +1,125 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "查找本机历史副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find local history copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尋找本機歷史副本"
+          }
+        }
+      }
+    },
+    "本机历史副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機歷史副本"
+          }
+        }
+      }
+    },
+    "选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a time, then save the checked copy under On My iPhone or On My iPad in Files. Your shelf stays unchanged and nothing uploads automatically."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇一個時間點，檢查後將副本儲存至「檔案」的「我的 iPhone」或「我的 iPad」。不會修改書架或自動上傳。"
+          }
+        }
+      }
+    },
+    "未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local history copies were found to check. Original files were kept; other files aren’t assigned to this workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到可供檢查的本機歷史。原檔案已保留；不會猜測其他檔案的歸屬。"
+          }
+        }
+      }
+    },
+    "无法读取本机历史。请解锁设备后重试；原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history could not be read. Unlock the device and try again. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取本機歷史。請解鎖裝置後重試；原檔案未改動。"
+          }
+        }
+      }
+    },
+    "副本未保存。原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy was not saved. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本未儲存。原檔案未改動。"
+          }
+        }
+      }
+    },
+    "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version is incomplete or cannot open on its own. Try another time. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個版本不完整或不能獨立開啟。請試試其他時間點，原檔案未改動。"
+          }
+        }
+      }
+    },
     "无限画布没有整本 PDF。请先选择要导出的文档，或使用「原生备份」保存画布、「导出可见区域 PNG」保存当前视图。": {
       "extractionState": "manual",
       "localizations": {
