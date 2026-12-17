@@ -633,10 +633,9 @@ struct AssistantPanel: View {
             Section("对话") {
                 Button("本次提问资料", systemImage: "slider.horizontal.3", action: openCapture)
                 Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
-                contextRequested = false
-                explicitWeb = true
-            }
-                .disabled(!pages.isEmpty)
+                    contextRequested = false
+                    explicitWeb = true
+                }.disabled(!pages.isEmpty)
                 Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
                 Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
                 if !thread.turns.isEmpty {
@@ -950,6 +949,13 @@ struct AssistantPanel: View {
     }
 
     private var sharingSummary: [String] {
+        // Public-tool routing sends only this question. Never describe the private
+        // context switches below as inputs to a search-only request.
+        if !contextRequested, pages.isEmpty,
+           (explicitWeb || TutorWeb.command(message) != nil ||
+            (relayEnabled && focus == nil && attachment == nil && !pinScreenshot && (selectedID == nil || textOnly))) {
+            return [String(localized: "仅文字")]
+        }
         var items = [String(localized: "提问文字")]
         if !textOnly {
             if focus != nil { items.append(String(localized: "圈选笔迹")) }

@@ -263,15 +263,7 @@ extension WritingDesk {
                     sheetInPlace = nil
                 }.id(block.id)
             }
-            if let block = editingInPlace {
-                InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
-                    if var result {
-                        if result.text != block.text { result.exerciseCode = nil }
-                        board.apply(result, centerNew: false)
-                    }
-                    editingInPlace = nil
-                }.id(block.id)
-            }
+
         }
         .coordinateSpace(name: "writing-desk")
         .buttonStyle(.plain)
@@ -410,11 +402,7 @@ extension WritingDesk {
 
     func beginText(at point: CGPoint) {
         closePopups()
-        if let item = board.hit(point), item.kind == .text { editingInPlace = item; return }
-        let width = max(96, min(544, board.visible.maxX - point.x - 18 / board.canvas.zoomScale))
-        editingInPlace = BoardBlock(kind: .text, title: "文字",
-            frame: CGRect(origin: point, size: CGSize(width: width, height: 120)),
-            color: board.tools.textColor ?? "#282828", size: board.tools.textSize ?? 20)
+        board.beginCanvasText(at: point)
     }
 
     private func exitFocusButton(width: CGFloat) -> some View {
@@ -609,6 +597,7 @@ extension WritingDesk {
     }
 
     private func closePopups() {
+        board.finishCanvasText()
         board.palette = false
         filesOpen = false
     }
@@ -768,79 +757,6 @@ struct Lens: View {
         } else {
             Capsule().fill(.blue.opacity(0.18)).overlay(Capsule().stroke(.white.opacity(0.8)))
         }
-    }
-}
-
-private struct InlineEditor: View {
-    // Keep a private draft for this block ID. Only Done or a valid outside tap commits it.
-    @State private var block: BoardBlock
-    let viewport: CGRect
-    let zoom: CGFloat
-    let commit: (BoardBlock?) -> Void
-
-    init(block: BoardBlock, viewport: CGRect, zoom: CGFloat, commit: @escaping (BoardBlock?) -> Void) {
-        _block = State(initialValue: block)
-        self.viewport = viewport
-        self.zoom = zoom
-        self.commit = commit
-    }
-
-    @State private var invalidSize = false
-    private var tooLong: Bool { block.text.utf16.count > 16_000 }
-    @Environment(\.colorScheme) private var scheme
-
-    // Keep the saved ink intact when a custom color is hard to see on the editor background.
-    private var editorInk: UIColor {
-        let ink = UIColor(inkHex: block.color)
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-        guard ink.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return .label }
-        func linear(_ c: CGFloat) -> Double {
-            c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4)
-        }
-        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        let contrast = scheme == .dark ? (luminance + 0.05) / 0.05 : 1.05 / (luminance + 0.05)
-        return contrast < 4.5 ? .label : ink
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, min(geo.size.width - 16, max(208, block.frame.width * zoom)))
-            let h = max(1, min(geo.size.height - 16, max(148, min(geo.size.height * 0.7, block.frame.height * zoom + 60))))
-            Button(action: save) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
-            VStack(spacing: 0) {
-                NativeRichEditor(text: $block.text, size: min(80, max(10, block.size * zoom)),
-                                 color: editorInk, autofocus: true)
-                    .onChange(of: block.text) { invalidSize = false }
-                if tooLong || invalidSize {
-                    Text(tooLong ? String(localized: "文字超过 16000 字符") : String(localized: "内容超过画板支持的范围"))
-                        .font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
-                }
-                Divider()
-                HStack {
-                    Button("取消") { commit(nil) }.frame(minWidth: 44, minHeight: 44)
-                        .accessibilityIdentifier("text-cancel").keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("完成") { save() }.frame(minWidth: 44, minHeight: 44)
-                        .fontWeight(.semibold).disabled(tooLong || invalidSize)
-                        .accessibilityIdentifier("text-done")
-                }.padding(.horizontal, 8)
-            }.frame(width: w, height: h).background(.background, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
-                .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
-                        y: max(8, min(geo.size.height-h-8, (block.frame.minY-viewport.minY)*zoom)))
-        }
-    }
-
-    private func save() {
-        guard !tooLong else { return }
-        if block.text.isEmpty { commit(nil); return }
-        let bounds = (block.text as NSString).boundingRect(with: CGSize(width: block.frame.width, height: 100000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: block.size)], context: nil)
-        var result = block
-        if result.title == "文字" { result.title = String(result.text.prefix(32)) }
-        result.frame.size.height = max(32, ceil(bounds.height) + 12)
-        guard result.valid else { invalidSize = true; return }
-        commit(result)
     }
 }
 

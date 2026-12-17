@@ -21,16 +21,18 @@ final class SettingsNavigationTests: XCTestCase {
         }
 
         button("tool-text").tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.20)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 6))
-        editor.tap()
+        XCTAssertFalse(app.buttons["text-done"].exists)
+        XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
         XCTAssertEqual(editor.value as? String, "Miles")
         capture("Inline text")
-        button("text-cancel").tap()
+        button("tool-pencil").tap() // no confirmation or second toolbar tap
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
-        button("tool-pencil").tap()
+        button("undo-action").tap()
+        button("redo-action").tap()
         button("tool-search").tap()
         XCTAssertTrue(button("chat-close").isHittable)
         capture("Canvas assistant")

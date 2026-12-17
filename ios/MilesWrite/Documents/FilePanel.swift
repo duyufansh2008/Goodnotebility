@@ -187,6 +187,7 @@ extension WritingDesk {
             Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
+                    board.finishCanvasText()
                     guard let data = board.snapshot().pngData() else { throw DocumentError.invalid }
                     return data
                 }
