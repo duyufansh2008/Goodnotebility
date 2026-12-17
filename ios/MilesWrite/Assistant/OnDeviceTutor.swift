@@ -88,6 +88,19 @@ enum OnDeviceTutor {
         return answer
     }
 
+    static func askScoped(_ input: String, validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
+        try await ask(input, generate: { question in
+            try await generate(question, instructions: TutorPrompts.joined(["appleText", "language"]), validate: validate)
+        })
+    }
+
+    static func webAnswerScoped(query: String, evidence: String,
+                                validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
+        try await webAnswer(query: query, evidence: evidence, completion: { prompt, instructions in
+            try await generate(prompt, instructions: instructions, validate: validate)
+        })
+    }
+
     // Use this offline summarizer when the user explicitly selected public lookup.
     static func webAnswer(query: String, evidence: String, available: () -> Status = status,
                           completion: (String, String) async throws -> String = generate) async throws -> String {
@@ -152,23 +165,29 @@ enum OnDeviceTutor {
     }
 
     private static func generate(_ question: String, instructions: String) async throws -> String {
+        try await generate(question, instructions: instructions, validate: {})
+    }
+
+    private static func generate(_ question: String, instructions: String,
+                                 validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
-            do {
-                // The tool-enabled path stays separate: never hold an inference
-                // slot during public lookup or reuse a student’s answer/session.
-                return try await LocalInferenceGate.run(.interactive) {
-                    let current = status()
-                    guard current == .ready else { throw current }
-                    let model = SystemLanguageModel.default
-                    let session = LanguageModelSession(model: model, instructions: instructions)
-                    return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
-                }
-            } catch {
+            // Never hold the slot during a public lookup or share a session.
+            return try await LocalInferenceGate.run(.interactive) {
+                try await validate()
                 try Task.checkCancellation()
-                let state = status()
-                if state != .ready { throw state }
-                throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。")
+                let current = status()
+                guard current == .ready else { throw current }
+                let model = SystemLanguageModel.default
+                let session = LanguageModelSession(model: model, instructions: instructions)
+                do {
+                    return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
+                } catch {
+                    try Task.checkCancellation()
+                    let state = status()
+                    if state != .ready { throw state }
+                    throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。")
+                }
             }
         }
         #endif

@@ -257,6 +257,7 @@ final class LocalWorkScheduler: ObservableObject {
         if !recovering { recovering = true }
         loadChanged()
         Task { await DocumentRasterizer.shared.releasePDF() }
+        Task { await BoardSearchIndex.shared.releaseIdleInference() }
         recovery = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(20)) } catch { return }
             self?.recovering = false
@@ -425,7 +426,7 @@ actor LocalInferenceGate {
         return true
     }
 
-    fileprivate func leave(_ id: UUID) {
+    private func leave(_ id: UUID) {
         guard owner == id else { queue.removeAll { $0.0 == id }; return }
         guard !queue.isEmpty else { owner = nil; overtakes = 0; return }
         let background = queue.firstIndex { $0.1 == .background }

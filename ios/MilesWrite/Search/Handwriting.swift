@@ -209,7 +209,7 @@ extension BoardSearchIndex {
         if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
             (mode == "vision" && (review || missing)) {
             try SearchModel.checkPower()
-            let words = try await recognizeInk(drawing, language: language)
+            let words = try await recognizeInk(drawing, language: language, interactive: !index)
             add(words.map(\.text).joined(separator: " "))
             result.variants.append(contentsOf: words.flatMap(\.alternatives))
         }

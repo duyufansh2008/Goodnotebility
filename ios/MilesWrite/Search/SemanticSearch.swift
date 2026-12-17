@@ -56,6 +56,7 @@ actor SemanticSearch {
         var result: [[Double]?]?
     }
     private var flights = [[Data]: Batch]()
+    private var models = [(language: NLLanguage, revision: Int, model: NLEmbedding)]()
     private final class Vector: NSObject {
         let values: [Double]
         init(_ values: [Double]) { self.values = values }
@@ -120,6 +121,27 @@ actor SemanticSearch {
     static func dot(_ a: [Double], _ b: [Double]) -> Double {
         guard a.count == b.count else { return .nan }
         return a.count < 64 ? zip(a,b).reduce(0.0) { $0 + $1.0 * $1.1 } : vDSP.dot(a,b)
+    }
+
+    private func model(for language: NLLanguage) async throws -> NLEmbedding? {
+        let revision = NLEmbedding.currentSentenceEmbeddingRevision(for: language)
+        guard revision > 0 else { return nil }
+        models.removeAll { $0.language == language && $0.revision != revision }
+        if let index = models.firstIndex(where: { $0.language == language }) {
+            let hit = models.remove(at: index)
+            models.append(hit)
+            return hit.model
+        }
+        return try await LocalInferenceGate.recognition(.interactive) {
+            try SearchModel.checkPower()
+            if let hit = self.models.first(where: { $0.language == language && $0.revision == revision }) {
+                return hit.model
+            }
+            guard let device = NLEmbedding.sentenceEmbedding(for: language, revision: revision) else { return nil }
+            self.models.append((language, revision, device))
+            if self.models.count > 2 { self.models.removeFirst() }
+            return device
+        }
     }
 
     // Byte-exact prefix framing: neither delimiter-like user text nor Unicode
@@ -228,7 +250,7 @@ actor SemanticSearch {
         let words = added.isEmpty ? known : Self.fusion(lexical: known, semantic: added).map(\.0)
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
-        if let model = NLEmbedding.sentenceEmbedding(for: language),
+        if let model = try await model(for: language),
            let target = try await vectorsFor([query], scope: scope, language: language, model: model)[0] {
             for start in stride(from: 0, to: corpus.count, by: 8) {
                 try await LocalWorkScheduler.shared.checkpoint(.recognition)

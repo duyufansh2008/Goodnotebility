@@ -1400,6 +1400,7 @@ struct AssistantPanel: View {
         let outgoing = proposal.map { draft.forPublicLookup($0) } ?? draft
         guard delivery.begin(outgoing) else { return }
         let scope = providerScope, book = library.current.id, generation = account.generation, threadID = thread.id
+        let choiceRevision = TutorModelChoice.revision(scope)
         if input == nil { message = "" }
         partial = ""
         interrupted = ""
@@ -1412,7 +1413,12 @@ struct AssistantPanel: View {
                     try checkLookup(outgoing, book: book, threadID: threadID)
                 }
             } else {
-                answer = try await OnDeviceTutor.ask(outgoing.text)
+                answer = try await OnDeviceTutor.askScoped(outgoing.text) {
+                    guard !account.workspaceLocked, generation == account.generation, scope == providerScope,
+                          provider == .apple, TutorModelChoice.revision(scope) == choiceRevision,
+                          book == library.current.id, thread.id == threadID, draftID == boardID,
+                          delivery.pending?.id == outgoing.id else { throw CloudFailure.identity }
+                }
                 evidence = nil
             }
             try Task.checkCancellation()

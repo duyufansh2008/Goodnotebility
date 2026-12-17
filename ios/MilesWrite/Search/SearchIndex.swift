@@ -205,6 +205,13 @@ actor BoardSearchIndex {
         grouping = nil
     }
 
+    func releaseIdleInference() {
+        // In-flight native recognition cannot be forcibly interrupted. Drop
+        // existing idle working sets now, and active ones on the last exit.
+        retireWhenIdle(.ocr)
+        retireWhenIdle(.related)
+    }
+
     func closeWorkspace() {
         retireWhenIdle(.ocr)
         epoch += 1
@@ -1158,12 +1165,12 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    func recognizeInk(_ drawing: PKDrawing, language: String) async throws -> [Entry] {
+    func recognizeInk(_ drawing: PKDrawing, language: String, interactive: Bool) async throws -> [Entry] {
         let ticket = epoch
         var entries: [Entry] = []
         for cell in Self.inkTiles(drawing) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
-            try await LocalInferenceGate.recognition(.background) {
+            try await LocalInferenceGate.recognition(interactive ? .interactive : .background) {
                 try SearchModel.checkPower()
                 guard self.epoch == ticket else { throw CancellationError() }
                 try autoreleasepool {
