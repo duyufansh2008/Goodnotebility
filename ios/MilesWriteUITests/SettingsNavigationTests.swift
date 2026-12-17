@@ -17,10 +17,7 @@ final class SettingsNavigationTests: XCTestCase {
             return control
         }
         func capture(_ name: String) {
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = name
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            attachPreview(app, name)
         }
 
         button("tool-text").tap()
