@@ -442,6 +442,74 @@
           }
         }
       }
+    },
+    "导入文件（可拖入 PDF 或图片）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import a File (or Drop a PDF or Image)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入檔案（可拖入 PDF 或圖片）"
+          }
+        }
+      }
+    },
+    "分享或拖出原始 PDF（不含笔记批注）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share or Drag Original PDF (Without Notebook Markup)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享或拖出原始 PDF（不含筆記批註）"
+          }
+        }
+      }
+    },
+    "请一次拖入一个 PDF 或一张图片。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop one PDF or image at a time."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請一次拖入一個 PDF 或一張圖片。"
+          }
+        }
+      }
+    },
+    "无法拖入该文件。请改用文件选择器。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file could not be dropped. Try the file picker instead."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法拖入該檔案。請改用檔案選擇器。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
