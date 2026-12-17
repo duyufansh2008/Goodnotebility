@@ -45,6 +45,7 @@
 		542FE1B1946C565199EC087F /* InkTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D58B46DAB14081705D24B2 /* InkTiles.swift */; };
 		58D16406C6B0799C9723F39C /* CanvasSpatialIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2D5CD254FD85163A2BC95A /* CanvasSpatialIndex.swift */; };
 		5A53315F740045B402BD5D3A /* CanvasPDFPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD4DCF33708C0000B6CCD28 /* CanvasPDFPages.swift */; };
+		022393CA666D412DAD1966FB /* OCRManagedPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700460099BF84DA6ADD2CE28 /* OCRManagedPacks.swift */; };
 		61732D6119EDEDF24FB90870 /* SearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AC7A158112ED2350BD98AB /* SearchModel.swift */; };
 		D6E900FFE000000000000002 /* InkPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E900FFE000000000000012 /* InkPreferences.swift */; };
 		D6E900FFE000000000000001 /* Handwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E900FFE000000000000011 /* Handwriting.swift */; };
@@ -307,6 +308,7 @@
 		E18F331C2AB2CD061F7C5349 /* SearchStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchStore.swift; sourceTree = "<group>"; };
 		E680B2177E100C3B2D6FA07B /* SearchPaddle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchPaddle.swift; sourceTree = "<group>"; };
 		E77F519107625D673E99591E /* MilesWriteUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilesWriteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		700460099BF84DA6ADD2CE28 /* OCRManagedPacks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OCRManagedPacks.swift; sourceTree = "<group>"; };
 		E7AC7A158112ED2350BD98AB /* SearchModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchModel.swift; sourceTree = "<group>"; };
 		D6E900FFE000000000000012 /* InkPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InkPreferences.swift; sourceTree = "<group>"; };
 		D6E900FFE000000000000011 /* Handwriting.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Handwriting.swift; sourceTree = "<group>"; };
@@ -632,6 +634,7 @@
 			children = (
 				DCF7929C4913EDA31AF88AF9 /* SearchIndex.swift */,
 				F4D339803BE98C6F618413DE /* SemanticSearch.swift */,
+				700460099BF84DA6ADD2CE28 /* OCRManagedPacks.swift */,
 				E7AC7A158112ED2350BD98AB /* SearchModel.swift */,
 				D6E900FFE000000000000012 /* InkPreferences.swift */,
 				D6E900FFE000000000000011 /* Handwriting.swift */,
@@ -941,6 +944,7 @@
 				7375B7861AF17C8A68174E23 /* JournalCanvas.swift in Sources */,
 				F013E7FF323576E8D5CD1849 /* JournalModel.swift in Sources */,
 				EDF8B862EF92F56298A50BB8 /* JournalView.swift in Sources */,
+				022393CA666D412DAD1966FB /* OCRManagedPacks.swift in Sources */,
 				61732D6119EDEDF24FB90870 /* SearchModel.swift in Sources */,
 				D6E900FFE000000000000002 /* InkPreferences.swift in Sources */,
 				D6E900FFE000000000000001 /* Handwriting.swift in Sources */,

@@ -130,6 +130,43 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(PaddleSearch.regions(map, width: 32, height: 16).count, 2)
     }
 
+    func testManagedPacksRequireMatchingTeamVersionAndCompiledDigest() throws {
+        let asset = try XCTUnwrap(SearchAsset.suite(.small).last)
+        let id = OCRPackCatalog.packID(asset), team = "A1B2C3D4E5"
+        let catalog = OCRPackCatalog(teamID: team, versions: [id: 1])
+        XCTAssertTrue(catalog.valid(for: team))
+        XCTAssertFalse(catalog.valid(for: "Z1B2C3D4E5"))
+        XCTAssertFalse(OCRPackCatalog(teamID: team, versions: ["../file": 1]).valid(for: team))
+        XCTAssertFalse(OCRPackCatalog(teamID: team, versions: [id: 0]).valid(for: team))
+        XCTAssertEqual(catalog.version(for: asset), 1)
+        XCTAssertNil(catalog.version(for: SearchAsset(name: asset.name, bytes: asset.bytes, digest: "other")))
+        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
+    }
+
+    func testManagedPackStagingNeverReplacesCacheWithUnverifiedOrTrailingBytes() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let file = folder.appending(path: "input")
+        let dest = folder.appending(path: "model")
+        let asset = SearchAsset(name: "model", bytes: 3, digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        func install(_ value: String) throws {
+            try Data(value.utf8).write(to: file)
+            let input = try FileHandle(forReadingFrom: file)
+            defer { try? input.close() }
+            try OCRPackStaging.install(input, asset: asset, in: folder)
+        }
+        try Data("old".utf8).write(to: dest)
+        for bad in ["ab", "xyz", "abcd"] {
+            XCTAssertThrowsError(try install(bad))
+            XCTAssertEqual(try Data(contentsOf: dest), Data("old".utf8))
+            XCTAssertFalse(fm.fileExists(atPath: folder.appending(path: ".ocr-managed.part").path))
+        }
+        try install("abc")
+        XCTAssertEqual(try Data(contentsOf: dest), Data("abc".utf8))
+    }
+
     func testSearchAssetRejectsCorruption() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
