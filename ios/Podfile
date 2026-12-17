@@ -14,6 +14,20 @@ end
 pre_install do |installer|
   raise 'Use ios/ci/package.sh for the device workspace' unless ENV['MILES_DEVICE_COPY'] == '1'
   installer.aggregate_targets.map(&:user_project).compact.uniq.each do |project|
+    # Apply manual signing only to this disposable archive's two executables.
+    # CocoaPods/SPM resources, the simulator project and local signing stay untouched.
+    if ENV['MILES_DEVICE_MODE'] == 'adhoc'
+      { 'MilesWrite' => 'MILES_APP_PROFILE_UUID', 'StudyWidget' => 'MILES_WIDGET_PROFILE_UUID' }.each do |name, setting|
+        target = project.targets.find { |t| t.name == name } or raise "Missing archive target: #{name}"
+        config = target.build_configurations.find { |c| c.name == 'Release' } or raise "Missing Release config: #{name}"
+        config.build_settings.merge!({
+          'CODE_SIGN_STYLE' => 'Manual',
+          'CODE_SIGN_IDENTITY' => 'Apple Distribution',
+          'DEVELOPMENT_TEAM' => '$(MILES_SIGN_TEAM)',
+          'PROVISIONING_PROFILE_SPECIFIER' => "$(#{setting})",
+        })
+      end
+    end
     project.targets.each do |target|
       next unless target.name == 'MilesWrite'
       products = target.package_product_dependencies.select { |p| p.product_name == 'GoogleSignIn' }

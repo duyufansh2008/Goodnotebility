@@ -4148,6 +4148,397 @@
           }
         }
       }
+    },
+    "把第一笔写在纸上": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write on your first page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把第一筆寫在紙上"
+          }
+        }
+      }
+    },
+    "直接写在讲义上": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark up a handout"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接寫在講義上"
+          }
+        }
+      }
+    },
+    "把这道题留给下次复习": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save a question for revision"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把這道題留給下次複習"
+          }
+        }
+      }
+    },
+    "用一个词找回那页笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find a page with one word"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用一個詞找回那頁筆記"
+          }
+        }
+      }
+    },
+    "留一份还能接着写的副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep a copy you can still edit"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留一份還能接著寫的副本"
+          }
+        }
+      }
+    },
+    "在首页点「新建画板」，就有一页白纸。有 Apple Pencil 可以直接写；用手指写，先在「设置 → 书写」打开「单指书写」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap New board on the home screen for a blank page. Write with Apple Pencil, or turn on Draw with One Finger in Settings → Writing to use your finger."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在首頁點「新增畫板」，就有一頁白紙。有 Apple Pencil 可以直接寫；想用手指寫，先在「設定 → 書寫」開啟「單指書寫」。"
+          }
+        }
+      }
+    },
+    "打开画板的文件面板，点「导入本机文件」，选一份 PDF。把重点直接画在讲义旁，不用另抄一遍。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From the board’s file panel, tap Import Local File and choose a PDF. Mark the important parts right on the handout without copying them out."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開畫板的檔案面板，點「匯入本機檔案」，選一份 PDF。直接在講義旁畫重點，不用再抄一遍。"
+          }
+        }
+      }
+    },
+    "用套索圈住手写的题目，打开「缩放与旋转」菜单，选「加入题目本」并保存。下次从首页的「题目本」就能找到它。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lasso a handwritten question, open the Resize and rotate menu, then choose Add to Question Book and save. You’ll find it in the Question Book on the home screen."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用套索圈住手寫的題目，打開「縮放與旋轉」選單，選「加入題目本」並儲存。下次從首頁的「題目本」就能找到它。"
+          }
+        }
+      }
+    },
+    "点首页的放大镜，输入笔记里打过的一个词。点搜索结果，就能回到它所在的位置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the magnifying glass on the home screen and enter a word you typed in your notes. Tap a result to jump to where you wrote it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點首頁的放大鏡，輸入筆記裡打過的一個詞。點搜尋結果，就能回到那個位置。"
+          }
+        }
+      }
+    },
+    "在文件面板点「导出整个画布」，把 .mwpk 文件存到「文件」。以后点「导入本机文件」，就能把它作为新画板打开，继续编辑。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the file panel, choose Export Entire Board and save the .mwpk file to Files. Later, use Import Local File to open it as a new board and keep editing."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在檔案面板點「匯出整個畫布」，把 .mwpk 檔案存到「檔案」。之後點「匯入本機檔案」，就能以新畫板開啟，繼續編輯。"
+          }
+        }
+      }
+    },
+    "怎么移动纸面？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How do I move around the page?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "怎樣移動畫紙？"
+          }
+        }
+      }
+    },
+    "怎么把批注发给同学？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How do I share my annotations?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "怎樣把批註傳給同學？"
+          }
+        }
+      }
+    },
+    "想看当时的解法？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Want to see your original working?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想看看當時的解法？"
+          }
+        }
+      }
+    },
+    "手写内容也能找吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can I search my handwriting?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫內容也能搜尋嗎？"
+          }
+        }
+      }
+    },
+    "还能怎么记课堂笔记？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What else can I use in class?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還可以怎樣記課堂筆記？"
+          }
+        }
+      }
+    },
+    "默认用一根手指移动，捏合缩放。打开「单指书写」后，改用两根手指移动纸面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag with one finger to move around, and pinch to zoom. If one finger draws, use two fingers to move the page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設用一根手指移動，開合兩指縮放。開啟「單指書寫」後，改用兩根手指移動畫紙。"
+          }
+        }
+      }
+    },
+    "分页笔记用「导出分页 PDF」。如果是在无限画板上给一份 PDF 做了批注，选好那份文档，再点「导出批注 PDF」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For a notebook with pages, choose Export Notebook PDF. On an infinite board, select the PDF you marked up, then choose Export Annotated PDF."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分頁筆記用「匯出分頁 PDF」。若在無限畫板上為 PDF 加批註，先選好該份文件，再點「匯出附有註記的 PDF」。"
+          }
+        }
+      }
+    },
+    "在题目本打开复习卡，点「回到原题」。只要原画板还在、没有归档，就能接着看上下文。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the review card and tap Open original. You’ll see the surrounding notes if the source board is still in your library and hasn’t been archived."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在題目本打開複習卡，點「回到原題」。只要原畫板還在、沒有封存，就能繼續看前後的筆記。"
+          }
+        }
+      }
+    },
+    "可以。在「设置 → 识别与搜索」打开「手写搜索」。本机完成识别后，搜关键词就能找到相应的笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes. Turn on handwriting search in Settings → Recognition & Search. Once recognition finishes on your device, you can search the words it picked up."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以。在「設定 → 辨識與搜尋」開啟「手寫搜尋」。裝置完成辨識後，搜尋關鍵詞就能找到對應的筆跡。"
+          }
+        }
+      }
+    },
+    "需要回听时，可在「录音与转写设置」里设置录音。配置好助教后，也能圈选笔迹提问。发送给外部 AI 前，应用会先说明哪些内容需要发出。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can set up recording under Recording and transcription settings. With a tutor configured, you can also lasso handwriting to ask about it. The app explains what would be sent before sharing with external AI."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要重聽時，可在「錄音與轉寫設定」設定錄音。設定好助教後，也可圈選筆跡提問。傳給外部 AI 前，App 會先說明需要傳送哪些內容。"
+          }
+        }
+      }
+    },
+    "查看隐私权政策": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read the privacy policy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看私隱政策"
+          }
+        }
+      }
+    },
+    "跳过教程": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip tutorial"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "略過教學"
+          }
+        }
+      }
+    },
+    "去我的画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to my boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往我的畫板"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
