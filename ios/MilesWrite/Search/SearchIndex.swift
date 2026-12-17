@@ -202,14 +202,15 @@ actor BoardSearchIndex {
         index = nil
     }
 
-    func prepare(_ model: SearchModel, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
+    func prepare(_ model: SearchModel, source: OCRAssetSource = .automatic, includesImages: Bool = InkOptions.images,
+                 progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         try SearchModel.checkPower()
         if model == .vision {
             engine = nil
             return
         }
         if engine?.model == model, engine?.needsRepair == false, engine?.matchesPreference == true,
-           !InkOptions.images || engine?.includesImages == true {
+           !includesImages || engine?.includesImages == true {
             // Foreground resumed before the suspended job let go.
             if discardOCRWhenIdle {
                 discardOCRWhenIdle = false
@@ -220,7 +221,7 @@ actor BoardSearchIndex {
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let attempt = preparation
         engine = nil
-        try await SearchAsset.download(model, recognitionOnly: !InkOptions.images, progress: progress)
+        try await SearchAsset.download(model, recognitionOnly: !includesImages, source: source, progress: progress)
         try SearchModel.checkPower()
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         guard preparation == attempt else { throw CancellationError() }
