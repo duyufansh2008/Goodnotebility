@@ -1,0 +1,33 @@
+name: Goodnotebility iOS 1.8.4 device build
+on:
+  push:
+    branches: [ci/ios-v1.8.4-device-only]
+    paths: [.github/workflows/ios-184-device-build.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      RELEASE_SHA: b70df581c96a42d7ffff2070ae3e99ee113d2ce5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/ios-v1.8.4
+          persist-credentials: false
+      - name: Confirm release source
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - name: Build and verify unsigned device IPA
+        run: ios/ci/package.sh unsigned
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Goodnotebility-ios-1.8.4-device
+          path: |
+            ios/build/MilesWrite-unsigned.ipa
+            ios/build/MilesWrite-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
