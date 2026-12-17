@@ -17,6 +17,9 @@ mkdir "$work/device"
 for item in Podfile MilesWrite.xcodeproj MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
   ditto "$item" "$work/device/$item"
 done
+# The project reads the same tutor prompts as the server from a sibling shared directory.
+mkdir "$work/shared"
+ditto ../shared/tutor-prompts.json "$work/shared/tutor-prompts.json"
 (
   cd "$work/device"
   export MILES_DEVICE_COPY=1 MILES_DEVICE_MODE="$mode" COCOAPODS_DISABLE_STATS=true
@@ -82,6 +85,7 @@ app_version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
 [[ -n "$app_version" ]]
 expect_plist "$widget/Info.plist" CFBundleShortVersionString "$app_version"
 [[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]]
+cmp ../shared/tutor-prompts.json "$app/tutor-prompts.json"
 math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
 [[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]]
 [[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]]

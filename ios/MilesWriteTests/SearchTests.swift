@@ -36,7 +36,7 @@ final class SearchTests: XCTestCase {
                                                                      objects: Set(dirty.map(\.id))))
             return NotebookChangeSet(notebookID: book.id, url: book.store.url, session: session, sequence: seq,
                 previousCheckpoint: prior, contentRevision: seq,
-                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region)))
+                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region), center: .zero))
         }
         first.text = "newfirst"
         let a = try write([first, kept, removed], dirty: [first], seq: 1)
@@ -60,6 +60,39 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(external, [replacement.id]); XCTAssertTrue(stale.isEmpty)
     }
 
+    func testConsumersProveTheirOwnProjectionAgainstTheActualFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = Notebook(id: UUID(), name: "A", filename: "A.mwpk", directory: folder)
+        let store = book.store, session = UUID(), ledger = NotebookChangeSet.Ledger()
+        let checkpoint = try store.save(Board())
+        let first = try store.journalFiles()
+        try store.saveSuffix([], zoom: 1, center: .zero, base: checkpoint, expected: first)
+        let second = try store.journalFiles()
+        let region = try XCTUnwrap(NotebookChangeSet.Region.make(
+            [CGRect(x: 300, y: 300, width: 12, height: 14)], pages: nil))
+        let cover = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let event = NotebookChangeSet(notebookID: book.id, url: store.url, session: session, sequence: 1,
+            previousCheckpoint: checkpoint, contentRevision: 1,
+            commit: .init(before: first, after: second, checkpoint: checkpoint, scope: .viewport, center: .zero))
+        ledger.publish([event], at: store.url)
+        XCTAssertTrue(ledger.unchanged(.pagedCover(cover), book: book, from: first, through: second))
+        XCTAssertTrue(ledger.unchanged(.strokeAndObjectCounts, book: book, from: first, through: second))
+        XCTAssertEqual(NotebookChangeSet.coverage([event], book: book, from: first, through: second)?.center, .zero)
+        XCTAssertTrue(ledger.unchanged(.driveRecords, book: book, from: first, through: second))
+        XCTAssertFalse(NotebookChangeSet.preserves(.driveRecords, across: .appendedInk(region)))
+        XCTAssertTrue(NotebookChangeSet.preserves(.pagedCover(cover), across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.pagedCover(region.bounds), across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.strokeAndObjectCounts, across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.recordingPresence, across: .all))
+        XCTAssertTrue(ledger.unchanged(.recordingPresence, book: book, from: first, through: second))
+        _ = try store.save(Board(), expected: second)
+        let replacement = try store.journalFiles()
+        XCTAssertFalse(ledger.unchanged(.pagedCover(cover), book: book, from: first, through: replacement))
+        ledger.reset()
+        XCTAssertFalse(ledger.unchanged(.recordingPresence, book: book, from: first, through: second))
+    }
+
     func testUnchangedBodyCanAdvanceOnlyTheIndexedVersion() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -67,8 +100,8 @@ final class SearchTests: XCTestCase {
         let row = BoardSearchIndex.Entry(text: "unchanged", label: "text", point: .zero)
         try store.commit("local", revision: "one", center: .zero, keep: [], changes: ["part": [row]])
         let moved = CGPoint(x: 12, y: 78)
-        XCTAssertFalse(try store.advanceBody("local", from: "wrong", to: "two", center: moved))
-        XCTAssertTrue(try store.advanceBody("local", from: "one", to: "two", center: moved))
+        XCTAssertFalse(try store.advanceProjection("local", from: "wrong", to: "two", center: moved))
+        XCTAssertTrue(try store.advanceProjection("local", from: "one", to: "two", center: moved))
         XCTAssertEqual(try store.center("local", revision: "two"), moved)
         XCTAssertEqual(try store.payload("local", fingerprint: "part"), [row])
         XCTAssertThrowsError(try store.commit("local", revision: "stale", center: .zero, keep: [],

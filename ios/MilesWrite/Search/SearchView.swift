@@ -158,8 +158,8 @@ struct BoardSearch: View {
                     } else {
                         ContentUnavailableView.search(text: query)
                         if !recognize { Button("启用手写搜索") { recognize = true } }
-                        if area != 0 || source != .all {
-                            Button("改查整个书架") { area = 0; source = .all }
+                        if area != .all || source != .all {
+                            Button("改查整个书架") { area = .all; source = .all }
                         }
                     }
                 }
