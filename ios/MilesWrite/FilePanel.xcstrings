@@ -1,6 +1,159 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "预览备份（不导入）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Backup Without Importing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽備份（不匯入）"
+          }
+        }
+      }
+    },
+    "仅显示笔迹、文字和小表格。分页笔记显示首页，白板显示保存时的视野。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows handwriting, text and small tables from the first notebook page or the saved whiteboard view."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅顯示筆跡、文字和小表格。分頁筆記顯示首頁，白板顯示儲存時的視野。"
+          }
+        }
+      }
+    },
+    "无法预览这个备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup can’t be previewed"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法預覽這個備份"
+          }
+        }
+      }
+    },
+    "选择笔记备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a notebook backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇筆記備份"
+          }
+        }
+      }
+    },
+    "支持已下载、8 MB 以内的可编辑备份。空白、复杂笔记或含不可预览附件的页面不会生成预览。原文件没有改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a downloaded editable backup up to 8 MiB. Blank or complex notes and pages with unsupported attachments can’t be previewed. The original is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支援已下載、8 MB 以內的可編輯備份。空白、複雜筆記或含不可預覽附件的頁面不會產生預覽。原檔案沒有改變。"
+          }
+        }
+      }
+    },
+    "只读预览，不会导入、恢复或修改笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only preview. Your note won’t be imported, restored or changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "唯讀預覽，不會匯入、還原或修改筆記。"
+          }
+        }
+      }
+    },
+    "选择备份文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Backup File"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇備份檔案"
+          }
+        }
+      }
+    },
+    "正在读取预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在讀取預覽"
+          }
+        }
+      }
+    },
+    "关闭预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉預覽"
+          }
+        }
+      }
+    },
     "保存可编辑备份": {
       "extractionState": "manual",
       "localizations": {

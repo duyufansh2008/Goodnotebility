@@ -222,6 +222,10 @@ extension WritingDesk {
             Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
                 beginFileBackup(.backupFolder)
             }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            Button(fileLabel("预览备份（不导入）"), systemImage: "eye") {
+                filesOpen = false
+                panel = .previewBackup
+            }.accessibilityIdentifier("file-preview-backup")
             Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
                 beginFileBackup(.restoreBackup)
             }.disabled(!board.ready || board.inkBusy || board.voice.locked)
