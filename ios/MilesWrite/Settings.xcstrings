@@ -1,87 +1,19 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "在书架点「新建笔记本」，然后选笔写起来。新 iPhone 可直接用手指写；iPad 或其他设备可在笔的选项中开启「用手指写字」。": {
+    "在题目本的复习卡点「回到原题」，看原笔记里的上下文。看完点「返回刚才的题卡」继续复习。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap New Notebook in the library, pick a pen, and start writing. A fresh iPhone install supports finger writing right away. On iPad and other devices, enable Write with a Finger in the pen options."
+            "value": "Tap Back to Original Question on a review card to see its context. Tap Back to Question Card to continue reviewing."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在書架點「新增筆記本」，再選筆開始寫。新安裝的 iPhone 可以直接用手指寫；iPad 或其他裝置可在筆的選項中開啟「用手指書寫」。"
-          }
-        }
-      }
-    },
-    "在笔记的文件面板选「导入本机文件」。多页 PDF 可按页写进笔记，也可保留整份讲义，方便从阅读器分享原件。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Import Local File in the notebook’s file menu. Insert a multipage PDF by page to write on it, or keep the complete handout to share the original from the reader."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在筆記的檔案選單選「匯入本機檔案」。多頁 PDF 可按頁插入再書寫，也可保留整份講義，方便從閱讀器分享原件。"
-          }
-        }
-      }
-    },
-    "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Circle a handwritten question with the lasso and tap Save to Question Book. Keep writing on the same page, or tap View to open the saved card."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用套索圈住手寫題目，點「收進題目本」。可以留在原頁繼續寫，或點「查看」開啟剛收錄的題目。"
-          }
-        }
-      }
-    },
-    "点「保存可编辑备份」并保存到「文件」，或在更多操作选择备份文件夹。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap Save Editable Backup and save it to Files, or choose a backup folder under More Actions. To keep editing later, restore the backup as a copy; your original stays unchanged."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在更多操作選擇備份資料夾。之後點「從備份還原為副本」，原筆記不會被覆寫。"
-          }
-        }
-      }
-    },
-    "用手指书写时，两指移动纸面。只用 Apple Pencil 写字时，一指移动纸面。两种模式都能捏合缩放。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When finger writing is on, move the page with two fingers. When writing only with Apple Pencil, move it with one finger. Pinch to zoom in either mode."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用手指書寫時，雙指移動紙面。只用 Apple Pencil 書寫時，單指移動紙面。兩種模式都可捏合縮放。"
+            "value": "在題目本的複習卡點「回到原題」，查看原筆記的上下文。看完點「返回剛才的題卡」繼續複習。"
           }
         }
       }
@@ -103,19 +35,172 @@
         }
       }
     },
-    "在题目本的复习卡点「回到原题」，看原笔记里的上下文。看完点「返回刚才的题卡」继续复习。": {
+    "用手指书写时，两指移动纸面。只用 Apple Pencil 写字时，一指移动纸面。两种模式都能捏合缩放。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap Back to Original Question on a review card to see its context. Tap Back to Question Card to continue reviewing."
+            "value": "When finger writing is on, move the page with two fingers. When writing only with Apple Pencil, move it with one finger. Pinch to zoom in either mode."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在題目本的複習卡點「回到原題」，查看原筆記的上下文。看完點「返回剛才的題卡」繼續複習。"
+            "value": "用手指書寫時，雙指移動紙面。只用 Apple Pencil 書寫時，單指移動紙面。兩種模式都可捏合縮放。"
+          }
+        }
+      }
+    },
+    "点「保存可编辑备份」并保存到「文件」，或在更多操作选择备份文件夹。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap Save Editable Backup and save it to Files, or choose a backup folder under More Actions. To keep editing later, restore the backup as a copy; your original stays unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在更多操作選擇備份資料夾。之後點「從備份還原為副本」，原筆記不會被覆寫。"
+          }
+        }
+      }
+    },
+    "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Circle a handwritten question with the lasso and tap Save to Question Book. Keep writing on the same page, or tap View to open the saved card."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用套索圈住手寫題目，點「收進題目本」。可以留在原頁繼續寫，或點「查看」開啟剛收錄的題目。"
+          }
+        }
+      }
+    },
+    "在笔记的文件面板选「导入本机文件」。多页 PDF 可按页写进笔记，也可保留整份讲义，方便从阅读器分享原件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Import Local File in the notebook’s file menu. Insert a multipage PDF by page to write on it, or keep the complete handout to share the original from the reader."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在筆記的檔案選單選「匯入本機檔案」。多頁 PDF 可按頁插入再書寫，也可保留整份講義，方便從閱讀器分享原件。"
+          }
+        }
+      }
+    },
+    "在书架点「新建笔记本」，然后选笔写起来。新 iPhone 可直接用手指写；iPad 或其他设备可在笔的选项中开启「用手指写字」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap New Notebook in the library, pick a pen, and start writing. A fresh iPhone install supports finger writing right away. On iPad and other devices, enable Write with a Finger in the pen options."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在書架點「新增筆記本」，再選筆開始寫。新安裝的 iPhone 可以直接用手指寫；iPad 或其他裝置可在筆的選項中開啟「用手指書寫」。"
+          }
+        }
+      }
+    },
+    "分块存储实验": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chunk storage lab"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分塊儲存實驗"
+          }
+        }
+      }
+    },
+    "仅处理已保存的本机笔记，不替换原件。不会读取外置录音或共享 PDF。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifies a saved local notebook without replacing it. External recordings and shared PDFs are not read."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只處理已儲存的本機筆記，不取代原件。不會讀取外置錄音或共用 PDF。"
+          }
+        }
+      }
+    },
+    "核对分块快照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify chunk snapshot"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核對分塊快照"
+          }
+        }
+      }
+    },
+    "已核对：%lld 个笔迹块，新写 %lld 个资源，复用 %lld 个资源。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified: %lld ink chunks, %lld new resources, %lld reused resources."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已核對：%lld 個筆跡區塊，新寫 %lld 個資源，重用 %lld 個資源。"
+          }
+        }
+      }
+    },
+    "未生成快照：笔记可能仍在保存、超过实验上限或依赖外置资源。原件未改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No snapshot was committed. The notebook may be changing, exceed the lab limit, or require external assets. The original is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未產生快照：筆記可能仍在儲存、超過實驗上限或依賴外置資源。原件未改變。"
           }
         }
       }

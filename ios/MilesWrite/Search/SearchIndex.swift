@@ -33,6 +33,17 @@ struct SearchHit: Identifiable {
     }
 }
 
+/// Tickets arbitrate only the lifetime of an already-loaded working set.
+/// Requests and their scheduling remain the responsibility of the existing callers.
+struct SearchRuntimeUse {
+    private(set) var users = 0
+    private(set) var generation: UInt64 = 0
+    mutating func invalidate() { generation &+= 1 }
+    mutating func enter() { invalidate(); users += 1 }
+    mutating func leave() { precondition(users > 0); users -= 1 }
+    func canRetire(_ ticket: UInt64) -> Bool { users == 0 && generation == ticket }
+}
+
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
 /// Keys include file identity because an autosave atomically replaces the previous file.
 actor BoardSearchIndex {
@@ -49,9 +60,69 @@ actor BoardSearchIndex {
         var bounds: CGRect?
         var boundary: Int?
     }
+    enum Runtime: Hashable, Sendable { case ocr, related }
+    private var uses = [Runtime: SearchRuntimeUse]()
+    private var timers = [Runtime: Task<Void, Never>]()
+    private var retirementRequested = Set<Runtime>()
+    private var discardOCRWhenIdle = false
+
+    private func cancelDeadline(_ runtime: Runtime) {
+        timers.removeValue(forKey: runtime)?.cancel()
+        uses[runtime, default: SearchRuntimeUse()].invalidate()
+    }
+
+    func beginRuntime(_ runtime: Runtime) {
+        timers.removeValue(forKey: runtime)?.cancel()
+        uses[runtime, default: SearchRuntimeUse()].enter()
+    }
+
+    func endRuntime(_ runtime: Runtime) {
+        uses[runtime, default: SearchRuntimeUse()].leave()
+        guard uses[runtime]?.users == 0 else { return }
+        if retirementRequested.remove(runtime) != nil { releaseRuntime(runtime) }
+        else { scheduleDeadline(runtime) }
+    }
+
+    private func scheduleDeadline(_ runtime: Runtime) {
+        cancelDeadline(runtime)
+        let loaded = runtime == .ocr ? engine != nil : semantic != nil
+        guard loaded, let state = uses[runtime], state.users == 0 else { return }
+        let ticket = state.generation
+        timers[runtime] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(180), tolerance: .seconds(15)) }
+            catch { return }
+            await self?.retireIdle(runtime, ticket: ticket)
+        }
+    }
+
+    private func retireIdle(_ runtime: Runtime, ticket: UInt64) {
+        guard uses[runtime]?.canRetire(ticket) == true else { return }
+        timers[runtime] = nil
+        releaseRuntime(runtime)
+    }
+
+    private func retireWhenIdle(_ runtime: Runtime) {
+        cancelDeadline(runtime)
+        if uses[runtime]?.users == 0 { releaseRuntime(runtime) }
+        else { retirementRequested.insert(runtime) }
+    }
+
+    private func releaseRuntime(_ runtime: Runtime) {
+        switch runtime {
+        case .ocr:
+            if discardOCRWhenIdle {
+                engine = nil
+                discardOCRWhenIdle = false
+            } else { engine?.park() }
+        case .related: clearRelated()
+        }
+    }
+
     private var semantic: SemanticSearch?
     private var semanticPassages = [(scope: String, entries: [Entry])]()
     func clearRelated() {
+        cancelDeadline(.related)
+        retirementRequested.remove(.related)
         semantic = nil
         semanticPassages.removeAll()
     }
@@ -88,13 +159,18 @@ actor BoardSearchIndex {
     }
     private var preparation = 0
     func retireEngine() {
+        // Reject outdated index commits immediately. Do not pull the graph out
+        // from under an interleaved foreground/manual recognition request.
+        preparation += 1
+        discardOCRWhenIdle = true
+        retireWhenIdle(.ocr)
+        retireWhenIdle(.related)
         attachments.removeAll()
         grouping = nil
-        preparation += 1
-        engine = nil
     }
 
     func closeWorkspace() {
+        retireWhenIdle(.ocr)
         epoch += 1
         attachments.removeAll()
         grouping = nil
@@ -108,8 +184,15 @@ actor BoardSearchIndex {
             engine = nil
             return
         }
-        if engine?.model == model, engine?.matchesPreference == true,
-           !InkOptions.images || engine?.includesImages == true { return }
+        if engine?.model == model, engine?.needsRepair == false, engine?.matchesPreference == true,
+           !InkOptions.images || engine?.includesImages == true {
+            // Foreground resumed before the suspended job let go.
+            if discardOCRWhenIdle {
+                discardOCRWhenIdle = false
+                retirementRequested.remove(.ocr)
+            }
+            return
+        }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         let attempt = preparation
         engine = nil
@@ -119,6 +202,9 @@ actor BoardSearchIndex {
         guard preparation == attempt else { throw CancellationError() }
         progress(SearchTransfer(phase: .loading))
         engine = try PaddleSearch(model)
+        discardOCRWhenIdle = false
+        retirementRequested.remove(.ocr)
+        scheduleDeadline(.ocr)
     }
 
     func removeModels() throws {
@@ -201,6 +287,7 @@ actor BoardSearchIndex {
     }
 
     func disable() throws {
+        cancelDeadline(.ocr)
         preparation += 1
         engine = nil
         try clearIndex()
@@ -314,6 +401,8 @@ actor BoardSearchIndex {
         defer { BoardSignposts.end("Index update", interval) }
         var parts = Parts(previous: refresh ? [] : try store.fingerprints(id), since: intake?.since)
         if ink {
+            beginRuntime(.ocr)
+            defer { endRuntime(.ocr) }
             try await recognizeBoard(board, book: book, key: id, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
@@ -469,6 +558,8 @@ actor BoardSearchIndex {
         guard try store.center(indexKey, revision: stamp) != nil else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
         guard generation == epoch else { throw CancellationError() }
+        beginRuntime(.related)
+        defer { endRuntime(.related) }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
         let scope = indexKey + ":" + stamp + (includeRecordings ? ":all" : ":tutor")

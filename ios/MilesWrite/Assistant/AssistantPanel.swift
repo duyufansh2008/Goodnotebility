@@ -88,7 +88,15 @@ struct AssistantPanel: View {
     @State private var showCapture = false
     @State private var practiceSheet: TutorPracticeSheet?
     @State private var memoryKey: String?
-    @State private var handout: TutorTurn?
+    private struct HandoutDraft: Identifiable {
+        let id = UUID()
+        let turn: TutorTurn
+        let board: String
+        let book: UUID
+        let workspace: String
+        let generation: UInt64
+    }
+    @State private var handout: HandoutDraft?
     @State private var attachment: BoardBlock?
     @State private var attachmentNumbers = [Int]()
     @State private var textOnly = false
@@ -174,11 +182,13 @@ struct AssistantPanel: View {
         .sheet(item: $practiceSheet) { page in
             TutorMistakeBook(page: page, library: library, locate: locateSearch, compose: { message = $0 })
         }
-        .sheet(item: $handout) { turn in
-            TutorStudio(answer: turn.answer, output: turn.output, diagram: turn.diagram) { items in
-                guard activeWorkspace == library.workspace, activeBook == library.current.id else { throw CloudFailure.identity }
-                try insertHandout(items, turn.anchor)
-                added.insert(turn.id)
+        .sheet(item: $handout) { draft in
+            TutorStudio(answer: draft.turn.answer, output: draft.turn.output, diagram: draft.turn.diagram) { items in
+                guard ready, !account.workspaceLocked, draft.generation == account.generation,
+                      draft.board == boardID, draft.board == draftID, draft.workspace == library.workspace,
+                      draft.book == library.current.id else { throw CloudFailure.identity }
+                try insertHandout(items, draft.turn.anchor)
+                added.insert(draft.turn.id)
             }
         }
         .sheet(isPresented: $offline) {
@@ -883,7 +893,10 @@ struct AssistantPanel: View {
                         }
                     }
                     Button("讲义与函数图", systemImage: "doc.richtext") {
-                        handout = turn
+                        guard ready, !account.workspaceLocked, activeWorkspace == library.workspace,
+                              activeBook == library.current.id, draftID == boardID else { return }
+                        handout = HandoutDraft(turn: turn, board: boardID, book: library.current.id,
+                                               workspace: library.workspace, generation: account.generation)
                     }.disabled(request != nil)
                 }
                 if let ms = turn.elapsedMS, let count = turn.requests {
@@ -897,6 +910,8 @@ struct AssistantPanel: View {
                 if let anchor = turn.anchor, turn.isEdit != true, turn.diagram == nil, turn.output?.kind != .sheet {
                     Button("圈注并加入讲解", systemImage: "pencil.and.outline") {
                         do {
+                            guard ready, !account.workspaceLocked, activeWorkspace == library.workspace,
+                                  activeBook == library.current.id, draftID == boardID else { throw CloudFailure.identity }
                             var block = try turn.output ?? Tutor.lessonBlock(turn.answer)
                             block.id = UUID().uuidString
                             if turn.sourceFocusID != nil {

@@ -709,19 +709,28 @@ final class PDFPageTile: UIImageView {
     private var tier: CGFloat = 0
     private var source: Data?
     private var ink: Data?
+    private var displayedInk: Data?
+    private var waitingForNeighbour = false
 
-    func cancel() { task?.cancel(); task = nil }
+    func cancel() {
+        task?.cancel()
+        task = nil
+        waitingForNeighbour = false
+    }
 
-    func render(_ file: BoardBlock, page: Int, edge: CGFloat) {
+    func render(_ file: BoardBlock, page: Int, edge: CGFloat, demanded: Bool) {
         let next = tier >= edge && tier < 2.2 * edge ? tier
             : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
         let sameSource = source == file.data
-        guard !sameSource || tier != next || ink != file.pageInk?[page] else { return }
-        let resolutionOnly = sameSource && ink == file.pageInk?[page]
-        if !sameSource { image = nil; source = file.data }
+        let pageInk = file.pageInk?[page]
+        let promoted = demanded && waitingForNeighbour
+        guard promoted || !sameSource || tier != next || ink != pageInk else { return }
+        let refinementOnly = sameSource && image != nil && displayedInk == pageInk
+        if !sameSource { image = nil; displayedInk = nil; source = file.data }
         cancel()
         tier = next
-        ink = file.pageInk?[page]
+        ink = pageInk
+        waitingForNeighbour = !demanded
         var leaf = file
         leaf.mode = "single"
         leaf.page = page
@@ -729,21 +738,30 @@ final class PDFPageTile: UIImageView {
         backgroundColor = .white
         isAccessibilityElement = true
         accessibilityLabel = file.title + " · " + String(page + 1)
-        task = Task { [weak self] in
-            // Keep a visible page in place while writing. Yield only higher
-            // resolution replacements; a missing page should appear right away.
-            if self?.image != nil {
-                do {
-                    if resolutionOnly { try await Task.sleep(for: .milliseconds(100)) }
-                    try await LocalWorkScheduler.shared.checkpoint(.thumbnail)
+        task = Task(priority: demanded ? .userInitiated : .utility) { [weak self] in
+            let scheduler = LocalWorkScheduler.shared
+            var hasPermit = false
+            defer { if hasPermit { scheduler.endNeighbourPDF() } }
+            do {
+                if !demanded {
+                    try await scheduler.beginNeighbourPDF()
+                    hasPermit = true
+                    try Task.checkCancellation()
+                    self?.waitingForNeighbour = false
+                } else if refinementOnly {
+                    // Keep the original visible while strokes are active. New
+                    // visible content (including changed ink) must not wait.
+                    try await Task.sleep(for: .milliseconds(100))
+                    try await scheduler.checkpoint(.thumbnail)
                 }
-                catch { return }
-            }
-            guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
+            } catch { return }
             let raster = await DocumentRasterizer.shared.image(leaf, preferredEdge: next)
             guard !Task.isCancelled else { return }
-            if let raster { self?.image = raster }
-            else { self?.tier = 0 }
+            if let raster {
+                self?.image = raster
+                self?.displayedInk = pageInk
+            } else { self?.tier = 0 }
         }
     }
 }

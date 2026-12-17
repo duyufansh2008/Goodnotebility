@@ -112,6 +112,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     private var sequence = 0
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        LocalWorkScheduler.shared.nativeContact(canvasView, active: true)
         publishInk()
         usingTool = true
         sequence &+= 1
@@ -125,6 +126,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        LocalWorkScheduler.shared.nativeContact(canvasView, active: false)
         usingTool = false
         publishInk()
         let current = sequence

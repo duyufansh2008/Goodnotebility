@@ -41,6 +41,7 @@ extension WritingDesk {
     }
 
     func saveCurrent(failureMessage: String) -> Bool {
+        guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
         board.voice.cancelPendingStart()
         board.voice.finish()
@@ -60,14 +61,16 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            guard !board.inkBusy else { return false }
+            guard !board.committingNotebookEdit, !board.inkBusy else { return false }
             board.save()
             return board.status == .saved || board.status == .unreadable
         }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
-            guard let board, board.ready, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
+            guard let board, board.ready, !board.committingNotebookEdit, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
             return board.visible
         }) { [weak board, weak library] in
-            guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
+            guard let board, board.ready, !board.committingNotebookEdit,
+                  board.lastNotebookEdit == nil || board.lastNotebookEditIsDurable,
+                  let library, library.current.id == id else { throw WebBoardError.invalid }
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene
             return try WebBoard.export(snapshot, visible: board.visible)
