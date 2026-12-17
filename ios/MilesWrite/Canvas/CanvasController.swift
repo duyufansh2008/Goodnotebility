@@ -1,4 +1,5 @@
 import Combine
+import Observation
 import PencilKit
 import SwiftUI
 import PDFKit
@@ -15,11 +16,35 @@ private final class CanvasSaveSequence: @unchecked Sendable {
         guard let files else { throw BoardStore.SaveConflict() }
         return files
     }
+}
 
-    @discardableResult
-    func advance(_ store: BoardStore) -> Bool {
-        files = try? store.journalFiles()
-        return files?.base != nil
+// UI-only edge signals, owned by a single controller. Pencil samples, drawings
+// and UndoManager stay in UIKit; observing a shape affordance must not subscribe
+// a view to every callback (or to undo availability and contact changes).
+@MainActor
+@Observable
+final class CanvasInkControlState {
+    private(set) var offersShape = false
+    private(set) var busy = false
+    private(set) var recordingLocked = false
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+
+    func updateShape(_ visible: Bool) {
+        if offersShape != visible { offersShape = visible }
+    }
+
+    func updateBusy(_ value: Bool) {
+        if busy != value { busy = value }
+    }
+
+    func updateRecordingLock(_ value: Bool) {
+        if recordingLocked != value { recordingLocked = value }
+    }
+
+    func updateHistory(undo: Bool, redo: Bool) {
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
     }
 }
 
@@ -71,6 +96,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var toolSequence = 0
     private var observedDrawing = PKDrawing()
     private var needsToolRefresh = false
+    let inkControls = CanvasInkControlState()
     var inkBusy: Bool { usingTool || settlingTool || trace.trackingInput }
     let inkSurface = UIView()  // Non-interactive assistant cue only.
     private var restoring = false
@@ -82,6 +108,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet { if strokeIndex == nil { voice.invalidateInk() } }
     }
     let voice = RecordingSession()
+    private var recordingLockUpdates: AnyCancellable?
     private let store: BoardStore
     @Published private(set) var ready = false
     var practiceScope: String?
@@ -281,8 +308,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var squeezeChoice: PencilChoice = .system
     @Published private(set) var status = Status.saved
     @Published private(set) var zoomPercent = 100
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
+    var canUndo: Bool { inkControls.canUndo }
+    var canRedo: Bool { inkControls.canRedo }
     @Published private(set) var blocks = [BoardBlock]()
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
@@ -292,8 +319,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var openSelected = false
     var summonCenter: CGPoint?
     @Published var ask = false
-    @Published var inkSelection: PKDrawing? {
-        didSet { if inkSelection == nil { lassoLabels.removeAll(); selectedIndices.removeAll() } }
+    @Published private var selectedInk: PKDrawing?
+    var inkSelection: PKDrawing? {
+        get { selectedInk }
+        set {
+            if newValue == nil {
+                lassoLabels.removeAll()
+                selectedIndices.removeAll()
+                // An ordinary stroke has no lasso to dismiss. Real selection
+                // changes still notify existing observers, without comparing
+                // the contents of potentially large PencilKit drawings.
+                guard selectedInk != nil else { return }
+            }
+            selectedInk = newValue
+        }
     }
     private var selectedIndices = IndexSet()
     private var lassoLabels = Set<String>()
@@ -455,10 +494,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
-    init(store: BoardStore) {
+    private let offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)?
+    init(store: BoardStore, offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)? = nil) {
+        self.offerSavedWindow = offerSavedWindow
         self.store = store
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
+        recordingLockUpdates = voice.lockChanges.sink { [weak self] locked in
+            self?.inkControls.updateRecordingLock(locked)
+        }
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
@@ -503,6 +547,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onContactChanged = { [weak self] active in
             guard let self else { return }
             self.cursor.inContact = active
+            self.inkControls.updateBusy(self.inkBusy)
             if active {
                 self.shapeProposal = nil
                 self.contactCount = self.canvas.drawing.strokes.count
@@ -626,6 +671,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let openedFiles = try store.journalFiles()
             var board = try store.load()
             guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
+            offerSavedWindow?(board, openedFiles)
             writes.sync { saveSequence.bind(openedFiles) }
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
@@ -1375,6 +1421,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         usingTool = true
         settlingTool = false
+        inkControls.updateBusy(inkBusy)
         toolSequence &+= 1
         nativeContact = nil
         contactCount = canvasView.drawing.strokes.count
@@ -1411,6 +1458,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         usingTool = false
         settlingTool = true
+        inkControls.updateBusy(inkBusy)
         nativeContact?.ended = true
         captureNativeChanges()
         // PencilKit may report drawing changes on either side of tool end.
@@ -1420,6 +1468,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let self, self.toolSequence == token else { return }
             self.captureNativeChanges()
             self.settlingTool = false
+            self.inkControls.updateBusy(self.inkBusy)
             if self.needsToolRefresh { self.configureTool() }
             self.synchronizeAppearance()
         }
@@ -1461,7 +1510,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let sequence: Int
         let original: PKDrawing
     }
-    @Published private(set) var shapeProposal: ShapeProposal?
+    private(set) var shapeProposal: ShapeProposal? {
+        didSet { inkControls.updateShape(shapeProposal != nil) }
+    }
 
     private func proposeShape(_ shape: InkModel.Shape) {
         let sequence = toolSequence
@@ -1520,8 +1571,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let self else { return }
             let undo = self.history.canUndo || self.inlineText?.hasChanges == true
             let redo = self.history.canRedo && self.inlineText?.hasChanges != true
-            if self.canUndo != undo { self.canUndo = undo }
-            if self.canRedo != redo { self.canRedo = redo }
+            self.inkControls.updateHistory(undo: undo, redo: redo)
         }
     }
 
@@ -2156,7 +2206,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             journalGeneration &+= 1
         }
         retryAttempt = 0
-        if status == .saved { status = .pending }
+        if status == .saved {
+            // Drop the editor-only share before evolving its copy-on-write state.
+            // A visible reader can keep displaying the last saved revision.
+            if offerSavedWindow != nil { NotebookWindowWorkset.shared.dropSeed(at: store.url) }
+            status = .pending
+        }
         revision &+= 1
         let now = ContinuousClock.now
         saveDeadline = min(now + .milliseconds(450), (firstDirty ?? now) + .seconds(2))
@@ -2266,17 +2321,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                         ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix, origin: origin)
                         : nil
                     if let suffix {
-                        try destination.saveSuffix(suffix, zoom: zoom, center: center, base: base.id, expected: expected)
-                        let ticket = sequence.advance(destination)
-                            ? JournalBase(id: base.id, native: viewportOnly ? base.native : native,
-                                          suffix: suffix, contentRevision: content) : nil
+                        let after = try destination.saveSuffix(suffix, zoom: zoom, center: center,
+                                                               base: base.id, expected: expected)
+                        sequence.bind(after)
+                        let ticket = JournalBase(id: base.id, native: viewportOnly ? base.native : native,
+                                                 suffix: suffix, contentRevision: content)
                         // Only the writer has proved the full saved prefix is
                         // unchanged. Never infer append geometry from a live
                         // delegate callback or a mere difference in counts.
                         let bounds = suffix.dropFirst(base.suffix.count).map(\.renderBounds)
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
                         let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
-                        return (ticket, false, .init(before: expected, after: try? sequence.expected(),
+                        return (ticket, false, .init(before: expected, after: after,
                                                     checkpoint: base.id, scope: delta, center: center))
                     }
                 }
@@ -2284,11 +2340,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 if deferred {
                     complete.drawing = Self.canonicalInk(native, origin: origin, originalInk: palette)
                 }
-                let id = try destination.save(complete, expected: expected)
-                let hasVersion = sequence.advance(destination)
-                let ticket = deferred && hasVersion
+                let (id, after) = try destination.saveRevision(complete, expected: expected)
+                sequence.bind(after)
+                let ticket = deferred
                     ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
-                return (ticket, true, .init(before: expected, after: try? sequence.expected(),
+                return (ticket, true, .init(before: expected, after: after,
                                              checkpoint: id, scope: scope, center: complete.center))
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
@@ -2334,7 +2390,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             // Acknowledge the atomic replacement without waiting for optional
             // history bookkeeping. Keep archiving on the same serial queue.
-            if case let .success(commit) = result, commit.checkpoint { try? destination.archiveAutosave() }
+            if case let .success(commit) = result, commit.checkpoint, let after = commit.change.after {
+                try? destination.archiveAutosave(expected: after)
+            }
         }
     }
 
@@ -2392,21 +2450,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // its older ticket after this serial write.
         do {
             let scope = pendingScope
-            let (id, hasVersion, change) = try writes.sync {
+            let (id, change) = try writes.sync {
                 let expected = try saveSequence.expected()
-                let id = try store.save(snapshot, expected: expected)
-                let advanced = saveSequence.advance(store)
-                let change = NotebookChangeSet.Commit(before: expected, after: try? saveSequence.expected(),
-                                                       checkpoint: id, scope: scope, center: snapshot.center)
-                return (id, advanced, change)
+                let (id, after) = try store.saveRevision(snapshot, expected: expected)
+                saveSequence.bind(after)
+                let change = NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope, center: snapshot.center)
+                return (id, change)
             }
-            if !isFocused, hasVersion {
+            if !isFocused {
                 baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
             }
             lastCheckpoint = .now
             saved(change)
             let destination = store
-            writes.async { try? destination.archiveAutosave() }
+            if let after = change.after { writes.async { try? destination.archiveAutosave(expected: after) } }
         } catch { retry(error) }
     }
 }

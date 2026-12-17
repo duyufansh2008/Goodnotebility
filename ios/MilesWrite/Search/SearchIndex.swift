@@ -229,6 +229,13 @@ actor BoardSearchIndex {
         grouping = nil
     }
 
+    func releaseIdleInference() {
+        // In-flight native recognition cannot be forcibly interrupted. Drop
+        // existing idle working sets now, and active ones on the last exit.
+        retireWhenIdle(.ocr)
+        retireWhenIdle(.related)
+    }
+
     func closeWorkspace() {
         retireWhenIdle(.ocr)
         epoch += 1
@@ -1270,28 +1277,33 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    func recognizeInk(_ drawing: PKDrawing, language: String) async throws -> [Entry] {
+    func recognizeInk(_ drawing: PKDrawing, language: String, interactive: Bool) async throws -> [Entry] {
+        let ticket = epoch
         var entries: [Entry] = []
         for cell in Self.inkTiles(drawing) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
-            try autoreleasepool {
-                let tile = cell.insetBy(dx: -50, dy: -40)
-                let format = UIGraphicsImageRendererFormat()
-                format.opaque = true
-                format.scale = 2
-                let image = UIGraphicsImageRenderer(size: tile.size, format: format).image { context in
-                    context.cgContext.setFillColor(UIColor.white.cgColor)
-                    context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
-                    let ink = drawing.image(from: tile, scale: 2)
-                    context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-                    ink.draw(at: .zero)
-                    context.cgContext.setBlendMode(.sourceIn)
-                    context.cgContext.setFillColor(UIColor.black.cgColor)
-                    context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
-                    context.cgContext.endTransparencyLayer()
-                }
-                if let bitmap = image.cgImage {
-                    entries += try Self.recognize(bitmap, frame: tile, language: language).filter { cell.contains($0.point) }
+            try await LocalInferenceGate.recognition(interactive ? .interactive : .background) {
+                try SearchModel.checkPower()
+                guard self.epoch == ticket else { throw CancellationError() }
+                try autoreleasepool {
+                    let tile = cell.insetBy(dx: -50, dy: -40)
+                    let format = UIGraphicsImageRendererFormat()
+                    format.opaque = true
+                    format.scale = 2
+                    let image = UIGraphicsImageRenderer(size: tile.size, format: format).image { context in
+                        context.cgContext.setFillColor(UIColor.white.cgColor)
+                        context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
+                        let ink = drawing.image(from: tile, scale: 2)
+                        context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                        ink.draw(at: .zero)
+                        context.cgContext.setBlendMode(.sourceIn)
+                        context.cgContext.setFillColor(UIColor.black.cgColor)
+                        context.cgContext.fill(CGRect(origin: .zero, size: tile.size))
+                        context.cgContext.endTransparencyLayer()
+                    }
+                    if let bitmap = image.cgImage {
+                        entries += try Self.recognize(bitmap, frame: tile, language: language).filter { cell.contains($0.point) }
+                    }
                 }
             }
         }

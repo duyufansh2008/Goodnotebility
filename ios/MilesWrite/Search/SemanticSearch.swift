@@ -48,7 +48,15 @@ actor SemanticSearch {
     private var recent = [String]()
     private(set) var tablesBuilt = 0
     typealias Entry = BoardSearchIndex.Entry
-    private var vectors = NSCache<NSString, Vector>()
+    private var vectors = NSCache<NSData, Vector>()
+    // Instance ownership is an epoch: clearRelated drops the engine on a
+    // workspace change; tutor-local, ephemeral engines never share results.
+    private final class Batch {
+        var waiters = [UUID: AsyncStream<Void>.Continuation]()
+        var result: [[Double]?]?
+    }
+    private var flights = [[Data]: Batch]()
+    private var models = [(language: NLLanguage, revision: Int, model: NLEmbedding)]()
     private final class Vector: NSObject {
         let values: [Double]
         init(_ values: [Double]) { self.values = values }
@@ -115,15 +123,78 @@ actor SemanticSearch {
         return a.count < 64 ? zip(a,b).reduce(0.0) { $0 + $1.0 * $1.1 } : vDSP.dot(a,b)
     }
 
-    private func vector(_ text: String, model: NLEmbedding, language: NLLanguage) -> [Double]? {
-        let key = (language.rawValue + ":" + text) as NSString
-        if let hit = vectors.object(forKey: key) { return hit.values }
-        guard let raw = model.vector(for: text) else { return nil }
-        let length = sqrt(Self.dot(raw, raw))
-        guard length.isFinite, length > 0 else { return nil }
-        let unit = raw.count >= 64 ? vDSP.divide(raw, length) : raw.map { $0 / length }
-        vectors.setObject(Vector(unit), forKey: key, cost: unit.count * 8 + text.utf8.count)
-        return unit
+    private func model(for language: NLLanguage) async throws -> NLEmbedding? {
+        let revision = NLEmbedding.currentSentenceEmbeddingRevision(for: language)
+        guard revision > 0 else { return nil }
+        models.removeAll { $0.language == language && $0.revision != revision }
+        if let index = models.firstIndex(where: { $0.language == language }) {
+            let hit = models.remove(at: index)
+            models.append(hit)
+            return hit.model
+        }
+        return try await LocalInferenceGate.recognition(.interactive) {
+            try SearchModel.checkPower()
+            if let hit = self.models.first(where: { $0.language == language && $0.revision == revision }) {
+                return hit.model
+            }
+            guard let device = NLEmbedding.sentenceEmbedding(for: language, revision: revision) else { return nil }
+            self.models.append((language, revision, device))
+            if self.models.count > 2 { self.models.removeFirst() }
+            return device
+        }
+    }
+
+    // Byte-exact prefix framing: neither delimiter-like user text nor Unicode
+    // normalization may alias different input or a different model revision.
+    static func vectorKey(scope: String, language: String, revision: Int, dimension: Int, text: String) -> Data {
+        let prefix = "\(scope.utf8.count):\(scope)\(language.utf8.count):\(language)/\(revision)/\(dimension)/"
+        var bytes = Data(prefix.utf8)
+        bytes.append(contentsOf: text.utf8)
+        return bytes
+    }
+
+    private func vectorsFor(_ texts: [String], scope: String, language: NLLanguage,
+                            model: NLEmbedding) async throws -> [[Double]?] {
+        let keys = texts.map { Self.vectorKey(scope: scope, language: language.rawValue,
+            revision: model.revision, dimension: model.dimension, text: $0) }
+        try Task.checkCancellation()
+        let cached = keys.map { vectors.object(forKey: $0 as NSData)?.values }
+        if cached.allSatisfy({ $0 != nil }) { return cached }
+
+        // Only a matching, bounded deterministic batch can join. A cancelled
+        // subscriber detaches; if the producer is cancelled a survivor retries.
+        while let pending = flights[keys] {
+            let id = UUID()
+            let (stream, wake) = AsyncStream<Void>.makeStream()
+            pending.waiters[id] = wake
+            for await _ in stream {}
+            pending.waiters[id] = nil
+            try Task.checkCancellation()
+            if let result = pending.result { return result }
+        }
+        let batch = Batch()
+        flights[keys] = batch
+        defer {
+            flights[keys] = nil
+            for waiter in batch.waiters.values { waiter.finish() }
+        }
+        let result: [[Double]?] = try await LocalInferenceGate.recognition(.interactive) {
+            try SearchModel.checkPower()
+            return try zip(texts, keys).map { pair -> [Double]? in
+                let (text, bytes) = pair
+                try Task.checkCancellation()
+                let key = bytes as NSData
+                if let hit = self.vectors.object(forKey: key) { return hit.values }
+                guard let raw = model.vector(for: text) else { return nil }
+                let length = sqrt(Self.dot(raw, raw))
+                guard length.isFinite, length > 0 else { return nil }
+                let unit = raw.count >= 64 ? vDSP.divide(raw, length) : raw.map { $0 / length }
+                self.vectors.setObject(Vector(unit), forKey: key, cost: unit.count * 8 + bytes.count)
+                return unit
+            }
+        }
+        batch.result = result
+        return result
     }
 
     static func fusion(lexical: [Int], semantic: [Int]) -> [(Int, Double)] {
@@ -182,13 +253,18 @@ actor SemanticSearch {
         let words = added.isEmpty ? known : Self.fusion(lexical: known, semantic: added).map(\.0)
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
-        if let model = NLEmbedding.sentenceEmbedding(for: language),
-           let target = vector(query, model: model, language: language) {
-            for (index, passage) in corpus.enumerated() {
-                if index.isMultiple(of: 8) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
-                guard includes(passage), let v = vector(passage.text, model: model, language: language) else { continue }
-                let score = Self.dot(v, target)
-                if score >= 0.52 { scores.append((index, score)) }
+        if let model = try await model(for: language),
+           let target = try await vectorsFor([query], scope: scope, language: language, model: model)[0] {
+            for start in stride(from: 0, to: corpus.count, by: 8) {
+                try await LocalWorkScheduler.shared.checkpoint(.recognition)
+                let ids = (start..<min(start + 8, corpus.count)).filter { includes(corpus[$0]) }
+                guard !ids.isEmpty else { continue }
+                let batch = try await vectorsFor(ids.map { corpus[$0].text }, scope: scope, language: language, model: model)
+                for (index, value) in zip(ids, batch) {
+                    guard let value else { continue }
+                    let score = Self.dot(value, target)
+                    if score >= 0.52 { scores.append((index, score)) }
+                }
             }
         }
         let semantic = scores.sorted { $0.1 > $1.1 }.prefix(24).map { $0.0 }

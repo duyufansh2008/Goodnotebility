@@ -72,16 +72,30 @@ struct MilesWriteApp: App {
             .onAppear { NotebookShortcutAccess.shared.bind(library: library, account: account) }
 
             .environmentObject(iCloudBackup)
-            .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                iCloudBackup.scene(phase)
+                if phase == .background { NotebookWindowWorkset.shared.reset() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                NotebookWindowWorkset.shared.reset()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                NotebookWindowWorkset.shared.reset()
+            }
             .onChange(of: library.books, initial: true) { old, next in
                 iCloudBackup.bind(library, account: account)
-                if old != next { iCloudBackup.saved() }
+                if old != next {
+                    NotebookWindowWorkset.shared.prune(next)
+                    iCloudBackup.saved()
+                }
             }
             .onChange(of: account.generation) { _, _ in
+                NotebookWindowWorkset.shared.reset()
                 NotebookChangeSet.Ledger.shared.reset()
                 iCloudBackup.bind(library, account: account)
             }
             .onChange(of: account.workspaceLocked) { _, _ in
+                NotebookWindowWorkset.shared.reset()
                 NotebookChangeSet.Ledger.shared.reset()
                 iCloudBackup.bind(library, account: account)
             }
@@ -90,6 +104,7 @@ struct MilesWriteApp: App {
             }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, workspace in
+                NotebookWindowWorkset.shared.reset()
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
                 iCloudBackup.bind(library, account: account)
                 OfflineMaintenance.cancel()
@@ -295,7 +310,8 @@ struct WritingDesk: View {
         self._destination = destination
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
-        _board = StateObject(wrappedValue: CanvasController(store: book.store))
+        _board = StateObject(wrappedValue: CanvasController(
+            store: book.store, offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account)))
     }
 
     var editorBusy: Bool {

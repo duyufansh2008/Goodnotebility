@@ -5,6 +5,69 @@ import Foundation
 final class NativeServicesTests: XCTestCase {
 
     @MainActor
+    func testNotebookWindowSharingRequiresSameRouteAndExactSavedPair() throws {
+        let id = UUID()
+        func route(_ scope: String) throws -> NotebookReferenceRoute {
+            let data = try JSONEncoder().encode(["notebook": id.uuidString, "scope": scope])
+            return try JSONDecoder().decode(NotebookReferenceRoute.self, from: data)
+        }
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let store = BoardStore(url: location.appendingPathComponent("a.mwpk"), bookID: id)
+        let saved = Board(blocks: [BoardBlock(kind: .text, text: "first")])
+        _ = try store.save(saved)
+        let files = try store.journalFiles()
+        let key = try NotebookWindowWorkset.Key(route: route("session-a"), url: store.url, files: files)
+        let cache = NotebookWindowWorkset()
+        cache.offer(saved, key: key)
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        XCTAssertNil(cache.saved(.init(route: try route("session-b"), url: store.url, files: files)))
+        try Data("different suffix".utf8).write(to: store.url.appendingPathExtension("ink"), options: .atomic)
+        XCTAssertNil(cache.saved(.init(route: key.route, url: store.url, files: try store.journalFiles())))
+        var edited = saved
+        edited.blocks[0].text = "not committed"
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        cache.dropSeed(at: store.url)
+        XCTAssertNil(cache.saved(key))
+        cache.offer(edited, key: key)
+        let epoch = cache.epoch
+        cache.reset()
+        XCTAssertNotEqual(epoch, cache.epoch)
+        XCTAssertNil(cache.saved(key))
+        XCTAssertFalse(NotebookWindowWorkset.eligible(Board(blocks: [BoardBlock(kind: .recording)]), files: files))
+    }
+
+    @MainActor
+    func testNotebookWindowConcurrentReadersShareOneCancelableLease() async throws {
+        let id = UUID()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(root: directory)
+        let account = CloudAccount()
+        let route = NotebookReferenceRoute(id, library: library, account: account)
+        let key = NotebookWindowWorkset.Key(route: route, url: URL(fileURLWithPath: "/fixture/win.mwpk"),
+                                            files: .init(base: nil, suffix: nil))
+        let cache = NotebookWindowWorkset()
+        let original = cache.acquire(key) { (Board(), nil) }
+        let sibling = cache.acquire(key) { throw CocoaError(.fileReadCorruptFile) }
+        XCTAssertTrue(original.read === sibling.read)
+        cache.release(original)
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        let result = try await sibling.read.task.value
+        XCTAssertNotNil(result.board)
+        cache.release(original) // Cancellation and deferred cleanup can both run.
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        cache.release(sibling)
+        XCTAssertTrue(sibling.read.task.isCancelled)
+        let next = cache.acquire(key) { (Board(), nil) }
+        XCTAssertFalse(next.read === sibling.read)
+        cache.reset()
+        XCTAssertTrue(next.read.task.isCancelled)
+        cache.release(next)
+    }
+
+    @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -534,6 +597,47 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertThrowsError(try NotebookBackup.read(corrupt))
         XCTAssertThrowsError(try NotebookBackup.read(old.store.url)) // refers to a private audio sidecar
         XCTAssertEqual(library.books.count, 2)
+    }
+}
+
+
+extension NativeServicesTests {
+    func testEmbeddingCacheKeyKeepsScopeRevisionAndOriginalUTF8Separate() {
+        func key(_ scope: String, _ revision: Int, _ text: String) -> Data {
+            SemanticSearch.vectorKey(scope: scope, language: "en", revision: revision, dimension: 8, text: text)
+        }
+        XCTAssertEqual(key("a", 1, "same"), key("a", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("b", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("a", 2, "same"))
+        XCTAssertNotEqual(key("a", 1, "é"), key("a", 1, "e\u{301}"))
+    }
+
+    func testInferenceCancellationCannotReleaseAnotherOwner() async throws {
+        let gate = LocalInferenceGate()
+        let (active, entered) = AsyncStream<Void>.makeStream()
+        let (hold, unlock) = AsyncStream<Void>.makeStream()
+        defer { unlock.finish() }
+        let owner = Task {
+            try await LocalInferenceGate.run(.background, gate: gate) {
+                entered.finish()
+                for await _ in hold {}
+                return 1
+            }
+        }
+        for await _ in active {}
+        let waiter = Task {
+            try await LocalInferenceGate.run(.interactive, gate: gate) {
+                XCTFail("Cancelled waiter must not enter")
+            }
+        }
+        waiter.cancel()
+        do { try await waiter.value; XCTFail("Expected cancellation") }
+        catch is CancellationError {}
+        unlock.finish()
+        let first = try await owner.value
+        let next = try await LocalInferenceGate.run(.interactive, gate: gate) { 2 }
+        XCTAssertEqual(first, 1)
+        XCTAssertEqual(next, 2)
     }
 }
 
