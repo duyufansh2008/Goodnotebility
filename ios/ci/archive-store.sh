@@ -21,6 +21,9 @@ mkdir "$work/device"
 for source in Podfile MilesWrite.xcodeproj MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
   ditto "$source" "$work/device/$source"
 done
+# The project resolves this reference relative to device/MilesWrite (two levels up).
+mkdir "$work/shared"
+ditto ../shared/tutor-prompts.json "$work/shared/tutor-prompts.json"
 if [[ -f Podfile.lock ]]; then ditto Podfile.lock "$work/device/Podfile.lock"; fi
 (
   cd "$work/device"
@@ -34,5 +37,7 @@ xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -
   -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$work/DerivedData" \
   "DEVELOPMENT_TEAM=$team" "CURRENT_PROJECT_VERSION=$build" "GOODNOTEBILITY_SOURCE_SHA=$source_revision" CODE_SIGN_STYLE=Automatic \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STORE_LOCAL_FIRST' archive
+# Refuse an archive with missing or stale prompts even when its signature is valid.
+cmp ../shared/tutor-prompts.json "$archive/Products/Applications/MilesWrite.app/tutor-prompts.json"
 /usr/bin/codesign --verify --strict --deep "$archive/Products/Applications/MilesWrite.app"
 echo 'Local archive only. Review privacy manifests and validate with Xcode Organizer; nothing was uploaded.'
