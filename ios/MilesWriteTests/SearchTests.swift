@@ -3,6 +3,25 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testRuntimeDeadlineCannotEvictReenteredOrOverlappingUsers() {
+        var state = SearchRuntimeUse()
+        let firstIdle = state.generation
+        state.enter()
+        state.enter()
+        let busyTicket = state.generation
+        state.leave()
+        XCTAssertFalse(state.canRetire(busyTicket))
+        state.leave()
+        XCTAssertFalse(state.canRetire(firstIdle))
+        state.invalidate() // rescheduling the deadline supersedes any queued callback
+        let latest = state.generation
+        XCTAssertFalse(state.canRetire(busyTicket))
+        XCTAssertTrue(state.canRetire(latest))
+        state.enter()
+        state.leave()
+        XCTAssertFalse(state.canRetire(latest))
+    }
+
     func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
         for model in [SearchModel.small, .medium, .quality] {
             for file in SearchAsset.suite(model) {
