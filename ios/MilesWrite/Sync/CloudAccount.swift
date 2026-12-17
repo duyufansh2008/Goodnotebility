@@ -122,7 +122,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // Only a website session can load or edit the shared journal. Native sign-in
     // keeps the public release feed and never starts cookie-based journal polling.
     var journalSubject: String { usesNativeGoogle ? "" : subject }
-    private(set) var generation: UInt64 = 0
+    private(set) var generation: UInt64 = 0 {
+        didSet { driveBatchRoutes = DriveBatchRoutes() }
+    }
+    // Metadata only, main-actor isolated; cleared on every identity transition.
+    var driveBatchRoutes = DriveBatchRoutes()
 
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {
         (notes ? notability : drive) && inAccountWorkspace && subject == owner && generation == requestGeneration
