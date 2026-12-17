@@ -35,7 +35,7 @@ iOS 26 及以上可从普通图片的更多菜单进入「图片批注」。第�
 
 ### 搜索、下载与诊断
 
-- 「系统集成」中先开启标题搜索，再逐个允许画板向 Spotlight 提供有限的正文、文档和已识别笔迹摘录。录音内容除外。关闭该项、归档画板或切换账号会请求系统移除相应内容。快捷指令可打开扫描器，用户确认后放置讲义。
+- 「系统集成」中先开启标题搜索，再逐个允许画板向 Spotlight 提供有限的正文、文档和已识别笔迹摘录。录音内容除外。关闭该项、归档画板或切换账号会请求系统移除相应内容。结果标识区分本机与各账号空间，旧版仅含画板 UUID 的结果不会直接打开。Spotlight 的「在 App 中搜索」可将当前关键词带入同一空间的画板搜索；如果恢复会话时切换了空间，不会转发旧查询。索引以文字类型提供标题和已授权的摘录，不提供源文件 URL、录音或助教历史；iOS 17 保留普通系统检索，支持语义检索的系统决定何时显示相关结果。快捷指令可打开扫描器，用户确认后放置讲义。
 - 「识别与搜索」中的后台索引默认关闭。启用后系统在充电且受保护文件可读时安排工作，过期时取消。只处理当前空间，复用已提交的版本。后台不下载模型，不自动收题。需要加载识别模型的任务留给前台。
 - 手动下载 X-ASR 时，签名包含共享容器的设备优先通过 Background Assets 获取大文件。缺少容器或调度失败时沿用 URLSession。所有文件均校验长度和 SHA-256。
 - 性能诊断中可分别查看最近一次完整自动保存的快照准备和写入耗时，以及系统最近报告中的 CPU 时间与逻辑写入量。这些统计只在本机展示。作图吸附反馈沿用原触觉开关。
@@ -222,3 +222,11 @@ shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 ### 助教回归核对
 
 合成题在 `tests/fixtures/tutor-cases.json`。将同一版本的合成题原始回答保存为包含 `id`、`answer` 和可选的 `firstTextMS`、`requests` 的 JSON 数组，再从仓库根目录运行 `node scripts/tutor-evaluation.mjs replies.json`。用例包含简繁英、首错行、题干不足、分步提示、多页引用和录音段落。脚本只在本机核对标记、关键词和计时，不读取应用历史，不调用模型。完整解题质量仍需人工判断。运行 `node tests/assistant/tutor-evaluation.mjs` 可验证评分器能识别错误样例。
+
+### 文档面板：跨 App 拖放
+
+- 将**一个 PDF 或一张图片**拖到「导入文件」那一行，不是拖到书架或画布。单击仍打开原来的文件选择器。分页、放置和撤销沿用原导入路径。可编辑备份仍从原入口恢复为新副本，不会被拖放替换。
+- 所选讲义的「分享或拖出原始 PDF」输出原件，包括原件本身的内容和元数据；不包括本笔记的覆盖笔迹、录音或其他附件。想带上自己的批注请用旁边原有的「批注 PDF」。系统分享目标和拖放接收方须支持 PDF。
+- 拖入仅请求一个明确放置的类型；按实际内容校验，最多 128 MiB。图片预览限制为 1800 像素，单边超 65536 像素或超过 1.2 亿像素的图片不走快捷拖入。系统传来的文件只读，导入返回前已取出独立内容。关闭面板、切换空间或切换笔记后不再接受迟到的结果；不访问剪贴板，也不向服务器提交内容。
+- 实现参见 Apple 的 [FileRepresentation](https://developer.apple.com/documentation/coretransferable/filerepresentation)、[DataRepresentation](https://developer.apple.com/documentation/coretransferable/datarepresentation) 和 [loadTransferable](https://developer.apple.com/documentation/foundation/nsitemprovider/loadtransferable(type:completionhandler:))。原始讲义已在内存，导出直接提供 PDF 数据，不暴露原件 URL，也没有应用自行清理过早的临时导出文件。
+- 待真机确认：iPad 分屏从「文件」/「照片」拖入、长按将原始 PDF 拖至另一 App、VoiceOver 轻点分享；慢速提供方期间取消或切换笔记。该改动未编译、未运行测试或生成 IPA。

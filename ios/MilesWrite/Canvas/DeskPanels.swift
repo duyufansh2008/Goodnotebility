@@ -51,9 +51,9 @@ extension WritingDesk {
                 }
             }
         case .search:
-            BoardSearch(books: library.books, current: book, document: board.activeBlock, navigate: { book, destination in
-                searchSelection = (book, destination)
-            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery)
+            BoardSearch(books: library.books, current: book, document: board.activeBlock, navigate: { book, destination, resume in
+                searchSelection = (book, destination, resume)
+            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery, resume: searchResume)
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -77,14 +77,23 @@ extension WritingDesk {
             }
         case .pages: NotePageList(board: board)
         case .importFile:
+            let generation = account.generation
             BoardFilePicker { url in
+                guard importStillCurrent(generation) else { return }
+                importPickerDismissing = true
                 panel = nil
                 if let url { load(url, importedCopy: true) }
             }.ignoresSafeArea()
         case .backupFolder, .restoreBackup:
             let restore = target == .restoreBackup
+            let pickerID = backupPickerID
             BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
-                completeFileBackup(url, restore: restore)
+                completeFileBackup(url, restore: restore, pickerID: pickerID)
+            }.ignoresSafeArea()
+        case .restoreLegacyBackup:
+            let pickerID = backupPickerID
+            BoardFilePicker(types: [UTType(filenameExtension: "mileswrite") ?? .data], asCopy: true) { url in
+                completeLegacyFileRestore(url, pickerID: pickerID)
             }.ignoresSafeArea()
         case .excerpt:
             StudyPage(source: pending) { text in
@@ -107,7 +116,10 @@ extension WritingDesk {
                 }
             }
         case .scanner:
+            let generation = account.generation
             ScanCamera { result in
+                guard importStillCurrent(generation) else { return }
+                importPickerDismissing = true
                 panel = nil
                 if let result { perform { placePDF(try result.get()) } }
             }.ignoresSafeArea()
@@ -117,7 +129,9 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
+        importPickerDismissing = false
         shortcutQuery = ""
+        searchResume = nil
         if let suggestedTitle {
             self.suggestedTitle = nil
             if !account.workspaceLocked && library.current.id == book.id {
@@ -135,19 +149,24 @@ extension WritingDesk {
             let previous = board.blocks.first { $0.id == id }
             searchOrigin = (board.boardCenter, board.canvas.zoomScale, previous?.id, previous?.page)
         }
-        openResult(selection.book, selection.destination)
+        if openResult(selection.book, selection.destination) { studyReturn = .search(selection.resume) }
     }
 
-    func openResult(_ book: Notebook, _ target: Destination) {
+    @discardableResult
+    func openResult(_ book: Notebook, _ target: Destination) -> Bool {
         guard !book.archived, book.directory == library.current.directory,
-              let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return }
-        perform {
+              let entry = library.books.first(where: { $0.id == book.id && !$0.archived }), saveCurrent() else { return false }
+        do {
             if library.current.id == entry.id && board.ready { navigate(target) }
             else {
                 if library.current.id != entry.id { try library.open(entry) }
                 destination = NotebookDestination(notebook: entry, value: target)
             }
             showLibrary = false
+            return true
+        } catch {
+            board.issue = error.localizedDescription
+            return false
         }
     }
 

@@ -135,6 +135,29 @@ actor TutorMistakeStore {
         try ledger(scope).cards().sorted { $0.due < $1.due }
     }
 
+    // The manual quick-save entry always creates its own card. Undo can only
+    // remove that exact unchanged card; it must never remove a deduplicated original.
+    func collectSelection(_ card: TutorMistake, scope: String, image: Data) throws -> TutorMistake {
+        let db = try ledger(scope)
+        return try db.transaction {
+            _ = try db.saveUnique(card, pictures: [QuestionPicture(data: image, kind: .ink)], match: false)
+            // Compare the persisted representation on undo, including date encoding,
+            // rather than the transient value before its round-trip.
+            guard let stored = try db.cards(id: card.id).first else { throw TutorError() }
+            return stored
+        }
+    }
+
+    func undoCollectedSelection(_ card: TutorMistake, scope: String) throws {
+        let db = try ledger(scope)
+        try db.transaction {
+            guard let saved = try db.cards(id: card.id).first, saved == card else {
+                throw TutorError(String(localized: "这道题已经更改，请在题目本中处理。"))
+            }
+            try db.remove(card.id)
+        }
+    }
+
     @discardableResult
     func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil,
                 photo: QuestionPicture? = nil, previews: Bool = false) throws -> [TutorMistake] {
@@ -406,6 +429,7 @@ struct TutorCardReview: View {
     let remove: () -> Void
     var sourceAction: ((QuestionSource) -> Void)?
     var listen: (() -> Void)?
+    var sourceTitle: ((QuestionSource) -> String)?
 
     @State private var revealed = false
     @State private var scratch = PKCanvasView()
@@ -430,14 +454,29 @@ struct TutorCardReview: View {
                 ForEach(photos.filter { $0.kind != .capture }) { photo in
                     QuestionImageRow(photo: photo) { zoomed = photo }
                 }
-                if let locate { Button("回到原题", systemImage: "arrow.up.right.square", action: locate) }
+                if let locate {
+                    if let sourceTitle {
+                        Button(action: locate) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("回到原题", systemImage: "arrow.up.right.square")
+                                Text(verbatim: sourceTitle(card.origin)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Button("回到原题", systemImage: "arrow.up.right.square", action: locate)
+                    }
+                }
                 if let listen, card.origin.bounds != nil {
                     Button("回听这道题", systemImage: "waveform", action: listen)
                 }
                 if let sourceAction, let links = card.otherSources, !links.isEmpty {
                     Menu("其他来源") {
                         ForEach(links.indices, id: \.self) { index in
-                            Button("来源 \(index + 1)") { sourceAction(links[index]) }
+                            Button {
+                                sourceAction(links[index])
+                            } label: {
+                                Text(verbatim: sourceTitle?(links[index]) ?? String(localized: "来源 \(index + 1)"))
+                            }
                         }
                     }
                 }

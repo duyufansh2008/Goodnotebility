@@ -272,6 +272,56 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testAutomaticNotebookBudgetDoesNotReleaseItsOwnerWhenAWaiterCancels() async throws {
+        let scheduler = LocalWorkScheduler()
+        let entered = AsyncStream<Void>.makeStream()
+        let finish = AsyncStream<Void>.makeStream()
+        var order = [String]()
+        let first = Task {
+            try await scheduler.withAutomaticNotebook {
+                order.append("first")
+                entered.continuation.finish()
+                for await _ in finish.stream {}
+                order.append("finished")
+            }
+        }
+        for await _ in entered.stream {}
+        let queued = AsyncStream<Void>.makeStream()
+        let second = Task {
+            queued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("cancelled") }
+        }
+        for await _ in queued.stream {}
+        let lastQueued = AsyncStream<Void>.makeStream()
+        let last = Task {
+            lastQueued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("last") }
+        }
+        for await _ in lastQueued.stream {}
+        second.cancel()
+        do { try await second.value; XCTFail("Cancelled optional extraction must not run") }
+        catch is CancellationError {}
+        XCTAssertEqual(order, ["first"])
+        finish.continuation.finish()
+        try await first.value
+        try await last.value
+        XCTAssertEqual(order, ["first", "finished", "last"])
+    }
+
+    @MainActor
+    func testFailedAutomaticNotebookReturnsTheBudget() async throws {
+        let scheduler = LocalWorkScheduler()
+        enum Expected: Error { case failure }
+        do {
+            try await scheduler.withAutomaticNotebook { throw Expected.failure }
+            XCTFail("Must preserve the failure")
+        } catch Expected.failure {}
+        var admitted = false
+        try await scheduler.withAutomaticNotebook { admitted = true }
+        XCTAssertTrue(admitted)
+    }
+
+    @MainActor
     func testCooperativeWorkPriorities() async throws {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
@@ -476,5 +526,34 @@ extension SettingsTests {
         XCTAssertEqual(turn.localizedReport,"old language")
         turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
         XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
+    }
+}
+
+extension SettingsTests {
+    @MainActor
+    func testSpotlightResultNeverResolvesAgainstAnotherWorkspaceOrLegacyUUID() throws {
+        let book = Notebook(id: UUID(), name: "Sample", filename: "sample.mwpk")
+        let guest = StudyAccess.SpotlightLink(owner: StudyAccess.SpotlightLink.ownerKey(""), bookID: book.id)
+        let link = try XCTUnwrap(StudyAccess.SpotlightLink(identifier: guest.identifier))
+        XCTAssertEqual(link, guest)
+        XCTAssertEqual(link.resolve(in: [book], workspace: "", enabled: true, locked: false)?.id, book.id)
+        XCTAssertNil(link.resolve(in: [book], workspace: "another", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: false, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: true, locked: true))
+        var archived = book
+        archived.archived = true
+        XCTAssertNil(link.resolve(in: [archived], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: book.id.uuidString))
+        let malformed = "board-v2." + String(repeating: "g", count: 64) + "." + book.id.uuidString
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: malformed))
+    }
+
+    @MainActor
+    func testSpotlightContinuationUsesOnlyABoundedNonemptySearchTerm() {
+        XCTAssertNil(StudyAccess.continuationText("  \n "))
+        XCTAssertEqual(StudyAccess.continuationText("  機會成本 opportunity cost\n"), "機會成本 opportunity cost")
+        let long = String(repeating: "問", count: 150)
+        XCTAssertEqual(StudyAccess.continuationText(long), String(long.prefix(96)))
     }
 }
