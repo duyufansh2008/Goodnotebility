@@ -5,7 +5,7 @@ final class HomeTests: XCTestCase {
     func testNativeDemoAndOpenLocalBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -13,12 +13,12 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(app.buttons["library-settings"].firstMatch.exists)
         XCTAssertTrue(app.buttons["library-account"].firstMatch.exists)
         XCTAssertFalse(app.buttons["home-google"].firstMatch.exists)
-        capture(app, "Personal shelf")
+        attachPreview(app, "Personal shelf")
         app.buttons["library-account"].firstMatch.tap()
         let close = app.buttons["settings-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["settings-sign-in"].firstMatch.waitForExistence(timeout: 10))
-        capture(app, "Account in settings")
+        attachPreview(app, "Account in settings")
         close.tap()
         XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 6))
         let intro = app.buttons["library-intro"].firstMatch
@@ -32,12 +32,12 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(demo.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(demo.frame.width, 250)
         XCTAssertGreaterThan(demo.frame.height, 300)
-        capture(app, "Home intro")
+        attachPreview(app, "Home intro")
 
         let from = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.52))
         let to = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.72))
         from.press(forDuration: 0.10, thenDragTo: to)
-        capture(app, "Home handwriting")
+        attachPreview(app, "Home handwriting")
         start.tap()
 
         let pencil = app.buttons["tool-pencil"].firstMatch
@@ -50,21 +50,21 @@ final class HomeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
         XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
         XCTAssertFalse(app.buttons["view-zoom"].firstMatch.frame.intersects(app.buttons["redo-action"].firstMatch.frame))
-        capture(app, "Home to local canvas")
+        attachPreview(app, "Home to local canvas")
     }
 
     @MainActor
     func testQuestionBoardEntryAndPersistence() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let entry = app.buttons["library-questions"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 12))
         entry.tap()
         let add = app.buttons["questions-add"].firstMatch
         XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        capture(app, "Question board start")
+        attachPreview(app, "Question board start")
         add.tap()
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -79,7 +79,7 @@ final class HomeTests: XCTestCase {
         let finger = app.buttons["questions-finger"].firstMatch
         XCTAssertTrue(finger.wait(for: \.isHittable, toEqual: true, timeout: 6))
         XCTAssertGreaterThan(finger.frame.midY, app.frame.height * 0.85)
-        capture(app, "Question selected")
+        attachPreview(app, "Question selected")
         finger.tap()
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.69))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.72))
@@ -92,7 +92,7 @@ final class HomeTests: XCTestCase {
         redo.tap()
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         finger.tap()
-        capture(app, "Question board")
+        attachPreview(app, "Question board")
         close.tap()
         XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
         entry.tap()
@@ -100,11 +100,15 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
         search.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2x + 5")).firstMatch.waitForExistence(timeout: 8))
-        capture(app, "Question index")
+        attachPreview(app, "Question index")
     }
 
+}
+
+extension XCTestCase {
     @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
+    func attachPreview(_ app: XCUIApplication, _ name: String) {
+        guard ProcessInfo.processInfo.environment["MILESWRITE_PREVIEWS"] == "1" else { return }
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = name
         image.lifetime = .keepAlways

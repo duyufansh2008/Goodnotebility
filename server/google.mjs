@@ -49,20 +49,20 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
   }
   async function start(req,res,mode,subject,native=false){
     const s=session(req);
-    const notes=mode==='notability';
+    const notes=mode==='notability',deleting=native && mode==='delete';
     const bind=mode!=='login' && !native;
     if(bind && ((!notes && mode!=='drive') || !s || s.subject==='admin' || s.subject!==subject))throw fail(403,'请重新确认当前 Google 账户');
     // The purpose is part of the hashed, single-use state. It cannot be switched at callback.
-    const state=(notes?'notes.':'')+secret(),browser=secret(),verifier=secret(),now=Date.now();
+    const state=(deleting?'delete.':notes?'notes.':'')+secret(),browser=secret(),verifier=secret(),now=Date.now();
     db.prepare('DELETE FROM google_flows WHERE expires<=?').run(now);
     if(db.prepare('SELECT COUNT(*) AS n FROM google_flows').get().n>=4096)throw fail(429,'请稍后重试');
     db.prepare('INSERT INTO google_flows VALUES(?,?,?,?,?,?)').run(hash(state),hash(browser),verifier,bind?s.subject:'',s?.id || '',now+600000);
     res.setHeader('Set-Cookie','write_google_flow='+browser+'; Max-Age=600'+cookie);
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search=new URLSearchParams({client_id:web.client_id,redirect_uri:callback,response_type:'code',state,
-      code_challenge:hash(verifier),code_challenge_method:'S256',access_type:'offline',
-      scope:notes?'openid '+readonly:mode==='drive'?'openid '+drive:'openid email '+drive,
-      ...(bind?{prompt:'consent',login_hint:s.subject}:{prompt:'select_account consent'})}).toString();
+      code_challenge:hash(verifier),code_challenge_method:'S256',access_type:deleting?'online':'offline',
+      scope:deleting?'openid':notes?'openid '+readonly:mode==='drive'?'openid '+drive:'openid email '+drive,
+      ...(bind?{prompt:'consent',login_hint:s.subject}:{prompt:deleting?'select_account':'select_account consent'})}).toString();
     return {url:url.href};
   }
   // The system browser and URLSession have separate cookie jars. Do not
@@ -71,7 +71,8 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
   async function beginNative(req,res,url){
     const challenge=url.searchParams.get('challenge'),nonce=url.searchParams.get('state');
     if(!proofPattern.test(challenge) || !proofPattern.test(nonce))throw fail(400,'无效的授权请求');
-    const {url:location}=await start(req,res,url.searchParams.get('mode')==='notability'?'notability':'login',undefined,true);
+    const mode=url.searchParams.get('mode');
+    const {url:location}=await start(req,res,mode==='delete'?'delete':mode==='notability'?'notability':'login',undefined,true);
     const flow=hash(new URL(location).searchParams.get('state'));
     db.prepare('INSERT INTO ios_google_flows VALUES(?,?,?)').run(flow,challenge,nonce);
     res.writeHead(303,{Location:location,'Referrer-Policy':'no-referrer'});res.end();
@@ -82,7 +83,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       throw fail(400,'无效的授权请求');
     // Delete only on a complete match. Intercepting the private URL scheme
     // is insufficient both to exchange the ticket and to invalidate it.
-    const login=db.prepare('DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? RETURNING *')
+    const login=db.prepare("DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? AND role<>'delete' RETURNING *")
       .get(hash(code),state,hash(verifier),Date.now());
     if(!login)throw fail(403,'授权已失效，请重新登录');
     if(login.role==='notability'){
@@ -95,9 +96,31 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     if(login.grant)db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(login.subject,login.grant);
     return issue(req,res,login.role,login.subject);
   }
+  // An app session, user-supplied subject, or an ordinary OAuth login ticket
+  // cannot authorize deletion. A fresh deletion-only Google exchange is required.
+  function completeDelete(input){
+    const {code,state,verifier,subject}=input ?? {};
+    if(![code,state,verifier].every(value=>typeof value==='string' && proofPattern.test(value)) ||
+      typeof subject!=='string' || !/^[\w-]{1,128}$/.test(subject) || subject==='admin')
+      throw fail(400,'无效的删除确认');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const ticket=db.prepare("DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? AND role='delete' AND subject=? RETURNING subject")
+        .get(hash(code),state,hash(verifier),Date.now(),subject);
+      if(!ticket)throw fail(403,'确认已过期或 Google 账户不匹配');
+      db.prepare('DELETE FROM google_flows WHERE owner=? OR session_id IN (SELECT token FROM google_identities WHERE subject=?)').run(subject,subject);
+      db.prepare('DELETE FROM ios_google_tickets WHERE subject=?').run(subject);
+      forget(subject);
+      forget(subject,true);
+      db.prepare('DELETE FROM sessions WHERE token IN (SELECT token FROM google_identities WHERE subject=?)').run(subject);
+      db.exec('COMMIT');
+      return {deleted:true};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  }
+
   async function finish(req,res,url){
     const state=url.searchParams.get('state') || '',digest=hash(state);
-    const notes=state.startsWith('notes.');
+    const notes=state.startsWith('notes.'),deleting=state.startsWith('delete.');
     const native=db.prepare('SELECT * FROM ios_google_flows WHERE flow=?').get(digest);
     const flow=db.prepare('DELETE FROM google_flows WHERE state=? AND browser=? AND expires>? RETURNING *').get(
       digest,hash(/(?:^|;\s*)write_google_flow=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || ''),Date.now());
@@ -105,7 +128,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     res.setHeader('Set-Cookie',clear);res.setHeader('Referrer-Policy','no-referrer');
     let result='failed';
     try{
-      if(!flow)throw Error();
+      if(!flow || (deleting && !native))throw Error();
       if(url.searchParams.has('error'))result='cancelled';
       else{
         const code=url.searchParams.get('code');
@@ -129,13 +152,13 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
           const admin=adminEmail && identity.email_verified===true && typeof identity.email==='string' &&
             identity.email.toLowerCase()===adminEmail;
           if(native){
-            const grant=notes?noteGrant:tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
+            const grant=deleting?'':notes?noteGrant:tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
               && tokens.refresh_token?seal(tokens.refresh_token):'';
             const ticket=secret(),now=Date.now();
             db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
             if(db.prepare('SELECT COUNT(*) AS n FROM ios_google_tickets').get().n>=4096)throw Error();
             db.prepare('INSERT INTO ios_google_tickets VALUES(?,?,?,?,?,?,?)')
-              .run(hash(ticket),native.challenge,native.nonce,sub,notes?'notability':admin?'admin':'user',grant,now+60000);
+              .run(hash(ticket),native.challenge,native.nonce,sub,deleting?'delete':notes?'notability':admin?'admin':'user',grant,now+60000);
             res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({code:ticket,state:native.nonce})});
             res.end();return;
           }
@@ -166,5 +189,5 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     if(!result.access_token || !result.scope?.split(' ').includes(notes?readonly:drive))throw fail(403,'未获得 Google Drive 权限');
     return {subject:s.subject,token:result.access_token,expires:Date.now()+Number(result.expires_in)*1000};
   }
-  return {start,finish,beginNative,completeNative,granted,notesGranted,token,forget};
+  return {start,finish,beginNative,completeNative,completeDelete,granted,notesGranted,token,forget};
 }

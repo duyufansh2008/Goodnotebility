@@ -105,6 +105,12 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(path==='/write/api/auth/google/ios' && req.method==='GET' && auth)return auth.beginNative(req,res,url);
     if(path==='/write/api/auth/google/ios' && req.method==='POST' && auth)
       return reply(describe(auth.completeNative(req,res,await body(req,1024))));
+    if(path==='/write/api/account/delete' && auth){
+      if(req.method!=='POST')throw fail(405,'请求方法无效');
+      // Native proof is self-contained and bound to the verified subject.
+      // Cookie output is intentionally omitted: the client clears its own session.
+      return reply(auth.completeDelete(await body(req,1024)));
+    }
     if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
       const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
     }
@@ -174,5 +180,5 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
       db.exec('COMMIT');return reply({versions});
     }catch(err){db.exec('ROLLBACK');throw err;}
   }
-  return {route,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
+  return {route,session,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
 }
