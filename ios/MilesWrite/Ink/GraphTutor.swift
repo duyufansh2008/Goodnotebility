@@ -361,9 +361,7 @@ import FoundationModels
 @available(iOS 26.0, *)
 @Generable
 private struct LocalGraphIntent {
-    @Guide(description: "At most four explicit equations from the request using x,y and arithmetic. No scripts, Markdown, or invented coefficients.")
     var equations: [String]
-    @Guide(description: "If information is missing, ask for it in the student's language. Otherwise return an empty string.")
     var clarification: String
 }
 #endif
@@ -398,11 +396,8 @@ enum OfflineGraph {
             guard model.supportsLocale(Locale.current) else {
                 throw GraphError("本机语言模型不支持当前语言。可直接输入公式，每行一条。")
             }
-            let session = LanguageModelSession(model: model, instructions: """
-              Extract the user's plotting intent into equations only. Use explicit data only.
-              If a line or function is underspecified, ask for missing parameters. Never solve for
-              roots, derivatives or equilibria. Supported syntax: x,y,+,-,*,/,^,sqrt,sin,cos,tan,abs,ln,exp,pi.
-              """)
+            let instructions = try TutorPrompts.joined(["offlineGraph", "formatLanguage"])
+            let session = LanguageModelSession(model: model, instructions: instructions)
             let intent: LocalGraphIntent
             do {
                 intent = try await session.respond(to: source, generating: LocalGraphIntent.self).content

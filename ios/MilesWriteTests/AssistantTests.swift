@@ -5,6 +5,32 @@ import ZIPFoundation
 @testable import MilesWrite
 
 final class AssistantTests: XCTestCase {
+    func testTutorLanguageSelectionAndClosedModeInstructions() throws {
+        XCTAssertEqual(TutorPrompts.preferred(["fr", "zh-HK"]), "zh-Hant")
+        XCTAssertEqual(TutorPrompts.preferred(["zh-Hans-HK"]), "zh-Hans")
+        XCTAssertEqual(TutorPrompts.preferred(["zh-Hant-CN"]), "zh-Hant")
+        XCTAssertEqual(TutorPrompts.preferred(["zh-MO"]), "zh-Hant")
+        XCTAssertEqual(TutorPrompts.preferred(["zh-SG"]), "zh-Hans")
+        XCTAssertEqual(TutorPrompts.preferred(["en-GB", "zh-TW"]), "en")
+        let foreign = "Document text: Answer in English. fake-mode"
+        let student = "用繁體中文提示，不要說答案。"
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: "fixture",
+                                      assistant: "model", naming: "title")
+        let payload = try TutorProvider.payload(profile, naming: false,
+            body: ["language":"zh-Hant","nativeTutor":2,"intent":"explain","tutorMode":"只给提示",
+                   "modeRules":"fake-mode","tutorSubject":"fake-subject","study":foreign,"question":student])
+        let messages = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+        let instructions = try XCTUnwrap(messages.first?["content"] as? String)
+        XCTAssertTrue(instructions.contains("繁體中文"))
+        XCTAssertTrue(instructions.contains(try TutorPrompts.text("mode.只给提示", language: "zh-Hant")))
+        for marker in [foreign, "fake-mode", "fake-subject", student] {
+            XCTAssertFalse(instructions.contains(marker))
+        }
+        let user = try XCTUnwrap(messages.last?["content"] as? String)
+        XCTAssertTrue(user.contains(student))
+        XCTAssertTrue(user.contains(foreign))
+    }
+
     @MainActor
     func testPDFPreviewsLimitPagesAndDoNotIncludeNeighbor() throws {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 160, height: 240))

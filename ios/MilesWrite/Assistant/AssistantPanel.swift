@@ -1595,9 +1595,10 @@ struct AssistantPanel: View {
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
                 var body: TutorJSON = ["question": outgoing.prompt, "language": Tutor.language,
                     "nativeTutor":2, "intent":chosen.rawValue,"interactive":intent.interactive,"collect":summarize,
-                    "modeRules":intent.directive, "tutorMode":intent.hintOnly ? "只给提示" : mode, "retryTools":retryTools,
+                    "tutorMode":intent.hintOnly ? "只给提示" : mode, "retryTools":retryTools,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
+                if route.personal != nil, let subject = intent.subject { body["tutorSubject"] = subject }
                 if let picture { body["image"] = picture }
                 else if !outgoing.pages.isEmpty || !catalog.items.isEmpty || !catalog.excerpts.isEmpty { body["omitCapture"] = true }
                 else { body["textOnly"] = true }

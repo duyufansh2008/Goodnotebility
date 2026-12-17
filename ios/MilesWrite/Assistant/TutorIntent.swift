@@ -9,7 +9,7 @@ struct TutorIntent {
     let route: Route
     let interactive: Bool
     let hintOnly: Bool
-    let directive: String
+    let subject: String?
 
     init(_ question: String, continuing: Bool, mode: String = "自动") {
         let q = question.lowercased().folding(options: .widthInsensitive, locale: nil)
@@ -42,30 +42,15 @@ struct TutorIntent {
         } else { route = .auto }
 
         interactive = !hint && (mode == "考试复习" || has(["练习","練習","翻卡","互动","互動","交互","测验","測驗","quiz","flashcard","interactive","滑杆","滑桿"]))
-        var rules = [String]()
-        if hint { rules.append("Give only the next useful hint. Withhold the result and later steps, including in visuals and practice metadata.") }
-        if mode != "自动" { rules.append("Preferred mode: " + mode) }
-        switch mode {
-        case "逐步板书": rules.append("Separate each step as one board operation ordered by prerequisite. Use short handwritten equations and brief text.")
-        case "引导思考": rules.append("Ask a single guiding question, then wait. Do not disclose the answer.")
-        case "快速回答": rules.append("Give the result concisely, with units.")
-        case "深度讲解": rules.append("Explain from first principles, check an example and assumptions.")
-        case "批改": rules.append("Locate the first certain mistake. Mark the exact visible row if known, leaving the work intact.")
-        case "课堂学习": rules.append("Match transcript cues and course pages, distinguishing lecturer statements from inference.")
-        case "考试复习": rules.append("Use available learning patterns to prioritize recall and varied practice. Hide answers.")
-        case "整理笔记": rules.append("Arrange ideas hierarchically, aligned on paper with space for new writing.")
-        default: break
-        }
         if has(["经济","經濟","供给","供給","供需","需求","市场","市場","福利","supply","demand","economics"]) {
-            rules.append("Economics: use Q horizontal, P vertical. Distinguish shifts and movements. Check equilibrium, tax incidence and surplus units.")
+            subject = "economics"
         } else if has(["物理","受力","电路","電路","速度","physics","force","circuit"]) {
-            rules.append("Physics: set axes and units, label vectors, distinguish signs from magnitudes and check dimensions.")
+            subject = "physics"
         } else if has(["化学","化學","chemistry"]) {
-            rules.append("Chemistry: check atom and charge balance, conditions and units.")
+            subject = "chemistry"
         } else if math || has(["方程","导数","導數","积分","積分","equation","derivative"]) {
-            rules.append("Math: check domain, units, signs, boundary cases and extraneous roots. Prefer exact answers.")
-        }
-        directive = rules.joined(separator: "\n")
+            subject = "math"
+        } else { subject = nil }
     }
 }
 

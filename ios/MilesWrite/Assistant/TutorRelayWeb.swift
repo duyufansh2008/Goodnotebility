@@ -23,7 +23,7 @@ enum TutorRelayWeb {
 
     static let changed = Notification.Name("bar.miles.write.tutor.relayWebChanged")
     static let sample = "Search the public web for the latest announcement from the Hong Kong Observatory. Return its title and cite the official source."
-    static let instructions = """
+    private static let diagnosticInstructions = """
         Answer in the student's language. This is a standalone question with no notes, files or history.
         Search when it needs current information (weather, dates, official notices, updates) or reliable external sources.
         Do not search for routine arithmetic or rewriting when no outside information is needed.
@@ -64,7 +64,7 @@ enum TutorRelayWeb {
         return result
     }
 
-    static func makeRequest(_ profile: TutorProfile, question: String, method: Method, forced: Bool) throws -> URLRequest {
+    static func makeRequest(_ profile: TutorProfile, question: String, method: Method, forced: Bool, diagnostic: Bool = false) throws -> URLRequest {
         let input = question.tutorTrim
         guard !input.isEmpty, input.utf16.count <= 2000,
               input.unicodeScalars.allSatisfy({ $0.value >= 32 || $0.value == 10 || $0.value == 9 }) else { throw unavailable }
@@ -77,6 +77,7 @@ enum TutorRelayWeb {
         let name = method == .responses ? "web_search" : "web_search_preview"
         var tool: TutorJSON = ["type": name]
         if method == .responses { tool["external_web_access"] = true }
+        let instructions = try diagnostic ? diagnosticInstructions : TutorPrompts.joined(["relaySearch", "language"])
         var body: TutorJSON = [
             "model": profile.assistant, "instructions": instructions, "input": input,
             "tools": [tool], "tool_choice": forced ? "required" : "auto", "store": false,
@@ -147,7 +148,7 @@ enum TutorRelayWeb {
         }
         try await validate?()
         try Task.checkCancellation()
-        let request = try makeRequest(profile, question: sample, method: .responses, forced: true)
+        let request = try makeRequest(profile, question: sample, method: .responses, forced: true, diagnostic: true)
         let reply = try await send(request)
         try await validate?()
         try Task.checkCancellation()
@@ -158,7 +159,7 @@ enum TutorRelayWeb {
         guard refusesTool(reply) else { throw unavailable }
         // Rejected at validation, before generation. Never retry a partial/ambiguous successful request.
         if reply.status == 404 || reply.status == 405 { return .unsupported }
-        let fallback = try makeRequest(profile, question: sample, method: .preview, forced: true)
+        let fallback = try makeRequest(profile, question: sample, method: .preview, forced: true, diagnostic: true)
         try await validate?()
         let alternate = try await send(fallback)
         try await validate?()

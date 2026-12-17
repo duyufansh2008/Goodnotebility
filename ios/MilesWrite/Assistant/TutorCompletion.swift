@@ -1,5 +1,63 @@
 import Foundation
 
+/// Same immutable catalog used by the managed service. Never interpolate caller-supplied
+/// language tags, student text, document excerpts or tool results into system instructions.
+enum TutorPrompts {
+    private static let catalog: [String: [String: String]]? = {
+        guard let url = Bundle.main.url(forResource: "tutor-prompts", withExtension: "json"),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([String: [String: String]].self, from: bytes)
+    }()
+
+    static func preferred(_ tags: [String]) -> String {
+        for tag in tags {
+            let locale = Locale.Language(identifier: tag)
+            switch locale.languageCode?.identifier {
+            case "en": return "en"
+            case "zh": return Locale.Language(identifier: locale.maximalIdentifier).script?.identifier == "Hant" ? "zh-Hant" : "zh-Hans"
+            default: continue
+            }
+        }
+        return "en"
+    }
+
+    static func text(_ key: String, language: String? = nil) throws -> String {
+        let locale = language.flatMap { ["en", "zh-Hans", "zh-Hant"].contains($0) ? $0 : nil } ?? Tutor.language
+        guard let value = catalog?[key]?[locale], !value.isEmpty else { throw TutorError() }
+        return value
+    }
+
+    static func joined(_ keys: [String], language: String? = nil) throws -> String {
+        try keys.map { try text($0, language: language) }.joined(separator: "\n")
+    }
+
+    private static func localizedSchema(_ schema: Any, field: String? = nil, language: String?) throws -> Any {
+        if let list = schema as? [Any] {
+            return try list.map { try localizedSchema($0, language: language) }
+        }
+        guard let original = schema as? TutorJSON else { return schema }
+        var result = original
+        for (key, value) in original {
+            if key == "description", let field {
+                result[key] = try text(field == "place" ? "tool.place" : "field." + field, language: language)
+            } else {
+                result[key] = try localizedSchema(value, field: key, language: language)
+            }
+        }
+        return result
+    }
+
+    static func localizedTool(_ tool: TutorJSON, language: String?) throws -> TutorJSON {
+        guard var function = tool["function"] as? TutorJSON, let name = function["name"] as? String,
+              let parameters = function["parameters"] as? TutorJSON else { throw TutorError() }
+        function["description"] = try text("tool." + name, language: language)
+        function["parameters"] = try localizedSchema(parameters, language: language)
+        var result = tool
+        result["function"] = function
+        return result
+    }
+}
+
 enum TutorCompatibility: Error { case tools, streaming }
 
 // Normalize streamed Chat Completions to the same validated proposal path as JSON.
@@ -10,25 +68,28 @@ struct TutorCompletion {
               let data = try? JSONSerialization.jsonObject(with: bytes) as? TutorJSON else { return [:] }
         return data
     }()
-    static let instructions = ["studyInstructions", "interactivePrompt"]
-        .compactMap { contract[$0] as? String }.joined(separator: "\n")
-
-    static let prompts = contract["nativePrompts"] as? [String:String] ?? [:]
-    static func guidance(_ body: TutorJSON) -> String {
+    static func guidance(_ body: TutorJSON) throws -> String {
         let intent = body["intent"] as? String ?? "auto"
-        var parts = [prompts["core"], body["modeRules"] as? String]
-        if intent == "explain" { parts.append("Only explain or clarify. Do not draw or modify the board.") }
-        if intent != "explain" {
-            parts.append(prompts["tools"])
-            parts.append(prompts["graph"])
-            if intent == "graph" { parts.append("Call plot_graph once evidence is ready.") }
-            if intent == "plan" { parts.append("Use canvas_plan once evidence is ready.") }
+        var keys = ["native.core"]
+        if let mode = body["tutorMode"] as? String,
+           ["逐步板书","引导思考","只给提示","快速回答","深度讲解","课堂学习","批改","考试复习","整理笔记"].contains(mode) {
+            keys.append("mode." + mode)
         }
-        if body["study"] != nil { parts.append(contract["studyInstructions"] as? String) }
-        if body["collect"] as? Bool == true { parts.append(prompts["intake"]) }
-        if body["interactive"] as? Bool == true { parts.append(contract["interactivePrompt"] as? String) }
-        if body["retryTools"] as? Bool == true { parts.append("The requested drawing was missing. Call the tool now unless required data is missing.") }
-        return parts.compactMap { $0 }.joined(separator: "\n")
+        if let subject = body["tutorSubject"] as? String, ["economics","physics","chemistry","math"].contains(subject) {
+            keys.append("subject." + subject)
+        }
+        if intent == "explain" { keys.append("native.explain") }
+        else {
+            keys += ["native.tools", "native.graph"]
+            if intent == "graph" { keys.append("native.graphCall") }
+            if intent == "plan" { keys.append("native.planCall") }
+        }
+        if body["study"] != nil { keys.append("study") }
+        if body["collect"] as? Bool == true { keys.append("native.intake") }
+        if body["interactive"] as? Bool == true { keys.append("interactive") }
+        if body["retryTools"] as? Bool == true { keys.append("native.retry") }
+        keys += ["native.customContext", "language"]
+        return try TutorPrompts.joined(keys, language: body["language"] as? String)
     }
 
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
@@ -52,7 +113,7 @@ struct TutorCompletion {
             if remaining > 0 && count < (item["pages"] as? Int ?? 100_000) { inspect = true }
             if count > 0 && item["kind"] as? String != "recording" { edit = true }
         }
-        return definitions.filter { definition in
+        return try definitions.filter { definition in
             guard let name = (definition["function"] as? TutorJSON)?["name"] as? String else { return false }
             if native, body["retryTools"] as? Bool == true, ["graph","plan"].contains(intent) {
                 return name == (intent == "graph" ? "plot_graph" : "canvas_plan")
@@ -68,7 +129,7 @@ struct TutorCompletion {
             case "previous": return (body["history"] as? [[String: String]])?.isEmpty == false
             default: return true
             }
-        }
+        }.map { try TutorPrompts.localizedTool($0, language: body["language"] as? String) }
     }
 
     private struct Call {
