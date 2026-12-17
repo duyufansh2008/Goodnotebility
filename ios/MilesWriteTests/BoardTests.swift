@@ -182,7 +182,6 @@ final class BoardTests: XCTestCase {
         while controller.status == .pending && start.duration(to: .now) < .seconds(15) {
             try await Task.sleep(for: .milliseconds(50))
         }
-        print("AUTOSAVE_ELAPSED", start.duration(to: .now))
         XCTAssertEqual(controller.status, .saved)
         let restored = openBoard()
         XCTAssertEqual(restored.canvas.drawing.strokes.count, 1)
@@ -433,22 +432,34 @@ extension BoardTests {
 
 extension BoardTests {
     @MainActor
-    func testRecoveryUsesLastAtomicSnapshotWithoutWritingOverOriginal() throws {
+    func testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk() throws {
         let library = Library(root: store.url.deletingLastPathComponent())
         let book = library.current
-        try book.store.save(Board(zoom: 1))
-        try book.store.save(Board(drawing: sample(), zoom: 2))
-        try book.store.save(Board(zoom: 3))
-        let damaged = Data([0, 1])
-        try damaged.write(to: book.store.url)
-        XCTAssertThrowsError(try book.store.load())
+        let page = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdf = UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }
+        var file = BoardBlock(kind: .pdf, frame: page, data: pdf, pdfSizes: [page.size])
+        let drawing = sample()
+        var note = try XCTUnwrap(drawing.strokes.first)
+        note.transform = CGAffineTransform(translationX: -4000, y: -4000)
+        file.pageInk = [0: PKDrawing(strokes: [note]).dataRepresentation()]
+        try book.store.save(Board(drawing: drawing, blocks: [file]))
+        try book.store.save(Board())
+        try FileManager.default.removeItem(at: book.store.url)
+
+        XCTAssertThrowsError(try book.store.load()) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadCorruptFile)
+        }
         try library.recoverPrevious(book)
         XCTAssertNotEqual(library.current.id, book.id)
-        let copy = try library.current.store.load()
-        XCTAssertEqual(copy.zoom, 2)
-        XCTAssertEqual(copy.drawing.strokes.count, 1)
-        XCTAssertEqual(try Data(contentsOf: book.store.url), damaged)
-        XCTAssertThrowsError(try library.recoverPrevious(book))
+        let restored = try library.current.store.load()
+        XCTAssertEqual(restored.drawing.strokes.first?.path.count, 12)
+        let document = try XCTUnwrap(restored.blocks.first)
+        XCTAssertEqual(document.id, file.id)
+        XCTAssertEqual(document.data, pdf)
+        let pageInk = try PKDrawing(data: XCTUnwrap(document.pageInk?[0]))
+        XCTAssertEqual(pageInk.strokes.first?.path.count, 12)
+        XCTAssertEqual(pageInk.strokes.first?.transform, note.transform)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: book.store.url.path))
     }
 }
 
@@ -606,19 +617,26 @@ extension BoardTests {
     }
 
     @MainActor
-    func testIncompleteJournalAndPreviousCopy() throws {
+    func testCorruptJournalRecoversPreviousBaseAndSuffixWithoutOverwriting() throws {
         let library = Library(root: store.url.deletingLastPathComponent())
         let book = library.current
         let base = try book.store.save(Board(drawing: sample()))
         try book.store.saveSuffix(sample().strokes, zoom: 3, center: .zero, base: base)
         let next = try book.store.save(Board(drawing: sample()))
         try book.store.saveSuffix([], zoom: 4, center: .zero, base: next)
-        try Data([1,2]).write(to: book.store.url.appendingPathExtension("ink"), options: .atomic)
+        let current = try Data(contentsOf: book.store.url)
+        let tail = book.store.url.appendingPathExtension("ink")
+        let damaged = Data([1, 2])
+        try damaged.write(to: tail, options: .atomic)
         XCTAssertThrowsError(try book.store.load())
         try library.recoverPrevious(book)
+        XCTAssertNotEqual(library.current.id, book.id)
         let restored = try library.current.store.load()
         XCTAssertEqual(restored.zoom, 3)
         XCTAssertEqual(restored.drawing.strokes.count, 2)
+        XCTAssertEqual(try Data(contentsOf: book.store.url), current)
+        XCTAssertEqual(try Data(contentsOf: tail), damaged)
+        XCTAssertThrowsError(try library.recoverPrevious(book))
     }
 }
 

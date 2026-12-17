@@ -1273,7 +1273,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    var followsViewport = false
+    let tutorGhost = TutorGhost()
 
     private var measuredOrigin = CGPoint.zero
     private var measuredZoom: CGFloat = 1
@@ -1290,7 +1290,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !applyingViewport else { return }
-        if followsViewport { objectWillChange.send() }
         positionObjects()
         measureViewportChange()
         changed(incremental: true, viewportOnly: true)
@@ -1298,7 +1297,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         guard !applyingViewport, Board.magnification.contains(scrollView.zoomScale) else { return }
-        if followsViewport { objectWillChange.send() }
         measureViewportChange()
         trace.zoom = canvas.zoomScale
         let percent = Int((scrollView.zoomScale * 100).rounded())
@@ -1366,6 +1364,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             stopSurface()
         }
         background.position(canvas, offset: worldOffset)
+        tutorGhost.position(in:self)
         viewportChanges.send()
         guard !blocks.isEmpty || recordingDraft != nil else { return }
         let z = canvas.zoomScale
@@ -1819,6 +1818,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
+    // During window changes the dock can outlive the drawing surface. Never
+    // ask UIKit or PencilKit to render an empty or non-finite viewport.
+    func tutorSnapshot() -> UIImage? {
+        guard isViewLoaded, view.window != nil, canvas.zoomScale.isFinite, canvas.zoomScale > 0,
+              Self.canCapture(view.bounds), Self.canCapture(visible) else { return nil }
+        return snapshot()
+    }
+
+    static func canCapture(_ rect: CGRect) -> Bool {
+        !rect.isNull && !rect.isInfinite && rect.width > 0 && rect.height > 0 &&
+            rect.minX.isFinite && rect.minY.isFinite && rect.maxX.isFinite && rect.maxY.isFinite
+    }
+
     func snapshot() -> UIImage {
         let bounds = view.bounds
         let format = UIGraphicsImageRendererFormat()
@@ -2219,5 +2231,39 @@ extension CanvasController {
         }
         editPages(sheets, focus: position, additions: placed)
         instrument = .pen
+    }
+}
+
+extension CanvasController {
+    func applyTutor(_ draft: TutorDraft, count: Int) throws -> TutorReceipt {
+        guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else {
+            throw TutorError("请先退出专注模式或结束当前笔迹操作。")
+        }
+        captureNativeChanges()
+        let before = scene
+        var updated = try draft.result(before,count:count)
+        let parts = Array(draft.parts.prefix(count))
+        if let b = parts.last?.bounds, !visible.intersects(b) {
+            updated.center = CGPoint(x:b.midX,y:b.midY)
+        } else { updated.center = before.center }
+        if parts.contains(where:{ $0.step.action != .select }) { installPages(updated) }
+        if let part = parts.last, part.step.action == .select {
+            let keys = Set(part.indices.map { before.drawing.strokes[$0].groupKey })
+            let ink = drawing.strokes
+            let ids = IndexSet(ink.indices.filter { keys.contains(ink[$0].groupKey) })
+            if !ids.isEmpty {
+                instrument = .lasso
+                selectedIndices = ids
+                inkSelection = PKDrawing(strokes:ids.map { ink[$0] })
+            }
+        }
+        return TutorReceipt(before:before,after:scene,parts:parts)
+    }
+
+    func undoTutor(_ receipt: TutorReceipt) throws {
+        guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else { throw TutorError() }
+        captureNativeChanges()
+        let result = try receipt.restoring(scene)
+        installPages(result)
     }
 }
