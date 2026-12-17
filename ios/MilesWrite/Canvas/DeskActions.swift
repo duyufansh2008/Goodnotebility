@@ -139,6 +139,20 @@ extension WritingDesk {
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
         }
+        if let formula = target.graphFormula {
+            guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
+                  library.books.contains(where: { $0.id == book.id && !$0.archived }),
+                  let id = target.block, let graph = board.blocks.first(where: { $0.id == id }),
+                  formula.resolves(in: graph) else {
+                board.issue = String(localized: "原公式已更改或移除，请重新搜索。")
+                return
+            }
+            board.instrument = .move
+            board.selected = id
+            board.go(to: CGPoint(x: graph.frame.midX, y: graph.frame.midY), animated: false)
+            graphLaunch = GraphLaunch(target: graph, sourceLayer: formula.layerID)
+            return
+        }
         // Switching a document page restores its ink into world coordinates.
         // Always read the actual block again after apply, including flip mode.
         if let id = target.block, var source = board.blocks.first(where: { $0.id == id }),

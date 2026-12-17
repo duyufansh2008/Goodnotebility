@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "图形公式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graph formulas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖形公式"
+          }
+        }
+      }
+    },
+    "原公式已更改或移除，请重新搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original formula changed or was removed. Search again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原公式已更改或移除，請重新搜尋。"
+          }
+        }
+      }
+    },
     "选区太大，请缩小圈选后再收录。": {
       "extractionState": "manual",
       "localizations": {

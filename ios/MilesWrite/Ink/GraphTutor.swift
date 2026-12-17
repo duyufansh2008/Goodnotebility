@@ -10,6 +10,7 @@ struct GraphLaunch: Identifiable {
     var prompt = ""
     var assistant = false
     var initial: MathGraph?
+    var sourceLayer: UUID?
 }
 
 enum GraphTutor {

@@ -427,3 +427,52 @@ private actor PDFCheckpointRecorder {
     private(set) var count = 0
     func record() { count += 1 }
 }
+
+extension SearchTests {
+    func testGraphFormulaEvidenceIsLocalAndResolvesOnlyOriginalLayer() throws {
+        let source = GraphLayer(kind: .formula, text: "y=x^2", label: "Kinetic energy")
+        let hidden = GraphLayer(kind: .formula, text: "y=x+1", label: "Secret", hidden: true)
+        var graph = MathGraph()
+        graph.layers = [source, hidden]
+        var item = BoardBlock(kind: .image, data: Data([1]), mathArchive: try GraphArchive(graph))
+        let board = Board(blocks: [item])
+        XCTAssertTrue(try BoardSearchIndex.entries(board).allSatisfy { $0.graphFormula == nil })
+        let rows = try BoardSearchIndex.entries(board, includeGraphFormulas: true)
+        let row = try XCTUnwrap(rows.first)
+        let anchor = try XCTUnwrap(row.graphFormula)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(row.text, "Kinetic energy · y=x^2")
+        XCTAssertEqual(row.block, item.id)
+        XCTAssertEqual(anchor.layerID, source.id)
+        XCTAssertTrue(anchor.resolves(in: item))
+
+        // A move or reorder is fine; reopening a different equation or a hidden
+        // layer with the same ID is not, even if another layer shares its label.
+        graph.layers.reverse()
+        item.frame.origin = CGPoint(x: 60, y: 90)
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertTrue(anchor.resolves(in: item))
+        graph.layers[1].text = "y=x^3"
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+        graph.layers[1] = source
+        graph.layers[1].hidden = true
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+        graph.layers = [GraphLayer(kind: .formula, text: source.text, label: source.label)]
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        try store.commit("book", revision: "1", center: .zero, keep: [], changes: ["graph": rows])
+        XCTAssertEqual(try store.payload("book", fingerprint: "graph").first?.graphFormula, anchor)
+        XCTAssertTrue(try store.spotlightText("book").isEmpty)
+        XCTAssertTrue(try store.passages("book", recordings: true).isEmpty)
+        XCTAssertEqual(try store.passages("book", recordings: false, graphFormulas: true).first?.graphFormula, anchor)
+        XCTAssertTrue(try store.relatedCandidates("book", query: "explain kinetic", recordings: false).isEmpty)
+        XCTAssertEqual(try store.relatedCandidates("book", query: "explain kinetic", recordings: false,
+                                                  graphFormulas: true).first?.graphFormula, anchor)
+    }
+}
