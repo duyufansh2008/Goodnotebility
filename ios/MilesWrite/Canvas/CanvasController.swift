@@ -78,7 +78,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
     private var blockIndex: CanvasSpatialIndex?
-    private var strokeIndex: (source: PKDrawing, tree: CanvasSpatialIndex)? {
+    private var strokeIndex: CanvasInkSpatialIndex? {
         didSet { if strokeIndex == nil { voice.invalidateInk() } }
     }
     let voice = RecordingSession()
@@ -320,7 +320,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             configureTool()
         }
     }
-    private var inkGroups = [String: String]()
+    private var inkGroups = [String: String]() {
+        didSet { strokeIndex = nil } // Includes group undo and board/focus restoration.
+    }
     var shapeAssist = true
     var lowPower = false {
         didSet { meter.lowPower = lowPower }
@@ -1002,9 +1004,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // A same-count move or erase can arrive before the delegate. A
             // matching count/revision alone does not identify these bounds.
             if strokeIndex?.source != native {
-                strokeIndex = (native, CanvasSpatialIndex(strokes.map(\.renderBounds)))
+                strokeIndex = CanvasInkSpatialIndex(native, groups: inkGroups)
             }
-            candidates = strokeIndex?.tree.candidates(in: nativeBounds) ?? Array(strokes.indices)
+            candidates = strokeIndex?.candidates(in: nativeBounds) ?? Array(strokes.indices)
         } else {
             candidates = Array(strokes.indices)
         }
@@ -1037,7 +1039,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         if !inkGroups.isEmpty {
             let groups = Set(indices.compactMap { inkGroups[strokes[$0].groupKey] })
-            if !groups.isEmpty {
+            if !groups.isEmpty, strokes.count >= 256, let strokeIndex {
+                strokeIndex.addMembers(of: groups, to: &indices)
+            } else if !groups.isEmpty {
                 for i in strokes.indices where inkGroups[strokes[i].groupKey].map(groups.contains) == true {
                     indices.insert(i)
                 }
@@ -1215,7 +1219,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // captures the touched slots, never nextInk, nextBlocks or the whole board.
         committingNotebookEdit = true
         defer { committingNotebookEdit = false }
-        install(PKDrawing(strokes: nextInk))
+        install(PKDrawing(strokes: nextInk), slotEdit: .replace(edit.indices))
         if nextPages != pages { pages = nextPages; constrainPages() }
         if !edit.labels.isEmpty {
             blockIndex = nil
@@ -1264,15 +1268,53 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         } else {
             strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
         }
-        commitInk(PKDrawing(strokes: strokes))
+        commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices))
         return transform.map { _ in (indices, indices.map { strokes[$0] }) }
     }
 
-    private func install(_ drawing: PKDrawing) {
-        strokeIndex = nil
+    private func install(_ drawing: PKDrawing, slotEdit edit: InkSlotEdit? = nil) {
         shapeProposal = nil
-        installNative(drawing)
+        if let edit, !darkPaper, originalInk.isEmpty, let native = patchedNative(drawing, edit: edit) {
+            let old = canvas.drawing
+            nativeContact = nil
+            publishNative(native)
+            // PencilKit may replace the assigned drawing. Never carry the
+            // receipt through a normalization that cannot be proved identical.
+            if observedDrawing != native ||
+                strokeIndex?.advance(from: old, to: observedDrawing, edit: edit, groups: inkGroups) != true {
+                strokeIndex = nil
+            } else { voice.invalidateInk() }
+        } else {
+            strokeIndex = nil
+            installNative(drawing)
+        }
         canvas.accessibilityValue = String(drawing.strokes.count)
+    }
+
+    /// Keep precisely the previously displayed native strokes for untouched
+    /// slots. Project only changed canonical ink. Dark-paper recoloring can
+    /// affect an untouched colliding key, so it deliberately takes the full path.
+    private func patchedNative(_ next: PKDrawing, edit: InkSlotEdit) -> PKDrawing? {
+        let prior = canvas.drawing
+        guard prior == observedDrawing else { return nil }
+        var native = prior.strokes
+        let world = next.strokes
+        guard edit.fits(from: native.count, to: world.count) else { return nil }
+        let translation = CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y)
+        switch edit {
+        case .replace(let slots):
+            let patches = PKDrawing(strokes: slots.map { world[$0] }).transformed(using: translation).strokes
+            guard patches.count == slots.count else { return nil }
+            for (slot, patch) in zip(slots, patches) { native[slot] = patch }
+        case .remove(let slots):
+            // Compact once even when thousands of disjoint slots were selected.
+            native = native.enumerated().compactMap { slots.contains($0.offset) ? nil : $0.element }
+        case .append(let count):
+            let patches = PKDrawing(strokes: Array(world.suffix(count))).transformed(using: translation).strokes
+            guard patches.count == count else { return nil }
+            native.append(contentsOf: patches)
+        }
+        return PKDrawing(strokes: native)
     }
 
     private func installNative(_ source: PKDrawing, appearanceOnly: Bool = false) {
@@ -1280,13 +1322,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let display = displayDrawing(source)
         if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
         if !appearanceOnly { nativeContact = nil }
+        publishNative(display.transformed(using: CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y)))
+    }
+
+    private func publishNative(_ native: PKDrawing) {
         let wasApplying = applyingInkAppearance
         applyingInkAppearance = true
         defer { applyingInkAppearance = wasApplying }
         let registrar = canvas.undoManager
         registrar?.disableUndoRegistration()
         defer { registrar?.enableUndoRegistration() }
-        canvas.drawing = display.transformed(using: CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y))
+        canvas.drawing = native
         observedDrawing = canvas.drawing
     }
 
@@ -1294,7 +1340,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         voice.wrote(stroke)
         var next = drawing
         next.strokes.append(stroke)
-        replaceInk(next)
+        if pages == nil { commitInk(next, slotEdit: .append(1)) }
+        else { replaceInk(next) } // Page clipping can change more than the appended stroke.
     }
 
     func replaceInk(_ next: PKDrawing) {
@@ -1306,14 +1353,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         commitInk(PKDrawing(strokes: cleaned))
     }
 
-    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil) {
+    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil, slotEdit: InkSlotEdit? = nil) {
         let previous = drawing
         let previousSheets = pages
         if let restoringSheets, pages != restoringSheets {
             pages = restoringSheets
             constrainPages()
         }
-        install(next)
+        install(next, slotEdit: slotEdit)
         promoteReserveIfNeeded()
         inkSelection = nil
         history.registerUndo(withTarget: self) { target in
@@ -2486,7 +2533,8 @@ extension CanvasController {
             for item in after where QuestionIntake.changed(from: nil, to: item) { editedBlocks.insert(item.id) }
         }
         if let nextInk {
-            install(nextInk)
+            let slots = edit.priorStrokeCount..<(edit.priorStrokeCount + edit.ink.count)
+            install(nextInk, slotEdit: undoing ? .remove(IndexSet(integersIn: slots)) : .append(edit.ink.count))
             inkSelection = nil
         }
         let targetPages = undoing ? edit.oldPages : edit.newPages

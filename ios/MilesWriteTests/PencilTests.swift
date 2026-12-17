@@ -189,6 +189,45 @@ extension PencilTests {
         XCTAssertNil(c.inkSelection)
     }
 
+    // Timestamp/seed collisions intentionally span disjoint regions. Only
+    // writer-certified native slots are identities; dates just resolve the
+    // legacy persisted group relation.
+    func testEditedPackedIndexMatchesNativeSlotOrderAndGroupExpansion() {
+        let ink = PKInk(.pen, color: .black)
+        let sharedDate = Date(timeIntervalSinceReferenceDate: 1)
+        let original = (0..<300).map { i in
+            mark(CGPoint(x: i * 20, y: 0), ink,
+                 date: (i == 5 || i == 295) ? sharedDate : Date(timeIntervalSinceReferenceDate: Double(i + 10)))
+        }
+        let groups = [original[5].groupKey: "group"]
+        var live = PKDrawing(strokes: original)
+        let index = CanvasInkSpatialIndex(live, groups: groups)
+        let removed = IndexSet([2, 4, 61, 130])
+        var next = PKDrawing(strokes: original.enumerated().compactMap { removed.contains($0.offset) ? nil : $0.element })
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .remove(removed), groups: groups))
+        live = next
+        var copy = live.strokes
+        copy[3].transform = CGAffineTransform(translationX: 500, y: 900)
+        next = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .replace(IndexSet(integer: 3)), groups: groups))
+        live = next
+        copy.append(mark(CGPoint(x: 18, y: 900), ink, date: sharedDate))
+        next = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .append(1), groups: groups))
+        for rect in [CGRect(x: 0, y: -3, width: 200, height: 10),
+                     CGRect(x: -20, y: 800, width: 650, height: 250),
+                     CGRect(x: -100, y: -100, width: 10000, height: 1200)] {
+            XCTAssertEqual(index.candidates(in: rect), copy.indices.filter { copy[$0].renderBounds.intersects(rect) })
+        }
+        var expanded = IndexSet()
+        index.addMembers(of: ["group"], to: &expanded)
+        XCTAssertEqual(expanded, IndexSet(copy.indices.filter { copy[$0].groupKey == original[5].groupKey }))
+        // Same native count is not evidence that an external replacement was ours.
+        var unrelated = next
+        unrelated.strokes[0] = mark(CGPoint(x: -100, y: 0), ink)
+        XCTAssertFalse(index.advance(from: unrelated, to: next, edit: .replace(IndexSet(integer: 0)), groups: groups))
+    }
+
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
         var boxes = [CGRect]()
         for n in 0..<10_000 {

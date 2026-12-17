@@ -1,4 +1,5 @@
 import Foundation
+import PencilKit
 
 /// Packed R-tree. Leaves are original draw-order indices. Grouping nearby rectangles
 /// keeps the tree compact even for a thousand-page PDF or a very long stroke.
@@ -46,6 +47,127 @@ struct CanvasSpatialIndex {
         visit(levels.count - 1, levels[levels.count - 1].indices)
         matches.sort()
         return matches
+    }
+}
+
+/// The mutation is supplied only by a writer that knows the exact native slots.
+/// No PencilKit identity is inferred from a timestamp, equal bounds or a stroke count.
+enum InkSlotEdit {
+    case replace(IndexSet), remove(IndexSet), append(Int)
+
+    func fits(from old: Int, to new: Int) -> Bool {
+        switch self {
+        case .replace(let slots):
+            return old == new && !slots.isEmpty && (slots.last ?? old) < old
+        case .remove(let slots):
+            return !slots.isEmpty && (slots.last ?? old) < old && old - slots.count == new
+        case .append(let count):
+            return count > 0 && new - old == count
+        }
+    }
+}
+
+/// A packed R-tree plus a bounded write overlay. A stable local handle is never
+/// reused while this tree lives. Its rank among the surviving handles is the
+/// current native draw-order slot. Appends therefore need no tree rebuild;
+/// a deletion need not re-label every subsequent leaf. Repack lazily after
+/// enough distinct edits, never on a PencilKit input callback.
+final class CanvasInkSpatialIndex {
+    private(set) var source: PKDrawing
+    private let packed: CanvasSpatialIndex
+    private var nextID: Int
+    private var removed = IndexSet()
+    private var overlay = [Int: CGRect]()
+    private var groupMembers = [String: IndexSet]()
+    static let budget = 128
+
+    init(_ source: PKDrawing, groups: [String: String]) {
+        self.source = source
+        let strokes = source.strokes
+        nextID = strokes.count
+        packed = CanvasSpatialIndex(strokes.map(\.renderBounds))
+        if !groups.isEmpty {
+            for (id, stroke) in strokes.enumerated() {
+                if let group = groups[stroke.groupKey] { groupMembers[group, default: []].insert(id) }
+            }
+        }
+    }
+
+    private func id(at slot: Int) -> Int {
+        var id = slot
+        for hole in removed.rangeView {
+            if hole.lowerBound > id { break }
+            id += hole.count
+        }
+        return id
+    }
+
+    private func slot(of id: Int) -> Int {
+        removed.isEmpty ? id : id - removed.count(in: 0..<id)
+    }
+
+    func candidates(in box: CGRect) -> [Int] {
+        var result = [Int]()
+        for id in packed.candidates(in: box) where !removed.contains(id) && overlay[id] == nil {
+            result.append(slot(of: id))
+        }
+        for (id, bounds) in overlay where bounds.intersects(box) { result.append(slot(of: id)) }
+        return result.sorted()
+    }
+
+    func addMembers(of groups: Set<String>, to slots: inout IndexSet) {
+        for group in groups {
+            guard let members = groupMembers[group] else { continue }
+            for id in members { slots.insert(slot(of: id)) }
+        }
+    }
+
+    /// Caller published this drawing by copying the exact old native strokes and
+    /// replacing only the indicated slots. Return false on any uncertainty; the
+    /// caller discards this cache rather than salvaging a questionable index.
+    func advance(from old: PKDrawing, to new: PKDrawing, edit: InkSlotEdit,
+                 groups: [String: String]) -> Bool {
+        guard source == old else { return false }
+        let before = old.strokes, after = new.strokes
+        guard edit.fits(from: before.count, to: after.count) else { return false }
+        func updateGroup(_ id: Int, removing prior: PKStroke?, adding next: PKStroke?) {
+            guard !groups.isEmpty else { return }
+            let a = prior.flatMap { groups[$0.groupKey] }
+            let b = next.flatMap { groups[$0.groupKey] }
+            guard a != b else { return }
+            if let a {
+                groupMembers[a]?.remove(id)
+                if groupMembers[a]?.isEmpty == true { groupMembers.removeValue(forKey: a) }
+            }
+            if let b { groupMembers[b, default: []].insert(id) }
+        }
+        switch edit {
+        case .replace(let slots):
+            guard slots.count <= Self.budget else { return false }
+            for slot in slots {
+                let id = self.id(at: slot)
+                overlay[id] = after[slot].renderBounds
+                updateGroup(id, removing: before[slot], adding: after[slot])
+            }
+        case .remove(let slots):
+            guard removed.count + slots.count <= Self.budget else { return false }
+            for slot in slots.reversed() {
+                let id = self.id(at: slot)
+                removed.insert(id)
+                overlay.removeValue(forKey: id)
+                updateGroup(id, removing: before[slot], adding: nil)
+            }
+        case .append(let count):
+            guard count <= Self.budget else { return false }
+            for stroke in after.suffix(count) {
+                overlay[nextID] = stroke.renderBounds
+                updateGroup(nextID, removing: nil, adding: stroke)
+                nextID += 1
+            }
+        }
+        guard removed.count + overlay.count <= Self.budget else { return false }
+        source = new
+        return true
     }
 }
 
