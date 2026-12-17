@@ -41,6 +41,7 @@ extension WritingDesk {
     }
 
     func saveCurrent(failureMessage: String) -> Bool {
+        guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
         board.voice.cancelPendingStart()
         board.voice.finish()
@@ -60,14 +61,16 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            guard !board.inkBusy else { return false }
+            guard !board.committingNotebookEdit, !board.inkBusy else { return false }
             board.save()
             return board.status == .saved || board.status == .unreadable
         }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
-            guard let board, board.ready, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
+            guard let board, board.ready, !board.committingNotebookEdit, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
             return board.visible
         }) { [weak board, weak library] in
-            guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
+            guard let board, board.ready, !board.committingNotebookEdit,
+                  board.lastNotebookEdit == nil || board.lastNotebookEditIsDurable,
+                  let library, library.current.id == id else { throw WebBoardError.invalid }
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene
             return try WebBoard.export(snapshot, visible: board.visible)
@@ -93,7 +96,12 @@ extension WritingDesk {
         draft.outcome = .unanswered
         draft.confirmedQuestion = true
         draft.created = .now
-        draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        if !board.isFocused, let anchor = Documents.questionPDFAnchor(ink, in: board.blocks) {
+            draft.source = QuestionSource(book: book.id, block: anchor.block, page: anchor.page,
+                                          bounds: anchor.bounds, pageCoordinates: true)
+        } else {
+            draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        }
         let card = draft
         collectingQuestion = true
         Task {
@@ -139,6 +147,20 @@ extension WritingDesk {
     func navigate(_ target: Destination) {
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
+        }
+        if let formula = target.graphFormula {
+            guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
+                  library.books.contains(where: { $0.id == book.id && !$0.archived }),
+                  let id = target.block, let graph = board.blocks.first(where: { $0.id == id }),
+                  formula.resolves(in: graph) else {
+                board.issue = String(localized: "原公式已更改或移除，请重新搜索。")
+                return
+            }
+            board.instrument = .move
+            board.selected = id
+            board.go(to: CGPoint(x: graph.frame.midX, y: graph.frame.midY), animated: false)
+            graphLaunch = GraphLaunch(target: graph, sourceLayer: formula.layerID)
+            return
         }
         // Switching a document page restores its ink into world coordinates.
         // Always read the actual block again after apply, including flip mode.

@@ -251,6 +251,27 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testSpeculativeWorkYieldsWithoutDisablingVisibleRefinement() {
+        typealias Load = LocalWorkScheduler.Load
+        let constraints: [WritableKeyPath<Load, Bool>] = [
+            \.writing, \.capturing, \.speech, \.warm, \.hot, \.lowPower, \.recovering
+        ]
+        for pressure in constraints {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertTrue(state.shouldWait(.prefetch))
+            state[keyPath: pressure] = false
+            XCTAssertFalse(state.shouldWait(.prefetch))
+        }
+        for pressure in [\Load.warm, \Load.lowPower, \Load.capturing, \Load.speech] {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertFalse(state.shouldWait(.thumbnail))
+        }
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .indexing), LocalWorkScheduler.delay(for: .prefetch))
+    }
+
+    @MainActor
     func testCooperativeWorkPriorities() async throws {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
@@ -455,5 +476,34 @@ extension SettingsTests {
         XCTAssertEqual(turn.localizedReport,"old language")
         turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
         XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
+    }
+}
+
+extension SettingsTests {
+    @MainActor
+    func testSpotlightResultNeverResolvesAgainstAnotherWorkspaceOrLegacyUUID() throws {
+        let book = Notebook(id: UUID(), name: "Sample", filename: "sample.mwpk")
+        let guest = StudyAccess.SpotlightLink(owner: StudyAccess.SpotlightLink.ownerKey(""), bookID: book.id)
+        let link = try XCTUnwrap(StudyAccess.SpotlightLink(identifier: guest.identifier))
+        XCTAssertEqual(link, guest)
+        XCTAssertEqual(link.resolve(in: [book], workspace: "", enabled: true, locked: false)?.id, book.id)
+        XCTAssertNil(link.resolve(in: [book], workspace: "another", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: false, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: true, locked: true))
+        var archived = book
+        archived.archived = true
+        XCTAssertNil(link.resolve(in: [archived], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: book.id.uuidString))
+        let malformed = "board-v2." + String(repeating: "g", count: 64) + "." + book.id.uuidString
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: malformed))
+    }
+
+    @MainActor
+    func testSpotlightContinuationUsesOnlyABoundedNonemptySearchTerm() {
+        XCTAssertNil(StudyAccess.continuationText("  \n "))
+        XCTAssertEqual(StudyAccess.continuationText("  機會成本 opportunity cost\n"), "機會成本 opportunity cost")
+        let long = String(repeating: "問", count: 150)
+        XCTAssertEqual(StudyAccess.continuationText(long), String(long.prefix(96)))
     }
 }

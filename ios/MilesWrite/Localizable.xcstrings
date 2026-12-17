@@ -1,121 +1,36 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "重新载入": {
+    "图形公式": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reload"
+            "value": "Graph formulas"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新載入"
+            "value": "圖形公式"
           }
         }
       }
     },
-    "请从书架重新打开笔记对照": {
+    "原公式已更改或移除，请重新搜索。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reopen this reference from your library"
+            "value": "The original formula changed or was removed. Search again."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請從書架重新打開筆記對照"
-          }
-        }
-      }
-    },
-    "笔记对照": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notebook Reference"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "筆記對照"
-          }
-        }
-      }
-    },
-    "白板对照显示上次保存的视野": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Whiteboards show a preview of the last saved view"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "白板對照顯示上次儲存的視野"
-          }
-        }
-      }
-    },
-    "暂时无法读取已保存的笔记": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The saved notebook could not be read"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫時無法讀取已儲存的筆記"
-          }
-        }
-      }
-    },
-    "在新窗口只读对照": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open in Read-Only Window"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在新視窗唯讀對照"
-          }
-        }
-      }
-    },
-    "为节省内存，对照已暂停": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reference paused to free memory"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "為節省記憶體，對照已暫停"
+            "value": "原公式已更改或移除，請重新搜尋。"
           }
         }
       }
@@ -25593,6 +25508,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "前往末尾空白頁"
+          }
+        }
+      }
+    },
+    "重新载入": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新載入"
+          }
+        }
+      }
+    },
+    "请从书架重新打开笔记对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen this reference from your library"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請從書架重新打開筆記對照"
+          }
+        }
+      }
+    },
+    "笔记对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook Reference"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記對照"
+          }
+        }
+      }
+    },
+    "白板对照显示上次保存的视野": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whiteboards show a preview of the last saved view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "白板對照顯示上次儲存的視野"
+          }
+        }
+      }
+    },
+    "暂时无法读取已保存的笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved notebook could not be read"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取已儲存的筆記"
+          }
+        }
+      }
+    },
+    "在新窗口只读对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Read-Only Window"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新視窗唯讀對照"
+          }
+        }
+      }
+    },
+    "为节省内存，对照已暂停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reference paused to free memory"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "為節省記憶體，對照已暫停"
           }
         }
       }

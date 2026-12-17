@@ -311,7 +311,9 @@ struct GraphStudio: View {
         guard !initialized else { return }
         initialized = true
         graph = launch.initial ?? launch.target?.mathGraph ?? MathGraph()
-        selected = graph.layers.last?.id
+        // A search route validates this ID against the target snapshot. Never
+        // replace a specific source with the last layer merely because it moved.
+        selected = launch.sourceLayer ?? graph.layers.last?.id
         world = launch.target?.frame
         if world == nil && (launch.assistant || launch.initial != nil || !launch.formula.isEmpty) {
             placeDefault(size)

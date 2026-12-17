@@ -137,7 +137,7 @@ enum TutorHandout {
 
 extension CanvasController {
     func addHandout(_ items: [BoardBlock], beside anchor: CGRect?) throws {
-        guard ready, !isFocused, items.allSatisfy({ item in !blocks.contains(where: { $0.id == item.id }) }) else {
+        guard ready, !isFocused else {
             throw TutorError("请回到原画板再加入讲义。")
         }
         let near = anchor.map { CGPoint(x: $0.maxX + 28, y: $0.minY) }
@@ -155,9 +155,7 @@ extension CanvasController {
             else { obstacles.append(ink.bounds) }
         }
         let arranged = try TutorHandout.layout(items, near: near, occupied: obstacles)
-        undoManager?.beginUndoGrouping()
-        defer { undoManager?.endUndoGrouping() }
-        for block in arranged { change(block.id, to: block) }
+        try applyNotebookEdit(adding: arranged)
         if let top = arranged.first {
             go(to: CGPoint(x: top.frame.midX, y: top.frame.minY + visible.height * 0.36))
         }
