@@ -10,6 +10,7 @@ team=$2 build=$3 archive=$4
 [[ $team =~ ^[A-Z0-9]{10}$ && $build =~ ^[1-9][0-9]{0,8}$ && $archive == /*.xcarchive && ! -e $archive && ! -L $archive ]] || exit 2
 [[ -d $(dirname "$archive") && -w $(dirname "$archive") ]] || exit 2
 cd "$(dirname "$0")/.."
+source_revision=$(bash ci/source-revision.sh)
 xcode_major=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 [[ $xcode_major =~ ^[0-9]+$ && ${sdk%%.*} =~ ^[0-9]+$ && $xcode_major -ge 26 && ${sdk%%.*} -ge 26 ]] || exit 2
@@ -31,7 +32,7 @@ if [[ -f Podfile.lock ]]; then ditto Podfile.lock "$work/device/Podfile.lock"; f
 )
 xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$work/DerivedData" \
-  "DEVELOPMENT_TEAM=$team" "CURRENT_PROJECT_VERSION=$build" CODE_SIGN_STYLE=Automatic \
+  "DEVELOPMENT_TEAM=$team" "CURRENT_PROJECT_VERSION=$build" "GOODNOTEBILITY_SOURCE_SHA=$source_revision" CODE_SIGN_STYLE=Automatic \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STORE_LOCAL_FIRST' archive
 /usr/bin/codesign --verify --strict --deep "$archive/Products/Applications/MilesWrite.app"
 echo 'Local archive only. Review privacy manifests and validate with Xcode Organizer; nothing was uploaded.'

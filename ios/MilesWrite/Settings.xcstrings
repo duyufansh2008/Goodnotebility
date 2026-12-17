@@ -1,6 +1,261 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "版本更新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software updates"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本更新"
+          }
+        }
+      }
+    },
+    "当前版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed version"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前版本"
+          }
+        }
+      }
+    },
+    "最新正式版": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest public release"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新正式版"
+          }
+        }
+      }
+    },
+    "相差的已合并 PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merged PRs not in this build"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相差的已合併 PR"
+          }
+        }
+      }
+    },
+    "版本上次检查": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version checked"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本上次檢查"
+          }
+        }
+      }
+    },
+    "PR 上次核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR count verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 上次核實"
+          }
+        }
+      }
+    },
+    "正在检查更新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for updates"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查更新"
+          }
+        }
+      }
+    },
+    "检查更新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查更新"
+          }
+        }
+      }
+    },
+    "在 GitHub 查看发布说明": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release notes on GitHub"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 查看發佈說明"
+          }
+        }
+      }
+    },
+    "刚检查过或 GitHub 暂时限制请求，请稍后刷新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently checked or temporarily rate limited by GitHub. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剛檢查過或 GitHub 暫時限制請求，請稍後重新整理。"
+          }
+        }
+      }
+    },
+    "合并记录暂未核实，不显示估算值。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The merge history could not be verified. No estimate is shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫未能核實合併紀錄，不顯示估算值。"
+          }
+        }
+      }
+    },
+    "暂时无法连接 GitHub；已有数据是上次成功检查的结果。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t check GitHub. Any figures shown are from the last successful check."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法連接 GitHub。顯示的資料來自上次成功檢查。"
+          }
+        }
+      }
+    },
+    "此安装包没有可核实的源提交，因此不推算 PR 数量。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build has no verified source revision, so its PR count is unknown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個安裝版本沒有可核實的來源提交，因此不推算 PR 數量。"
+          }
+        }
+      }
+    },
+    "当前安装版本高于最新正式版，不比较 PR 数量。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installed version is newer than the public release. PR counts aren’t compared."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前安裝的版本高於最新正式版，不比較 PR 數量。"
+          }
+        }
+      }
+    },
+    "只统计最新正式版包含、此安装包尚未包含的已合并 PR。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Counts merged pull requests in the public release that are missing from this build."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只計算最新正式版包含、此安裝版本尚未包含的已合併 PR。"
+          }
+        }
+      }
+    },
     "在题目本的复习卡点「回到原题」，看原笔记里的上下文。看完点「返回刚才的题卡」继续复习。": {
       "extractionState": "manual",
       "localizations": {
