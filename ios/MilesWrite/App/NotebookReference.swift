@@ -49,6 +49,48 @@ final class NotebookWindowWorkset {
         init(_ key: Key, _ contents: Contents) { self.key = key; self.contents = contents }
     }
 
+    typealias Loaded = (board: Board?, whiteboard: UIImage?)
+    /// One bounded shared request at a time. Work for another revision is
+    /// permitted independently instead of blocking behind this request.
+    @MainActor
+    final class Read {
+        let key: Key
+        let task: Task<Loaded, Error>
+        fileprivate var users = Set<UUID>()
+
+        init(key: Key, operation: @escaping @Sendable () throws -> Loaded) {
+            self.key = key
+            task = Task.detached(priority: .utility, operation: operation)
+        }
+    }
+
+    struct Lease: Sendable {
+        let read: Read
+        fileprivate let id: UUID
+    }
+
+    private var sharedRead: Read?
+
+    func acquire(_ key: Key, operation: @escaping @Sendable () throws -> Loaded) -> Lease {
+        let read: Read
+        if let existing = sharedRead, existing.key == key {
+            read = existing
+        } else {
+            read = Read(key: key, operation: operation)
+            if sharedRead == nil { sharedRead = read }
+        }
+        let id = UUID()
+        read.users.insert(id)
+        return Lease(read: read, id: id)
+    }
+
+    func release(_ lease: Lease) {
+        let read = lease.read
+        guard read.users.remove(lease.id) != nil, read.users.isEmpty else { return }
+        read.task.cancel()
+        if sharedRead === read { sharedRead = nil }
+    }
+
     // Only active reader views own render plans. The process does not retain an
     // unused grouped index or a rendered bitmap, regardless of notebook size.
     private(set) weak var lastPlan: Plan?
@@ -59,6 +101,8 @@ final class NotebookWindowWorkset {
         epoch = UUID()
         seed = nil
         lastPlan = nil
+        sharedRead?.task.cancel()
+        sharedRead = nil
     }
 
     /// One small, immutable, copy-on-write seed. The serialized limit bounds
@@ -70,6 +114,8 @@ final class NotebookWindowWorkset {
               (files.suffix?.size ?? 0) <= maxBase - base.size,
               scene.blocks.count <= 256, scene.inkGroups.count <= 2048,
               (scene.pages?.sheets.count ?? 0) <= 1024 else { return false }
+        // Preserve app performance on busy/low-memory devices, and never
+        // retain multiple over-budget versions through the editor offer path.
         var remaining = 32 * 1024 * 1024
         for block in scene.blocks {
             guard block.kind != .video, block.kind != .recording else { return false }
@@ -94,7 +140,11 @@ final class NotebookWindowWorkset {
         }
         if let key = seed?.key, !allowed(key) { seed = nil }
         if let key = lastPlan?.key, !allowed(key) { lastPlan = nil }
-        // In-flight publication separately re-resolves the route after awaiting.
+        if let read = sharedRead, !allowed(read.key) {
+            read.task.cancel()
+            sharedRead = nil
+        }
+        // Each window also re-resolves its route after awaiting.
     }
 
     /// Capture this particular authorized session, not whichever account happens
@@ -287,7 +337,7 @@ private struct NotebookReferenceReader: View {
             // A seed is only ever used to draw a read-only reference, never to
             // restore, save, export or sync the primary editor.
             let seed = repository.saved(key)
-            let read = Task.detached(priority: .utility) { () throws -> (Board?, UIImage?) in
+            let lease = repository.acquire(key) {
                 try Task.checkCancellation()
                 var scene = try seed ?? store.load()
                 try Task.checkCancellation()
@@ -299,9 +349,12 @@ private struct NotebookReferenceReader: View {
                 }
                 return (scene, nil)
             }
+            defer { repository.release(lease) }
             let (scene, whiteboard) = try await withTaskCancellationHandler {
-                try await read.value
-            } onCancel: { read.cancel() }
+                try await lease.read.task.value
+            } onCancel: {
+                Task { @MainActor in repository.release(lease) }
+            }
             guard current() else { return }
             // A peer may have completed this revision while we were on the disk path.
             if let shared = repository.plan(key) { install(shared); return }

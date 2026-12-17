@@ -39,6 +39,35 @@ final class NativeServicesTests: XCTestCase {
     }
 
     @MainActor
+    func testNotebookWindowConcurrentReadersShareOneCancelableLease() async throws {
+        let id = UUID()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(root: directory)
+        let account = CloudAccount()
+        let route = NotebookReferenceRoute(id, library: library, account: account)
+        let key = NotebookWindowWorkset.Key(route: route, url: URL(fileURLWithPath: "/fixture/win.mwpk"),
+                                            files: .init(base: nil, suffix: nil))
+        let cache = NotebookWindowWorkset()
+        let original = cache.acquire(key) { (Board(), nil) }
+        let sibling = cache.acquire(key) { throw CocoaError(.fileReadCorruptFile) }
+        XCTAssertTrue(original.read === sibling.read)
+        cache.release(original)
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        let result = try await sibling.read.task.value
+        XCTAssertNotNil(result.board)
+        cache.release(original) // Cancellation and deferred cleanup can both run.
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        cache.release(sibling)
+        XCTAssertTrue(sibling.read.task.isCancelled)
+        let next = cache.acquire(key) { (Board(), nil) }
+        XCTAssertFalse(next.read === sibling.read)
+        cache.reset()
+        XCTAssertTrue(next.read.task.isCancelled)
+        cache.release(next)
+    }
+
+    @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
