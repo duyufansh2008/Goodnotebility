@@ -1,4 +1,6 @@
+import CoreTransferable
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 
 private func fileLabel(_ key: String) -> String {
@@ -43,6 +45,25 @@ extension WritingDesk {
         .accessibilityAction(.escape) { filesOpen = false }
     }
 
+    // Authorize the same source again when a receiver actually requests bytes;
+    // exporting should never open a closed notebook or build a notebook archive.
+    private func originalHandout(_ pdf: BoardBlock) -> OriginalHandoutTransfer? {
+        guard board.ready, !account.workspaceLocked, library.current.id == book.id,
+              pdf.kind == .pdf, let original = pdf.data, !original.isEmpty,
+              original.count <= Documents.maxBytes, DroppedAttachment.hasPDFHeader(original) else { return nil }
+        let id = pdf.id, notebook = book.id, directory = book.directory
+        let workspace = library.workspace, generation = account.generation
+        let filename = DroppedAttachment.filename(pdf.title, ext: "pdf")
+        return OriginalHandoutTransfer(filename: filename) { [weak account = account, weak library = library, weak board = board] in
+            guard let account, let library, let board, board.ready, !account.workspaceLocked,
+                  account.generation == generation, library.workspace == workspace,
+                  library.current.id == notebook, library.current.directory == directory,
+                  board.blocks.contains(where: { $0.id == id && $0.kind == .pdf && $0.data == original })
+            else { throw CancellationError() }
+            return original
+        }
+    }
+
     @ViewBuilder private var fileGlass: some View {
         let rounded = RoundedRectangle(cornerRadius: 24, style: .continuous)
         if #available(iOS 26, *), !lowPower {
@@ -82,10 +103,20 @@ extension WritingDesk {
                     sharePDF()
                 }
             }
-            fileAction("导入本机文件", "square.and.arrow.up") {
+            let generation = account.generation
+            fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up") {
                 filesOpen = false
                 panel = .importFile
             }
+            .modifier(AttachmentDropTarget(canAccept: {
+                filesOpen && !showLibrary && !busy && board.ready && staged == nil && importedPDFChoice == nil &&
+                    panel == nil && !pickingPhoto && library.current.directory == book.directory && importStillCurrent(generation)
+            }, receive: { attachment, name in
+                try stageDocument(attachment.block(named: name))
+                filesOpen = false
+            }, issue: { board.issue = $0 }))
+            .id(generation)
+            .id(book.id)
             .accessibilityIdentifier("file-import")
             fileAction("导入图片", "photo.on.rectangle") {
                 filesOpen = false
@@ -142,6 +173,16 @@ extension WritingDesk {
                     share("pdf") { try Documents.annotatedPDF(pdf, drawing: scene.drawing, above: above) }
                 }
                 .accessibilityIdentifier("file-export-pdf")
+                if let original = originalHandout(pdf) {
+                    let label = fileLabel("分享或拖出原始 PDF（不含笔记批注）")
+                    ShareLink(item: original, preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
+                        fileLabelRow(label, "doc")
+                    }
+                    .buttonStyle(FileRowStyle())
+                    .draggable(original) { Label(original.filename, systemImage: "doc") }
+                    .accessibilityIdentifier("file-original-pdf-transfer")
+                    .disabled(busy)
+                }
             }
 
             if board.allBlocks.contains(where: { $0.recording != nil }) {
@@ -281,5 +322,63 @@ private struct FileRowStyle: ButtonStyle {
         configuration.label
             .background(Color.primary.opacity(configuration.isPressed ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 16))
             .hoverEffect(.highlight)
+    }
+}
+
+// Unlike dropDestination(for:), this gate counts providers and checks the current
+// desk before loading anything. Hover never reads data or acts as consent.
+private struct AttachmentDropTarget: ViewModifier {
+    let canAccept: @MainActor () -> Bool
+    let receive: @MainActor (DroppedAttachment, String?) throws -> Void
+    let issue: @MainActor (String) -> Void
+    @State private var targeted = false
+    @State private var ticket: UUID?
+    @State private var loading: Progress?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if ticket != nil {
+                    ProgressView().controlSize(.small).padding(.trailing, 6)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .onDrop(of: [UTType.pdf, .image], isTargeted: $targeted) { providers in
+                guard canAccept(), ticket == nil else { return false }
+                guard providers.count == 1, let provider = providers.first else {
+                    issue(fileLabel("请一次拖入一个 PDF 或一张图片。"))
+                    return false
+                }
+                let id = UUID(), name = provider.suggestedName
+                ticket = id
+                loading = provider.loadTransferable(type: DroppedAttachment.self) { result in
+                    Task { @MainActor in
+                        guard ticket == id else { return }
+                        ticket = nil
+                        loading = nil
+                        guard canAccept() else { return }
+                        switch result {
+                        case let .success(attachment):
+                            do { try receive(attachment, name) }
+                            catch { issue(error.localizedDescription) }
+                        case let .failure(error):
+                            guard !(error is CancellationError) else { return }
+                            issue(fileLabel("无法拖入该文件。请改用文件选择器。"))
+                        }
+                    }
+                }
+                return true
+            }
+            .onDisappear {
+                ticket = nil
+                loading?.cancel()
+                loading = nil
+            }
     }
 }
