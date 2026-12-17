@@ -906,3 +906,45 @@ extension CloudTests {
         XCTAssertEqual(a.merkle?.root,b.merkle?.root)
     }
 }
+
+extension CloudTests {
+    @MainActor
+    func testTutorPermissionUsesWorkspaceReceiverAndActualScope() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let permissions = TutorPermissions(defaults: defaults)
+        var prompts: [TutorDisclosure] = []
+        var transmissions = 0
+        func send(_ scope: String, _ receiver: String, _ categories: TutorDisclosure, allow: Bool = true) async throws {
+            try await permissions.authorize(categories, scope: scope, receiver: receiver, label: receiver,
+                                             validate: {}, prompt: { _, delta in prompts.append(delta); return allow })
+            transmissions += 1
+        }
+        let endpoint = "https://fixture.example/v1"
+        do { try await send("guest", endpoint, .question, allow: false); XCTFail("Denied payload was sent") }
+        catch { XCTAssertEqual(transmissions, 0) }
+        try await send("guest", endpoint, .question)
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts, [.question, .question])
+        try await send("guest", endpoint, [.question, .materials])
+        XCTAssertEqual(prompts.last, .materials)
+        XCTAssertFalse(permissions.permits(.question, scope: "other", receiver: endpoint))
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: "https://another.example"))
+        permissions.revoke("guest")
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: endpoint))
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts.count, 4)
+        XCTAssertEqual(transmissions, 4)
+    }
+
+    @MainActor
+    func testTutorDisclosureSeparatesNamingMaterialsAndRecording() {
+        XCTAssertEqual(TutorDisclosure.content(["question":"abc"], naming: false), .question)
+        XCTAssertEqual(TutorDisclosure.content(["context":"abc","pages":["sample"]], naming: true), [.naming, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["recordingSummary":true,"study":"fixture"], naming: false), .transcript)
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"pdf"]]]], naming: false), [.question, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"recording"]]]], naming: false),
+                       [.question, .materials, .transcript])
+    }
+}

@@ -12,6 +12,7 @@ struct MilesWriteApp: App {
     @StateObject private var account = CloudAccount()
     @State private var target: Destination?
     @State private var showLibrary = true
+    @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
 
     init() {
         DeviceEvents.record(.launch)
@@ -32,6 +33,8 @@ struct MilesWriteApp: App {
         }
     }
 
+    @Environment(\.openURL) private var openURL
+
     private var mainDesk: some View {
         WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
             .id(library.canvasID)
@@ -45,6 +48,15 @@ struct MilesWriteApp: App {
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("知道了") {}
             } message: { Text(library.problem ?? "") }
+            .alert("本机笔记与隐私", isPresented: Binding(get: { !privacyNoticeSeen }, set: { if !$0 { privacyNoticeSeen = true } })) {
+                Button("开始使用", role: .cancel) { privacyNoticeSeen = true }
+                Button("隐私权政策") {
+                    privacyNoticeSeen = true
+                    openURL(URL(string: "https://miles.bar/write/Privacy")!)
+                }
+            } message: {
+                Text("无需登录即可写笔记。如果提供云端同步，你可以选择是否开启。发给外部 AI 前会说明并征求同意。")
+            }
             .task {
                 try? await account.refresh()
                 if !Task.isCancelled { StudyAccess.shared.ready = true }
