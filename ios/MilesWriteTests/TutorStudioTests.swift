@@ -25,6 +25,38 @@ final class TutorStudioTests: XCTestCase {
         XCTAssertThrowsError(try TutorHandout.layout([items[0], items[0]], near: .zero, occupied: []))
     }
 
+    @MainActor
+    func testBoundedReviewSourcesAndPagePlacement() throws {
+        let sheet = CGRect(x: 0, y: 1104, width: 768, height: 1086)
+        let box = CGRect(x: 25, y: 1125, width: 320, height: 88)
+        let notes = (0..<30).map { index in
+            BoardBlock(id: "note-\(index)", kind: .text, frame: box, text: "Supply: units offered for sale")
+        }
+        var executable = notes[0]; executable.id = "exercise"; executable.exerciseCode = "example"
+        var offPage = notes[0]; offPage.id = "other"; offPage.frame.origin.y = 20
+        var attachment = notes[0]; attachment.id = "file"; attachment.kind = .pdf
+        let sourceBlocks = [executable, offPage, attachment] + notes
+        let options = TutorStudySource.choices(in: sourceBlocks, visible: sheet, paper: sheet)
+        XCTAssertEqual(options.map(\.id), Array(notes.prefix(24)).map(\.id))
+        let session = TutorStudySession(generation: 1, workspace: "fixture", book: UUID(),
+            surface: .init(canvas: "canvas", pageID: UUID(), paper: sheet), sources: options)
+        let selection = Array(options.prefix(3))
+        XCTAssertTrue(session.valid(selection, in: notes))
+        XCTAssertFalse(session.valid(Array(options.prefix(4)), in: notes))
+        XCTAssertFalse(session.valid([options[0], options[0]], in: notes))
+        var changed = notes; changed[0].text = "Replaced"
+        XCTAssertFalse(session.valid(selection, in: changed))
+        changed = notes; changed[0].frame = offPage.frame
+        XCTAssertFalse(session.valid(selection, in: changed))
+        let card = TutorStudyCard(options[0], number: 1)
+        XCTAssertTrue(card.citation.hasPrefix("[1]"))
+        XCTAssertTrue(card.question.contains("Supply"))
+        XCTAssertFalse(card.question.contains("offered"))
+        let placed = try TutorHandout.layout([notes[0]], near: .zero, occupied: [box], within: sheet)
+        XCTAssertTrue(sheet.contains(try XCTUnwrap(placed.first).frame))
+        XCTAssertThrowsError(try TutorHandout.layout([notes[0]], near: .zero, occupied: [sheet], within: sheet))
+    }
+
     func testGraphPreservesFunctionAndRegeneratesGeometry() throws {
         var plot = try XCTUnwrap(TutorPlot.detect(in: "## Compare\ny=x^2\ny=x"))
         let first = try plot.geometry()
