@@ -189,10 +189,14 @@ extension BoardSearchIndex {
         }
         if index { try requireInkEngine() }
         if ["small", "medium"].contains(mode), review || missing || legacy,
-           let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing),
-           let value = try? engine.readLine(image) {
-            add(value.text)
-            result.variants.append(contentsOf: value.alternatives)
+           let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing) {
+            // A cold indexed pass cannot commit a system-only fallback under a
+            // Paddle fingerprint if its installed files have disappeared.
+            if index { try engine.restoreIfNeeded() }
+            if let value = try? engine.readLine(image) {
+                add(value.text)
+                result.variants.append(contentsOf: value.alternatives)
+            }
         }
         if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
             (mode == "vision" && (review || missing)) {
@@ -210,7 +214,8 @@ extension BoardSearchIndex {
         guard !selected.strokes.isEmpty else { return [] }
         try SearchModel.checkPower()
         manualRequests += 1
-        defer { manualRequests -= 1 }
+        beginRuntime(.ocr)
+        defer { manualRequests -= 1; endRuntime(.ocr) }
         let hints = try InkCorrections.load(book)
         let language = InkOptions.language(book)
         var rows = [[String]]()

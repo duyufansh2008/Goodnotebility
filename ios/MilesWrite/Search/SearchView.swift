@@ -49,7 +49,6 @@ struct BoardSearch: View {
     @ObservedObject private var documents = DocumentOCR.shared
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @AppStorage("lowPower") private var lowPower = false
-    @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
     @State private var engineError: String?
     @State private var query = ""
@@ -58,11 +57,6 @@ struct BoardSearch: View {
     @State private var incomplete = false
     @State private var opening: UUID?
     @State private var revision = 0
-
-    private static var restrictedByOS: Bool {
-        let process = ProcessInfo.processInfo
-        return process.isLowPowerModeEnabled || [.serious, .critical].contains(process.thermalState)
-    }
 
     private struct Request: Equatable {
         let text: String
@@ -78,10 +72,10 @@ struct BoardSearch: View {
     }
     private var request: Request {
         Request(text: query, semantic: semantic, recognize: recognize, active: phase == .active,
-                paused: restricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
+                paused: scheduler.systemRestricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
                 area: area, source: source, images: images)
     }
-    private var enabled: Bool { (recognize || images) && !restricted && !lowPower }
+    private var enabled: Bool { (recognize || images) && !scheduler.systemRestricted && !lowPower }
 
     var body: some View {
         NavigationStack {
@@ -173,12 +167,6 @@ struct BoardSearch: View {
                         .navigationTitle("搜索设置")
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
                 }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                restricted = Self.restrictedByOS
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
-                restricted = Self.restrictedByOS
             }
             .task(id: opening) {
                 guard let opening, let row = hits.first(where: { $0.id == opening }) else { return }
