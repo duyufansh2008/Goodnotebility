@@ -1,0 +1,102 @@
+"""Offline tests for CLI routing/evidence, not a substitute for XCTest or an Apple SDK."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+CI = Path(__file__).resolve().parent
+
+
+class TestLanes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        ci = self.root / "ios/ci"
+        ci.mkdir(parents=True)
+        shutil.copy2(CI / "test.sh", ci)
+        self.trace = self.root / "args"
+        self.output = self.root / "outputs"
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                        GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace),
+                        GITHUB_REPOSITORY="test/app", COMMIT="a" * 40)
+        self.stub("git", '''printf '%s\\n' "$COMMIT"''')
+        self.stub("xcrun", '''case "$1 $2" in
+"simctl list") printf '%s\\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-17-9":[{"name":"iPad","udid":"old"}],"com.apple.CoreSimulator.SimRuntime.iOS-17-10":[{"name":"iPad","udid":"preferred"}]}}';;
+"xcresulttool get") printf '{"result":"Passed","failedTests":0,"passedTests":%s}\\n' "${PASSES:-10}";;
+*) echo "unexpected: $*" >&2; exit 9;;
+esac''')
+        self.stub("xcodebuild", '''printf '%s\\n' "$@" > "$TRACE"
+echo "build evidence"
+exit "${BUILD_EXIT:-0}"''')
+
+    def stub(self, name, shell):
+        p = self.root / name
+        p.write_text("#!/bin/sh\nset -eu\n" + shell + "\n")
+        p.chmod(0o755)
+
+    def call(self, script, *args, **env):
+        return subprocess.run([str(script), *args], cwd=self.root, env={**self.env, **env},
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def lane(self, name, **env):
+        return self.call(self.root / "ios/ci/test.sh", name, **env)
+
+    def test_smoke_uses_real_current_selectors_without_ui_tour(self):
+        run = self.lane("smoke")
+        self.assertEqual(run.returncode, 0, run.stdout)
+        args = self.trace.read_text().splitlines()
+        self.assertIn("platform=iOS Simulator,id=preferred", args)
+        selectors = [arg for arg in args if arg.startswith("-only-testing:")]
+        self.assertEqual(len(set(selectors)), 10)
+        for selector in selectors:
+            target, suite, method = selector.removeprefix("-only-testing:").split("/")
+            self.assertEqual(target, "MilesWriteTests")
+            self.assertIn(f"func {method}(", (CI.parent / target / f"{suite}.swift").read_text())
+
+    def test_missing_tests_and_build_failure_cannot_turn_green(self):
+        for count in ["0", "9"]:
+            self.assertNotEqual(self.lane("smoke", PASSES=count).returncode, 0)
+        self.assertNotEqual(self.lane("full", PASSES="0").returncode, 0)
+        run = self.lane("full", BUILD_EXIT="65")
+        self.assertEqual(run.returncode, 65)
+        out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
+        self.assertIn("build evidence", (self.root / out / "xcodebuild.log").read_text())
+
+    def test_full_has_no_selectors_and_invalid_mode_fails(self):
+        self.assertEqual(self.lane("full", PASSES="100").returncode, 0)
+        self.assertNotIn("-only-testing", self.trace.read_text())
+        self.assertNotEqual(self.lane("unknown").returncode, 0)
+
+    def test_tag_requires_same_sha_trusted_main_and_executed_full_step(self):
+        run = {"id": 7, "run_attempt": 2, "head_branch": "main", "head_sha": self.env["COMMIT"],
+               "event": "push", "conclusion": "success", "head_repository": {"full_name": "test/app"}}
+        step = {"name": "Record verified full iPad XCTest", "conclusion": "success"}
+        job = {"name": "simulator", "conclusion": "success", "steps": [step]}
+        self.stub("gh", '''case "$2" in
+"repos/test/app/actions/workflows/ios.yml/runs?"*) printf '%s' "$RUNS";;
+"repos/test/app/actions/runs/7/attempts/2/jobs?per_page=100") printf '%s' "$JOBS";;
+*) exit 1;;
+esac''')
+        for candidate, result, expected in [
+            (run, job, "7"), ({**run, "head_sha": "b" * 40}, job, ""),
+            ({**run, "event": "pull_request"}, job, ""), ({**run, "head_branch": "topic"}, job, ""),
+            ({**run, "head_repository": {"full_name": "fork/app"}}, job, ""),
+            (run, {**job, "steps": [{**step, "conclusion": "skipped"}]}, ""),
+            (run, {**job, "conclusion": "failure"}, ""), (run, {**job, "steps": []}, ""),
+        ]:
+            with self.subTest(candidate=candidate, result=result):
+                proof = self.call(CI / "main-test-proof.sh", RUNS=json.dumps({"workflow_runs": [candidate]}),
+                                  JOBS=json.dumps({"jobs": [result]}))
+                self.assertEqual(proof.returncode, 0, proof.stdout)
+                self.assertEqual(self.output.read_text().splitlines()[-1], f"run={expected}")
+        self.stub("gh", "exit 1")
+        self.assertEqual(self.call(CI / "main-test-proof.sh").returncode, 0)
+        self.assertEqual(self.output.read_text().splitlines()[-1], "run=")
+
+
+if __name__ == "__main__":
+    unittest.main()

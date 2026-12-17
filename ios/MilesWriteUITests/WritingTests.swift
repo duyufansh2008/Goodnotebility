@@ -15,10 +15,7 @@ final class WritingTests: XCTestCase {
         if !pencil.isSelected { pencil.tap() }
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
-        let palette = XCTAttachment(screenshot: app.screenshot())
-        palette.name = "Brush palette"
-        palette.lifetime = .keepAlways
-        add(palette)
+        attachPreview(app, "Brush palette")
         XCTAssertTrue(finger.waitForExistence(timeout: 6), app.debugDescription)
         if (finger.value as? String) == "1" { pencil.tap() }
         else { finger.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap() }
@@ -32,10 +29,7 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(ink.value as? String, "1")
         let undo = app.buttons["undo-action"].firstMatch
         XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        let written = XCTAttachment(screenshot: app.screenshot())
-        written.name = "Stroke"
-        written.lifetime = .keepAlways
-        add(written)
+        attachPreview(app, "Stroke")
         undo.tap()
         XCTAssertEqual(ink.value as? String, "0", app.debugDescription)
         let redo = app.buttons["redo-action"].firstMatch
@@ -163,10 +157,7 @@ extension WritingTests {
         app.buttons["橡皮"].firstMatch.tap()
         drag(.init(dx: 0.62, dy: 0.1), .init(dx: 0.62, dy: 0.9))
         inkCount(1)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Handwriting eraser"
-        shot.lifetime = .keepAlways
-        add(shot)
+        attachPreview(app, "Handwriting eraser")
         app.buttons["书写"].firstMatch.tap()
         drag(.init(dx: 0.52, dy: 0.5), .init(dx: 0.72, dy: 0.5))
         inkCount(2)
@@ -195,18 +186,12 @@ extension WritingTests {
         tidy.tap()
         let accept = app.buttons["graph-sketch-apply"].firstMatch
         XCTAssertTrue(accept.waitForExistence(timeout: 8))
-        let recognition = XCTAttachment(screenshot: app.screenshot())
-        recognition.name = "Recognized sketch"
-        recognition.lifetime = .keepAlways
-        add(recognition)
+        attachPreview(app, "Recognized sketch")
         let trace = app.buttons["沿稿描点"].firstMatch
         XCTAssertTrue(trace.waitForExistence(timeout: 5))
         trace.tap()
         XCTAssertTrue(app.buttons["24"].firstMatch.waitForExistence(timeout: 5))
-        let sampling = XCTAttachment(screenshot: app.screenshot())
-        sampling.name = "Traced sketch"
-        sampling.lifetime = .keepAlways
-        add(sampling)
+        attachPreview(app, "Traced sketch")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
@@ -236,17 +221,11 @@ extension WritingTests {
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.54))
         let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
         a.press(forDuration: 0.1, thenDragTo: b)
-        let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = "Graphs"
-        capture.lifetime = .keepAlways
-        add(capture)
+        attachPreview(app, "Graphs")
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         func captureBoard(_ name: String) {
-            let image = XCTAttachment(screenshot: app.screenshot())
-            image.name = name
-            image.lifetime = .keepAlways
-            add(image)
+            attachPreview(app, name)
         }
         captureBoard("Graph on board")
         let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
