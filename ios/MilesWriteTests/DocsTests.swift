@@ -626,6 +626,33 @@ extension DocsTests {
     }
 
     @MainActor
+    func testVisiblePDFLevelBorrowsOnlyTheBestMatchingRaster() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let first = renderer.image { _ in }
+        let second = renderer.image { _ in }
+        let doc = PDFRasterCache.Source(block: "a", bytes: Data([1]))
+        let revised = PDFRasterCache.Source(block: "a", bytes: Data([2]))
+        let other = PDFRasterCache.Source(block: "b", bytes: Data([1]))
+        let ink = Data([42])
+        var cache = PDFRasterCache()
+        cache.insert(second, page: 4, edge: 512, ink: ink, document: doc)
+        cache.insert(first, page: 4, edge: 128, ink: ink, document: doc)
+        let before = cache.cost
+        let fallback = try XCTUnwrap(cache.visibleLevel(page: 4, edge: 2048, ink: ink, document: doc))
+        XCTAssertEqual(fallback.edge, 512)
+        XCTAssertTrue(fallback.image === second)
+        XCTAssertTrue(cache.visibleLevel(page: 4, edge: 512, ink: ink, document: doc)?.image === second)
+        XCTAssertTrue(cache.visibleLevel(page: 4, edge: 256, ink: ink, document: doc)?.image === first)
+        XCTAssertNil(cache.visibleLevel(page: 4, edge: 64, ink: ink, document: doc))
+        XCTAssertNil(cache.visibleLevel(page: 3, edge: 2048, ink: ink, document: doc))
+        XCTAssertNil(cache.visibleLevel(page: 4, edge: 2048, ink: nil, document: doc))
+        XCTAssertNil(cache.visibleLevel(page: 4, edge: 2048, ink: ink, document: revised))
+        XCTAssertNil(cache.visibleLevel(page: 4, edge: 2048, ink: ink, document: other))
+        XCTAssertNil(cache.image(page: 4, edge: 2048, ink: ink, document: doc))
+        XCTAssertEqual(cache.cost, before)
+    }
+
+    @MainActor
     func testPagedExportWritesSamePageGeometryAndSearchableTextDirectlyToFile() throws {
         let original = CGRect(x: 0, y: 0, width: 200, height: 300)
         let source = UIGraphicsPDFRenderer(bounds: original).pdfData { target in
