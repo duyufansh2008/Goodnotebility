@@ -82,6 +82,8 @@ app_version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
 [[ -n "$app_version" ]]
 expect_plist "$widget/Info.plist" CFBundleShortVersionString "$app_version"
 [[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]]
+math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
+[[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]]
 [[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]]
 # Calculate the matching digest before publishing either output.
 mv "$work/package.ipa" "$work/$artifact"

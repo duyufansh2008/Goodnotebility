@@ -10,6 +10,12 @@ final class WritingTests: XCTestCase {
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
         create.tap()
+        // The shelf creates paged paper, whose minimum zoom is fit-to-width.
+        // This case specifically exercises the infinite board at 13%.
+        let whiteboard = app.buttons.matching(NSPredicate(format: "label == %@", "白板")).firstMatch
+        XCTAssertTrue(whiteboard.waitForExistence(timeout: 10))
+        whiteboard.tap()
+        XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }

@@ -245,6 +245,12 @@ extension Documents {
         }
     }
 
+    static func tutorTransform(page: Int, in item: BoardBlock) -> CGAffineTransform? {
+        guard let layout = try? PageLayout(item), let frame = layout.frames.first(where: { $0.index == page }),
+              let transform = try? layout.worldToPage(page,frame.rect) else { return nil }
+        return transform.inverted()
+    }
+
     static func annotationBounds(_ bounds: CGRect, page: Int, in item: BoardBlock) -> CGRect? {
         guard let layout = try? PageLayout(item), let frame = layout.frames.first(where: { $0.index == page }),
               let transform = try? layout.worldToPage(page, frame.rect) else { return nil }

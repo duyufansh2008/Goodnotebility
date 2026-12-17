@@ -140,7 +140,7 @@ struct WritingDesk: View {
     @GestureState var toolbarDrag: DragGesture.Value?
     @State var showSettings = false
     @State var accountSettings = false
-    @State var tutorPlacement = 0
+    @State var tutorCollapsed = false
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
@@ -177,7 +177,7 @@ struct WritingDesk: View {
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
     @State var placementPoint: CGPoint?
-    @State var tutorAnchor: CGPoint?
+    @AppStorage("wideTutorPanel") var tutorWide = false
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
