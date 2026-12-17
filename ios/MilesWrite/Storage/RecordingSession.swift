@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVFoundation
 import PencilKit
 
@@ -179,7 +180,22 @@ final class RecordingSession: ObservableObject {
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
     }
     @Published var dictating = false
-    var locked: Bool { dictating || capturing || preparing || !busy.isEmpty }
+    var locked: Bool { Self.isLocked(dictating: dictating, capturing: capturing, preparing: preparing, busy: busy) }
+
+    // Publish only changes to the actual lock. The recording clock, caption
+    // updates, and repeated work labels must not invalidate canvas menus.
+    var lockChanges: AnyPublisher<Bool, Never> {
+        $dictating.combineLatest($capturing, $preparing, $busy)
+            .map { state in
+                Self.isLocked(dictating: state.0, capturing: state.1, preparing: state.2, busy: state.3)
+            }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    private nonisolated static func isLocked(dictating: Bool, capturing: Bool, preparing: Bool, busy: String) -> Bool {
+        dictating || capturing || preparing || !busy.isEmpty
+    }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
     var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }

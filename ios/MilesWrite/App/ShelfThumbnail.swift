@@ -9,7 +9,9 @@ actor ShelfThumbnailWorker {
     private final class Entry {
         let version: BoardFileVersion
         let image: UIImage?
-        init(_ version: BoardFileVersion, _ image: UIImage?) {
+        let pagedCover: CGRect?
+        init(_ version: BoardFileVersion, _ image: UIImage?, pagedCover: CGRect?) {
+            self.pagedCover = pagedCover
             self.version = version
             self.image = image
         }
@@ -26,14 +28,25 @@ actor ShelfThumbnailWorker {
         try Task.checkCancellation()
         let version = try BoardFileVersion(book)
         let key = (book.store.url.path + (dark ? "/dark" : "/light")) as NSString
-        if let entry = entries.object(forKey: key), entry.version == version { return entry.image }
+        if let entry = entries.object(forKey: key) {
+            if entry.version == version { return entry.image }
+            if let cover = entry.pagedCover, let rendered = entry.image, ShelfCheckpoint.withinBudget(version),
+               NotebookChangeSet.Ledger.shared.unchanged(.pagedCover(cover), book: book,
+                   from: entry.version.journalFiles, through: version.journalFiles),
+               try BoardFileVersion(book) == version {
+                let cost = rendered.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
+                entries.setObject(Entry(version, rendered, pagedCover: cover), forKey: key, cost: cost)
+                return rendered
+            }
+        }
+        var cover: CGRect?
         let image = try autoreleasepool {
-            try ShelfCheckpoint.image(book.store, version: version, dark: dark)
+            try ShelfCheckpoint.image(book.store, version: version, dark: dark) { cover = $0 }
         }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { throw CancellationError() }
         let cost = (image?.cgImage).map { $0.bytesPerRow * $0.height } ?? 1
-        entries.setObject(Entry(version, image), forKey: key, cost: cost)
+        entries.setObject(Entry(version, image, pagedCover: cover), forKey: key, cost: cost)
         return image
     }
 
@@ -268,8 +281,13 @@ enum ShelfCheckpoint {
         return data
     }
 
-    static func image(_ store: BoardStore, version: BoardFileVersion, dark: Bool) throws -> UIImage? {
-        guard version.base.size <= UInt64(baseLimit), (version.suffix?.size ?? 0) <= UInt64(journalLimit) else { return nil }
+    static func withinBudget(_ version: BoardFileVersion) -> Bool {
+        version.base.size <= UInt64(baseLimit) && (version.suffix?.size ?? 0) <= UInt64(journalLimit)
+    }
+
+    static func image(_ store: BoardStore, version: BoardFileVersion, dark: Bool,
+                      pagedCover: (CGRect) -> Void = { _ in }) throws -> UIImage? {
+        guard withinBudget(version) else { return nil }
         let data = try read(store.url, bytes: version.base.size, limit: baseLimit)
         let decoder = PropertyListDecoder()
         let base = try decoder.decode(Header.self, from: data)
@@ -291,8 +309,11 @@ enum ShelfCheckpoint {
                 zoom = delta.zoom
             }
         }
-        return try render(base, drawings: drawings, zoom: zoom, center: center, data: data,
-                          dark: dark, localAssetFolder: store.assetFolder)
+        let result = try render(base, drawings: drawings, zoom: zoom, center: center, data: data,
+                                dark: dark, localAssetFolder: store.assetFolder)
+        // A shared attachment is a separate file, not witnessed by the base/suffix pair.
+        if result != nil, base.version == 4, let pages = base.pages { pagedCover(pages.frame(0)) }
+        return result
     }
 
     /// Portable archive only. No BoardStore.load, journal replay, asset folder,

@@ -21279,6 +21279,40 @@
         }
       }
     },
+    "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partially erased strokes can’t be exported as PDF lines. Keep a .mwpk backup to preserve them."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局部擦除後的剩餘筆跡無法轉成 PDF 線條，請保留 .mwpk 原生備份。"
+          }
+        }
+      }
+    },
+    "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PDF does not allow copying. You can still read the original, but you can’t extract or send its pages."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 PDF 不允許複製內容。你仍可閱讀原檔，但無法擷取或傳送頁面。"
+          }
+        }
+      }
+    },
     "文件损坏、加密或格式不匹配。": {
       "extractionState": "manual",
       "localizations": {

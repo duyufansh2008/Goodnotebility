@@ -77,8 +77,14 @@ struct MilesWriteApp: App {
                 iCloudBackup.bind(library, account: account)
                 if old != next { iCloudBackup.saved() }
             }
-            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
-            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.generation) { _, _ in
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
+            .onChange(of: account.workspaceLocked) { _, _ in
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
                 iCloudBackup.didChangeAppleAccount()
             }
@@ -471,22 +477,7 @@ struct WritingDesk: View {
                 }
             }
             .task(id: indexRevision, priority: .utility) {
-                guard indexRevision > 0, !account.workspaceLocked, book.id == library.current.id else { return }
-                let workspace = library.workspace, accountGeneration = account.generation
-                let ticket = await BoardSearchIndex.shared.workspaceEpoch
-                do {
-                    try await Task.sleep(for: .seconds(InkOptions.interval))
-                    guard !account.workspaceLocked, workspace == library.workspace,
-                          accountGeneration == account.generation, book.id == library.current.id else { return }
-                    if phase == .active && spotlightTitles && !account.workspaceLocked {
-                        NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
-                    }
-                    guard phase == .active && (localOCR || imageOCR) && !lowPower && !account.workspaceLocked else { return }
-                    let scope = library.workspace
-                    let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil
-                    await BoardSearchIndex.shared.warm(book, intake: intake, changes: board.durableChanges,
-                                                       workspaceTicket: ticket)
-                } catch {}
+                await refreshSavedNotebookIndex()
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
@@ -509,6 +500,25 @@ struct WritingDesk: View {
             .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
+    }
+
+    private func refreshSavedNotebookIndex() async {
+        guard indexRevision > 0, !account.workspaceLocked, book.id == library.current.id else { return }
+        let workspace = library.workspace
+        let accountGeneration = account.generation
+        let index = BoardSearchIndex.shared
+        let ticket = await index.workspaceEpoch
+        do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
+        guard !account.workspaceLocked, workspace == library.workspace else { return }
+        guard accountGeneration == account.generation, book.id == library.current.id else { return }
+        if phase == .active && spotlightTitles && !account.workspaceLocked {
+            NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
+        }
+        guard phase == .active, localOCR || imageOCR, !lowPower, !account.workspaceLocked else { return }
+        let scope = library.workspace
+        let intake: (scope: String, since: Date)? = QuestionIntake.enabled(scope)
+            ? (scope: scope, since: board.recognizesQuestionsSince) : nil
+        await index.warm(book, intake: intake, changes: board.durableChanges, workspaceTicket: ticket)
     }
 
     private func finishOpen() {
