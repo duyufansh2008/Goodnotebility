@@ -628,9 +628,35 @@ struct PDFRasterCache {
 
     mutating func image(page: Int, edge: CGFloat, ink: Data?, document: Source? = nil) -> UIImage? {
         guard let index = entries.firstIndex(where: { $0.document == document && $0.page == page && $0.edge == edge && $0.ink == ink }) else { return nil }
+        return touch(index).image
+    }
+
+    struct Level {
+        let edge: CGFloat
+        let image: UIImage
+    }
+
+    /// A transient image for a newly visible tile. An exact hit is already final;
+    /// otherwise borrow the sharpest lower level without decoding or allocating.
+    mutating func visibleLevel(page: Int, edge: CGFloat, ink: Data?, document: Source) -> Level? {
+        var best: Int?
+        for index in entries.indices {
+            let entry = entries[index]
+            guard entry.page == page, entry.edge <= edge, entry.document == document,
+                  entry.ink == ink else { continue }
+            if entry.edge == edge { best = index; break }
+            if let best, entry.edge <= entries[best].edge { continue }
+            best = index
+        }
+        guard let best else { return nil }
+        let entry = touch(best)
+        return Level(edge: entry.edge, image: entry.image)
+    }
+
+    private mutating func touch(_ index: Int) -> Entry {
         let entry = entries.remove(at: index)
         entries.append(entry)
-        return entry.image
+        return entry
     }
 
     mutating func insert(_ image: UIImage, page: Int, edge: CGFloat, ink: Data?, document: Source? = nil) {
@@ -672,6 +698,18 @@ actor DocumentRasterizer {
             guard !Task.isCancelled else { return }
             await self?.releasePDF()
         }
+    }
+
+    /// Fast path only for an already identified source. A cold miss must not hash
+    /// or open a potentially large PDF just to look for a temporary placeholder.
+    func visibleLevel(_ block: BoardBlock, edge: CGFloat) -> PDFRasterCache.Level? {
+        guard !Task.isCancelled, block.kind == .pdf, block.mode == "single",
+              let bytes = block.data,
+              let source = documents.first(where: { $0.id == block.id && $0.bytes == bytes })?.source,
+              let level = pages.visibleLevel(page: block.page, edge: edge,
+                                             ink: block.pageInk?[block.page], document: source) else { return nil }
+        extendLifetime()
+        return level
     }
 
     func image(_ block: BoardBlock, preferredEdge: CGFloat? = nil) -> UIImage? {
@@ -780,7 +818,17 @@ final class PDFPageTile: UIImageView {
                 }
                 try Task.checkCancellation()
             } catch { return }
-            let raster = await DocumentRasterizer.shared.image(leaf, preferredEdge: next)
+            let worker = DocumentRasterizer.shared
+            if demanded, next > 128, !refinementOnly,
+               let level = await worker.visibleLevel(leaf, edge: next) {
+                // Awaiting the actor can span a pan, a source swap, or an ink edit.
+                guard !Task.isCancelled else { return }
+                self?.image = level.image
+                self?.displayedInk = pageInk
+                if level.edge == next { return }
+            }
+            guard !Task.isCancelled else { return }
+            let raster = await worker.image(leaf, preferredEdge: next)
             guard !Task.isCancelled else { return }
             if let raster {
                 self?.image = raster
