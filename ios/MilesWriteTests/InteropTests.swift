@@ -101,8 +101,8 @@ extension InteropTests {
         // Keep an independently encoded fixture: encoder and decoder agreeing
         // with each other is not enough to prove interoperability.
         let chunk = Data(##"[{"id":"a","tool":"text","x":-13,"y":200,"text":"hello","width":210,"size":18,"color":"#101012"}]"##.utf8)
-        let header = try JSONSerialization.data(withJSONObject: ["sizes": [chunk.count]])
-        let fixture = start + Data(String(format: "%08d", header.count).utf8) + header + chunk
+        let fixtureHeader = try JSONSerialization.data(withJSONObject: ["sizes": [chunk.count]])
+        let fixture = start + Data(String(format: "%08d", fixtureHeader.count).utf8) + fixtureHeader + chunk
         XCTAssertEqual(try WebBoard.read(fixture, viewport: .zero).blocks.first?.text, "hello")
         for (reason, input) in [("bad header size", broken), ("truncated chunk", Data(archive.dropLast())),
                                 ("trailing bytes", fixture + chunk)] {
