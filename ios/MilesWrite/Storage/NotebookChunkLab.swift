@@ -13,8 +13,23 @@ actor NotebookChunkLab {
     #else
     static let enabled = false
     #endif
+    #if DEBUG
+    static let shadowEnabled = ProcessInfo.processInfo.arguments.contains("-MWNotebookRevisionShadow")
+    #endif
     enum Failure: Error { case unsupported, changed, invalid, database }
-    struct Summary { let written: Int; let reused: Int; let inkChunks: Int }
+    struct Revision: Equatable, Sendable {
+        let number: Int64
+        let manifest: String
+        fileprivate let source: String
+    }
+    struct Summary: Sendable {
+        let written: Int
+        let reused: Int
+        let inkChunks: Int
+        let revision: Revision
+        let retained: Int
+    }
+    fileprivate static let historyLimit = 3
     private static let maxSource = 24 * 1024 * 1024
     fileprivate static let maxBlob = 32 * 1024 * 1024
     private static let maxLogical = 48 * 1024 * 1024
@@ -46,7 +61,7 @@ actor NotebookChunkLab {
 
     // Read only bounded, independently decodable canonical snapshots. In particular,
     // never open a sibling asset/audio file just because serialized bytes named it.
-    private static func source(_ store: BoardStore) throws -> (Board, BoardStore.JournalFiles) {
+    private static func source(_ store: BoardStore) throws -> (Board, BoardStore.JournalFiles, String) {
         let version = try store.journalFiles()
         guard let base = version.base, base.size > 0, base.size <= UInt64(maxSource) else { throw Failure.unsupported }
         if let suffix = version.suffix {
@@ -60,7 +75,10 @@ actor NotebookChunkLab {
             guard data.count == count else { throw Failure.changed }
             return data
         }
-        var result = try BoardStore.readBackup(bytes(store.url, size: base.size))
+        let data = try bytes(store.url, size: base.size)
+        var result = try BoardStore.readBackup(data)
+        // Hash two bounded, delimited byte streams, never filenames or mtimes.
+        var identity = "MWSource/1:" + digest(data)
         // Mirror BoardStore.replay: a valid, stale UUID is not this checkpoint's ink.
         if let id = result.baseline, let file = version.suffix {
             let raw = try bytes(store.url.appendingPathExtension("ink"), size: file.size)
@@ -68,6 +86,7 @@ actor NotebookChunkLab {
             guard raw.count >= header.count,
                   UUID(uuidString: String(decoding: raw.prefix(header.count), as: UTF8.self)) != nil else { throw Failure.invalid }
             if raw.starts(with: header) {
+                identity += ":" + digest(raw)
                 let tail = try BoardStore.readBackup(Data(raw.dropFirst(header.count)))
                 guard tail.blocks.isEmpty, tail.pages == nil, tail.drawing.strokes.count <= 128 else { throw Failure.invalid }
                 result.drawing.strokes.append(contentsOf: tail.drawing.strokes)
@@ -77,34 +96,82 @@ actor NotebookChunkLab {
         }
         guard try store.journalFiles() == version else { throw Failure.changed }
         result.baseline = nil
-        return (result, version)
+        return (result, version, digest(Data(identity.utf8)))
     }
 
-    func capture(book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> Summary {
+    private static func namespace(book: Notebook, scope: String) throws -> String {
         // Only a real library-owned notebook gets a namespace. Never take a
         // destination path from a document, a block ID or an imported manifest.
         guard scope.isEmpty || (scope.count == 64 && scope.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })),
               (scope.isEmpty ? book.directory.deletingLastPathComponent().lastPathComponent != "Workspaces" :
                 book.directory.lastPathComponent == scope && book.directory.deletingLastPathComponent().lastPathComponent == "Workspaces"),
               (book.filename == "Notebook.mwpk" || book.filename == book.id.uuidString + ".mwpk"), !book.archived else { throw Failure.unsupported }
+        return digest(Data(("MWRevisionShadow/2/" + scope + "/" + book.id.uuidString).utf8))
+    }
+
+    private static func folder(_ namespace: String, root: URL, create: Bool) throws -> URL {
+        let fm = FileManager.default
+        let parent = root.appendingPathComponent("MWRevisionShadow-v2", isDirectory: true)
+        let folder = parent.appendingPathComponent(namespace, isDirectory: true)
+        func directory(_ url: URL) throws {
+            var target = url
+            let props = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard props.isDirectory == true, props.isSymbolicLink == false else { throw Failure.invalid }
+            if create {
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try target.setResourceValues(values)
+            }
+        }
+        if create {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        }
+        try directory(parent)
+        if create && !fm.fileExists(atPath: folder.path) {
+            // Bounded, disposable cache. Never reclaim another notebook's history to admit a new one.
+            var listed = true
+            guard let entries = fm.enumerator(at: parent, includingPropertiesForKeys: nil,
+                                               options: .skipsSubdirectoryDescendants, errorHandler: { _, _ in listed = false; return false })
+            else { throw Failure.database }
+            var count = 0
+            while entries.nextObject() != nil {
+                count += 1
+                if count >= 4 { throw Failure.unsupported }
+            }
+            guard listed else { throw Failure.database }
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
+        }
+        try directory(folder)
+        return folder
+    }
+
+    func capture(book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> Summary {
+        let namespace = try Self.namespace(book: book, scope: scope)
         try Task.checkCancellation()
         let store = book.store
-        let (input, stamp) = try Self.source(store)
+        let (input, stamp, sourceID) = try Self.source(store)
         let strokes = input.drawing.strokes
         guard strokes.count <= 32_768, input.blocks.count <= 2_048 else { throw Failure.unsupported }
-        let namespace = Self.digest(Data(("MWChunkLab/1/" + scope + "/" + book.id.uuidString).utf8))
-        let fm = FileManager.default
-        var folder = root.appendingPathComponent("MWChunkLab-" + namespace, isDirectory: true)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-        let props = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard props.isDirectory == true, props.isSymbolicLink == false else { throw Failure.invalid }
-        var privateCache = URLResourceValues()
-        privateCache.isExcludedFromBackup = true
-        try folder.setResourceValues(privateCache)
-        let db = try ChunkDatabase(folder: folder)
+        let db = try ChunkDatabase(folder: Self.folder(namespace, root: root, create: true))
         try db.exec("BEGIN IMMEDIATE")
         var committed = false
         defer { if !committed { try? db.exec("ROLLBACK") } }
+        let prior = try db.revisions()
+        if let latest = prior.first, latest.source == sourceID {
+            // Byte-identical checkpoint and journal. Verify persisted data before
+            // reporting a hit; neither opaque PencilKit bytes nor history are rewritten.
+            let head = try Self.readHead(db.bytes(latest.manifest, budget: 2 * 1024 * 1024), bookID: book.id, scope: namespace)
+            guard try Self.equal(Self.reconstruct(db, root: latest.manifest, bookID: book.id, scope: namespace), input)
+            else { throw Failure.invalid }
+            let reused = 2 + head.ink.count + head.objects.reduce(0) { total, obj in
+                total + 1 + [obj.data, obj.thumbnail, obj.paper].compactMap { $0 }.count
+            }
+            try Task.checkCancellation()
+            guard try store.journalFiles() == stamp else { throw Failure.changed }
+            try db.exec("COMMIT")
+            committed = true
+            return Summary(written: 0, reused: reused, inkChunks: head.ink.count, revision: latest, retained: prior.count)
+        }
         var writes = 0, hits = 0, logical = 0
         func blob(_ data: Data) throws -> String {
             try Task.checkCancellation()
@@ -125,7 +192,7 @@ actor NotebookChunkLab {
         // drawing creates identical bytes. Compare the actual old stroke chunk
         // at the same ordinal, then retain its already verified blob unchanged.
         let previous: Head?
-        if let old = try db.root() {
+        if let old = prior.first?.manifest {
             previous = try Self.readHead(db.bytes(old, budget: 2 * 1024 * 1024), bookID: book.id, scope: namespace)
         } else { previous = nil }
         var priorBudget = Self.maxLogical
@@ -139,7 +206,13 @@ actor NotebookChunkLab {
                     let old = try BoardStore.readBackup(bytes)
                     if old.blocks.isEmpty, old.drawing.strokes.count == slice.count,
                        BoardStore.hasPrefix(slice, old.drawing) {
-                        ink.append(try blob(bytes))
+                        // Already SHA-verified on read, and equal against native
+                        // ink. Carry the immutable key forward without another
+                        // hash, INSERT or existence lookup for this chunk.
+                        guard bytes.count <= Self.maxLogical - logical else { throw Failure.unsupported }
+                        logical += bytes.count
+                        hits += 1
+                        ink.append(previous.ink[ink.count])
                         return
                     }
                 }
@@ -161,22 +234,56 @@ actor NotebookChunkLab {
         let head = Head(version: 1, notebook: book.id, scope: namespace, meta: meta,
                         ink: ink, count: strokes.count, objects: objects)
         let rootHash = try blob(Self.encoded(head))
-        try db.setRoot(rootHash)
+        let revision = try db.append(root: rootHash, source: sourceID)
 
         // Read the staged root through the same code used after reopening. Both
         // per-blob authentication and equivalence to the durable source precede COMMIT.
-        let candidate = try Self.reconstruct(db, bookID: book.id, scope: namespace)
+        let candidate = try Self.reconstruct(db, root: rootHash, bookID: book.id, scope: namespace)
         guard try Self.equal(candidate, input) else { throw Failure.invalid }
         let portable = try BoardStore.readBackup(BoardStore.encode(candidate))
         guard try Self.equal(portable, input) else { throw Failure.invalid }
         try Task.checkCancellation()
         guard try store.journalFiles() == stamp else { throw Failure.changed }
-        // Collect only unreferenced LAB blobs, inside this same SQLite transaction.
-        try db.exec("DELETE FROM chunk WHERE key NOT IN (SELECT key FROM used)")
+        // Changes, pruning and GC have the SAME commit boundary. Mark the references
+        // in every retained authenticated manifest (not just those touched by this write).
+        // SQLite rolls the entire transaction back if any later check / write fails.
+        try db.pruneRevisions()
+        let retained = try db.revisions()
+        for item in retained {
+            let manifest = try Self.readHead(db.bytes(item.manifest, budget: 2 * 1024 * 1024), bookID: book.id, scope: namespace)
+            var keys = Set([item.manifest, manifest.meta])
+            keys.formUnion(manifest.ink)
+            for obj in manifest.objects {
+                keys.insert(obj.body)
+                keys.formUnion([obj.data, obj.thumbnail, obj.paper].compactMap { $0 })
+            }
+            try db.mark(keys)
+        }
+        try db.collect()
         try Task.checkCancellation()
+        guard try store.journalFiles() == stamp else { throw Failure.changed }
         try db.exec("COMMIT")
         committed = true
-        return Summary(written: writes, reused: hits, inkChunks: ink.count)
+        return Summary(written: writes, reused: hits, inkChunks: ink.count, revision: revision, retained: retained.count)
+    }
+
+    // Inspection/export only. Open an existing database read-only; missing, evicted,
+    // wrong-owner or corrupt revisions never fall back to unrelated or newer content.
+    func portableRevision(_ revision: Revision, book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> Data {
+        let namespace = try Self.namespace(book: book, scope: scope)
+        let db = try ChunkDatabase(folder: Self.folder(namespace, root: root, create: false), readOnly: true)
+        try db.exec("BEGIN")
+        defer { try? db.exec("ROLLBACK") }
+        guard try db.revisions().contains(revision) else { throw Failure.invalid }
+        let board = try Self.reconstruct(db, root: revision.manifest, bookID: book.id, scope: namespace)
+        let data = try BoardStore.encode(board)
+        guard try Self.equal(BoardStore.readBackup(data), board) else { throw Failure.invalid }
+        return data
+    }
+
+    func revisions(book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> [Revision] {
+        let id = try Self.namespace(book: book, scope: scope)
+        return try ChunkDatabase(folder: Self.folder(id, root: root, create: false), readOnly: true).revisions()
     }
 
     private static func readHead(_ data: Data, bookID: UUID, scope: String) throws -> Head {
@@ -188,7 +295,7 @@ actor NotebookChunkLab {
         return head
     }
 
-    private static func reconstruct(_ db: ChunkDatabase, bookID: UUID, scope: String) throws -> Board {
+    private static func reconstruct(_ db: ChunkDatabase, root: String, bookID: UUID, scope: String) throws -> Board {
         var remaining = maxLogical
         func get(_ key: String) throws -> Data {
             try Task.checkCancellation()
@@ -196,7 +303,6 @@ actor NotebookChunkLab {
             remaining -= data.count
             return data
         }
-        guard let root = try db.root() else { throw Failure.invalid }
         let head = try readHead(get(root), bookID: bookID, scope: scope)
         var result = try BoardStore.readBackup(get(head.meta))
         guard result.blocks.isEmpty, result.drawing.strokes.isEmpty else { throw Failure.invalid }
@@ -234,25 +340,25 @@ actor NotebookChunkLab {
     }
 }
 
-// One connection and one transaction per manual sample; no DB, task or timer
-// is created by normal handwriting. Single-writer rollback journaling is enough;
-// WAL, multiple readers, and editing from this store are deliberately not enabled.
+// The actor serializes capture and inspection; independent read-only opens are short lived.
+// Preserve FULL rollback journaling: no live concurrent readers or sync of SQLite sidecars.
 private final class ChunkDatabase {
     private var db: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private var failed: NotebookChunkLab.Failure { .database }
-    init(folder: URL) throws {
+    init(folder: URL, readOnly: Bool = false) throws {
         let file = folder.appendingPathComponent("chunks.sqlite")
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_NOFOLLOW
         guard sqlite3_open_v2(file.path, &db, flags, nil) == SQLITE_OK else {
             if let db { sqlite3_close(db) }; db = nil
             throw NotebookChunkLab.Failure.database
         }
         do {
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
             _ = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, Int32(NotebookChunkLab.maxBlob + 4096))
+            if readOnly { try exec("PRAGMA query_only=ON"); return }
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
             try exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA page_size=4096; PRAGMA max_page_count=24576; PRAGMA temp_store=MEMORY;")
-            try exec("CREATE TABLE IF NOT EXISTS chunk(key TEXT PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS head(id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL); CREATE TEMP TABLE used(key TEXT PRIMARY KEY) WITHOUT ROWID;")
+            try exec("CREATE TABLE IF NOT EXISTS chunk(key TEXT PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS revision(serial INTEGER PRIMARY KEY, manifest TEXT NOT NULL, source TEXT NOT NULL); CREATE TEMP TABLE live(key TEXT PRIMARY KEY) WITHOUT ROWID;")
         } catch {
             sqlite3_close(db); db = nil; throw error
         }
@@ -267,14 +373,11 @@ private final class ChunkDatabase {
         defer { sqlite3_finalize(s) }
         return try action(s)
     }
-    private func bind(_ key: String, to s: OpaquePointer) throws {
+    private func bind(_ key: String, to s: OpaquePointer, at index: Int32 = 1) throws {
         guard key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              sqlite3_bind_text(s, 1, key, -1, transient) == SQLITE_OK else { throw failed }
+              sqlite3_bind_text(s, index, key, -1, transient) == SQLITE_OK else { throw failed }
     }
     func put(_ key: String, _ bytes: Data) throws -> Bool {
-        try statement("INSERT OR IGNORE INTO used VALUES(?)") { s in
-            try bind(key, to: s); guard sqlite3_step(s) == SQLITE_DONE else { throw failed }
-        }
         let exists = try statement("SELECT length(payload) FROM chunk WHERE key=?") { s in
             try bind(key, to: s)
             switch sqlite3_step(s) {
@@ -293,19 +396,51 @@ private final class ChunkDatabase {
         }
         return true
     }
-    func setRoot(_ key: String) throws {
-        try statement("INSERT OR REPLACE INTO head VALUES(1,?)") { s in
-            try bind(key, to: s); guard sqlite3_step(s) == SQLITE_DONE else { throw failed }
+    func append(root: String, source: String) throws -> NotebookChunkLab.Revision {
+        try statement("INSERT INTO revision(manifest,source) VALUES(?,?)") { s in
+            try bind(root, to: s); try bind(source, to: s, at: 2)
+            guard sqlite3_step(s) == SQLITE_DONE else { throw failed }
+        }
+        return .init(number: sqlite3_last_insert_rowid(db), manifest: root, source: source)
+    }
+    func revisions() throws -> [NotebookChunkLab.Revision] {
+        try statement("SELECT serial,manifest,source FROM revision ORDER BY serial DESC LIMIT 4") { s in
+            func hash(_ index: Int32) throws -> String {
+                guard sqlite3_column_bytes(s, index) == 64, let ptr = sqlite3_column_text(s, index)
+                else { throw failed }
+                let value = String(decoding: UnsafeBufferPointer(start: ptr, count: 64), as: UTF8.self)
+                guard value.utf8.count == 64, value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+                else { throw failed }
+                return value
+            }
+            var list: [NotebookChunkLab.Revision] = []
+            while true {
+                let status = sqlite3_step(s)
+                if status == SQLITE_DONE { return list }
+                guard status == SQLITE_ROW, list.count < NotebookChunkLab.historyLimit else { throw failed }
+                let serial = sqlite3_column_int64(s, 0)
+                guard serial > 0 else { throw failed }
+                list.append(try .init(number: serial, manifest: hash(1), source: hash(2)))
+            }
         }
     }
-    func root() throws -> String? {
-        try statement("SELECT key FROM head WHERE id=1") { s in
-            let rc = sqlite3_step(s)
-            if rc == SQLITE_DONE { return nil }
-            guard rc == SQLITE_ROW, sqlite3_column_bytes(s, 0) == 64, let ptr = sqlite3_column_text(s, 0)
-            else { throw failed }
-            return String(cString: ptr)
+    func pruneRevisions() throws {
+        try exec("DELETE FROM revision WHERE serial NOT IN (SELECT serial FROM revision ORDER BY serial DESC LIMIT \(NotebookChunkLab.historyLimit))")
+    }
+    func mark(_ keys: Set<String>) throws {
+        try statement("INSERT OR IGNORE INTO live VALUES(?)") { s in
+            for key in keys {
+                try Task.checkCancellation()
+                try bind(key, to: s)
+                guard sqlite3_step(s) == SQLITE_DONE, sqlite3_reset(s) == SQLITE_OK else { throw failed }
+            }
         }
+    }
+    func collect() throws {
+        try statement("SELECT 1 FROM live LEFT JOIN chunk USING(key) WHERE chunk.key IS NULL LIMIT 1") { s in
+            guard sqlite3_step(s) == SQLITE_DONE else { throw failed }
+        }
+        try exec("DELETE FROM chunk WHERE key NOT IN (SELECT key FROM live)")
     }
     func bytes(_ key: String, budget: Int) throws -> Data {
         try statement("SELECT payload FROM chunk WHERE key=?") { s in
@@ -323,6 +458,51 @@ private final class ChunkDatabase {
     }
 }
 
+#if DEBUG
+// This invisible observer is never constructed in release builds. A positive
+// revision is a *confirmed* save. Coalesce changes until the user is off the
+// canvas on the foreground shelf; cancel on every eligibility/identity change.
+struct NotebookShadowCheckpoint: View {
+    let book: Notebook
+    let scope: String
+    let generation: UInt64
+    let savedRevision: Int
+    let eligible: Bool
+
+    private struct Ticket: Equatable {
+        let id: UUID
+        let scope: String
+        let generation: UInt64
+        let saved: Int
+    }
+    @State private var lastAttempt: Ticket?
+    private var ticket: Ticket? {
+        guard eligible, savedRevision > 0, !book.archived else { return nil }
+        return Ticket(id: book.id, scope: scope, generation: generation, saved: savedRevision)
+    }
+    var body: some View {
+        Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            .task(id: ticket, priority: .utility) {
+                guard let request = ticket, request != lastAttempt else { return }
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                    let process = ProcessInfo.processInfo
+                    guard !process.isLowPowerModeEnabled,
+                          process.thermalState == .nominal || process.thermalState == .fair else { return }
+                    try Task.checkCancellation()
+                    _ = try await NotebookChunkLab.shared.capture(book: book, scope: scope)
+                    try Task.checkCancellation()
+                    lastAttempt = request
+                } catch {
+                    // Retry a cancelled shelf visit later, not a bad/busy/oversize
+                    // note over and over for the same save. No notebook data in logs.
+                    if !Task.isCancelled { lastAttempt = request }
+                }
+            }
+    }
+}
+#endif
+
 // Only mounted with the explicit development launch argument and diagnostics on.
 // Rebinding or dismissing the view cancels its task; there is no on-launch capture.
 struct ChunkLabPanel: View {
@@ -330,6 +510,7 @@ struct ChunkLabPanel: View {
     let scope: String
     @State private var request: UUID?
     @State private var running = false
+    @State private var previous = false
     @State private var message = ""
 
     var body: some View {
@@ -337,7 +518,10 @@ struct ChunkLabPanel: View {
             Text(settingText("分块存储实验")).font(.headline)
             Text(settingText("仅处理已保存的本机笔记，不替换原件。不会读取外置录音或共享 PDF。")).font(.footnote)
             Button(settingText("核对分块快照")) {
-                running = true; message = ""; request = UUID()
+                previous = false; running = true; message = ""; request = UUID()
+            }.disabled(running)
+            Button(settingText("核对上一版（不恢复）")) {
+                previous = true; running = true; message = ""; request = UUID()
             }.disabled(running)
             if running { ProgressView() }
             if !message.isEmpty { Text(verbatim: message).font(.footnote) }
@@ -345,13 +529,22 @@ struct ChunkLabPanel: View {
         .task(id: request) {
             guard request != nil else { return }
             do {
-                let sample = try await NotebookChunkLab.shared.capture(book: book, scope: scope)
-                try Task.checkCancellation()
-                message = String(format: settingText("已核对：%lld 个笔迹块，新写 %lld 个资源，复用 %lld 个资源。"),
-                                 Int64(sample.inkChunks), Int64(sample.written), Int64(sample.reused))
+                if previous {
+                    let revisions = try await NotebookChunkLab.shared.revisions(book: book, scope: scope)
+                    guard let prior = revisions.dropFirst().first else { throw NotebookChunkLab.Failure.unsupported }
+                    let data = try await NotebookChunkLab.shared.portableRevision(prior, book: book, scope: scope)
+                    try Task.checkCancellation()
+                    message = String(format: settingText("上一版已从分块重建并核对（%lld 字节），未覆盖当前笔记。"), Int64(data.count))
+                } else {
+                    let sample = try await NotebookChunkLab.shared.capture(book: book, scope: scope)
+                    try Task.checkCancellation()
+                    message = String(format: settingText("已核对：%lld 个笔迹块，新写 %lld 个资源，复用 %lld 个资源。"),
+                                     Int64(sample.inkChunks), Int64(sample.written), Int64(sample.reused))
+                }
             } catch {
                 if !Task.isCancelled {
-                    message = settingText("未生成快照：笔记可能仍在保存、超过实验上限或依赖外置资源。原件未改变。")
+                    message = previous ? settingText("没有可核对的上一版，或缓存不可读。当前笔记未改变。") :
+                        settingText("未生成快照：笔记可能仍在保存、超过实验上限或依赖外置资源。原件未改变。")
                 }
             }
             if !Task.isCancelled { running = false }
