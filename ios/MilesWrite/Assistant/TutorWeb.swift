@@ -83,7 +83,7 @@ enum TutorWeb {
         try validate()
         let data = try evidence(result)
         if choice == .apple {
-            return try await OnDeviceTutor.webAnswer(query: query, evidence: data)
+            return try await OnDeviceTutor.webAnswerScoped(query: query, evidence: data, validate: validate)
         }
         let route = try TutorRoute(account: account)
         try route.check(account)

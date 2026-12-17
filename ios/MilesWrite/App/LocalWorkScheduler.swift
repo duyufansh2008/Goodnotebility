@@ -257,6 +257,7 @@ final class LocalWorkScheduler: ObservableObject {
         if !recovering { recovering = true }
         loadChanged()
         Task { await DocumentRasterizer.shared.releasePDF() }
+        Task { await BoardSearchIndex.shared.releaseIdleInference() }
         recovery = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(20)) } catch { return }
             self?.recovering = false
@@ -275,6 +276,10 @@ final class LocalWorkScheduler: ObservableObject {
                     warm: conditions.thermal == .fair, hot: conditions.hot,
                     recovering: recovering)
     }
+
+    // A model slot may have waited behind a long local answer after passing its
+    // earlier checkpoint. Re-check without sleeping while holding that slot.
+    fileprivate var canStartRecognitionNow: Bool { !load.shouldWait(.recognition) }
 
     func checkpoint(_ job: Job) async throws {
         let interval = BoardSignposts.begin("Worker admission")
@@ -391,5 +396,99 @@ enum OfflineMaintenance {
             }
             return true
         } catch { return false }
+    }
+}
+
+// A process-wide execution slot, not a model or a result cache. Only leaf model
+// work enters: no storage loads, downloads, public tools, notebook permits or
+// scheduler checkpoints while holding it. Interactive work can overtake short
+// background chunks, but never indefinitely when both queues are occupied.
+actor LocalInferenceGate {
+    enum Priority: Sendable { case interactive, background }
+    static let shared = LocalInferenceGate()
+    private var owner: UUID?
+    private var queue: [(UUID, Priority, AsyncStream<Void>.Continuation)] = []
+    private var overtakes = 0
+
+    private func enter(_ id: UUID, priority: Priority) async throws -> Bool {
+        try Task.checkCancellation()
+        if owner == nil { owner = id; return false }
+        let (stream, wake) = AsyncStream<Void>.makeStream()
+        queue.append((id, priority, wake))
+        for await _ in stream {}
+        // Cancellation and handoff can race. Release only our own slot; an
+        // abandoned queued request never resumes or releases a different owner.
+        if Task.isCancelled {
+            leave(id)
+            throw CancellationError()
+        }
+        assert(owner == id)
+        return true
+    }
+
+    private func leave(_ id: UUID) {
+        guard owner == id else { queue.removeAll { $0.0 == id }; return }
+        guard !queue.isEmpty else { owner = nil; overtakes = 0; return }
+        let background = queue.firstIndex { $0.1 == .background }
+        let interactive = queue.firstIndex { $0.1 == .interactive }
+        let index: Int
+        if let background, let interactive, interactive > background, overtakes < 3 {
+            index = interactive
+            overtakes += 1
+        } else {
+            index = 0
+            if queue[0].1 == .background || background == nil { overtakes = 0 }
+        }
+        let next = queue.remove(at: index)
+        owner = next.0
+        next.2.finish()
+    }
+
+    // Keep synchronous native/Accelerate operations on the caller's actor.
+    // The ordinary async variant below is only for genuinely asynchronous work.
+    static func recognition<T>(_ priority: Priority,
+                               isolation: isolated (any Actor)? = #isolation,
+                               _ work: () throws -> T) async throws -> T {
+        while true {
+            let id = UUID()
+            let waited = try await shared.enter(id, priority: priority)
+            if waited {
+                let ready = await LocalWorkScheduler.shared.canStartRecognitionNow
+                if !ready {
+                    await shared.leave(id)
+                    try await LocalWorkScheduler.shared.checkpoint(.recognition)
+                    continue
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                let result = try work()
+                try Task.checkCancellation()
+                await shared.leave(id)
+                return result
+            } catch {
+                await shared.leave(id)
+                throw error
+            }
+        }
+    }
+
+    // Borrow the caller's actor: e.g. a Paddle session stays on its search
+    // actor, and neither PencilKit input nor a thread waits on a semaphore.
+    static func run<T>(_ priority: Priority, gate: LocalInferenceGate = .shared,
+                       isolation: isolated (any Actor)? = #isolation,
+                       _ work: () async throws -> T) async throws -> T {
+        let id = UUID()
+        _ = try await gate.enter(id, priority: priority)
+        do {
+            try Task.checkCancellation()
+            let result = try await work()
+            try Task.checkCancellation()
+            await gate.leave(id)
+            return result
+        } catch {
+            await gate.leave(id)
+            throw error
+        }
     }
 }
