@@ -6,6 +6,23 @@ import UniformTypeIdentifiers
 @testable import MilesWrite
 
 final class DocsTests: XCTestCase {
+    func testDocumentErrorsUseTranslatedDescriptionsAndKeepSourceFallback() throws {
+        for code in ["en", "zh-Hant"] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: code, withExtension: "lproj"))
+            let localized = try XCTUnwrap(Bundle(url: url))
+            for error in DocumentError.allCases {
+                let expected = localized.localizedString(forKey: error.rawValue, value: "MISSING", table: nil)
+                XCTAssertNotEqual(expected, "MISSING", "\(code): \(error)")
+                XCTAssertFalse(expected.isEmpty)
+                XCTAssertEqual(error.message(in: localized), expected)
+            }
+        }
+        for error in DocumentError.allCases {
+            XCTAssertEqual(error.localizedDescription, Bundle.main.localizedString(
+                forKey: error.rawValue, value: error.rawValue, table: nil))
+        }
+    }
+
     @MainActor
     func testAnnotatedPDFKeepsPagesAndReadableSource() throws {
         let rect = CGRect(x: 0, y: 0, width: 200, height: 300)
