@@ -1,10 +1,19 @@
+import {nativeTools,nativePrompts,nativeProposal} from '../../server/native-tutor.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {boardContext, tutorTools, interactivePrompt, studyInstructions} from '../../server/canvas-tools.mjs';
 
 const bundled = JSON.parse(readFileSync(new URL('../../ios/MilesWrite/TutorTools.json',import.meta.url)));
-assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions});
+assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions,nativeTools,nativePrompts});
 assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,8);
+assert.deepEqual(nativeTools.map(t=>t.function.name),['plot_graph','canvas_plan']);
+const step={action:'highlight',target:'pdf:1:2',brush:'marker',color:'#FFD60A',width:18,box:[],value:'example'};
+const plan={kind:'canvas_plan',answer:'preview',operations:[step,{...step,action:'circle',target:'row:2'}]};
+assert.deepEqual(nativeProposal(plan),plan);
+for (const patch of [{action:'eval'},{width:-1},{target:'row:0'},{target:'file:1'},{box:[800,0,201,20]},{box:[0,0,0,1]},{brush:'invalid'},{extra:1}])
+  assert.throws(()=>nativeProposal({...plan,operations:[{...step,...patch}]}));
+assert.throws(()=>nativeProposal({...plan,operations:Array(25).fill(step)}));
+assert.throws(()=>nativeProposal({kind:'plot_graph',graph:'<svg/>'}));
 const item = (kind,ref=1,pages=1)=>({kind,ref,name:'示例',pages,page:1,selected:false,visible:false});
 const read = (ref=1,page=1)=>({ref,page,text:'资料'});
 function query(items,reads,attached=0){

@@ -139,6 +139,26 @@ import CoreGraphics
     }
 
     static func main() throws {
+        for text in ["画供需曲线","按草稿画一个椭圆","plot y=x²","帮我把手绘的线拉直","draw a circle"] {
+            precondition(TutorIntent(text,continuing:false).route == .graph)
+        }
+        for text in ["用荧光笔标出条件，钢笔圈出错行","画一张流程图","手写一遍","underline this"] {
+            precondition(TutorIntent(text,continuing:false).route == .plan)
+        }
+        for text in ["不要画圆，解释一下","只给提示","Don't plot y=2x, just explain it","怎么画供需曲线"] {
+            precondition(TutorIntent(text,continuing:true).route == .explain)
+        }
+        precondition(TutorIntent("右移两个单位",continuing:true).route == .graph)
+        precondition(TutorIntent("解释画布里的供需曲线",continuing:false).route == .auto)
+        var step = TutorStep(action:.highlight,target:"pdf:12:4",box:[125,250,500,250])
+        precondition(step.valid && step.rect(in:CGRect(x:1,y:2,width:800,height:200)) == CGRect(x:101,y:52,width:400,height:50))
+        step.box = [881,0,120,30]
+        precondition(!step.valid)
+        step.box = []
+        step.target = "row:0"
+        precondition(!step.valid)
+        let colored = try GraphProposal.read(#"{"series":[{"equation":"y=x^2","color":2}]}"#,base:MathGraph()).0
+        precondition(colored.layers.first?.color == 2)
         try checkSketchIntentAndInk()
         try checkSketches()
         for prompt in ["画一条过原点的直线", "畫一條過原點的直線", "画1条过原点的直线", "a line through the origin"] {

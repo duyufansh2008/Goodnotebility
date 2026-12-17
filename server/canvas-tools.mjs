@@ -1,3 +1,4 @@
+import {nativeProposal} from './native-tutor.mjs';
 import {validBoardTool,catalogSize,readLimit} from '../shared/assistant-board-tools.ts';
 import {validProposal} from '../shared/assistant-artifacts.ts';
 import {educationalDiagram} from './educational-diagram.mjs';
@@ -25,6 +26,7 @@ export function finalizeProposal(data){
   if(data.kind==='read_pages' && Array.isArray(data.pages))
     data={kind:data.kind,ref:data.ref,pages:[...new Set(data.pages)]};
   if(validBoardTool(data))return data;
+  if(data.kind==='plot_graph' || data.kind==='canvas_plan')return nativeProposal(data);
   const {kind,place,title}=data;
   let proposal;
   switch(kind){
