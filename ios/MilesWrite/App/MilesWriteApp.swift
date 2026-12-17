@@ -84,7 +84,10 @@ struct MilesWriteApp: App {
             }
             .onChange(of: library.books, initial: true) { old, next in
                 iCloudBackup.bind(library, account: account)
-                if old != next { iCloudBackup.saved() }
+                if old != next {
+                    NotebookWindowWorkset.shared.prune(next)
+                    iCloudBackup.saved()
+                }
             }
             .onChange(of: account.generation) { _, _ in
                 NotebookWindowWorkset.shared.reset()

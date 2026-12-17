@@ -88,6 +88,15 @@ final class NotebookWindowWorkset {
         return true
     }
 
+    func prune(_ books: [Notebook]) {
+        func allowed(_ key: Key) -> Bool {
+            books.contains { $0.id == key.route.notebook && !$0.archived && $0.store.url == key.url }
+        }
+        if let key = seed?.key, !allowed(key) { seed = nil }
+        if let key = lastPlan?.key, !allowed(key) { lastPlan = nil }
+        // In-flight publication separately re-resolves the route after awaiting.
+    }
+
     /// Capture this particular authorized session, not whichever account happens
     /// to be current if UIKit lays out an old controller after an account switch.
     static func editorPublisher(for book: Notebook, library: Library, account: CloudAccount)
@@ -158,10 +167,11 @@ private struct NotebookReferenceReader: View {
     @State private var revision = 0
     @State private var failed = false
     @State private var paused = false
+    @State private var protectedAvailable = UIApplication.shared.isProtectedDataAvailable
 
     var body: some View {
         Group {
-            if phase != .active {
+            if phase != .active || !protectedAvailable {
                 Image(systemName: "book.closed").accessibilityHidden(true)
             } else if failed || paused {
                 ContentUnavailableView {
@@ -204,8 +214,8 @@ private struct NotebookReferenceReader: View {
                 }
             }
         }
-        .task(id: LoadKey(active: phase == .active && !paused, revision: revision)) {
-            guard phase == .active, contents == nil, !failed, !paused else { return }
+        .task(id: LoadKey(active: phase == .active && protectedAvailable && !paused, revision: revision)) {
+            guard phase == .active, protectedAvailable, snapshot == nil, !failed, !paused else { return }
             await load()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -219,8 +229,12 @@ private struct NotebookReferenceReader: View {
             revision &+= 1
             snapshot = nil
             image = nil
-            paused = true
+            protectedAvailable = false
             NotebookWindowWorkset.shared.reset()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            protectedAvailable = true
+            failed = false
         }
         .onChange(of: phase) { _, phase in
             if phase == .background { revision &+= 1; snapshot = nil; image = nil; failed = false }
@@ -248,7 +262,7 @@ private struct NotebookReferenceReader: View {
         let epoch = repository.epoch, request = revision
         func current() -> Bool {
             guard !Task.isCancelled, !paused, request == revision, authorized() else { return false }
-            guard UIApplication.shared.isProtectedDataAvailable else { paused = true; return false }
+            guard UIApplication.shared.isProtectedDataAvailable else { protectedAvailable = false; return false }
             // Another scene can purge process resources while this view is still
             // active. Restart once under the new epoch instead of leaving a spinner.
             guard repository.epoch == epoch else { revision &+= 1; return false }
