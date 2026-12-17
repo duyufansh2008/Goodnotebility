@@ -12632,6 +12632,295 @@
         }
       }
     },
+    "（设备间副本）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (device copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（裝置間副本）"
+          }
+        }
+      }
+    },
+    "连接本次设备间传送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect for this visit"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線以進行本次裝置間傳送"
+          }
+        }
+      }
+    },
+    "还没有设备发布过笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No notebooks have been published yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有裝置發佈過筆記。"
+          }
+        }
+      }
+    },
+    "超过本次设备间传送的容量限制。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transfer exceeds the size or listing limit."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超過本次裝置間傳送的容量限制。"
+          }
+        }
+      }
+    },
+    "设备间传送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device transfer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裝置間傳送"
+          }
+        }
+      }
+    },
+    "添加为独立副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add as a separate copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入為獨立副本"
+          }
+        }
+      }
+    },
+    "查看其他设备发布的笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse published notebooks"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看其他裝置發佈的筆記"
+          }
+        }
+      }
+    },
+    "本次连接仅访问此工作空间的私人 iCloud。连接本身不会上传笔记，离开页面即断开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to this workspace in your private iCloud. Connecting does not upload notes. Leaving this page disconnects."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次連線僅存取此工作空間的私人 iCloud。連線本身不會上載筆記，離開頁面即中斷。"
+          }
+        }
+      }
+    },
+    "未能确认当前账户或传送结果。请检查 iCloud 后重新连接。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm the account or transfer. Check iCloud and reconnect."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能確認目前帳戶或傳送結果。請檢查 iCloud 後重新連線。"
+          }
+        }
+      }
+    },
+    "断开本次连接": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中斷本次連線"
+          }
+        }
+      }
+    },
+    "待接收的原笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待接收的原筆記"
+          }
+        }
+      }
+    },
+    "已确认当前笔记的已保存版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved version of this notebook is available on iCloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已確認目前筆記的已儲存版本。"
+          }
+        }
+      }
+    },
+    "已添加为新笔记，原笔记没有改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added as a new notebook. The original is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加入為新筆記，原筆記沒有變更。"
+          }
+        }
+      }
+    },
+    "发布当前笔记的最新版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publish the latest saved version"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "發佈目前筆記的最新版本"
+          }
+        }
+      }
+    },
+    "原笔记编号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source notebook ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原筆記編號"
+          }
+        }
+      }
+    },
+    "仅传送你点选的已保存笔记（最多 32 MB）。不会自动合并或覆盖笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transfer only the saved notebook you choose (up to 32 MB). Nothing is automatically merged or overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅傳送你點選的已儲存筆記（最多 32 MB）。不會自動合併或覆寫筆記。"
+          }
+        }
+      }
+    },
+    "云端版本已改变或被移除。未覆盖任何笔记，请重新查看。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud version changed or was removed. Nothing was overwritten. Refresh the list."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端版本已變更或被移除。未覆寫任何筆記，請重新查看。"
+          }
+        }
+      }
+    },
     "底部": {
       "extractionState": "manual",
       "localizations": {
