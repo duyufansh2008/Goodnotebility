@@ -12632,6 +12632,295 @@
         }
       }
     },
+    "（设备间副本）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (device copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（裝置間副本）"
+          }
+        }
+      }
+    },
+    "连接本次设备间传送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect for this visit"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線以進行本次裝置間傳送"
+          }
+        }
+      }
+    },
+    "还没有设备发布过笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No notebooks have been published yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有裝置發佈過筆記。"
+          }
+        }
+      }
+    },
+    "超过本次设备间传送的容量限制。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transfer exceeds the size or listing limit."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超過本次裝置間傳送的容量限制。"
+          }
+        }
+      }
+    },
+    "设备间传送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device transfer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裝置間傳送"
+          }
+        }
+      }
+    },
+    "添加为独立副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add as a separate copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入為獨立副本"
+          }
+        }
+      }
+    },
+    "查看其他设备发布的笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse published notebooks"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看其他裝置發佈的筆記"
+          }
+        }
+      }
+    },
+    "本次连接仅访问此工作空间的私人 iCloud。连接本身不会上传笔记，离开页面即断开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to this workspace in your private iCloud. Connecting does not upload notes. Leaving this page disconnects."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次連線僅存取此工作空間的私人 iCloud。連線本身不會上載筆記，離開頁面即中斷。"
+          }
+        }
+      }
+    },
+    "未能确认当前账户或传送结果。请检查 iCloud 后重新连接。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm the account or transfer. Check iCloud and reconnect."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能確認目前帳戶或傳送結果。請檢查 iCloud 後重新連線。"
+          }
+        }
+      }
+    },
+    "断开本次连接": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中斷本次連線"
+          }
+        }
+      }
+    },
+    "待接收的原笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待接收的原筆記"
+          }
+        }
+      }
+    },
+    "已确认当前笔记的已保存版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved version of this notebook is available on iCloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已確認目前筆記的已儲存版本。"
+          }
+        }
+      }
+    },
+    "已添加为新笔记，原笔记没有改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added as a new notebook. The original is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加入為新筆記，原筆記沒有變更。"
+          }
+        }
+      }
+    },
+    "发布当前笔记的最新版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publish the latest saved version"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "發佈目前筆記的最新版本"
+          }
+        }
+      }
+    },
+    "原笔记编号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source notebook ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原筆記編號"
+          }
+        }
+      }
+    },
+    "仅传送你点选的已保存笔记（最多 32 MB）。不会自动合并或覆盖笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transfer only the saved notebook you choose (up to 32 MB). Nothing is automatically merged or overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅傳送你點選的已儲存筆記（最多 32 MB）。不會自動合併或覆寫筆記。"
+          }
+        }
+      }
+    },
+    "云端版本已改变或被移除。未覆盖任何笔记，请重新查看。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud version changed or was removed. Nothing was overwritten. Refresh the list."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端版本已變更或被移除。未覆寫任何筆記，請重新查看。"
+          }
+        }
+      }
+    },
     "底部": {
       "extractionState": "manual",
       "localizations": {
@@ -26341,6 +26630,152 @@
           "stringUnit": {
             "state": "translated",
             "value": "我的手寫樣本"
+          }
+        }
+      }
+    },
+    "Apple 登录已失效，已返回访客。笔记仍在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Apple sign-in is no longer valid. You are in guest mode. Your notes remain on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入已失效，已返回訪客。筆記仍在本機。"
+          }
+        }
+      }
+    },
+    "暂时无法验证 Apple 登录，已返回访客。笔记仍在本机；联网后可重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in could not be verified right now. You are in guest mode. Your notes remain on this device; sign in again when online."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法驗證 Apple 登入，已返回訪客。筆記仍在本機；連線後可重新登入。"
+          }
+        }
+      }
+    },
+    "账户已删除，但这台设备未能移除关联的本机模型密钥。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account deleted, but the linked model API key could not be removed from this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶已刪除，但這部裝置未能移除相關的本機模型密鑰。"
+          }
+        }
+      }
+    },
+    "确认并验证 Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm and verify Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認並驗證 Apple 帳戶"
+          }
+        }
+      }
+    },
+    "删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After deletion, Apple sign-in cannot recover this workspace. Export notes you want to keep first. Files in iCloud and Google Drive are not deleted."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除後無法透過 Apple 登入取回此空間。請先輸出要保留的筆記。此操作不會刪除 iCloud 或 Google 雲端硬碟中的檔案。"
+          }
+        }
+      }
+    },
+    "Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 帳戶"
+          }
+        }
+      }
+    },
+    "Apple 登录账户已删除，Apple 授权已提交撤销。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your sign-in account was deleted. Apple authorization has been queued for revocation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入帳戶已刪除，Apple 授權已提交撤銷。"
+          }
+        }
+      }
+    },
+    "Apple 登录暂不可用，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in is unavailable. Please try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入暫不可用，請重試。"
+          }
+        }
+      }
+    },
+    "Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in opens a separate notebook space on this device. It does not turn on iCloud backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入只會開啟獨立的本機筆記空間，不會開啟 iCloud 備份。"
           }
         }
       }
