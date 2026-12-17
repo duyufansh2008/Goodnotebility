@@ -225,6 +225,27 @@ struct CloudArchive {
         return number.boolValue
     }
 
+    /// Index legacy immutable packs without retaining their embedded attachment data.
+    /// The whole chosen pack is still validated by apply during actual recovery.
+    static func boardIDs(inBatch data: Data) throws -> Set<String> {
+        struct Header: Decodable {
+            struct Change: Decodable { let key: [String] }
+            let format: String
+            let version: Int
+            let changes: [Change]
+        }
+        let index = try JSONDecoder().decode(Header.self, from: data)
+        guard index.format == "miles-write-drive", index.version == 1, index.changes.count <= 48 else {
+            throw CloudFailure.invalid
+        }
+        return try Set(index.changes.map { change in
+            guard change.key.count == 2,
+                  change.key[0] == "home" || validUUID(change.key[0]),
+                  change.key[1].isEmpty || validKey(change.key[1]) else { throw CloudFailure.invalid }
+            return change.key[0]
+        })
+    }
+
     @discardableResult
     mutating func apply(_ data: Data, only boardID: String? = nil) throws -> Bool {
         guard let pack = try JSONSerialization.jsonObject(with: data) as? Object,

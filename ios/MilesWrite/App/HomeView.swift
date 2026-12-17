@@ -164,18 +164,20 @@ private struct PublicHome: View {
     }
 
     @ViewBuilder private var accessButtons: some View {
-        Button {
-            Task {
-                await account.perform { try await account.google() }
-                if !account.subject.isEmpty { back() }
+        if CloudAccount.cloudAccountsEnabled {
+            Button {
+                Task {
+                    await account.perform { try await account.google() }
+                    if !account.subject.isEmpty { back() }
+                }
+            } label: {
+                if account.working { ProgressView().frame(width: 165, height: 48) }
+                else { pill(copy.google, primary: true) }
             }
-        } label: {
-            if account.working { ProgressView().frame(width: 165, height: 48) }
-            else { pill(copy.google, primary: true) }
+            .accessibilityIdentifier("home-google")
+            .disabled(account.working)
         }
-        .accessibilityIdentifier("home-google")
-        .disabled(account.working)
-        Button(action: start) { pill(copy.tryWriting, primary: false) }
+        Button(action: start) { pill(copy.tryWriting, primary: !CloudAccount.cloudAccountsEnabled) }
             .accessibilityIdentifier("home-start")
             .disabled(account.working)
     }
@@ -215,8 +217,10 @@ private struct PublicHome: View {
             .padding(.bottom, pad)
             Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
-                Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                if CloudAccount.cloudAccountsEnabled {
+                    Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
+                    Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                }
                 Text(copy.tutorTitle).font(.system(size: 18, weight: .semibold))
                 Text(copy.tutorUse).lineSpacing(6).foregroundStyle(muted)
             }.font(.system(size: 16)).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)

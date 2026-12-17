@@ -249,6 +249,34 @@ extension CloudTests {
         XCTAssertTrue(try CloudArchive.delta(title: applied.1, board: encoded, checkpoint: &checkpoint).isEmpty)
     }
 
+    @MainActor
+    func testPageReorderAndConcurrentContentDoNotSilentlyMoveText() throws {
+        let a = NotePages.Sheet()
+        let b = NotePages.Sheet()
+        let pages = NotePages(sheets: [a, b])
+        let original = Board(pages: pages)
+        let saved = try base(WebBoard.export(original, visible: .zero))
+        var edited = original
+        var text = BoardBlock(id: "answer", kind: .text, title: "solution", text: "New answer on B")
+        text.frame.origin.y = NotePages.pitch + 20
+        edited.blocks = [text]
+        let edit = try WebBoard.export(edited, visible: .zero)
+        for order in [[a, NotePages.Sheet(), b], [b, a], [a]] {
+            let reorganized = pages.reordered(original, into: order)
+            let layout = try WebBoard.export(reorganized, visible: .zero)
+            for (local, remote) in [(layout, edit), (edit, layout)] {
+                let peer = try incoming(remote, original: saved)
+                XCTAssertThrowsError(try CloudMerge(pull: peer, base: saved, title: "本机", snapshot: local)) {
+                    guard let failure = $0 as? CloudFailure, case .unmappable = failure else {
+                        return XCTFail("Unexpected error: \($0)")
+                    }
+                }
+            }
+            XCTAssertNoThrow(try CloudMerge(pull: incoming(layout, original: saved),
+                                            base: saved, title: "本机", snapshot: WebBoard.export(original, visible: .zero)).merged(nil))
+        }
+    }
+
     func testSimultaneousEditRequiresBoundExplicitDecision() throws {
         let original = try base(textBoard(["a": "old"]))
         let pull = try incoming(textBoard(["a": "web"]), original: original)
@@ -336,6 +364,7 @@ extension CloudTests {
 private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private static var payload: Data?
+    private static var recoveryBatches: [String: Data] = [:]
     private static var offline = false
     private static var attempts = 0
 
@@ -357,7 +386,14 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         waiting = 0
         uploadMethods = []
         payload = data
+        recoveryBatches = [:]
         attempts = 0
+    }
+
+    static func configureRecovery(_ batches: [Data]) {
+        lock.lock()
+        defer { lock.unlock() }
+        recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
     }
 
     static var reads: Int {
@@ -390,6 +426,7 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         let fail = Self.offline
         let status = Self.tokenStatus
         let partial = Self.partial
+        let recovery = Self.recoveryBatches
         if url.path == "/drive/v3/changes" { Self.attempts += 1 }
         if url.path == "/upload/drive/v3/files" {
             Self.uploadMethods.append(request.value(forHTTPHeaderField: "Content-Range") ?? url.query ?? "")
@@ -426,7 +463,13 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 list.append(["file": ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]])
             }
             json = ["newStartPageToken": "incremental", "changes": list]
+        case "/drive/v3/files":
+            json = ["files": recovery.map { id, bytes in
+                ["id": id, "name": "miles-write-v1-\(id).json", "size": String(bytes.count)]
+            }]
         case "/drive/v3/files/mock":
+            json = [:]
+        case _ where recovery[url.lastPathComponent] != nil:
             json = [:]
         case "/upload/drive/v3/files":
             if request.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes */") == true {
@@ -458,7 +501,8 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        let body = url.path == "/drive/v3/files/mock" ? data : (try? JSONSerialization.data(withJSONObject: json))
+        let body = recovery[url.lastPathComponent] ??
+            (url.path == "/drive/v3/files/mock" ? data : (try? JSONSerialization.data(withJSONObject: json)))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)
@@ -640,6 +684,98 @@ extension CloudTests {
         account.configureSync(id: local.id, title: local.name, library: library, save: { true }) { board }
         let file = root.appending(path: "Drive-" + library.workspace + "-" + local.id.uuidString + ".plist")
         try await test(account, library, file)
+    }
+
+    @MainActor
+    func testUnsupportedSavedRecordingCannotBecomeDriveSyncedOnEmptyPoll() async throws {
+        try await withDriveFixture { account, library, file in
+            let local = library.current
+            var scene = Board(blocks: [.init(id: "example", kind: .text, text: "baseline")])
+            try local.store.save(scene)
+            account.configureSync(id: local.id, title: local.name, library: library, save: { true },
+                                  savedView: { CGRect.zero }) {
+                try WebBoard.export(local.store.load(), visible: .zero)
+            }
+            account.enableBackup(true)
+            let synced = String(localized: "已同步到 Drive")
+            try await eventually { account.backupMessage == synced && !account.syncing }
+
+            func checkpoint() throws -> CloudCheckpoint {
+                try PropertyListDecoder().decode(CloudCheckpoint.self, from: Data(contentsOf: file))
+            }
+            let confirmed = try XCTUnwrap(checkpoint().exportedVersion)
+            DriveSessionStub.update(nil, offline: false)
+            let validAudio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 5, count: 32)
+            let clip = Recording.Clip(duration: 1, audio: validAudio)
+            scene.blocks.append(.init(kind: .recording, recording: Recording(clips: [clip])))
+            try local.store.save(scene)
+            account.didSave()
+            for reads in 1...3 {
+                if reads > 1 { account.pollActiveBackup() }
+                try await eventually {
+                    DriveSessionStub.reads >= reads && !account.syncing &&
+                        account.backupMessage.contains(WebBoardError.recording.localizedDescription)
+                }
+                XCTAssertNotEqual(account.backupMessage, synced)
+                XCTAssertEqual(try checkpoint().exportedVersion, confirmed)
+            }
+            XCTAssertTrue(DriveSessionStub.transfers.methods.isEmpty)
+
+            scene.blocks.removeLast()
+            try local.store.save(scene)
+            account.pollActiveBackup()
+            try await eventually { account.backupMessage == synced }
+            XCTAssertEqual(try checkpoint().exportedVersion, try BoardFileVersion(local))
+        }
+    }
+
+    @MainActor
+    func testColdDriveDiscoveryRestoresEachNotebookWithinOwnBudget() async throws {
+        try await withDriveFixture { account, _, _ in
+            var first = CloudCheckpoint()
+            var second = CloudCheckpoint()
+            let firstPacks = try CloudArchive.delta(title: "A", board: textBoard(["a": "One"]), checkpoint: &first)
+            let secondPacks = try CloudArchive.delta(title: "B", board: textBoard(["b": "Two"]), checkpoint: &second)
+            let firstSize = firstPacks.reduce(0) { $0 + $1.count }
+            let secondSize = secondPacks.reduce(0) { $0 + $1.count }
+            let cap = max(firstSize, secondSize)
+            XCTAssertGreaterThan(firstSize + secondSize, cap)
+            DriveSessionStub.configureRecovery(firstPacks + secondPacks)
+            let client = try await account.driveClient(interactive: false)
+            let index = try await client.recoveryIndex()
+            XCTAssertEqual(Set(index.keys), [first.board, second.board])
+            let aFiles = try XCTUnwrap(index[first.board])
+            let bFiles = try XCTUnwrap(index[second.board])
+            let a = try await client.recoveryCopy(id: first.board, files: aFiles, limit: cap)
+            let b = try await client.recoveryCopy(id: second.board, files: bFiles, limit: cap)
+            XCTAssertEqual(try texts(XCTUnwrap(a)), ["a": "One"])
+            XCTAssertEqual(try texts(XCTUnwrap(b)), ["b": "Two"])
+            do {
+                _ = try await client.recoveryCopy(id: first.board, files: aFiles, limit: firstSize - 1)
+                XCTFail("A single notebook must still respect its recovery memory budget")
+            } catch CloudFailure.exceeded {}
+        }
+    }
+
+    @MainActor
+    func testLegacyBackupCopiesLocallyWithoutACloudLink() async throws {
+        try await withDriveFixture { account, library, _ in
+            let original = library.current
+            try original.store.save(Board())
+            let bytes = try textBoard(["a": "Restored"])
+            let recovered = try WebBoard.readLegacyBackup(bytes)
+            XCTAssertThrowsError(try WebBoard.readLegacyBackup(Data("{\"strokes\":[]}".utf8)))
+            try account.restoreLegacyBackup(recovered, title: "Local copy", to: library)
+            let copy = library.current
+            let key = "Drive.deleted." + library.workspace + "." + copy.id.uuidString
+            defer { UserDefaults.standard.removeObject(forKey: key) }
+            XCTAssertNotEqual(copy.id, original.id)
+            XCTAssertTrue(library.books.contains(original))
+            XCTAssertEqual(try copy.store.load().blocks.first?.text, "Restored")
+            XCTAssertTrue(UserDefaults.standard.bool(forKey: key))
+            XCTAssertNil(account.handoffKey(copy.id))
+            XCTAssertTrue(DriveSessionStub.transfers.methods.isEmpty)
+        }
     }
 
     @MainActor
@@ -904,5 +1040,47 @@ extension CloudTests {
         XCTAssertEqual(a.pending,Set(["a","z","b"]))
         XCTAssertNotEqual(a.merkle?.root,original)
         XCTAssertEqual(a.merkle?.root,b.merkle?.root)
+    }
+}
+
+extension CloudTests {
+    @MainActor
+    func testTutorPermissionUsesWorkspaceReceiverAndActualScope() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let permissions = TutorPermissions(defaults: defaults)
+        var prompts: [TutorDisclosure] = []
+        var transmissions = 0
+        func send(_ scope: String, _ receiver: String, _ categories: TutorDisclosure, allow: Bool = true) async throws {
+            try await permissions.authorize(categories, scope: scope, receiver: receiver, label: receiver,
+                                             validate: {}, prompt: { _, delta in prompts.append(delta); return allow })
+            transmissions += 1
+        }
+        let endpoint = "https://fixture.example/v1"
+        do { try await send("guest", endpoint, .question, allow: false); XCTFail("Denied payload was sent") }
+        catch { XCTAssertEqual(transmissions, 0) }
+        try await send("guest", endpoint, .question)
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts, [.question, .question])
+        try await send("guest", endpoint, [.question, .materials])
+        XCTAssertEqual(prompts.last, .materials)
+        XCTAssertFalse(permissions.permits(.question, scope: "other", receiver: endpoint))
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: "https://another.example"))
+        permissions.revoke("guest")
+        XCTAssertFalse(permissions.permits(.question, scope: "guest", receiver: endpoint))
+        try await send("guest", endpoint, .question)
+        XCTAssertEqual(prompts.count, 4)
+        XCTAssertEqual(transmissions, 4)
+    }
+
+    @MainActor
+    func testTutorDisclosureSeparatesNamingMaterialsAndRecording() {
+        XCTAssertEqual(TutorDisclosure.content(["question":"abc"], naming: false), .question)
+        XCTAssertEqual(TutorDisclosure.content(["context":"abc","pages":["sample"]], naming: true), [.naming, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["recordingSummary":true,"study":"fixture"], naming: false), .transcript)
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"pdf"]]]], naming: false), [.question, .materials])
+        XCTAssertEqual(TutorDisclosure.content(["board":["items":[["kind":"recording"]]]], naming: false),
+                       [.question, .materials, .transcript])
     }
 }

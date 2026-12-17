@@ -5,6 +5,72 @@ import Foundation
 final class NativeServicesTests: XCTestCase {
 
     @MainActor
+    func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults)
+        let apple = TutorPermissions.appleWebReceiver
+        let managed = TutorPermissions.managedWebReceiver
+        let relay = TutorPermissions.relayWebReceiver(try XCTUnwrap(URL(string: "https://model.example.com/v1")))
+        let old = try XCTUnwrap(p.webPermit(scope: "one", receiver: apple, existingConsent: true))
+        let other = try XCTUnwrap(p.webPermit(scope: "two", receiver: relay, existingConsent: true))
+        let intent = TutorLookupIntent(query: "Public fixture", forced: true, destination: .apple(consent: nil),
+                                       scope: "one", generation: 1, providerRevision: nil, permit: old)
+        let queued = TutorInput(text: "Public fixture").forPublicLookup(intent)
+        p.revoke("one")
+        let relaunched = TutorPermissions(defaults: defaults)
+        for target in [apple, relay, managed] {
+            XCTAssertNil(relaunched.webPermit(scope: "one", receiver: target, existingConsent: true))
+        }
+        XCTAssertThrowsError(try relaunched.checkWeb(old))
+        XCTAssertNoThrow(try relaunched.checkWeb(other))
+        XCTAssertThrowsError(try queued.checkedLookup { _, _ in nil })
+        relaunched.setWeb(true, scope: "one", receiver: apple)
+        let new = try XCTUnwrap(relaunched.webPermit(scope: "one", receiver: apple, existingConsent: false))
+        XCTAssertNotEqual(old, new)
+        XCTAssertThrowsError(try relaunched.checkWeb(old))
+        XCTAssertNoThrow(try relaunched.checkWeb(new))
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: managed, existingConsent: true))
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: relay, existingConsent: true))
+        relaunched.setWeb(false, scope: "one", receiver: apple)
+        XCTAssertNil(relaunched.webPermit(scope: "one", receiver: apple, existingConsent: true))
+    }
+
+    @MainActor
+    func testWebRevocationBeforeDispatchAndBetweenProbeProtocolsDoesNotSendAgain() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults)
+        var profile = try TutorProfile(endpoint: "https://model.example.com/v1", key: "test-secret",
+                                       assistant: "fixture", naming: "fixture")
+        profile.searchAccess = .init(enabled: true, verification: .responses)
+        let receiver = TutorPermissions.relayWebReceiver(profile.base)
+        let permit = try XCTUnwrap(p.webPermit(scope: "guest", receiver: receiver, existingConsent: true))
+        let rejected = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        var requests = 0
+        do {
+            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }) { _ in
+                requests += 1
+                await MainActor.run { p.revoke("guest") }
+                return .init(status: 400, content: rejected)
+            }
+            XCTFail("Revocation must halt the compatibility probe")
+        } catch { XCTAssertEqual(requests, 1) }
+
+        do {
+            _ = try await TutorRelayWeb.answer(profile, question: "Public fixture", forced: true,
+                                               validate: { try p.checkWeb(permit) }) { _ in
+                requests += 1
+                return .init(status: 200, content: Data())
+            }
+            XCTFail("An explicit retry with revoked authorization must fail")
+        } catch { XCTAssertEqual(requests, 1) }
+    }
+
+
+    @MainActor
     func testExplicitPublicLookupStaysQueryOnlyThroughFailureAndReopen() throws {
         let board = "public-retry:" + UUID().uuidString
         let routes: [TutorLookupIntent.Destination] = [.managed, .apple(consent: "approved")]
