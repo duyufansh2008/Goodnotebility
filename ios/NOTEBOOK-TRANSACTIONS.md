@@ -27,7 +27,9 @@ existing serialized board writer. The inverse keeps the selected slots and text
 labels, not a full drawing, attachment collection or notebook. It checks the
 actual [PencilKit drawing](https://developer.apple.com/documentation/pencilkit/pkdrawing-swift.struct)
 returned after world/display conversion. A page promoted by the transform is
-demoted only if it is the same sheet and has no other content. Local save
+demoted only if it is the same tail sheet and has no other content. Otherwise
+undo restores the selected content without removing that or later sheets, and
+redo reuses existing sheets. Local save
 acknowledgment is not a cloud sync acknowledgment. Other lasso commands (delete,
 reflect, arrange, group) and native pen/eraser history are unchanged.
 

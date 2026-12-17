@@ -1142,12 +1142,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard canApplyLassoEdit, focus?.id == edit.focusID else { return }
         var nextPages = pages
         if let sheet = edit.promotedSheet {
-            guard var paper = nextPages, let count = edit.sheetCount else { return }
-            if reverse {
-                guard paper.sheets.count == count + 1, paper.sheets.last == sheet else { return }
-                paper.sheets.removeLast()
-            } else {
-                guard paper.sheets.count == count, count < NotePages.limit else { return }
+            guard var paper = nextPages, let count = edit.sheetCount,
+                  paper.sheets.count >= count else { return }
+            if !reverse, paper.sheets.count == count {
+                guard count < NotePages.limit, !paper.sheets.contains(where: { $0.id == sheet.id }) else { return }
                 paper.sheets.append(sheet)
             }
             nextPages = paper
@@ -1171,18 +1169,21 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             nextBlocks[slot] = reverse ? label.before : label.after
         }
         for (slot, stroke) in zip(edit.indices, target) { nextInk[slot] = stroke }
-        if reverse, edit.promotedSheet != nil, let pages, let index = edit.sheetCount {
-            let sheet = pages.frame(index)
-            // Do not demote a sheet if anything else now lives on it, including
-            // content hidden by a focus session.
-            guard !nextBlocks.contains(where: { sheet.intersects($0.canvasBounds) }),
-                  !nextInk.contains(where: { sheet.intersects($0.renderBounds) }) else { return }
-            if let focus {
-                guard !focus.original.blocks.contains(where: { $0.id != focus.id && sheet.intersects($0.canvasBounds) }),
-                      !focus.original.drawing.strokes.enumerated().contains(where: {
-                          !focus.inkIndices.contains($0.offset) && sheet.intersects($0.element.renderBounds)
-                      }) else { return }
-            }
+        if reverse, let promoted = edit.promotedSheet, let paper = pages,
+           let index = edit.sheetCount, paper.sheets.count == index + 1,
+           paper.sheets.last == promoted {
+            let sheet = paper.frame(index)
+            // Removing a now-unused tail is optional. Retain it when any other
+            // content still occupies that sheet, including hidden focus content.
+            let occupied = nextBlocks.contains { sheet.intersects($0.canvasBounds) } ||
+                nextInk.contains { sheet.intersects($0.renderBounds) }
+            let hidden = focus.map { focus in
+                focus.original.blocks.contains { $0.id != focus.id && sheet.intersects($0.canvasBounds) } ||
+                focus.original.drawing.strokes.enumerated().contains {
+                    !focus.inkIndices.contains($0.offset) && sheet.intersects($0.element.renderBounds)
+                }
+            } ?? false
+            if !occupied && !hidden { nextPages?.sheets.removeLast() }
         }
 
         // No fallible work from here to publication. The registered closure
@@ -1190,7 +1191,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         committingNotebookEdit = true
         defer { committingNotebookEdit = false }
         install(PKDrawing(strokes: nextInk))
-        if edit.promotedSheet != nil { pages = nextPages; constrainPages() }
+        if nextPages != pages { pages = nextPages; constrainPages() }
         if !edit.labels.isEmpty {
             blockIndex = nil
             blocks = nextBlocks

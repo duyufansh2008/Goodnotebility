@@ -1119,6 +1119,46 @@ extension PencilTests {
     }
 
     @MainActor
+    func testLassoUndoKeepsLaterPromotedSheetsAndReusesThemOnRedo() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ink = PKInk(.pen, color: .black)
+        var board = Board.notebook()
+        board.pages?.sheets.append(.init())
+        board.drawing = PKDrawing(strokes: [
+            mark(CGPoint(x: 300, y: 250), ink),
+            mark(CGPoint(x: 320, y: 2100), ink)
+        ])
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.drawing
+        c.undoManager?.removeAllActions()
+        lassoRectangle(c, CGRect(x: 280, y: 230, width: 70, height: 1900))
+        XCTAssertEqual(c.inkSelection?.strokes.count, 2)
+        c.transformLasso(scale: 1.2, includeLabels: false)
+        let transformed = c.drawing
+        let receipt = try XCTUnwrap(c.lastNotebookEdit)
+        XCTAssertEqual(c.pages?.sheets.count, 3)
+
+        let nativeBeforeContact = c.canvas.drawing
+        let stroke = mark(CGPoint(x: 340, y: 3 * NotePages.pitch + 140), ink)
+        c.canvas.drawing = PKDrawing(strokes: nativeBeforeContact.strokes + [stroke])
+        c.canvasViewDrawingDidChange(c.canvas)
+        let retained = try XCTUnwrap(c.pages)
+        XCTAssertEqual(retained.sheets.count, 4)
+        // Match PencilKit's post-undo drawing without undoing the promoted sheet.
+        c.canvas.drawing = nativeBeforeContact
+        c.canvasViewDrawingDidChange(c.canvas)
+        c.undo()
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, original))
+        XCTAssertEqual(c.pages, retained)
+        XCTAssertEqual(c.lastNotebookEdit?.id, receipt.id)
+        c.redo()
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, transformed))
+        XCTAssertEqual(c.pages, retained)
+    }
+
+    @MainActor
     func testLassoHittingPaperEdgeDoesNotMoveJustTheInkOrFitJustOneLabel() throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
