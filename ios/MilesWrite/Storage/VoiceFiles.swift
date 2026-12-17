@@ -85,16 +85,10 @@ enum VoiceFiles {
             if ext == "m4a" {
                 if note.clips.count == 1 { try note.clips[0].audio.write(to: url, options: .atomic) }
                 else { try await render(note, from: 0, to: note.duration, url: url) }
+            } else if ext == "srt" {
+                try subtitles(note).write(to: url, atomically: true, encoding: .utf8)
             } else {
-                func timestamp(_ t: Double) -> String {
-                    let ms = Int(t * 1000)
-                    return String(format: "%02d:%02d:%02d,%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
-                }
-                let lines = note.transcript.enumerated().map { i, row in
-                    if ext == "srt" {
-                        let end = i+1 < note.transcript.count ? note.transcript[i+1].time : note.duration
-                        return "\(i+1)\n\(timestamp(row.time)) --> \(timestamp(end))\n\(row.display)\n"
-                    }
+                let lines = note.transcript.map { row in
                     let time = Recording.clock(row.time)
                     return (ext == "md" ? "**\(time)**  " : time + "  ") + row.display
                 }
@@ -102,6 +96,41 @@ enum VoiceFiles {
             }
             return url
         } catch { try? FileManager.default.removeItem(at: folder); throw error }
+    }
+
+    /// Render an export-only timeline. Imported cues need not be stored in time
+    /// order; sub-millisecond distinctions and a start at EOF cannot be
+    /// represented as separate positive-length intervals in SRT.
+    private static func subtitles(_ note: Recording) throws -> String {
+        let cues = note.transcript
+        guard !cues.isEmpty else { return "" }
+        let duration = note.duration
+        guard duration.isFinite, duration > 0, duration <= 86400,
+              cues.allSatisfy({ (0...duration).contains($0.time) }) else {
+            throw DocumentError.invalid
+        }
+        let limit = max(1, Int(duration * 1000))
+        func start(_ index: Int) -> Int { min(Int(cues[index].time * 1000), limit - 1) }
+        func stamp(_ ms: Int) -> String {
+            String(format: "%02d:%02d:%02d,%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
+        }
+        let order = cues.indices.sorted { a, b in
+            cues[a].time == cues[b].time ? a < b : cues[a].time < cues[b].time
+        }
+        var result = "", first = 0, number = 1
+        while first < order.count {
+            let from = start(order[first])
+            var next = first + 1
+            while next < order.count && start(order[next]) == from { next += 1 }
+            let to = next < order.count ? start(order[next]) : limit
+            if first > 0 { result += "\n" }
+            result += "\(number)\n\(stamp(from)) --> \(stamp(to))\n"
+            // Simultaneous text is one multiline cue, never overlapping or lost.
+            for position in first..<next { result += cues[order[position]].display; result += "\n" }
+            first = next
+            number += 1
+        }
+        return result
     }
 
     private static func render(_ note: Recording, from: Double, to: Double, url: URL) async throws {
