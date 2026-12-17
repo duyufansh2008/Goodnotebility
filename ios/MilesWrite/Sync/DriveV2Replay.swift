@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import SQLite3
 
@@ -211,4 +210,3 @@ final class DriveV2Replay {
         }
     }
 }
-#endif

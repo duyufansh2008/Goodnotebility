@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import XCTest
 @testable import MilesWrite
@@ -135,4 +134,180 @@ final class DriveV2ReplayTests: XCTestCase {
         }
     }
 }
-#endif
+
+extension DriveV2ReplayTests {
+    /// Exercise the real request builder, response reader, DB and reassembly against
+    /// an isolated URLProtocol. No test request can escape to Google.
+    @MainActor
+    func testPortableBackupFixtureResumesRestoresAndPreservesWinningCommit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = Library(root: dir)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DriveV2ProviderFixture.self]
+        let account = CloudAccount(configuration: config, stateDirectory: dir)
+        DriveV2ProviderFixture.reset()
+        defer {
+            account.session.invalidateAndCancel()
+            DriveV2ProviderFixture.reset()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        account.configureSync(id: library.current.id, title: "fixture", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "not-a-password")
+        let local = library.current
+        account.configureSync(id: local.id, title: "fixture", library: library, save: { true }) { Data() }
+        let wire = DriveV2Staging(drive: try await account.driveClient(interactive: false))
+        let book = UUID(), state = dir.appendingPathComponent("state")
+        let bytes = Data(repeating: 3, count: Lab.chunkSize) + Data([1])
+        DriveV2ProviderFixture.interruptSecondPart()
+        do {
+            _ = try await wire.backup(bytes, book: book, title: "Fixture", privateRoot: state)
+            XCTFail("The fixture must interrupt")
+        } catch DriveV2Staging.Failure.unavailable {}
+        let firstList = try await wire.entries()
+        XCTAssertTrue(firstList.entries.isEmpty)
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), 1)
+        let pin = try await wire.backup(bytes, book: book, title: "Fixture", privateRoot: state)
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), 2)
+        let list = try await wire.entries()
+        let entry = try XCTUnwrap(list.entries.first)
+        XCTAssertEqual(entry.pin, pin)
+        let restored = try await wire.restore(entry)
+        XCTAssertEqual(restored, bytes)
+        DriveV2ProviderFixture.conflictOnNextCommit()
+        do {
+            _ = try await wire.backup(bytes.dropLast() + Data([2]), book: book, title: "Fixture", privateRoot: state)
+            XCTFail("A conflicting commit was acknowledged")
+        } catch DriveV2Staging.Failure.conflict {}
+        let original = try await wire.restore(entry)
+        XCTAssertEqual(original, bytes)
+        DriveV2ProviderFixture.damagePartDownload()
+        do {
+            _ = try await wire.restore(entry)
+            XCTFail("A corrupt block was restored")
+        } catch DriveV2Staging.Failure.invalid {}
+    }
+}
+
+private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
+    private struct Object { let headers: [String: Any]; let bytes: Data }
+    private static let owner = "drive-v2-fixture"
+    private static let lock = NSLock()
+    private static var objects: [String: Object] = [:]
+    private static var next = 0, parts = 0
+    private static var interrupt = false, conflict = false, damage = false
+
+    private static func withLock<T>(_ f: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }; return f()
+    }
+    static func reset() {
+        withLock { objects = [:]; next = 0; parts = 0; interrupt = false; conflict = false; damage = false }
+    }
+    static func interruptSecondPart() { withLock { interrupt = true } }
+    static func conflictOnNextCommit() { withLock { conflict = true } }
+    static func damagePartDownload() { withLock { damage = true } }
+    static func createdParts() -> Int { withLock { parts } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let answer = Self.withLock { Self.reply(request) }
+        guard let url = request.url, let (status, bytes) = answer,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Length": String(bytes.count)])
+        else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: bytes)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func json(_ map: [String: Any], status: Int = 200) -> (Int, Data)? {
+        guard let bytes = try? JSONSerialization.data(withJSONObject: map) else { return nil }
+        return (status, bytes)
+    }
+    private static func reply(_ request: URLRequest) -> (Int, Data)? {
+        guard let url = request.url else { return nil }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func arg(_ key: String) -> String? { query.first(where: { $0.name == key })?.value }
+        switch url.path {
+        case "/write/api/admin-session":
+            return json(["subject": owner, "drive": true, "role": "user", "expires": 4_000_000_000_000])
+        case "/write/api/session": return json([:])
+        case "/write/api/drive-token":
+            return json(["subject": owner, "token": "fixture", "expires": 4_000_000_000_000])
+        default: break
+        }
+        guard url.host == "www.googleapis.com", request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture"
+        else { return nil }
+        switch (request.httpMethod ?? "", url.path) {
+        case ("GET", "/drive/v3/files/generateIds"):
+            guard arg("space") == "appDataFolder", let n = Int(arg("count") ?? ""), (1...65).contains(n) else { return nil }
+            let start = next; next += n
+            return json(["space": "appDataFolder", "ids": (start..<next).map { "test\($0)" }])
+        case ("GET", "/drive/v3/files"):
+            guard arg("spaces") == "appDataFolder", let q = arg("q"), q.contains("mw-v2-commit") else { return nil }
+            let values = objects.values.filter { $0.headers["name"] as? String == "mw-v2-commit" }.sorted {
+                (($0.headers["id"] as? String) ?? "") > (($1.headers["id"] as? String) ?? "")
+            }
+            return json(["files": Array(values.prefix(Int(arg("pageSize") ?? "") ?? 30)).map(\.headers)])
+        case ("POST", "/upload/drive/v3/files"):
+            guard arg("uploadType") == "multipart", let type = request.value(forHTTPHeaderField: "Content-Type"),
+                  let boundary = type.components(separatedBy: "boundary=").last,
+                  let (meta, bytes) = multipart(request, boundary: boundary),
+                  let id = meta["id"] as? String, let name = meta["name"] as? String,
+                  meta["parents"] as? [String] == ["appDataFolder"] else { return nil }
+            if objects[id] != nil { return json([:], status: 409) }
+            if name == "mw-v2-part", interrupt, parts == 1 {
+                interrupt = false; return json([:], status: 503)
+            }
+            var headers = meta
+            headers["sha256Checksum"] = DriveV2Lab.digest(bytes).map { String(format: "%02x", $0) }.joined()
+            headers["spaces"] = ["appDataFolder"]; headers["trashed"] = false
+            headers["size"] = String(bytes.count); headers["createdTime"] = "2026-01-01T00:00:00.000Z"
+            if conflict && name == "mw-v2-commit" {
+                conflict = false
+                // The reserved slot was occupied between the caller's GET and POST.
+                headers["sha256Checksum"] = String(repeating: "0", count: 64)
+                objects[id] = Object(headers: headers, bytes: Data([0]))
+                return json([:], status: 409)
+            }
+            if name == "mw-v2-part" { parts += 1 }
+            objects[id] = Object(headers: headers, bytes: bytes)
+            return json(["id": id], status: 201)
+        case ("GET", _) where url.path.hasPrefix("/drive/v3/files/"):
+            guard let object = objects[url.lastPathComponent] else { return json([:], status: 404) }
+            if arg("alt") == "media" {
+                if damage && object.headers["name"] as? String == "mw-v2-part" {
+                    return (200, Data(repeating: 0, count: object.bytes.count))
+                }
+                return (200, object.bytes)
+            }
+            return json(object.headers)
+        default: return nil
+        }
+    }
+
+    private static func multipart(_ request: URLRequest, boundary: String) -> ([String: Any], Data)? {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while body.count < DriveV2Lab.chunkSize + 4096 {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n < 0 { return nil }
+                if n == 0 { break }
+                body.append(contentsOf: buffer.prefix(n))
+            }
+        }
+        let head = Data("\r\n\r\n".utf8)
+        let separator = Data(("\r\n--" + boundary + "\r\n").utf8)
+        let tail = Data(("\r\n--" + boundary + "--\r\n").utf8)
+        guard let a = body.range(of: head), let b = body.range(of: separator),
+              let z = body.range(of: tail, options: .backwards), a.upperBound <= b.lowerBound,
+              let c = body.range(of: head, in: b.upperBound..<body.endIndex), c.upperBound <= z.lowerBound,
+              let meta = (try? JSONSerialization.jsonObject(with: body.subdata(in: a.upperBound..<b.lowerBound))) as? [String: Any]
+        else { return nil }
+        return (meta, body.subdata(in: c.upperBound..<z.lowerBound))
+    }
+}

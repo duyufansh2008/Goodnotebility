@@ -1,0 +1,114 @@
+import SwiftUI
+
+/// A deliberate user action, not part of the automatic V1 sync loop.
+struct DriveV2BackupPanel: View {
+    let makeBackup: () async throws -> Void
+    let list: (String?) async throws -> DriveV2Staging.EntryPage
+    let restore: (DriveV2Staging.Entry) async throws -> Void
+    let cancel: () -> Void
+
+    @State private var entries: [DriveV2Staging.Entry] = []
+    @State private var loaded = false
+    @State private var next: String?
+    @State private var visitedTokens = Set<String>()
+    @State private var askUpload = false
+    @State private var loading = false
+    @State private var note: String?
+    @State private var job: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button("备份当前笔记", systemImage: "icloud.and.arrow.up") { askUpload = true }
+                        .disabled(loading)
+                } footer: {
+                    Text("Google Drive 会在此账号保留私密的可编辑副本，可包含附件和录音，上限 16 MB。现有同步设置不会改变。")
+                }
+                Section {
+                    if loading { ProgressView().accessibilityLabel(Text("正在处理…")) }
+                    else if let note { Text(note).foregroundStyle(.secondary) }
+                    if loaded && entries.isEmpty { Text("还没有 Drive V2 备份。").foregroundStyle(.secondary) }
+                    ForEach(entries) { item in
+                        Button {
+                            run { try await restore(item) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title.isEmpty ? String(localized: "笔记备份") : item.title)
+                                Text(item.date.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityHint(Text("恢复为新副本"))
+                        .disabled(loading)
+                    }
+                    if let next {
+                        Button("更早的备份", systemImage: "clock.arrow.circlepath") {
+                            run {
+                                guard !visitedTokens.contains(next) else { throw DriveV2Staging.Failure.invalid }
+                                let page = try await list(next)
+                                guard page.next.map({ !visitedTokens.contains($0) }) ?? true else {
+                                    throw DriveV2Staging.Failure.invalid
+                                }
+                                visitedTokens.insert(next)
+                                install(page)
+                            }
+                        }
+                        .disabled(loading)
+                    }
+                } header: { Text("最近的 Drive V2 备份") }
+                Section {
+                    Button("刷新 Drive 备份", systemImage: "arrow.clockwise") { refresh() }.disabled(loading)
+                }
+            }
+            .navigationTitle(Text("Google Drive 备份"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { cancel() } }
+            }
+            .confirmationDialog("要将此笔记备份到 Google Drive 吗？", isPresented: $askUpload, titleVisibility: .visible) {
+                Button("确认备份") {
+                    run {
+                        try await makeBackup()
+                        note = String(localized: "已在 Google Drive 核验备份。")
+                        do {
+                            let page = try await list(nil)
+                            visitedTokens.removeAll(); install(page)
+                        } catch {
+                            // A failed list refresh doesn't revoke an already verified backup.
+                            loaded = false
+                        }
+                    }
+                }
+            } message: {
+                Text("会将当前笔记和附件发送到你连接的 Google Drive 账号。")
+            }
+        }
+        .onAppear { if !loaded && !loading { refresh() } }
+        .onDisappear { job?.cancel() }
+    }
+
+    private func refresh() {
+        run {
+            let page = try await list(nil)
+            visitedTokens.removeAll(); install(page)
+        }
+    }
+
+    private func install(_ page: DriveV2Staging.EntryPage) {
+        entries = page.entries; next = page.next; loaded = true
+    }
+
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !loading else { return }
+        loading = true
+        note = nil
+        job = Task { @MainActor in
+            defer { loading = false; job = nil }
+            do { try await operation() }
+            catch {
+                if !Task.isCancelled { note = error.localizedDescription }
+            }
+        }
+    }
+}
