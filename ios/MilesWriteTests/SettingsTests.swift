@@ -21,6 +21,57 @@ final class SettingsTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(Paper.self, from: Data(#"{"pattern":"unknown","tone":"白色"}"#.utf8)))
     }
 
+    @MainActor
+    func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        // A fixed device-pixel window keeps even the 8× zoom case small.
+        func pixels(_ draw: (CGContext) -> Void) throws -> Data {
+            let width = 320, height = 320
+            let g = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                                            bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            g.setFillColor(gray: 0.35, alpha: 1)
+            g.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            draw(g)
+            return Data(bytes: try XCTUnwrap(g.data), count: g.bytesPerRow * height)
+        }
+
+        let cases: [(CGPoint, CGFloat, CGFloat, UIUserInterfaceStyle, Paper.Tone)] = [
+            (CGPoint(x: 3.25, y: 5.5), 0.25, 1, .light, .cream), // Entire page + margins, like a thumbnail
+            (CGPoint(x: -420.375, y: -642.625), 0.713, 2, .dark, .auto), // Last row and right edge
+            (CGPoint(x: -12.25, y: -46.375), 1, 3, .light, .auto),
+            (CGPoint(x: -175.5, y: -183.125), 8, 3, .dark, .black)
+        ]
+        for (origin, zoom, displayScale, style, tone) in cases {
+            let rect = CGRect(origin: origin, size: CGSize(width: NotePages.size.width * zoom,
+                                                           height: NotePages.size.height * zoom))
+            let paper = Paper(pattern: .dots, tone: tone)
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let actual = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                NotePages.paint(paper, in: rect, context: g, traits: traits)
+            }
+            // Independent reference: the previous renderer appended each ellipse directly.
+            let expected = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
+                g.fill(rect)
+                g.clip(to: rect)
+                g.translateBy(x: rect.minX, y: rect.minY)
+                let scale = rect.width / NotePages.size.width
+                g.scaleBy(x: scale, y: scale)
+                g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
+                for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                    for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                        g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                    }
+                }
+                g.fillPath()
+            }
+            XCTAssertEqual(actual, expected, "zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
+        }
+    }
+
     func testAppearanceAndBrushSettings() throws {
         XCTAssertNil(Paper.appearanceScheme("system"))
         XCTAssertEqual(Paper.appearanceScheme("dark"), .dark)
@@ -76,22 +127,23 @@ final class SettingsTests: XCTestCase {
 }
 
 extension SettingsTests {
-    func testTutorPlacementResetsToCurrentViewportAfterZoom() throws {
-        let screen = CGSize(width: 820, height: 1180)
-        let viewport = CGRect(x: 150, y: 420, width: 410, height: 590)
-        let pose = TutorPose.placed(at: nil, viewport: viewport, zoom: 2, screen: screen)
-        XCTAssertTrue(pose.valid)
-        let first = pose.projected(viewport, zoom: 2)
-        XCTAssertEqual(first.width, 448)
-        XCTAssertEqual(first.minX, 12)
-        let larger = pose.scaled(1.5, anchor: .center, zoom: 2).projected(viewport, zoom: 2)
-        XCTAssertEqual(larger.midX, first.midX)
-        XCTAssertEqual(larger.midY, first.midY)
-        let moved = CGRect(x: 4800, y: 9200, width: screen.width / 8, height: screen.height / 8)
-        let reopened = TutorPose.placed(at: nil, viewport: moved, zoom: 8, screen: screen)
-        let projected = reopened.projected(moved, zoom: 8)
-        XCTAssertTrue(CGRect(origin: .zero, size: screen).contains(projected))
-        XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
+    func testTutorDockUsesOnlyWindowGeometry() {
+        for edge in ToolbarEdge.allCases {
+            for size in [CGSize(width:390,height:750),CGSize(width:1194,height:834),CGSize(width:1024,height:1366)] {
+                let desk = DeskLayout(size:size,insets:EdgeInsets(),edge:edge)
+                let normal = desk.tutorPanel(wide:false)
+                let wide = desk.tutorPanel(wide:true)
+                XCTAssertTrue(desk.work.contains(normal))
+                XCTAssertTrue(desk.work.contains(wide))
+                XCTAssertFalse(desk.dock.intersects(normal))
+                if edge == .right { XCTAssertEqual(desk.dock.minX-normal.maxX,10,accuracy:0.001) }
+                if size.width > 900 {
+                    XCTAssertGreaterThan(normal.width,448)
+                    XCTAssertGreaterThan(normal.height,500)
+                    XCTAssertGreaterThan(wide.width,normal.width)
+                }
+            }
+        }
     }
 }
 
@@ -268,6 +320,41 @@ extension SettingsTests {
 }
 
 extension SettingsTests {
+    func testTutorialDistinguishesNewInstallFromAnUpgradeWithoutReadingNotes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let suite = "TutorialTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        // The first library and launch marker can appear before the sheet is visible.
+        try Data().write(to: root.appending(path: "Library.json"))
+        defaults.set(["launch"], forKey: "deviceEvents.v1")
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        TutorialLaunch.didShow(defaults: defaults)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .seen)
+
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        try fm.removeItem(at: root.appending(path: "Library.json"))
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        for name in ["Notebook.mwpk", "Workspaces"] {
+            defaults.removePersistentDomain(forName: suite)
+            let evidence = root.appending(path: name)
+            try Data().write(to: evidence)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+            try fm.removeItem(at: evidence)
+        }
+        let markers: [(String, Any)] = [("nativePrivacyNoticeSeen", true), ("deviceEvents.v1", ["launch"])]
+        for (key, value) in markers {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(value, forKey: key)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        }
+    }
+
     func testNotebookPDFScopeNeverGuessesFromViewport() throws {
         let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
         let selectedImage = BoardBlock(kind: .image, title: "Photo")
@@ -337,5 +424,36 @@ extension SettingsTests {
         XCTAssertNotEqual(next, request)
         XCTAssertFalse(access.canDispatchRequest(id: next, workspace: "guest", boardSaved: true))
         XCTAssertTrue(access.canDispatchRequest(id: next, workspace: "account", boardSaved: true))
+    }
+
+    @MainActor
+    func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {
+        XCTAssertFalse(CanvasController.canCapture(.zero))
+        XCTAssertFalse(CanvasController.canCapture(.null))
+        XCTAssertFalse(CanvasController.canCapture(.infinite))
+        XCTAssertFalse(CanvasController.canCapture(CGRect(x: CGFloat.nan, y: 0, width: 400, height: 500)))
+        XCTAssertTrue(CanvasController.canCapture(CGRect(x: -1400, y: -800, width: 400, height: 500)))
+    }
+
+    func testTutorLocalizedActionsAndConfirmation() throws {
+        let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
+                        "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
+                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "本机语音输入", "数学与经济学作图", "AI 整理草图"]
+        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
+            let locale = try XCTUnwrap(Bundle(path:path))
+            for key in keys {
+                let value = locale.localizedString(forKey:key,value:"NOT_TRANSLATED",table:nil)
+                XCTAssertNotEqual(value,"NOT_TRANSLATED","\(code) missing \(key)")
+                XCTAssertFalse(value.isEmpty)
+            }
+        }
+        var turn = TutorTurn(question:"",answer:"",sources:[],output:nil)
+        turn.nativeReport = "old language"
+        XCTAssertEqual(turn.localizedReport,"old language")
+        turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
+        XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
     }
 }

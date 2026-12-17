@@ -48,13 +48,6 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(entries.first { $0.text.contains("rice") }?.block, sheet.id)
     }
 
-    func testNoVisionForBlankBoardAndNoArchivedResults() async throws {
-        let archived = Notebook(id: UUID(), name: "hidden", filename: UUID().uuidString, archived: true)
-        let matches = try await BoardSearchIndex.shared.search(archived, query: "hidden", recognize: false, limit: 5)
-        XCTAssertTrue(matches.isEmpty)
-        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
-    }
-
     func testCacheReplacedOnAtomicSave() async throws {
         let id = UUID()
         let book = Notebook(id: id, name: "board", filename: id.uuidString + ".mwpk")
@@ -183,21 +176,17 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(primary.reviewed(by: truncated).text, "中因文字")
     }
 
-    func testPaddleSmallRealDetectionAndRecognition() async throws {
-        let result = try await readSample("12345678", using: .small)
-        let digits = result.filter { $0.isNumber }
-        XCTAssertTrue(digits.contains("12345678"), "PP-OCRv6 Small returned \(result)")
-    }
-
-    func testPaddleMediumRealChineseRecognition() async throws {
-        let result = try await readSample("中国文字", using: .medium)
-        let compact = result.filter { !$0.isWhitespace }
-        XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
-    }
-
-    func testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse() async throws {
-        let result = try await readSample("中国文字", using: .quality)
-        XCTAssertTrue(result.filter { !$0.isWhitespace }.contains("中国文字"), "PP-OCRv6 Enhanced returned \(result)")
+    func testLivePaddleModelsAndVerifiedCacheReuse() async throws {
+        let cases: [(SearchModel, String)] = [(.small, "12345678"), (.medium, "中国文字"), (.quality, "中国文字")]
+        for (model, text) in cases {
+            do {
+                let result = try await readSample(text, using: model)
+                let compact = model == .small ? result.filter(\.isNumber) : result.filter { !$0.isWhitespace }
+                XCTAssertTrue(compact.contains(text), "PP-OCRv6 \(model) returned \(result)")
+            } catch {
+                XCTFail("PP-OCRv6 \(model) could not recognize the fixture: \(error)")
+            }
+        }
         try await SearchAsset.download(.quality) { transfer in
             XCTAssertEqual(transfer.phase, .checking, "A verified cache must not trigger a new transfer")
         }
@@ -285,7 +274,8 @@ extension SearchTests {
         XCTAssertTrue(cues.allSatisfy { $0.page == nil && $0.block == card.id && $0.localRecording == true })
     }
 
-    func testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex() async throws {
+    func testWarmIndexRespectsRecordingAndArchivePrivacy() async throws {
+        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -304,7 +294,13 @@ extension SearchTests {
         let filtered = try await worker.search(book, query: "private", recognize: false, limit: 5,
                                                includeRecordings: false)
         XCTAssertTrue(filtered.isEmpty)
+        let cached = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertEqual(cached.count, local.count, "The privacy assertion below must exercise a populated cache")
         book.archived = true
+        // Check before prune: a cache populated while the book was visible is
+        // precisely where a missing archive guard would expose private text.
+        let archived = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertTrue(archived.isEmpty)
         try await worker.prune([book], includeInk: false)
     }
 
