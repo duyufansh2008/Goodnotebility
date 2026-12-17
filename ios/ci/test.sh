@@ -1,67 +1,73 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# No implicit branch-dependent test selection when reproducing a run locally.
+suite=${1:-full}
+case "$suite" in smoke|full|preview|ocr) ;; *) echo "Usage: $0 [smoke|full|preview|ocr]" >&2; exit 2;; esac
+mkdir -p build
+out=$(mktemp -d build/Tests.XXXXXXXX)
+bundle="$out/Test.xcresult"
+printf 'XCTest %s: %s\n' "$suite" "$out"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
+
 device=$(xcrun simctl list devices available --json | jq -er '
   [.devices | to_entries[] | select(.key | contains(".iOS-"))
     | .key as $runtime | .value[] | select(.name | startswith("iPad"))
     | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
-  | sort_by(.runtime) | last | .udid')
-if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios || ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
-  collect_previews() {
-    if [[ -d $bundle ]]; then
-      xcrun xcresulttool export attachments --path $bundle --output-path build/Previews || true
-    fi
-  }
-  trap collect_previews EXIT
-fi
-bundle="build/Tests-$(uuidgen).xcresult"
-# Release branches rerun the integration checks needed to ship after feature CI.
-checks=()
-if [[ ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
-  checks=(
-    -only-testing:MilesWriteTests/TutorPracticeTests
-    -only-testing:MilesWriteTests/TutorContextTests
-    -only-testing:MilesWriteTests/PencilTests
-    -only-testing:MilesWriteTests/BoardTests
-    -only-testing:MilesWriteTests/CloudTests
-    -only-testing:MilesWriteTests/SettingsTests
-    -only-testing:MilesWriteTests/SearchTests/testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex
-    -only-testing:MilesWriteTests/InteropTests
-    -only-testing:MilesWriteTests/SearchTests/testGroupingMatchesFreshAfterAppendMoveAndErase
-    -only-testing:MilesWriteTests/WebInkTests
-    -only-testing:MilesWriteTests/InkModelTests
-    -only-testing:MilesWriteTests/AssistantTests/testDirectTutorStreamsAndRejectsTruncatedTools
-    -only-testing:MilesWriteTests/AssistantTests/testLessonNotesIsolatedAndBounded
-    -only-testing:MilesWriteTests/AssistantTests/testLessonExerciseAndEditableGeometry
-    -only-testing:MilesWriteTests/SearchTests/testDurableChineseIndexAndRevisionChanges
-    -only-testing:MilesWriteTests/SearchTests/testCacheReplacedOnAtomicSave
-    -only-testing:MilesWriteTests/SearchTests/testLassoKeepsOnlySelectedInkAndPreservesSource
-    -only-testing:MilesWriteTests/SearchTests/testPaddleCTCAndDetectorEdges
-    -only-testing:MilesWriteTests/SearchTests/testPaddleSmallRealDetectionAndRecognition
-    -only-testing:MilesWriteTests/SearchTests/testPinnedPaddleOriginsAndRedirectBoundaries
-    -only-testing:MilesWriteTests/AssistantTests/testContinuationPreservesWordAndParagraphBoundaries
-    -only-testing:MilesWriteTests/TutorSourcesTests/testFourPhotosKeepDistinctRefsAndProviderPayloads
-    -only-testing:MilesWriteTests/SearchTests/testRelatedIndexIsPartitionedAndReusable
-    -only-testing:MilesWriteTests/AssistantTests/testDeliveryClaimsQuestionOnceRetainsRetryAndKeepsNewDraft
-    -only-testing:MilesWriteTests/AssistantTests/testWorkspaceLookupRespectsDirectoryAndArchiveBoundaries
-    -only-testing:MilesWriteTests/DocsTests
-    -only-testing:MilesWriteUITests/WritingTests
-    -only-testing:MilesWriteUITests/HomeTests
-    -only-testing:MilesWriteUITests/SettingsNavigationTests
-  )
-fi
-xcodebuild test ${checks[@]+"${checks[@]}"} -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
-  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-  -derivedDataPath build/TestData -configuration Debug
+  | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
 
-if [[ ${GITHUB_REF:-} == refs/heads/feature/write-ios || ${GITHUB_REF:-} == refs/heads/release/ios-* ]]; then
+checks=()
+count=0
+live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
+case "$suite" in
+smoke)
+  # Release-critical and offline: real persistence, readable recovery, touch
+  # fidelity, sync conflict, local privacy, and portable notes.
+  methods=(
+    BoardTests/testFirstOpenThenSaveAndReopen
+    BoardTests/testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk
+    BoardTests/testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes
+    InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload
+    CloudTests/testSimultaneousEditRequiresBoundExplicitDecision
+    SearchTests/testWarmIndexRespectsRecordingAndArchivePrivacy
+    TutorContextTests/testOverwriteRequiresSeparateConsent
+    InteropTests/testChunkedArchiveRoundTripAndMalformedInput
+  )
+  count=${#methods[@]}
+  for method in "${methods[@]}"; do checks+=("-only-testing:MilesWriteTests/$method"); done
+  ;;
+ocr)
+  checks=("-only-testing:$live_ocr")
+  count=1
+  ;;
+full|preview)
+  # Release does not depend on reaching a third-party CDN or downloading models.
+  checks=("-skip-testing:$live_ocr")
+  ;;
+esac
+export TEST_RUNNER_MILESWRITE_PREVIEWS=0
+if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
+xcodebuild test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+  -derivedDataPath build/TestData -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+
+# A stale selector or empty test plan must not silently produce a green check.
+xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+jq -e --argjson count "$count" '
+  .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
+  and .passedTests > 0 and ($count == 0 or .passedTests == $count)
+' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
+
+if [[ "$suite" == preview ]]; then
+  xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"
   xcrun simctl bootstatus "$device" -b
   xcrun simctl install "$device" build/TestData/Build/Products/Debug-iphonesimulator/MilesWrite.app
   xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite
-  sleep 3
-  xcrun simctl io "$device" screenshot build/iPad.png
+  sleep 3  # Presentation artifact only; never used as a test assertion.
+  xcrun simctl io "$device" screenshot "$out/iPad.png"
   dir=$(xcrun simctl get_app_container "$device" bar.miles.MilesWrite data)
   if [[ -f "$dir/Documents/interop-fixture.mileswrite" ]]; then
-    cp "$dir/Documents/interop-fixture.mileswrite" build/interop-fixture.mileswrite
+    cp "$dir/Documents/interop-fixture.mileswrite" "$out/"
   fi
 fi
