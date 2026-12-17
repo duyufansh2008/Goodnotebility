@@ -1070,6 +1070,73 @@ extension CloudTests {
 
 extension CloudTests {
     @MainActor
+    func testDriveWorkerReusesOnlyExportedViewportSuffixAndSameTitle() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = Notebook(id: UUID(), name: "Notebook", filename: "test.mwpk", directory: folder)
+        let store = book.store, worker = DriveSnapshotWorker(), session = UUID()
+        let ledger = NotebookChangeSet.Ledger.shared
+        defer { ledger.publish([], at: store.url) }
+        let checkpoint = try store.save(Board(blocks: [BoardBlock(kind: .text, text: "Original")]))
+        let version = try BoardFileVersion(book)
+        let converted = try await worker.export(book, version: version)
+        XCTAssertNotNil(converted)
+        let moved = CGPoint(x: 220, y: 360)
+        try store.saveSuffix([], zoom: 2, center: moved, base: checkpoint, expected: version.journalFiles)
+        let viewport = try BoardFileVersion(book)
+        func publish(_ scope: NotebookChangeSet.Scope) {
+            let event = NotebookChangeSet(notebookID: book.id, url: store.url, session: session,
+                sequence: 1, previousCheckpoint: checkpoint, contentRevision: 0,
+                commit: .init(before: version.journalFiles, after: viewport.journalFiles,
+                              checkpoint: checkpoint, scope: scope, center: moved))
+            ledger.publish([event], at: store.url)
+        }
+        let missed = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        XCTAssertFalse(missed)
+        publish(.viewport)
+        let carried = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        let notExported = try await worker.hasSameDriveRecords(book, previouslyExported: nil, current: viewport)
+        XCTAssertTrue(carried)
+        XCTAssertFalse(notExported)
+        var renamed = book
+        renamed.name = "Changed title"
+        let renamedVersion = try BoardFileVersion(renamed)
+        let renamedCarried = try await worker.hasSameDriveRecords(renamed, previouslyExported: version, current: renamedVersion)
+        XCTAssertFalse(renamedCarried)
+        publish(.all)
+        let dirty = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        XCTAssertFalse(dirty)
+    }
+
+    func testDriveRecordProjectionIgnoresCameraButNotContentInBothEnvelopes() throws {
+        let scene = Board(blocks: [BoardBlock(kind: .text, text: "Original")])
+        for segmented in [false, true] {
+            func encode(_ scene: Board, visible: CGRect) throws -> Data {
+                try WebBoard.encode(scene, visible: visible, forceVersion5: segmented) { _ in nil }
+            }
+            let initial = try encode(scene, visible: .zero)
+            var receipt = CloudCheckpoint()
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: initial, checkpoint: &receipt).isEmpty)
+            receipt.pending.removeAll() // remote acknowledgement in this fixture
+            let clock = receipt.clock, hashes = receipt.hashes, versions = receipt.versions
+            var moved = scene
+            moved.center = CGPoint(x: 4000, y: 5800)
+            moved.zoom = 2
+            let panned = try encode(moved, visible: CGRect(x: 1000, y: 2200, width: 200, height: 300))
+            XCTAssertNotEqual(initial, panned)
+            XCTAssertTrue(try CloudArchive.delta(title: "Same", board: panned, checkpoint: &receipt).isEmpty)
+            XCTAssertEqual(receipt.clock, clock)
+            XCTAssertEqual(receipt.hashes, hashes)
+            XCTAssertEqual(receipt.versions, versions)
+            XCTAssertTrue(receipt.pending.isEmpty)
+            var retry = receipt
+            retry.pending.insert("")
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: panned, checkpoint: &retry).isEmpty)
+            moved.blocks[0].text = "Real edit"
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: encode(moved, visible: .zero), checkpoint: &receipt).isEmpty)
+        }
+    }
+
     func testSnapshotPrefersSegmentsOnlyForMultipleBatches() throws {
         let block = BoardBlock(kind: .text, text: "a")
         let small = Board(blocks: [block])
