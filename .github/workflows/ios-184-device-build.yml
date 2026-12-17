@@ -23,7 +23,7 @@ jobs:
         run: |
           checked_out=$(git rev-parse HEAD)
           test "$checked_out" = "$RELEASE_SHA"
-          git show -s --format='Release source %H %s' HEAD
+          git show -s --format='Release source %H %s' HEAD | tee -a "$GITHUB_STEP_SUMMARY"
           xcodebuild -version
       - name: Build and verify unsigned device IPA
         run: GITHUB_RUN_NUMBER=259 ios/ci/package.sh unsigned
