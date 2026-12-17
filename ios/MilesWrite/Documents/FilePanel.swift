@@ -221,14 +221,14 @@ extension WritingDesk {
             Divider()
             Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
                 beginFileBackup(.backupFolder)
-            }.modifier(BackupAvailability(ink: board.inkControls, unavailable: !board.ready || board.voice.locked))
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
             Button(fileLabel("预览备份（不导入）"), systemImage: "eye") {
                 filesOpen = false
                 panel = .previewBackup
             }.accessibilityIdentifier("file-preview-backup")
             Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
                 beginFileBackup(.restoreBackup)
-            }.modifier(BackupAvailability(ink: board.inkControls, unavailable: !board.ready || board.voice.locked))
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
             Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
@@ -250,7 +250,7 @@ extension WritingDesk {
             }
             Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
                 beginFileBackup(.restoreLegacyBackup)
-            }.modifier(BackupAvailability(ink: board.inkControls, unavailable: !board.ready || board.voice.locked))
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
@@ -398,9 +398,9 @@ private struct AttachmentDropTarget: ViewModifier {
 // entire writing desk. The action itself still checks the live controller.
 private struct BackupAvailability: ViewModifier {
     let ink: CanvasInkControlState
-    let unavailable: Bool
+    let notReady: Bool
 
     func body(content: Content) -> some View {
-        content.disabled(unavailable || ink.busy)
+        content.disabled(notReady || ink.busy || ink.recordingLocked)
     }
 }

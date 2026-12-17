@@ -55,6 +55,43 @@ final class PencilTests: XCTestCase {
         XCTAssertEqual(deskChanges, 2, "Notify once for selection and once for dismissal, never for an already-empty lasso.")
     }
 
+    @MainActor
+    func testHistoryButtonsObserveUndoAndRedoIndependently() {
+        let ink = CanvasInkControlState()
+        let undoChanges = OSAllocatedUnfairLock(initialState: 0)
+        let redoChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = ink.canUndo } onChange: { undoChanges.withLock { $0 += 1 } }
+        withObservationTracking { _ = ink.canRedo } onChange: { redoChanges.withLock { $0 += 1 } }
+
+        ink.updateHistory(undo: false, redo: false)
+        ink.updateHistory(undo: true, redo: false)
+        XCTAssertEqual(undoChanges.withLock { $0 }, 1)
+        XCTAssertEqual(redoChanges.withLock { $0 }, 0)
+        ink.updateHistory(undo: true, redo: true)
+        XCTAssertEqual(redoChanges.withLock { $0 }, 1)
+    }
+
+    @MainActor
+    func testBackupAvailabilityTracksOnlyActualRecordingLockChanges() {
+        let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        var edges = [Bool]()
+        let subscription = c.voice.lockChanges.sink { edges.append($0) }
+        defer { subscription.cancel() }
+
+        XCTAssertFalse(c.inkControls.recordingLocked)
+        c.voice.caption = "Partial"
+        c.voice.preparing = true
+        XCTAssertTrue(c.inkControls.recordingLocked)
+        c.voice.busy = "Transcribing"
+        c.voice.preparing = false
+        c.voice.busy = "More work"
+        XCTAssertTrue(c.inkControls.recordingLocked)
+        c.voice.caption = "Final"
+        c.voice.busy = ""
+        XCTAssertFalse(c.inkControls.recordingLocked)
+        XCTAssertEqual(edges, [false, true, false])
+    }
+
     func testCorrectionIdentityTracksPartialErasureButNotPageTranslation() {
         var stroke = mark(CGPoint(x: 20, y: 20), PKInk(.pen, color: .black))
         let original = InkCorrections.key(nil, [stroke])

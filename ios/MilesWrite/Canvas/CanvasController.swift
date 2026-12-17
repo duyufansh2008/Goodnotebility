@@ -32,6 +32,7 @@ private final class CanvasSaveSequence: @unchecked Sendable {
 final class CanvasInkControlState {
     private(set) var offersShape = false
     private(set) var busy = false
+    private(set) var recordingLocked = false
     private(set) var canUndo = false
     private(set) var canRedo = false
 
@@ -41,6 +42,10 @@ final class CanvasInkControlState {
 
     func updateBusy(_ value: Bool) {
         if busy != value { busy = value }
+    }
+
+    func updateRecordingLock(_ value: Bool) {
+        if recordingLocked != value { recordingLocked = value }
     }
 
     func updateHistory(undo: Bool, redo: Bool) {
@@ -109,6 +114,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet { if strokeIndex == nil { voice.invalidateInk() } }
     }
     let voice = RecordingSession()
+    private var recordingLockUpdates: AnyCancellable?
     private let store: BoardStore
     @Published private(set) var ready = false
     var practiceScope: String?
@@ -496,6 +502,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         self.store = store
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
+        recordingLockUpdates = voice.lockChanges.sink { [weak self] locked in
+            self?.inkControls.updateRecordingLock(locked)
+        }
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 

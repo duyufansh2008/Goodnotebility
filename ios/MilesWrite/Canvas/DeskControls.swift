@@ -507,9 +507,9 @@ extension WritingDesk {
     private func history(compact: Bool) -> some View {
         HStack(spacing: 0) {
             Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .disabled(!board.canUndo).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
+                .modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo)).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
             Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .disabled(!board.canRedo).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
+                .modifier(InkHistoryAvailability(ink: board.inkControls, action: .redo)).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
             if !compact { centerInkButton }
         }.padding(2).contentShape(Capsule()).deskMaterial()
     }
@@ -788,7 +788,7 @@ extension WritingDesk {
                         .offset(x: 69 * cos(angle), y: 69 * sin(angle))
                 }
                 Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
-                    .accessibilityLabel("撤销").disabled(!board.canUndo)
+                    .accessibilityLabel("撤销").modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
             }.buttonStyle(.plain).position(p)
         }
     }
@@ -953,5 +953,19 @@ private struct ShapeOfferControl: View {
             .position(x: size.width / 2, y: max(64, size.height - 120))
             .accessibilityIdentifier("apply-ink-shape")
         }
+    }
+}
+
+
+// Evaluate Observation inside the leaf modifier, not inside the surrounding
+// GeometryReader or toolbar builder. Each button follows only its own edge.
+struct InkHistoryAvailability: ViewModifier {
+    enum Action { case undo, redo }
+
+    let ink: CanvasInkControlState
+    let action: Action
+
+    func body(content: Content) -> some View {
+        content.disabled(!(action == .undo ? ink.canUndo : ink.canRedo))
     }
 }

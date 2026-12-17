@@ -399,9 +399,11 @@ struct QuestionBoard: View {
                 .accessibilityAddTraits(finger ? .isSelected : [])
                 Divider().frame(height: 24).padding(.horizontal, 4)
                 Button { board.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44) }
-                    .accessibilityLabel("撤销").accessibilityIdentifier("questions-undo").disabled(!board.canUndo)
+                    .accessibilityLabel("撤销").accessibilityIdentifier("questions-undo")
+                    .modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
                 Button { board.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44) }
-                    .accessibilityLabel("重做").accessibilityIdentifier("questions-redo").disabled(!board.canRedo)
+                    .accessibilityLabel("重做").accessibilityIdentifier("questions-redo")
+                    .modifier(InkHistoryAvailability(ink: board.inkControls, action: .redo))
                 if let first = matches.first {
                     Divider().frame(height: 24).padding(.horizontal, 4)
                     Button {
