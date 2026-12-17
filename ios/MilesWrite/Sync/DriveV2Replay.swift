@@ -8,7 +8,7 @@ final class DriveV2Replay {
     typealias Lab = DriveV2Lab
     typealias Failure = DriveV2Lab.Failure
     enum Relationship: Equatable { case identical, directChild, directParent, keepBoth }
-    private enum Kind: Int32 { case descriptor = 1, chunk = 2, verified = 3 }
+    private enum Kind: Int32 { case descriptor = 1, chunk = 2, verified = 3, outboundPlan = 4 }
     private let scope: Lab.Scope
     private var db: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -111,6 +111,20 @@ final class DriveV2Replay {
         if a.parent == other { return .directChild }
         if b.parent == candidate { return .directParent }
         return .keepBoth
+    }
+
+    /// Save the complete immutable ID plan before a staging upload writes remote bytes.
+    /// Multiple sessions choose the same first plan under the same database write lock.
+    /// This record neither denotes a local verified revision nor acknowledges a remote backup.
+    func outbound(key: Data, candidate: Data?) throws -> Data? {
+        guard key.count == 32 else { throw Failure.invalid }
+        return try transaction {
+            if let existing = try read(.outboundPlan, key, limit: DriveV2Staging.limit) { return existing }
+            guard let candidate else { return nil }
+            guard !candidate.isEmpty, candidate.count <= DriveV2Staging.limit else { throw Failure.invalid }
+            try insert(.outboundPlan, key, candidate)
+            return candidate
+        }
     }
 
     private func load(_ id: Data, verified: Bool = false) throws -> Lab.Manifest {

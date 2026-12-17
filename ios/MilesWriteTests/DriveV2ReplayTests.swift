@@ -18,6 +18,39 @@ final class DriveV2ReplayTests: XCTestCase {
         return try db.finish(packet.revision)
     }
 
+    func testStagingRequiresSupportedScopedImmutableLinkAndUnambiguousIDs() throws {
+        let scope = try Lab.Scope(subject: "fake-owner", book: UUID())
+        let packet = try Lab.Packet(snapshot: Data(repeating: 7, count: Lab.chunkSize * 2), scope: scope)
+        func link(_ version: Int, _ next: String, _ ids: [String]) -> DriveV2Staging.Link {
+            .init(wire: version, owner: scope.owner, book: scope.book, successor: next,
+                  descriptor: packet.descriptor, files: ids)
+        }
+        XCTAssertNoThrow(try link(2, "next", ["one", "one"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(3, "next", ["one", "one"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "here", ["one", "one"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "next", ["one", "two"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "next", ["next", "next"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "../other", ["one", "one"]).validate(in: scope, occupied: "here"))
+        let another = try Lab.Scope(subject: "other-owner", book: scope.book)
+        XCTAssertThrowsError(try link(2, "next", ["one", "one"]).validate(in: another, occupied: "here"))
+    }
+
+    func testStagingRetryReusesFirstDurablePlanAndIsNotABackupReceipt() throws {
+        let scope = try Lab.Scope(subject: "fixture", book: UUID())
+        let key = Lab.digest(Data("reserved slot + parent + candidate".utf8))
+        let first = Data("first-generated-ids".utf8)
+        try withRoot { root in
+            do {
+                let store = try DriveV2Replay(scope: scope, privateRoot: root)
+                XCTAssertNil(try store.outbound(key: key, candidate: nil))
+                XCTAssertEqual(try store.outbound(key: key, candidate: first), first)
+            }
+            let reopened = try DriveV2Replay(scope: scope, privateRoot: root)
+            XCTAssertEqual(try reopened.outbound(key: key, candidate: Data("different".utf8)), first)
+            XCTAssertThrowsError(try reopened.finish(key))
+        }
+    }
+
     func testGoldenFramingAndUnsupportedInputs() throws {
         let book = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
         let scope = try Lab.Scope(subject: "sample", book: book)
