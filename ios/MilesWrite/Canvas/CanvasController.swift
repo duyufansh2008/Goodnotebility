@@ -3,6 +3,26 @@ import PencilKit
 import SwiftUI
 import PDFKit
 
+/// Only the board's serial writer queue may access this version. It outlives
+/// MainActor acknowledgments, so a synchronous save always sees the outcome of
+/// preceding writes, including a rejected, externally replaced checkpoint.
+private final class CanvasSaveSequence: @unchecked Sendable {
+    private var files: BoardStore.JournalFiles?
+
+    func bind(_ files: BoardStore.JournalFiles) { self.files = files }
+
+    func expected() throws -> BoardStore.JournalFiles {
+        guard let files else { throw BoardStore.SaveConflict() }
+        return files
+    }
+
+    @discardableResult
+    func advance(_ store: BoardStore) -> Bool {
+        files = try? store.journalFiles()
+        return files?.base != nil
+    }
+}
+
 @MainActor
 final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     enum Status: String {
@@ -110,8 +130,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var contentRevision = 0
     @Published private(set) var savedContentRevision = 0
     private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
+    private let saveSequence = CanvasSaveSequence()
     private var revision = 0
-    private var baseline: UUID?
+    private struct JournalBase {
+        let id: UUID
+        let native: PKDrawing
+        let suffix: [PKStroke]
+        let contentRevision: Int
+    }
+    private var baseline: JournalBase?
+    private var journalGeneration = 0
     private var retryAttempt = 0
     private var lastCheckpoint = ContinuousClock.now
     private var previous = Instrument.eraser
@@ -456,8 +484,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.monitor = meter
         cursor.monitor = meter
         trace.boardCanvas = canvas
-        trace.needsPredictions = false
-        trace.observePredictions = false
         trace.onContactChanged = { [weak self] active in
             guard let self else { return }
             self.cursor.inContact = active
@@ -581,7 +607,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         restoring = true
         defer { restoring = false }
         do {
+            let openedFiles = try store.journalFiles()
             var board = try store.load()
+            guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
+            writes.sync { saveSequence.bind(openedFiles) }
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
                 // Leave damaged annotations intact instead of refusing the rest of the board.
@@ -641,7 +670,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             constrainPages()
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
-            baseline = board.baseline
+            if let id = board.baseline {
+                baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
+            }
             alignInkSurface()
             measuredOrigin = canvas.bounds.origin
             measuredZoom = canvas.zoomScale
@@ -1216,8 +1247,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if voice.capturing {
             for stroke in observedDrawing.strokes.dropFirst(priorCount) { voice.wrote(stroke) }
         }
-        canvas.accessibilityValue = String(observedDrawing.strokes.count)
-        changed()
+        let count = observedDrawing.strokes.count
+        canvas.accessibilityValue = String(count)
+        // PencilKit can change its drawing outside a regular pen/marker
+        // transaction. Undo, erasing, corrections of existing paths and
+        // programmatic edits belong on the full-checkpoint path.
+        let mayAppend = (usingTool || settlingTool) && (instrument == .pen || instrument == .marker) &&
+            count > priorCount && !history.isUndoing && !history.isRedoing
+        changed(incremental: mayAppend)
         updateHistory()
     }
 
@@ -1853,6 +1890,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if !viewportOnly { contentRevision &+= 1; voice.invalidateInk() }
         if !incremental || isFocused {
             baseline = nil
+            journalGeneration &+= 1
         }
         retryAttempt = 0
         if status == .saved { status = .pending }
@@ -1889,7 +1927,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func retry(_ error: Error) {
         DeviceEvents.record(.saveFailed)
         status = .failed
-        guard retryAttempt < 4, (error as? CocoaError)?.code != .fileWriteOutOfSpace,
+        guard !(error is BoardStore.SaveConflict), retryAttempt < 4,
+              (error as? CocoaError)?.code != .fileWriteOutOfSpace,
               (error as? CocoaError)?.code != .fileWriteNoPermission else { return }
         let delay = 1 << retryAttempt
         retryAttempt += 1
@@ -1909,18 +1948,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let current = revision
         snapshotInFlight = current
         let destination = store
-        if lastCheckpoint.duration(to: .now) >= .seconds(300) { baseline = nil }
-        let base = baseline
+        let sequence = saveSequence
+        let generation = journalGeneration
+        let base = lastCheckpoint.duration(to: .now) >= .seconds(300) || isFocused ? nil : baseline
+        // Do not use the old ticket if this operation replaces the checkpoint.
+        // Reinstall a successful ticket only when no incompatible edit intervened.
+        baseline = nil
         let prepare = BoardSignposts.begin("Prepare autosave")
-        // Freeze the drawing, origin and original colors together. Never read a
-        // live view from the writer. Focus mode still merges the original layers.
+        // Freeze model values on the main actor, never read a live view from
+        // the writer. Focus mode still merges the original layers here.
         let zoom = canvas.zoomScale, center = boardCenter
         let start = ProcessInfo.processInfo.systemUptime
-        let deferred = base == nil && !isFocused
+        let content = contentRevision
+        let viewportOnly = base?.contentRevision == content
+        let native = canvas.drawing
+        let deferred = !isFocused
         let origin = inkOrigin
         let palette = deferred ? originalInk : [:]
-        let snapshot: Board? = base != nil ? nil : deferred
-            ? Board(drawing: canvas.drawing, zoom: zoom, center: center, blocks: blocks,
+        let mayAppend = deferred && !inkBusy && !darkPaper && palette.isEmpty && nativeContact == nil
+        let snapshot: Board = deferred
+            ? Board(drawing: native, zoom: zoom, center: center, blocks: blocks,
                     paper: paper, pages: pages, tools: tools, inkGroups: inkGroups)
             : scene
         let preparation = ProcessInfo.processInfo.systemUptime - start
@@ -1929,26 +1976,58 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
             let started = ProcessInfo.processInfo.systemUptime
-            let result = Result<UUID?, Error> {
+            let result = Result<(ticket: JournalBase?, checkpoint: Bool), Error> {
+                let expected = try sequence.expected()
                 if let base {
-                    try destination.saveSuffix([], zoom: zoom, center: center, base: base)
-                    return nil
+                    // A viewport save carries forward all committed suffix ink.
+                    // Only skip verification when there is no pending content.
+                    let suffix = viewportOnly ? base.suffix : mayAppend
+                        ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix, origin: origin)
+                        : nil
+                    if let suffix {
+                        try destination.saveSuffix(suffix, zoom: zoom, center: center, base: base.id, expected: expected)
+                        let ticket = sequence.advance(destination)
+                            ? JournalBase(id: base.id, native: viewportOnly ? base.native : native,
+                                          suffix: suffix, contentRevision: content) : nil
+                        return (ticket, false)
+                    }
                 }
-                guard var snapshot else { throw CocoaError(.fileWriteUnknown) }
+                var complete = snapshot
                 if deferred {
-                    snapshot.drawing = Self.canonicalInk(snapshot.drawing, origin: origin, originalInk: palette)
+                    complete.drawing = Self.canonicalInk(native, origin: origin, originalInk: palette)
                 }
-                return try destination.save(snapshot)
+                let id = try destination.save(complete, expected: expected)
+                let hasVersion = sequence.advance(destination)
+                let ticket = deferred && hasVersion
+                    ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
+                return (ticket, true)
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if base == nil, case .success = result {
-                    self.lastSnapshotMS = (preparation * 1000, elapsed * 1000)
+                guard let self, self.snapshotInFlight == current else { return }
+                if case let .success(commit) = result {
+                    if commit.checkpoint {
+                        self.lastSnapshotMS = (preparation * 1000, elapsed * 1000)
+                        self.lastCheckpoint = .now
+                    }
+                    if self.journalGeneration == generation { self.baseline = commit.ticket }
+                } else if case let .failure(error) = result, !(error is BoardStore.SaveConflict),
+                          self.journalGeneration == generation {
+                    self.baseline = base
                 }
                 self.snapshotInFlight = nil
                 let queued = self.needsSnapshot
                 self.needsSnapshot = false
+                if case let .failure(error) = result, error is BoardStore.SaveConflict {
+                    // Keep the live edits in memory, but never retry over the
+                    // external file. Synchronous saves use the same guard.
+                    self.pendingSave?.cancel()
+                    self.pendingSave = nil
+                    self.firstDirty = nil
+                    self.endBackgroundSave()
+                    self.retry(error)
+                    return
+                }
                 if self.revision != current {
                     if self.status != .saved {
                         if self.backgroundSave != .invalid { self.expediteAutosave() }
@@ -1960,18 +2039,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 }
                 self.endBackgroundSave()
                 switch result {
-                case let .success(id):
-                    if let id {
-                        self.baseline = id
-                        self.lastCheckpoint = .now
-                    }
-                    self.saved()
+                case .success: self.saved()
                 case let .failure(error): self.retry(error)
                 }
             }
             // Acknowledge the atomic replacement without waiting for optional
             // history bookkeeping. Keep archiving on the same serial queue.
-            if case .success(.some(_)) = result { try? destination.archiveAutosave() }
+            if case let .success(commit) = result, commit.checkpoint { try? destination.archiveAutosave() }
         }
     }
 
@@ -2018,10 +2092,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         pendingSave = nil
         firstDirty = nil
         needsSnapshot = false
+        snapshotInFlight = nil
         revision &+= 1
+        journalGeneration &+= 1
+        baseline = nil
         let snapshot = scene
+        // Switch/lock remains a synchronous full checkpoint. It supersedes
+        // any queued completion without allowing that completion to restore
+        // its older ticket after this serial write.
         do {
-            baseline = try writes.sync { try store.save(snapshot) }
+            let (id, hasVersion) = try writes.sync {
+                let id = try store.save(snapshot, expected: saveSequence.expected())
+                return (id, saveSequence.advance(store))
+            }
+            if !isFocused, hasVersion {
+                baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
+            }
             lastCheckpoint = .now
             saved()
             let destination = store

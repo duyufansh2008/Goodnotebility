@@ -49,19 +49,17 @@ final class PencilTests: XCTestCase {
         }
     }
 
-    func testRealSamplesKeepCorrectionsButExcludePredictions() {
+    func testRealSamplesOnlyAcceptMatchingPendingCorrections() {
         let first = InkSample(point: .zero, time: 1, force: 0.2, altitude: 1, azimuth: 0, roll: 0)
         let corrected = InkSample(point: .zero, time: 1, force: 0.7, altitude: 0.9, azimuth: 2, roll: 1.4)
-        let ghost = InkSample(point: CGPoint(x: 5, y: 5), time: 2, force: 0.8, altitude: 1, azimuth: 0, roll: 0)
         var trace = StrokeTrace()
         trace.append(first, estimate: 40)
-        trace.predict([ghost])
-        trace.revise(first, estimate: 41, final: true)
+        trace.revise(corrected, estimate: 41, final: true)
+        XCTAssertEqual(trace.samples, [first])
+        XCTAssertNil(trace.dirtyIndex)
         trace.revise(corrected, estimate: 40, final: true)
         trace.revise(first, estimate: 40, final: true)
-        trace.finish()
         XCTAssertEqual(trace.samples, [corrected])
-        XCTAssertTrue(trace.preview.isEmpty)
     }
 }
 
@@ -475,7 +473,6 @@ extension PencilTests {
         for style in ["单线", "毛笔"] {
             c.tools.style = style
             XCTAssertTrue(c.observesNativeKnot)
-            XCTAssertFalse(c.trace.needsPredictions)
             c.trace.onContactChanged?(true)
             XCTAssertTrue(c.cursor.inContact)
             c.trace.onContactChanged?(false)
@@ -510,7 +507,7 @@ extension PencilTests {
     }
 
     @MainActor
-    func testIdleMonitorAndNativeToolPredictionPolicy() async throws {
+    func testIdleMonitorAndNativeDrawingTools() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
@@ -519,12 +516,12 @@ extension PencilTests {
         if !c.ready { c.restore() }
         for style in ["铅笔", "钢笔", "单线", "毛笔", "蜡笔", "芦苇笔", "水彩"] {
             c.tools.style = style
-            XCTAssertFalse(c.trace.needsPredictions)
+            XCTAssertTrue(c.canvas.tool is PKInkingTool)
         }
         c.instrument = .marker
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, .marker)
         c.instrument = .eraser
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertTrue(c.canvas.tool is PKEraserTool)
         c.meter.tick(lowPower: false)
         XCTAssertTrue(c.meter.driving)
         try await Task.sleep(for: .milliseconds(500))
@@ -846,5 +843,50 @@ extension PencilTests {
         let reopened = try BoardStore(url: url).load()
         XCTAssertEqual(reopened.drawing.strokes.map { $0.ink.color.inkHex }, expected)
         XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testAssistMovementRetimesOriginalHoldAndPressureCanShortenIt() {
+        let assist = InkAssist()
+        let start = ProcessInfo.processInfo.systemUptime
+        var holds = 0
+        let timer = assist.schedule(.hold, at: start + 60) { _ in holds += 1 }
+        let initial = timer.fireDate
+        for move in 1...120 {
+            XCTAssertTrue(assist.retimePendingHold(to: start + 60 + Double(move)))
+        }
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), 120, accuracy: 0.05)
+        // A heavier press uses 0.50s rather than 0.72s. The new absolute
+        // deadline may move backwards; use the same timer for that too.
+        XCTAssertTrue(assist.retimePendingHold(to: start + 59.78))
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), -0.22, accuracy: 0.05)
+        timer.fire()
+        timer.fire()
+        XCTAssertEqual(holds, 1)
+        XCTAssertFalse(assist.retimePendingHold(to: start + 61))
+    }
+
+    @MainActor
+    func testAssistMovementAfterCueAndLiftNeverFireOldConfirmation() {
+        let assist = InkAssist()
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        var confirmation: Timer?
+        var confirmations = 0
+        let first = assist.schedule(.hold, at: deadline) { live in
+            confirmation = live.schedule(.confirmation, at: deadline) { _ in confirmations += 1 }
+        }
+        first.fire()
+        XCTAssertEqual(confirmation?.isValid, true)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
+        let moved = assist.schedule(.hold, at: deadline) { _ in XCTFail("Lift cancelled this hold") }
+        XCTAssertEqual(confirmation?.isValid, false)
+        confirmation?.fire()
+        assist.cancel()
+        XCTAssertFalse(moved.isValid)
+        moved.fire()
+        XCTAssertEqual(confirmations, 0)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
     }
 }

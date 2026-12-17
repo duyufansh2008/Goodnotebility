@@ -280,7 +280,8 @@ struct BoardStore {
         try encode(board, audioFolder: nil)
     }
 
-    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil, shared: URL? = nil) throws -> Data {
+    private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil,
+                               shared: URL? = nil, validateInk: Bool = false) throws -> Data {
         guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         var blocks = board.blocks
@@ -296,7 +297,7 @@ struct BoardStore {
         let inkData = board.drawing.dataRepresentation()
         // Never replace a good checkpoint with an unreadable or incomplete
         // PencilKit payload. Do this on the writer queue, before committing.
-        if baseline != nil {
+        if baseline != nil || validateInk {
             let decoded = try PKDrawing(data: inkData)
             guard decoded.strokes.count == board.drawing.strokes.count,
                   zip(decoded.strokes, board.drawing.strokes).allSatisfy({ saved, source in
@@ -358,11 +359,46 @@ struct BoardStore {
         return Array(strokes.dropFirst(count))
     }
 
-    func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID) throws {
+    /// The exact checkpoint and redo log seen by the single board writer.
+    /// Do not acknowledge writes to a replaced base or discard a newer suffix.
+    struct JournalFiles: Equatable {
+        let base: BoardFileVersion.File?
+        let suffix: BoardFileVersion.File?
+    }
+
+    struct SaveConflict: Error {}
+
+    func journalFiles() throws -> JournalFiles {
+        try JournalFiles(base: BoardFileVersion.File.optional(url), suffix: BoardFileVersion.File.optional(journal))
+    }
+
+    private func requireJournalFiles(_ expected: JournalFiles?) throws {
+        if let expected, try journalFiles() != expected { throw SaveConflict() }
+    }
+
+    /// Verify against the entire last saved drawing, not just the checkpoint.
+    /// An undo or a late correction to a previously journaled stroke must
+    /// cause a full replacement even if the unchanged checkpoint still matches.
+    static func cumulativeSuffix(_ drawing: PKDrawing, after savedNative: PKDrawing,
+                                 keeping suffix: [PKStroke], origin: CGPoint) -> [PKStroke]? {
+        let remaining = 128 - suffix.count
+        guard remaining > 0, let additions = verifiedAppend(drawing, after: savedNative),
+              additions.count <= remaining else { return nil }
+        if origin == .zero { return suffix + additions }
+        let tail = PKDrawing(strokes: additions).transformed(
+            using: CGAffineTransform(translationX: -origin.x, y: -origin.y)).strokes
+        guard tail.count == additions.count else { return nil }
+        return suffix + tail
+    }
+
+    func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID,
+                    expected: JournalFiles? = nil) throws {
         guard strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
         let delta = Board(drawing: PKDrawing(strokes: strokes), zoom: zoom, center: center)
-        try (Data(base.uuidString.utf8) + Self.encode(delta)).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
+        let data = try Self.encode(delta, audioFolder: nil, validateInk: true)
+        try requireJournalFiles(expected)
+        try (Data(base.uuidString.utf8) + data).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     var journalStamp: String {
@@ -373,13 +409,16 @@ struct BoardStore {
     }
 
     @discardableResult
-    func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF")) throws -> UUID {
+    func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF"),
+              expected: JournalFiles? = nil) throws -> UUID {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
+        try requireJournalFiles(expected)
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
                                    shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
+        try requireJournalFiles(expected)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         // Each commit uses atomic replacement. The previous inode therefore

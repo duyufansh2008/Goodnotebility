@@ -21,6 +21,57 @@ final class SettingsTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(Paper.self, from: Data(#"{"pattern":"unknown","tone":"白色"}"#.utf8)))
     }
 
+    @MainActor
+    func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        // A fixed device-pixel window keeps even the 8× zoom case small.
+        func pixels(_ draw: (CGContext) -> Void) throws -> Data {
+            let width = 320, height = 320
+            let g = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                                            bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            g.setFillColor(gray: 0.35, alpha: 1)
+            g.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            draw(g)
+            return Data(bytes: try XCTUnwrap(g.data), count: g.bytesPerRow * height)
+        }
+
+        let cases: [(CGPoint, CGFloat, CGFloat, UIUserInterfaceStyle, Paper.Tone)] = [
+            (CGPoint(x: 3.25, y: 5.5), 0.25, 1, .light, .cream), // Entire page + margins, like a thumbnail
+            (CGPoint(x: -420.375, y: -642.625), 0.713, 2, .dark, .auto), // Last row and right edge
+            (CGPoint(x: -12.25, y: -46.375), 1, 3, .light, .auto),
+            (CGPoint(x: -175.5, y: -183.125), 8, 3, .dark, .black)
+        ]
+        for (origin, zoom, displayScale, style, tone) in cases {
+            let rect = CGRect(origin: origin, size: CGSize(width: NotePages.size.width * zoom,
+                                                           height: NotePages.size.height * zoom))
+            let paper = Paper(pattern: .dots, tone: tone)
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let actual = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                NotePages.paint(paper, in: rect, context: g, traits: traits)
+            }
+            // Independent reference: the previous renderer appended each ellipse directly.
+            let expected = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
+                g.fill(rect)
+                g.clip(to: rect)
+                g.translateBy(x: rect.minX, y: rect.minY)
+                let scale = rect.width / NotePages.size.width
+                g.scaleBy(x: scale, y: scale)
+                g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
+                for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                    for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                        g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                    }
+                }
+                g.fillPath()
+            }
+            XCTAssertEqual(actual, expected, "zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
+        }
+    }
+
     func testAppearanceAndBrushSettings() throws {
         XCTAssertNil(Paper.appearanceScheme("system"))
         XCTAssertEqual(Paper.appearanceScheme("dark"), .dark)
