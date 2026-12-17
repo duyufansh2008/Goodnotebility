@@ -220,15 +220,47 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(CanvasController.canvasTypingInk(savedInk, on: dark).isEqual(UIColor.white))
         XCTAssertTrue(CanvasController.canvasTypingInk(.white, on: light).isEqual(UIColor.black))
         XCTAssertTrue(CanvasController.canvasTypingInk(savedInk, on: light).isEqual(savedInk))
+        let viewport = CGRect(x: 0, y: 0, width: 800, height: 700)
         let dock = CGRect(x: 0, y: 500, width: 800, height: 200)
         let offscreen = CGRect(x: 98, y: 850, width: 1, height: 24)
-        XCTAssertEqual(CanvasController.canvasCaretLift(offscreen, over: dock, docked: true), 384)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(offscreen, in: viewport, keyboard: dock, docked: true), 384)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(offscreen, in: viewport, keyboard: nil, docked: false), 184)
+        let aboveViewport = CGRect(x: 210, y: -160, width: 2, height: 24)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(aboveViewport, in: viewport, keyboard: nil, docked: false), -170)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(aboveViewport, in: viewport, keyboard: dock, docked: true), -170)
         let floating = CGRect(x: 180, y: 400, width: 250, height: 160)
-        XCTAssertEqual(CanvasController.canvasCaretLift(offscreen, over: floating, docked: false), 0)
-        XCTAssertEqual(CanvasController.canvasCaretLift(CGRect(x: 20, y: 430, width: 2, height: 24),
-                                                        over: floating, docked: false), 0)
-        XCTAssertEqual(CanvasController.canvasCaretLift(CGRect(x: 210, y: 430, width: 2, height: 24),
-                                                        over: floating, docked: false), 64)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(CGRect(x: 20, y: 430, width: 2, height: 24), in: viewport,
+                                                          keyboard: floating, docked: false), 0)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(CGRect(x: 210, y: 430, width: 2, height: 24), in: viewport,
+                                                          keyboard: floating, docked: false), 64)
+        XCTAssertEqual(CanvasController.canvasCaretOffset(CGRect(x: 210, y: 530, width: 2, height: 24), in: viewport,
+                                                          keyboard: floating, docked: false), -40)
+    }
+
+    @MainActor
+    func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() throws {
+        let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
+        let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)
+        try store.save(Board(blocks: [block]))
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let prior = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.beginCanvasText(block, existing: true)
+        let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        XCTAssertEqual(input.text, raw)
+        XCTAssertTrue(input.isScrollEnabled)
+        input.selectedRange = NSRange(location: raw.utf16.count, length: 0)
+        input.scrollRangeToVisible(input.selectedRange)
+        XCTAssertGreaterThan(input.contentOffset.y, 0)
+        board.finishCanvasText()
+        board.save()
+        XCTAssertEqual(try store.load().blocks, [block])
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
     }
 
     @MainActor

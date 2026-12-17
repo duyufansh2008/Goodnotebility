@@ -2274,6 +2274,10 @@ private struct CanvasTextPromotion {
     var editorInk = UIColor.black
     var keyboardPadding: CGFloat = 0
     var revealPending = false
+    var lastSelection: NSRange?
+    var seedSourceOverflows = false
+    var usesSeedEditor = true
+    var seedMinimumHeight: CGFloat = 0
     var promotion: CanvasTextPromotion?
     var hasChanges: Bool { draft.text != (original?.text ?? "") }
     init(_ block: BoardBlock, existing: Bool) {
@@ -2326,6 +2330,7 @@ extension CanvasController {
         input.isOpaque = false
         input.backgroundColor = .clear
         input.isScrollEnabled = false
+        input.contentInsetAdjustmentBehavior = .never
         input.textContainerInset = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         input.textContainer.lineFragmentPadding = 0
         input.smartQuotesType = .no
@@ -2335,13 +2340,25 @@ extension CanvasController {
         input.accessibilityLabel = String(localized: "编辑画布文字")
         input.delegate = s.rich
         input.text = block.text
+        s.rich.decorate(input, size: block.size, color: s.editorInk)
+        s.styledSize = block.size
+        if existing {
+            // The saved height describes rendered text (a Markdown link may
+            // appear as just a few characters). Let TextKit scroll the raw
+            // source when it does not fit, without resizing the stored object.
+            let sourceBounds = CGSize(width: block.frame.width, height: .greatestFiniteMagnitude)
+            s.seedSourceOverflows = block.text.utf16.prefix(16_001).count > 16_000 ||
+                input.sizeThatFits(sourceBounds).height > block.frame.height + 0.5
+            s.seedMinimumHeight = ceil(UIFont.systemFont(ofSize: block.size).lineHeight) + 12
+        }
         s.rich.mount(input)
         s.rich.canvasChange = { [weak self, weak s] _ in
             guard let self, let s, self.inlineText === s else { return }
             self.updateCanvasText(s)
         }
         s.rich.canvasSelection = { [weak self, weak s] in
-            guard let self, let s, self.inlineText === s else { return }
+            guard let self, let s, self.inlineText === s, s.editor.selectedRange != s.lastSelection else { return }
+            s.lastSelection = s.editor.selectedRange
             self.queueCanvasCaretReveal(s)
         }
         s.rich.canvasEnd = { [weak self, weak s] in
@@ -2370,11 +2387,24 @@ extension CanvasController {
     private func positionCanvasText() {
         guard let s = inlineText else { return }
         let b = s.draft, input = s.editor, z = canvas.zoomScale
-        input.bounds = CGRect(origin: .zero, size: b.frame.size)
-        input.center = CGPoint(x: b.frame.midX * z - worldOffset.x, y: b.frame.midY * z - worldOffset.y)
+        let scrolls = s.seedSourceOverflows && s.usesSeedEditor
+        let height = scrolls ? max(b.frame.height, s.seedMinimumHeight) : b.frame.height
+        let dy = (height - b.frame.height) / 2
+        let x = b.frame.midX - sin(b.rotation) * dy
+        let y = b.frame.midY + cos(b.rotation) * dy
+        // Keep the world-space top edge fixed even if a legacy block was
+        // shorter than a line. Never reset TextKit selection or marked text.
+        // A scrolling UITextView also uses bounds.origin as its scroll offset;
+        // change only its size when the paper pans.
+        let size = CGSize(width: b.frame.width, height: height)
+        if input.bounds.size != size { input.bounds.size = size }
+        if input.isScrollEnabled != scrolls {
+            input.isScrollEnabled = scrolls
+            if !scrolls { input.setContentOffset(.zero, animated: false) }
+        }
+        input.center = CGPoint(x: x * z - worldOffset.x, y: y * z - worldOffset.y)
         input.transform = CGAffineTransform(rotationAngle: b.rotation).scaledBy(x: z, y: z)
-        // Scrolling/zooming must not re-read a long UITextView string or rerun
-        // Markdown highlighting. BlockContent and the editor share the stored ink.
+        // Scrolling/zooming must not rerun Markdown highlighting.
         if input.markedTextRange == nil, s.styledSize != b.size {
             s.styledSize = b.size
             s.rich.decorate(input, size: b.size, color: s.editorInk)
@@ -2450,6 +2480,7 @@ extension CanvasController {
             guard next.valid else { reject(String(localized: "内容超过画板支持的范围")); return }
         }
         s.draft = next
+        s.usesSeedEditor = value == base.text
         positionCanvasText()
         queueCanvasCaretReveal(s)
         updateHistory()
@@ -2567,14 +2598,33 @@ extension CanvasController {
         positionCanvasText()
     }
 
-    static func canvasCaretLift(_ caret: CGRect, over keyboard: CGRect, docked: Bool) -> CGFloat {
-        guard caret.maxY.isFinite, caret.maxX.isFinite, keyboard.minY.isFinite,
-              !caret.isNull, !keyboard.isNull, !keyboard.isEmpty else { return 0 }
-        let overlap = caret.maxX > keyboard.minX && caret.minX < keyboard.maxX &&
-            caret.minY < keyboard.maxY
-        // The docked keyboard occludes everything below its top, even when
-        // pasting a block whose end was laid out below the window itself.
-        return docked || overlap ? max(0, caret.maxY + 10 - keyboard.minY) : 0
+    static func canvasCaretOffset(_ caret: CGRect, in viewport: CGRect, keyboard: CGRect?, docked: Bool) -> CGFloat {
+        guard caret.minY.isFinite, caret.maxY.isFinite, viewport.height.isFinite,
+              !caret.isNull, !viewport.isNull, !viewport.isEmpty else { return 0 }
+        func offset(top: CGFloat, bottom: CGFloat) -> CGFloat? {
+            guard bottom > top else { return nil }
+            let padding = min(10, (bottom - top) / 4)
+            let upper = top + padding
+            let lower = bottom - padding
+            if caret.height > lower - upper { return caret.midY - (upper + lower) / 2 }
+            if caret.minY < upper { return caret.minY - upper }
+            if caret.maxY > lower { return caret.maxY - lower }
+            return 0
+        }
+        let keyboard = keyboard.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
+        if docked, let keyboard {
+            return offset(top: viewport.minY, bottom: min(viewport.maxY, keyboard.minY)) ?? 0
+        }
+        let ordinary = offset(top: viewport.minY, bottom: viewport.maxY) ?? 0
+        // The viewport edges apply even with a hardware keyboard. A floating
+        // keyboard only gets a vote if it overlaps the caret's projected x/y.
+        let projected = caret.offsetBy(dx: 0, dy: -ordinary)
+        guard let keyboard, projected.maxX > keyboard.minX, projected.minX < keyboard.maxX,
+              projected.maxY + 10 > keyboard.minY, projected.minY < keyboard.maxY else { return ordinary }
+        let above = offset(top: viewport.minY, bottom: min(viewport.maxY, keyboard.minY))
+        let below = offset(top: max(viewport.minY, keyboard.maxY), bottom: viewport.maxY)
+        if let above, let below { return abs(above) <= abs(below) ? above : below }
+        return above ?? below ?? ordinary
     }
 
     @objc private func typingKeyboardChanged(_ note: Notification) {
@@ -2606,11 +2656,18 @@ extension CanvasController {
             s.keyboardPadding = padding
             if pages != nil { constrainPages() }
         }
-        guard visible else { return }
+        if s.editor.isScrollEnabled {
+            s.editor.scrollRangeToVisible(s.editor.selectedRange)
+        }
         let caret = s.editor.convert(s.editor.caretRect(for: range.end), to: view)
-        let lift = Self.canvasCaretLift(caret, over: kb, docked: docked)
-        guard lift > 0 else { return }
-        canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x,
-                                        y: canvas.contentOffset.y + lift), animated: false)
+        let viewport = view.bounds.inset(by: view.safeAreaInsets)
+        let delta = Self.canvasCaretOffset(caret, in: viewport, keyboard: visible ? kb : nil, docked: docked)
+        guard abs(delta) > 0.5 else { return }
+        let inset = canvas.adjustedContentInset
+        let minY = -inset.top
+        let maxY = max(minY, canvas.contentSize.height + inset.bottom - canvas.bounds.height)
+        let y = min(maxY, max(minY, canvas.contentOffset.y + delta))
+        guard y.isFinite, abs(y - canvas.contentOffset.y) > 0.5 else { return }
+        canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: y), animated: false)
     }
 }
