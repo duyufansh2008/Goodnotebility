@@ -36,6 +36,9 @@ struct DriveV2Staging {
         let successor: String
         let descriptor: Data?
         let files: [String]  // parallel to manifest.chunks; repeated digests share one ID
+        // Absent in old wire-2 links and anchors. New commits bind the display
+        // title to the same SHA-256 pin as the manifest, including an empty title.
+        var title: String? = nil
 
         func validate(in scope: Lab.Scope, occupied: String) throws -> Lab.Manifest? {
             guard wire == 2 else { throw Failure.incompatible }
@@ -44,7 +47,11 @@ struct DriveV2Staging {
                   files.allSatisfy({ DriveV2Staging.validID($0) && $0 != occupied && $0 != successor })
             else { throw Failure.invalid }
             guard let descriptor else {
-                guard files.isEmpty else { throw Failure.invalid }; return nil
+                guard files.isEmpty, title == nil else { throw Failure.invalid }; return nil
+            }
+            if let title {
+                guard title.utf8.count <= 72, title.utf8.elementsEqual(DriveV2Staging.label(title).utf8)
+                else { throw Failure.invalid }
             }
             let manifest = try Lab.Manifest.decode(descriptor, scope: scope)
             guard files.count == manifest.chunks.count else { throw Failure.invalid }
@@ -143,6 +150,7 @@ struct DriveV2Staging {
     func backup(_ bytes: Data, book: UUID, title: String, privateRoot: URL) async throws -> Pin {
         guard !bytes.isEmpty, bytes.count <= Lab.maxSize else { throw Failure.tooLarge }
         let scope = try Lab.Scope(subject: drive.grant.subject, book: book)
+        let title = Self.label(title)
         var page = try await entries(book: book, count: 1)
         var tokens = Set<String>()
         while page.entries.isEmpty, let token = page.next {
@@ -151,10 +159,10 @@ struct DriveV2Staging {
             page = try await entries(book: book, count: 1, after: token)
         }
         if let previous = page.entries.first {
-            let link = try await readLink(at: previous.pin.id, scope: scope, digest: previous.pin.digest)
+            let link = try await readLink(at: previous.pin.id, scope: scope, digest: previous.pin.digest, listedTitle: previous.title)
             guard let descriptor = link.descriptor else { throw Failure.invalid }
             let manifest = try Lab.Manifest.decode(descriptor, scope: scope)
-            if manifest.body == Lab.digest(bytes), manifest.length == bytes.count {
+            if link.title == title, manifest.body == Lab.digest(bytes), manifest.length == bytes.count {
                 // Do not trust the index or a parent checksum alone for a "backed up" result.
                 for (hash, index) in firstOccurrence(manifest.chunks) {
                     try await verifyPart(id: link.files[index], book: book, digest: hash, size: manifest.length(at: index))
@@ -186,7 +194,7 @@ struct DriveV2Staging {
     /// No shared local receipts, no partial notebook and no write to Google Drive on restore.
     func restore(_ entry: Entry) async throws -> Data {
         let scope = try Lab.Scope(subject: drive.grant.subject, book: entry.book)
-        let link = try await readLink(at: entry.pin.id, scope: scope, digest: entry.pin.digest)
+        let link = try await readLink(at: entry.pin.id, scope: scope, digest: entry.pin.digest, listedTitle: entry.title)
         guard let descriptor = link.descriptor else { throw Failure.invalid }
         let manifest = try Lab.Manifest.decode(descriptor, scope: scope)
         var result = Data()
@@ -234,7 +242,9 @@ struct DriveV2Staging {
         for (hash, file) in zip(base?.chunks ?? [], object.files) { inherited[hash] = file }
         // Pin the plan before the first write. Same task after crash/restart gets the same IDs
         // and bytes. Simultaneous planners converge through the SQLite insert transaction.
-        let key = Lab.digest(Data(parent.id.utf8) + parent.digest + packet.revision)
+        // Fixed-size hashes keep framing unambiguous. A rename must never reuse a
+        // pending plan for the same archive + parent under a different title.
+        let key = Lab.digest(Data(parent.id.utf8) + parent.digest + packet.revision + Lab.digest(Data(title.utf8)))
         let db = try DriveV2Replay(scope: scope, privateRoot: privateRoot)
         let encoded: Data
         if let saved = try db.outbound(key: key, candidate: nil) {
@@ -249,14 +259,14 @@ struct DriveV2Staging {
                 guard let id = allocated[key] else { throw Failure.invalid }; return id
             }
             let link = Link(wire: 2, owner: scope.owner, book: book, successor: successor,
-                            descriptor: packet.descriptor, files: files)
+                            descriptor: packet.descriptor, files: files, title: title)
             let candidate = try encode(link)
             guard let chosen = try db.outbound(key: key, candidate: candidate) else { throw Failure.invalid }
             encoded = chosen
         }
         let link = try JSONDecoder().decode(Link.self, from: encoded)
         _ = try link.validate(in: scope, occupied: object.successor)
-        guard link.descriptor == packet.descriptor, link.successor != parent.id,
+        guard link.title == title, link.descriptor == packet.descriptor, link.successor != parent.id,
               !link.files.contains(parent.id) else { throw Failure.invalid }
 
         // If another writer won, do not stage more unreferenced files on each retry.
@@ -287,6 +297,18 @@ struct DriveV2Staging {
     private static let part = "mw-v2-part"
     private static let fields = "id,name,mimeType,size,sha256Checksum,spaces,trashed,appProperties,createdTime"
 
+    /// One NFC/UTF-8 prefix used for appProperties, verified contents and plan identity.
+    /// Stop at whole-grapheme boundaries and leave room for the property key.
+    static func label(_ title: String) -> String {
+        var label = "", used = 0
+        for character in title.precomposedStringWithCanonicalMapping {
+            let n = String(character).utf8.count
+            guard n <= 72 - used else { break }
+            label.append(character); used += n
+        }
+        return label
+    }
+
     private struct Meta: Decodable {
         let id, name, mimeType, size, sha256Checksum: String
         let spaces: [String]
@@ -295,16 +317,7 @@ struct DriveV2Staging {
         let createdTime: String?
         static func expected(id: String, kind: String, bytes: Data, book: UUID, title: String? = nil) -> Self {
             var props = ["mwV2Book": book.uuidString.lowercased(), "mwV2Wire": "2"]
-            if let title {
-                // Drive limits each key/value pair to 124 bytes. Avoid splitting a Unicode scalar.
-                var label = ""
-                for char in title where label.utf8.count < 72 {
-                    let next = String(char)
-                    if next.utf8.count > 72 - label.utf8.count { break }
-                    label += next
-                }
-                if !label.isEmpty { props["mwV2Title"] = label }
-            }
+            if let title, !title.isEmpty { props["mwV2Title"] = title }
             return Self(id: id, name: kind, mimeType: "application/octet-stream", size: String(bytes.count),
                         sha256Checksum: DriveV2Staging.hex(Lab.digest(bytes)), spaces: ["appDataFolder"],
                         trashed: false, appProperties: props, createdTime: nil)
@@ -315,7 +328,8 @@ struct DriveV2Staging {
         }
         func matches(_ other: Self) -> Bool {
             valid(kind: other.name) && id == other.id && size == other.size && sha256Checksum == other.sha256Checksum &&
-                appProperties?["mwV2Book"] == other.appProperties?["mwV2Book"]
+                appProperties?["mwV2Book"] == other.appProperties?["mwV2Book"] &&
+                (other.name != DriveV2Staging.commit || (appProperties?["mwV2Title"] ?? "") == (other.appProperties?["mwV2Title"] ?? ""))
         }
     }
     private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
@@ -346,7 +360,7 @@ struct DriveV2Staging {
         guard status == 200 else { throw Failure.unavailable }
         return try JSONDecoder().decode(Meta.self, from: bytes)
     }
-    private func readLink(at id: String, scope: Lab.Scope, digest: Data) async throws -> Link {
+    private func readLink(at id: String, scope: Lab.Scope, digest: Data, listedTitle: String? = nil) async throws -> Link {
         guard let m = try await metadata(id: id), m.id == id, (m.valid(kind: Self.commit) || m.valid(kind: Self.anchorKind)),
               m.appProperties?["mwV2Book"] == scope.book.uuidString.lowercased(),
               let count = Int(m.size), (1...Self.limit).contains(count),
@@ -357,6 +371,9 @@ struct DriveV2Staging {
         let link = try JSONDecoder().decode(Link.self, from: data)
         let manifest = try link.validate(in: scope, occupied: id)
         guard (manifest == nil) == (m.name == Self.anchorKind) else { throw Failure.invalid }
+        let metadataTitle = m.appProperties?["mwV2Title"] ?? ""
+        if let title = link.title, title != metadataTitle { throw Failure.invalid }
+        if let listedTitle, listedTitle != metadataTitle { throw Failure.invalid }
         return link
     }
     private func generate(_ count: Int) async throws -> [String] {
