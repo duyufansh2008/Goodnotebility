@@ -379,6 +379,38 @@ extension SearchTests {
 }
 
 extension SearchTests {
+    func testHanPairKeywordsKeepPDFLocationAndFoldScripts() async throws {
+        let engine = SemanticSearch()
+        let pdf = BoardSearchIndex.Entry(text: "PDF:電磁感應的量測，café", label: "PDF", point: .zero,
+                                         block: "fixture", page: 4)
+        let other = BoardSearchIndex.Entry(text: "RNA helicase", label: "PDF", point: .zero, page: 9)
+        let rows = [other, pdf]
+        for text in ["磁感应", "cafe", "磁感應 ω=2πf"] {
+            let ids = try await engine.keywordOrder(.init(text), passages: rows, scope: "fixture")
+            XCTAssertTrue(ids.contains(1))
+            XCTAssertEqual(ids.compactMap { rows[$0].block }, ["fixture"])
+            XCTAssertEqual(ids.map { rows[$0].page }, [4])
+        }
+        XCTAssertEqual(SemanticSearch.hanPairColumn("甲乙、乙丙"), "甲乙 0 乙丙")
+        XCTAssertEqual(SemanticSearch.hanPairColumn("甲乙PDF乙丙"), "甲乙 0 乙丙")
+        XCTAssertTrue(SemanticSearch.LexicalQuery("磁感應").match.contains("hanPairs : \"磁感 感应\""))
+        let literal = try await engine.keywordOrder(.init("café \" NOT :( *"), passages: rows, scope: "fixture")
+        XCTAssertEqual(literal, [1], "Punctuation and FTS operators must not turn text into an expression.")
+    }
+
+    func testSearchCategoryIsExplicitAndNeverIncludesArchivedBooks() {
+        let econ = Notebook(id: UUID(), name: "Notes", filename: "a.mwpk", category: "ECON")
+        let other = Notebook(id: UUID(), name: "ECON", filename: "b.mwpk", category: "ICT")
+        var hidden = econ
+        hidden.archived = true
+        let scope = BoardSearchScope.category("ECON")
+        XCTAssertTrue(scope.includes(econ, currentID: other.id))
+        XCTAssertFalse(scope.includes(other, currentID: other.id))
+        XCTAssertFalse(scope.includes(hidden, currentID: nil))
+        XCTAssertFalse(BoardSearchScope.all.includes(hidden, currentID: nil))
+        XCTAssertFalse(BoardSearchScope.page.includes(econ, currentID: other.id))
+    }
+
     func testRelatedIndexIsPartitionedAndReusable() async throws {
         let engine = SemanticSearch()
         let a = BoardSearchIndex.Entry(text: "energy potential", label: "A", point: .zero)
