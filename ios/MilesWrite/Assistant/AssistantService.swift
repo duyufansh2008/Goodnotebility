@@ -385,6 +385,7 @@ struct TutorProfile: Codable, Equatable {
     let assistant: String
     let naming: String
     var briefModel: String? = nil
+    var searchAccess: TutorRelayWeb.Access? = nil
 
     init(endpoint: String, key: String, assistant: String, naming: String, id: UUID = UUID()) throws {
         base = try TutorProvider.endpoint(endpoint)
@@ -400,6 +401,7 @@ struct TutorProfile: Codable, Equatable {
     func checked() throws -> TutorProfile {
         var copy = try TutorProfile(endpoint: base.absoluteString, key: token, assistant: assistant, naming: naming, id: id)
         if let briefModel, TutorProvider.validModel(briefModel) { copy.briefModel = briefModel }
+        copy.searchAccess = searchAccess
         return copy
     }
 }
@@ -512,7 +514,7 @@ enum TutorProvider {
         else { throw TutorError("请输入不含密钥、参数或账号信息的 HTTPS 接口地址。") }
         var path = parts.path
         while path.hasSuffix("/") { path.removeLast() }
-        for suffix in ["/chat/completions", "/models"] where path.hasSuffix(suffix) {
+        for suffix in ["/chat/completions", "/models", "/responses"] where path.hasSuffix(suffix) {
             path.removeLast(suffix.count)
         }
         parts.path = path.isEmpty ? "/v1" : path

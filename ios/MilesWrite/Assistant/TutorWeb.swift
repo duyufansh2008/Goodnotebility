@@ -2,23 +2,27 @@ import Foundation
 
 /// Only the explicit composer command enters this one-shot flow. No canvas or history argument exists here.
 enum TutorWeb {
-    struct Source: Codable, Equatable {
+    struct Source: Codable, Equatable, Sendable {
         let title: String
         let url: URL
         let excerpt: String
 
-        var verified: Bool {
-            let host = url.host?.lowercased() ?? ""
-            let invalid = ["localhost","local","internal","intranet","lan","test","invalid","example","onion","arpa"]
-            return !title.isEmpty && title.utf16.count <= 280 && !excerpt.isEmpty && excerpt.utf16.count <= 1040 &&
+        var verifiedLink: Bool {
+            !title.isEmpty && title.utf16.count <= 280 && title.rangeOfCharacter(from: .controlCharacters) == nil &&
                 url.absoluteString.utf8.count <= 2048 && url.scheme == "https" && url.user == nil && url.password == nil &&
-                (url.port == nil || url.port == 443) &&
-                host.range(of: #"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$"#,options:.regularExpression) != nil &&
-                !invalid.contains(where: { host == $0 || host.hasSuffix("." + $0) })
+                (url.port == nil || url.port == 443) && TutorWeb.isPublicHost(url.host?.lowercased() ?? "")
         }
+        var verified: Bool { verifiedLink && !excerpt.isEmpty && excerpt.utf16.count <= 1040 }
     }
-    enum Scope: String, Codable { case wikipedia, web }
-    struct Result: Codable, Equatable {
+    static func isPublicHost(_ host: String) -> Bool {
+        let invalid = ["localhost", "local", "localdomain", "internal", "intranet", "lan", "corp", "home", "test", "invalid", "example", "onion", "arpa", "alt"]
+        return host.utf8.count <= 253 &&
+            host.range(of: #"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"#, options: .regularExpression) != nil &&
+            !invalid.contains(where: { host == $0 || host.hasSuffix("." + $0) })
+    }
+
+    enum Scope: String, Codable, Sendable { case wikipedia, web }
+    struct Result: Codable, Equatable, Sendable {
         let scope: Scope
         let sources: [Source]
     }

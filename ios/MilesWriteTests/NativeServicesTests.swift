@@ -3,6 +3,186 @@ import Foundation
 @testable import MilesWrite
 
 final class NativeServicesTests: XCTestCase {
+
+    func testRelayRequiresActualHostedSearchAndVerifiedCitations() throws {
+        let citedOnly = relayFixture(search: false, annotations: true)
+        let searchOnly = relayFixture(search: true, annotations: false)
+        XCTAssertThrowsError(try TutorRelayWeb.parse(citedOnly, forced: true))
+        XCTAssertThrowsError(try TutorRelayWeb.parse(searchOnly, forced: false))
+        let arithmetic = try TutorRelayWeb.parse(citedOnly, forced: false)
+        XCTAssertNil(arithmetic.evidence)
+        XCTAssertFalse(arithmetic.answer.isEmpty)
+        let sourced = try TutorRelayWeb.parse(relayFixture(search: true, annotations: true), forced: true)
+        XCTAssertEqual(sourced.evidence?.sources.compactMap { $0.url.host }, ["www.hko.gov.hk"])
+        XCTAssertEqual(sourced.evidence?.sources.first?.excerpt, "")
+    }
+
+    func testRelayVerificationOnlyFallsBackOnExplicitToolRejection() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com:8443/custom/v1/chat/completions",
+                                       key: "test-secret", assistant: "tutor-test", naming: "names-test")
+        let reject = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        var sent: [URLRequest] = []
+        let verification = try await TutorRelayWeb.verify(profile) { request in
+            sent.append(request)
+            return .init(status: sent.count == 1 ? 400 : 200,
+                         content: sent.count == 1 ? reject : self.relayFixture(search: true, annotations: true))
+        }
+        XCTAssertEqual(verification, .preview)
+        XCTAssertEqual(sent.map { $0.url?.absoluteString ?? "" }, Array(repeating: "https://api.example.com:8443/custom/v1/responses", count: 2))
+        let first = try relayRequestBody(sent[0]), second = try relayRequestBody(sent[1])
+        XCTAssertEqual((first["tools"] as? [TutorJSON])?.first?["type"] as? String, "web_search")
+        XCTAssertEqual((second["tools"] as? [TutorJSON])?.first?["type"] as? String, "web_search_preview")
+        XCTAssertEqual(first["input"] as? String, TutorRelayWeb.sample)
+        XCTAssertEqual(first["tool_choice"] as? String, "required")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Authorization"), "Bearer test-secret")
+        XCTAssertFalse(sent[0].httpShouldHandleCookies)
+        assertRelayOmitsPrivateFields(first)
+    }
+
+    func testRelayAuthQuotaErrorsAndFakeSuccessNeverRetry() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        for status in [200, 302, 401, 403, 429, 503] {
+            var count = 0
+            do {
+                _ = try await TutorRelayWeb.verify(profile) { _ in
+                    count += 1
+                    return .init(status: status, content: self.relayFixture(search: false, annotations: true))
+                }
+                XCTFail("Expected a failed verification for \(status)")
+            } catch { XCTAssertEqual(count, 1) }
+        }
+        var count = 0
+        do {
+            _ = try await TutorRelayWeb.verify(profile) { _ in
+                count += 1
+                throw URLError(.timedOut)
+            }
+            XCTFail("Expected timeout")
+        } catch { XCTAssertEqual(count, 1) }
+    }
+
+    func testRelayNormalQuestionsAreAutomaticAndDisabledProfilesStayDark() async throws {
+        var profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        for access in [TutorRelayWeb.Access(enabled: false, verification: .responses), .init(enabled: true, verification: .unverified)] {
+            profile.searchAccess = access
+            do {
+                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false) { _ in
+                    XCTFail("Unverified or disabled preference sent a request")
+                    return .init(status: 200, content: Data())
+                }
+                XCTFail("Expected route refusal")
+            } catch {}
+        }
+        profile.searchAccess = .init(enabled: true, verification: .responses)
+        for (question, searched) in [("今天香港天文台有哪些公告？", true), ("2 + 2 = ?", false)] {
+            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false) { request in
+                let body = try self.relayRequestBody(request)
+                XCTAssertEqual(body["tool_choice"] as? String, "auto")
+                XCTAssertEqual(body["input"] as? String, question)
+                self.assertRelayOmitsPrivateFields(body)
+                return .init(status: 200, content: self.relayFixture(search: searched, annotations: searched))
+            }
+            XCTAssertEqual(reply.evidence != nil, searched)
+        }
+    }
+
+    func testRelayURLAndContextStayBoundToTheSavedProvider() throws {
+        for root in ["https://localhost/v1", "https://127.0.0.1/v1", "https://[::1]/v1", "https://api.local/v1",
+                     "https://api.intranet/v1", "https://api.example.com./v1"] {
+            guard let url = URL(string: root) else { return XCTFail("Bad fixture") }
+            XCTAssertThrowsError(try TutorRelayWeb.endpoint(url))
+        }
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([127, 0, 0, 1]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([100, 64, 18, 1]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([169, 254, 169, 254]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv4([203, 0, 113, 1]))
+        XCTAssertTrue(TutorRelayWeb.publicIPv4([192, 5, 6, 30]))
+        XCTAssertFalse(TutorRelayWeb.publicIPv6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]))
+        let draft = TutorInput(text: "Use https://wrong.example.com/v7")
+        XCTAssertTrue(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: false, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: true, selection: false, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: true, attached: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: false, attached: true))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(draft.continuing("Private previous turn"), canvas: false, selection: false, attached: false))
+        let profile = try TutorProfile(endpoint: "https://verified.example.com/v4", key: "test-key", assistant: "test", naming: "test")
+        XCTAssertEqual(try TutorRelayWeb.makeRequest(profile, question: draft.text, method: .responses, forced: false).url?.host,
+                       "verified.example.com")
+    }
+
+    func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
+        let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        let task = Task {
+            try await TutorRelayWeb.verify(profile) { _ in
+                try await Task.sleep(for: .seconds(2))
+                return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
+            }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Canceled configuration should not verify")
+        } catch is CancellationError {}
+    }
+
+    func testApplePublicLookupAllowsOnlyOneAttempt() async throws {
+        let url = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/example"))
+        let source = TutorWeb.Source(title: "Public title", url: url, excerpt: "Public excerpt")
+        let attempt = ApplePublicLookup { .init(scope: .web, sources: [source]) }
+        let first = try await attempt.run()
+        let second = try await attempt.run()
+        XCTAssertTrue(first.contains("Public excerpt"))
+        XCTAssertFalse(second.contains("Public excerpt"))
+        let result = await attempt.result
+        XCTAssertEqual(result?.sources, [source])
+    }
+
+    func testRelayRedirectDelegateRefusesCrossOriginAndSameOriginRedirects() throws {
+        let original = try XCTUnwrap(URL(string: "https://api.example.com/v1/responses"))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: original) // Never resumed. Only the redirect delegate is exercised.
+        let http = try XCTUnwrap(HTTPURLResponse(url: original, statusCode: 302, httpVersion: nil, headerFields: nil))
+        for address in ["https://api.example.com/other", "https://different.example.com/v1/responses"] {
+            let target = try XCTUnwrap(URL(string: address))
+            let didRefuse = expectation(description: "Refused redirect")
+            CloudTransport().urlSession(session, task: task, willPerformHTTPRedirection: http, newRequest: URLRequest(url: target)) {
+                XCTAssertNil($0)
+                didRefuse.fulfill()
+            }
+            wait(for: [didRefuse], timeout: 1)
+        }
+    }
+
+    func testAppleWebIsOffByDefaultAndIsolatedByScope() throws {
+        let suite = "Goodnotebility.AppleWeb.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        TutorRelayWeb.setAppleEnabled(true, scope: "workspace1", defaults: defaults)
+        XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+    }
+
+    private func relayRequestBody(_ req: URLRequest) throws -> TutorJSON {
+        let data = try XCTUnwrap(req.httpBody)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? TutorJSON)
+    }
+
+    private func assertRelayOmitsPrivateFields(_ body: TutorJSON, file: StaticString = #filePath, line: UInt = #line) {
+        for key in ["messages", "history", "canvas", "attachments", "images", "user", "metadata", "previous_response_id"] {
+            XCTAssertNil(body[key], file: file, line: line)
+        }
+        XCTAssertEqual(body["store"] as? Bool, false, file: file, line: line)
+    }
+
+    private func relayFixture(search: Bool, annotations: Bool) -> Data {
+        let citation = ["type": "url_citation", "url": "https://www.hko.gov.hk/example", "title": "Public notice"]
+        let text: TutorJSON = ["type": "output_text", "text": "A reply.", "annotations": annotations ? [citation] : []]
+        let message: TutorJSON = ["type": "message", "role": "assistant", "content": [text]]
+        let call: TutorJSON = ["type": "web_search_call", "status": "completed", "action": ["type": "search"]]
+        return (try? JSONSerialization.data(withJSONObject: ["status": "completed", "output": search ? [call, message] : [message]])) ?? Data()
+    }
+
     func testWebResearchIsExplicitAndSendsOnlyQueryAndLanguage() throws {
         XCTAssertNil(TutorWeb.command("look online for entropy"))
         XCTAssertNil(TutorWeb.command("/website algebra"))

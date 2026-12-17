@@ -67,6 +67,7 @@
 		858AF9F28F013F9FC1A68904 /* TutorModelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */; };
 		E5EDADECC55EEEEBFA4D7AD5 /* OnDeviceTutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */; };
 		0A77281506348D3A25BF180B /* TutorWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */; };
+		51B1AEAEA75F41108587030F /* TutorRelayWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */; };
 		87920CE7A9BAB615CDC2D8DB /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C75A7980065CD71A31C9BBE3 /* Localizable.xcstrings */; };
 		8AE42E3CF2E699BC3686D3B5 /* InteropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2702986FDED04CE7213BD1EF /* InteropTests.swift */; };
 		8AE8F1454B6175965934C89D /* CloudDrive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76442BB5544F8744017C29C6 /* CloudDrive.swift */; };
@@ -330,6 +331,7 @@
 		F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorModelSettings.swift; sourceTree = "<group>"; };
 		7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OnDeviceTutor.swift; sourceTree = "<group>"; };
 		92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorWeb.swift; sourceTree = "<group>"; };
+		C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorRelayWeb.swift; sourceTree = "<group>"; };
 		F4D339803BE98C6F618413DE /* SemanticSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SemanticSearch.swift; sourceTree = "<group>"; };
 		F5F6C6D05A08C81B5CB9F6A8 /* BlockLayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BlockLayer.swift; sourceTree = "<group>"; };
 		F953DDFF0D51DC4EB7A6785E /* PerformanceDiagnostics.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PerformanceDiagnostics.swift; sourceTree = "<group>"; };
@@ -471,6 +473,7 @@
 				F1AA1AD55174A9498E0B0BB4 /* TutorModelSettings.swift */,
 				7F16441FAF47CCF3C2150AF3 /* OnDeviceTutor.swift */,
 				92BEAA6A718836EAAA8F2999 /* TutorWeb.swift */,
+				C44CDA32D4436A07999BBB7A /* TutorRelayWeb.swift */,
 			);
 			name = Assistant;
 			path = Assistant;
@@ -983,6 +986,7 @@
 				858AF9F28F013F9FC1A68904 /* TutorModelSettings.swift in Sources */,
 				E5EDADECC55EEEEBFA4D7AD5 /* OnDeviceTutor.swift in Sources */,
 				0A77281506348D3A25BF180B /* TutorWeb.swift in Sources */,
+				51B1AEAEA75F41108587030F /* TutorRelayWeb.swift in Sources */,
 				953D8119708698AD0F63FB39 /* BlockLayer.swift in Sources */,
 				5A53315F740045B402BD5D3A /* CanvasPDFPages.swift in Sources */,
 				58D16406C6B0799C9723F39C /* CanvasSpatialIndex.swift in Sources */,

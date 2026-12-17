@@ -6,6 +6,8 @@ struct TutorInput: Identifiable, Equatable {
     var name = ""
     var pages: [String] = []
     var previousAnswer = ""
+    var relayWeb = false
+    var relayWebForced = false
     var isEmpty: Bool { text.tutorTrim.isEmpty && pages.isEmpty }
     var question: String { text.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : text.tutorTrim }
 
