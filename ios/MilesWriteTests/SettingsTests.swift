@@ -496,6 +496,54 @@ extension SettingsTests {
         XCTAssertFalse(access.canDispatchRequest(id: next, workspace: "guest", boardSaved: true))
         XCTAssertTrue(access.canDispatchRequest(id: next, workspace: "account", boardSaved: true))
     }
+    @MainActor
+    func testSelectedNotebookShortcutIsRevocableAndNeverRoutesByTitle() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appending(path: suite)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = Library(root: root)
+        let account = CloudAccount(configuration: .ephemeral, stateDirectory: root)
+        var ready = true, unlocked = true
+        let access = NotebookShortcutAccess(defaults: defaults, routingReady: { ready },
+                                            protectedDataAvailable: { unlocked }, refreshParameters: {})
+        access.bind(library: shelf, account: account)
+        let book = shelf.current.id
+        @MainActor func share(_ enabled: Bool) {
+            access.setShared(enabled, book: book, workspace: "", library: shelf, account: account)
+        }
+
+        XCTAssertTrue(access.choices(matching: "", limit: 20).isEmpty)
+        share(true)
+        let handle = try XCTUnwrap(access.choices(matching: "", limit: 20).first?.id)
+        XCTAssertNotEqual(handle, book)
+        try shelf.rename("New private title")
+        XCTAssertEqual(access.choices(matching: "private", limit: 20).first?.id, handle)
+        ready = false
+        XCTAssertTrue(access.choices(matching: "", limit: 20).isEmpty)
+        XCTAssertNil(try XCTUnwrap(access.entities(for: [handle]).first).name)
+        XCTAssertTrue(access.entities(for: [book]).isEmpty)
+        unlocked = false
+        XCTAssertFalse(access.canRequest(handle))
+        unlocked = true
+        ready = true
+
+        try shelf.activate(subject: "another-account")
+        XCTAssertNil(access.notebook(for: handle, library: shelf, account: account))
+        XCTAssertTrue(access.entities(for: [handle]).isEmpty)
+        try shelf.activate(subject: "")
+        XCTAssertEqual(access.notebook(for: handle, library: shelf, account: account)?.id, book)
+        share(false)
+        share(true)
+        XCTAssertFalse(access.canRequest(handle))
+        let replacement = try XCTUnwrap(access.choices(matching: "", limit: 20).first?.id)
+        XCTAssertNotEqual(replacement, handle)
+        try shelf.archive(shelf.current)
+        XCTAssertNil(access.notebook(for: replacement, library: shelf, account: account))
+        XCTAssertTrue(access.entities(for: [replacement]).isEmpty)
+    }
+
 
     @MainActor
     func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {

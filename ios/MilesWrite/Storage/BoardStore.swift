@@ -501,6 +501,7 @@ final class Library: ObservableObject {
     private let root: URL
     private var directory: URL
     private var locked = false
+    var workspaceIsReadable: Bool { !locked }
 
     static func key(_ subject: String) -> String {
         guard !subject.isEmpty else { return "" }
@@ -823,6 +824,7 @@ final class Library: ObservableObject {
         var next = books
         if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
         try persist(next)
+        if !item.archived { NotebookShortcutAccess.shared.retire(item.id, workspace: workspace) }
     }
 
     var categories: [String] {

@@ -13,6 +13,7 @@ final class StudyAccess: ObservableObject {
     static let group = "group.bar.miles.MilesWrite"
     enum Action {
         case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent, questions, scan
+        case openShortcut(UUID)
         case spotlightItem(SpotlightLink)
         case spotlightSearch(text: String, workspace: String)
 
@@ -277,6 +278,7 @@ struct StudyShortcuts: AppShortcutsProvider {
         AppShortcut(intent: NewStudyBoard(), phrases: ["在\(.applicationName)新建画板"], shortTitle: "新建画板", systemImageName: "square.and.pencil")
         AppShortcut(intent: FindStudyBoard(), phrases: ["在\(.applicationName)搜索画板"], shortTitle: "搜索画板", systemImageName: "magnifyingglass")
         AppShortcut(intent: OpenStudyBoard(), phrases: ["用\(.applicationName)继续书写"], shortTitle: "继续书写", systemImageName: "book.closed")
+        AppShortcut(intent: OpenChosenStudyBoard(), phrases: ["在\(.applicationName)打开指定画板"], shortTitle: "打开指定画板", systemImageName: "book")
     }
 }
 
@@ -443,6 +445,14 @@ extension WritingDesk {
             questionSeed = nil
             showQuestions = true
         case .openCurrent: showLibrary = false
+        case .openShortcut(let handle):
+            // A queued request can outlive a grant, an unlocked session or an
+            // unarchived notebook. Resolve from this scene's current library.
+            guard let match = NotebookShortcutAccess.shared.notebook(for: handle, library: library, account: account) else {
+                library.problem = String(localized: "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。")
+                return
+            }
+            perform { try library.open(match); showLibrary = false }
         case .open(let id):
             guard let match = library.books.first(where: { !$0.archived && $0.id == id }) else {
                 library.problem = String(localized: "当前空间中找不到此画板。")

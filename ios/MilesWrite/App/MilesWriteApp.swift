@@ -66,6 +66,8 @@ struct MilesWriteApp: App {
             }
             .task { await account.checkAppleAvailability() }
             .modifier(StudyIndexing(library: library, account: account))
+            .onAppear { NotebookShortcutAccess.shared.bind(library: library, account: account) }
+
             .environmentObject(iCloudBackup)
             .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
             .onChange(of: library.books, initial: true) { old, next in
