@@ -351,6 +351,9 @@ final class BoardTests: XCTestCase {
         // Process killed after staging a base but before linking its tail and swapping the pointer.
         try FileManager.default.linkItem(at: book.store.url, to: inactive)
         XCTAssertEqual(try book.store.load().zoom, 3)
+        // Even a fully prepared predecessor and manifest must not supersede
+        // the old recovery pair when the corresponding live write never commits.
+        try Data([((published & 1) == 0 ? 1 : 0)]).write(to: marker.appendingPathExtension("stage"), options: .atomic)
         try library.recoverPrevious(book)
         let copy = try library.current.store.load()
         XCTAssertEqual(copy.zoom, 2)

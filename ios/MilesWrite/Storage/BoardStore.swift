@@ -522,7 +522,10 @@ struct BoardStore {
         return try withWriter {
             let before = try journalFiles()
             if let expected, expected != before { throw SaveConflict() }
-            if before.base != nil { try preservePredecessor(hasJournal: before.suffix != nil) }
+            let predecessor = try before.base.map { _ in try stagePredecessor(hasJournal: before.suffix != nil) }
+            defer {
+                if let predecessor { try? fm.removeItem(at: predecessor.pointer) }
+            }
             if let largeFile {
                 // Both paths are on the same volume. rename(2) replaces the
                 // name atomically, including the first save with no destination.
@@ -532,6 +535,15 @@ struct BoardStore {
             } else {
                 try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
             }
+            if let predecessor {
+                // Only advance rollback history after the live checkpoint commits.
+                // If stopped between the two renames, both the new checkpoint and
+                // the older published recovery pair remain whole and readable.
+                if Darwin.rename(predecessor.pointer.path, recoveryPointer.path) == 0 {
+                    try? unlinkRecoveryFile(predecessor.retired.appendingPathExtension("ink"))
+                    try? unlinkRecoveryFile(predecessor.retired)
+                }
+            }
             // An old journal that survives process termination cannot apply to
             // the new checkpoint UUID (or to a standalone remote snapshot).
             if before.suffix != nil { try? FileManager.default.removeItem(at: journal) }
@@ -539,26 +551,27 @@ struct BoardStore {
         }
     }
 
-    private func preservePredecessor(hasJournal: Bool) throws {
+    private func unlinkRecoveryFile(_ item: URL) throws {
+        let fm = FileManager.default
+        do {
+            let attributes = try fm.attributesOfItem(atPath: item.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try fm.removeItem(at: item)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { }
+    }
+
+    private func stagePredecessor(hasJournal: Bool) throws -> (pointer: URL, retired: URL) {
         let fm = FileManager.default
         let old = try recoverySlot()
         let slot: UInt8 = old?.slot == 0 ? 1 : 0
         let base = recoveryBase(slot), tail = base.appendingPathExtension("ink")
-        func unlink(_ item: URL) throws {
-            do {
-                let attributes = try fm.attributesOfItem(atPath: item.path)
-                guard attributes[.type] as? FileAttributeType == .typeRegular else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                try fm.removeItem(at: item)
-            }
-            catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { }
-        }
-        // Only the inactive slot is touched before the pointer is published.
-        // A kill or a failed link leaves both the live board and the entire
-        // previous committed recovery pair readable. Constant two-slot footprint.
-        try unlink(base)
-        try unlink(tail)
+        // Before publication only the inactive slot is touched. Even if staging
+        // succeeds and installing the new checkpoint fails, the published pair
+        // remains the recovery version. Use a bounded staging filename.
+        try unlinkRecoveryFile(base)
+        try unlinkRecoveryFile(tail)
         func linkFile(_ source: URL, _ destination: URL) throws {
             let attributes = try fm.attributesOfItem(atPath: source.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular else {
@@ -568,10 +581,10 @@ struct BoardStore {
         }
         try linkFile(url, base)
         if hasJournal { try linkFile(journal, tail) }
-        try Data([slot | (hasJournal ? 2 : 0)]).write(to: recoveryPointer, options: [.atomic, .completeFileProtectionUnlessOpen])
-        let retired = old.map { recoveryBase($0.slot) } ?? previousURL
-        try? unlink(retired.appendingPathExtension("ink"))
-        try? unlink(retired)
+        let pointer = recoveryPointer.appendingPathExtension("stage")
+        try unlinkRecoveryFile(pointer)
+        try Data([slot | (hasJournal ? 2 : 0)]).write(to: pointer, options: [.atomic, .completeFileProtectionUnlessOpen])
+        return (pointer, old.map { recoveryBase($0.slot) } ?? previousURL)
     }
 
     // Automatic history shares immutable audio blobs with its own notebook.
