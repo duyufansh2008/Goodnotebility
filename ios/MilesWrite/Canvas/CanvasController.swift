@@ -1,4 +1,5 @@
 import Combine
+import Observation
 import PencilKit
 import SwiftUI
 import PDFKit
@@ -20,6 +21,36 @@ private final class CanvasSaveSequence: @unchecked Sendable {
     func advance(_ store: BoardStore) -> Bool {
         files = try? store.journalFiles()
         return files?.base != nil
+    }
+}
+
+// UI-only edge signals, owned by a single controller. Pencil samples, drawings
+// and UndoManager stay in UIKit; observing a shape affordance must not subscribe
+// a view to every callback (or to undo availability and contact changes).
+@MainActor
+@Observable
+final class CanvasInkControlState {
+    private(set) var offersShape = false
+    private(set) var busy = false
+    private(set) var recordingLocked = false
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+
+    func updateShape(_ visible: Bool) {
+        if offersShape != visible { offersShape = visible }
+    }
+
+    func updateBusy(_ value: Bool) {
+        if busy != value { busy = value }
+    }
+
+    func updateRecordingLock(_ value: Bool) {
+        if recordingLocked != value { recordingLocked = value }
+    }
+
+    func updateHistory(undo: Bool, redo: Bool) {
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
     }
 }
 
@@ -71,6 +102,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var toolSequence = 0
     private var observedDrawing = PKDrawing()
     private var needsToolRefresh = false
+    let inkControls = CanvasInkControlState()
     var inkBusy: Bool { usingTool || settlingTool || trace.trackingInput }
     let inkSurface = UIView()  // Non-interactive assistant cue only.
     private var restoring = false
@@ -82,6 +114,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet { if strokeIndex == nil { voice.invalidateInk() } }
     }
     let voice = RecordingSession()
+    private var recordingLockUpdates: AnyCancellable?
     private let store: BoardStore
     @Published private(set) var ready = false
     var practiceScope: String?
@@ -281,8 +314,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var squeezeChoice: PencilChoice = .system
     @Published private(set) var status = Status.saved
     @Published private(set) var zoomPercent = 100
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
+    var canUndo: Bool { inkControls.canUndo }
+    var canRedo: Bool { inkControls.canRedo }
     @Published private(set) var blocks = [BoardBlock]()
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
@@ -292,8 +325,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var openSelected = false
     var summonCenter: CGPoint?
     @Published var ask = false
-    @Published var inkSelection: PKDrawing? {
-        didSet { if inkSelection == nil { lassoLabels.removeAll(); selectedIndices.removeAll() } }
+    @Published private var selectedInk: PKDrawing?
+    var inkSelection: PKDrawing? {
+        get { selectedInk }
+        set {
+            if newValue == nil {
+                lassoLabels.removeAll()
+                selectedIndices.removeAll()
+                // An ordinary stroke has no lasso to dismiss. Real selection
+                // changes still notify existing observers, without comparing
+                // the contents of potentially large PencilKit drawings.
+                guard selectedInk != nil else { return }
+            }
+            selectedInk = newValue
+        }
     }
     private var selectedIndices = IndexSet()
     private var lassoLabels = Set<String>()
@@ -459,6 +504,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         self.store = store
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
+        recordingLockUpdates = voice.lockChanges.sink { [weak self] locked in
+            self?.inkControls.updateRecordingLock(locked)
+        }
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
@@ -503,6 +551,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         trace.onContactChanged = { [weak self] active in
             guard let self else { return }
             self.cursor.inContact = active
+            self.inkControls.updateBusy(self.inkBusy)
             if active {
                 self.shapeProposal = nil
                 self.contactCount = self.canvas.drawing.strokes.count
@@ -1375,6 +1424,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         usingTool = true
         settlingTool = false
+        inkControls.updateBusy(inkBusy)
         toolSequence &+= 1
         nativeContact = nil
         contactCount = canvasView.drawing.strokes.count
@@ -1411,6 +1461,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         usingTool = false
         settlingTool = true
+        inkControls.updateBusy(inkBusy)
         nativeContact?.ended = true
         captureNativeChanges()
         // PencilKit may report drawing changes on either side of tool end.
@@ -1420,6 +1471,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let self, self.toolSequence == token else { return }
             self.captureNativeChanges()
             self.settlingTool = false
+            self.inkControls.updateBusy(self.inkBusy)
             if self.needsToolRefresh { self.configureTool() }
             self.synchronizeAppearance()
         }
@@ -1461,7 +1513,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let sequence: Int
         let original: PKDrawing
     }
-    @Published private(set) var shapeProposal: ShapeProposal?
+    private(set) var shapeProposal: ShapeProposal? {
+        didSet { inkControls.updateShape(shapeProposal != nil) }
+    }
 
     private func proposeShape(_ shape: InkModel.Shape) {
         let sequence = toolSequence
@@ -1520,8 +1574,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard let self else { return }
             let undo = self.history.canUndo || self.inlineText?.hasChanges == true
             let redo = self.history.canRedo && self.inlineText?.hasChanges != true
-            if self.canUndo != undo { self.canUndo = undo }
-            if self.canRedo != redo { self.canRedo = redo }
+            self.inkControls.updateHistory(undo: undo, redo: redo)
         }
     }
 
