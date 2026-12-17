@@ -45,6 +45,17 @@ async function* chatkitFrames(events){
   for await(const event of events)yield 'data: '+JSON.stringify(event)+'\n\n';
 }
 
+export async function confirmedNativeRecipient(){
+  return new Promise(resolve=>{
+    const req=request({socketPath:process.env.WRITE_CHATKIT_SOCKET || '/run/milesbar-write-chatkit/api.sock',
+      path:'/recipient',method:'GET',signal:AbortSignal.timeout(4000)},reply=>{
+        reply.resume(); resolve(reply.statusCode===204);
+    });
+    req.on('error',()=>resolve(false));
+    req.end();
+  });
+}
+
 export async function streamChatKit(context,res,signal,protocol){
   const body=JSON.stringify(context);
   const upstream=await new Promise((resolve,reject)=>{

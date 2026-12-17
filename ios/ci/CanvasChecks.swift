@@ -98,15 +98,13 @@ enum CanvasChecks {
                             let sample = InkSample(point: CGPoint(x: 16000 + CGFloat(i) * 2, y: 16000),
                                                    time: Double(i) / 120, force: 0.5, altitude: 1, azimuth: 0, roll: 0)
                             trace.append(sample, estimate: i)
-                            trace.predict([sample])
-                            model.update(trace.samples, predictions: trace.preview)
+                            model.update(trace.samples)
                             trace.revise(sample, estimate: i, final: true)
                             model.update(trace.samples, changedFrom: trace.dirtyIndex)
                             trace.acknowledged()
                         }
-                        trace.finish()
                         model.update(trace.samples, ending: true)
-                        precondition(model.points.count == length && model.predicted.isEmpty && trace.preview.isEmpty)
+                        precondition(model.points.count == length)
                         let path = model.path(model.points)
                         precondition(path.contains(model.points[0].point, using: .winding))
                         precondition(path.contains(model.points[length - 1].point, using: .winding))

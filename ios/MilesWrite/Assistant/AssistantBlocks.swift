@@ -86,7 +86,12 @@ struct TutorTextRenderer {
                                            width: image.size.width * scale, height: image.size.height * scale)
                 value.append(NSAttributedString(attachment: attachment))
                 if display { append("\n") }
-            } else { append(text.substring(with: match.range)) }
+            } else {
+                // Markdown would consume escapes and underscores in the source.
+                value.append(NSAttributedString(string: text.substring(with: match.range), attributes: [
+                    .font: UIFont.systemFont(ofSize: size), .foregroundColor: resolved
+                ]))
+            }
             offset = NSMaxRange(match.range)
         }
         append(text.substring(from: offset))
@@ -119,13 +124,39 @@ struct TutorTextRenderer {
         }
     }
 
+    // SwiftMath's MTFont uses these exact bundle lookups and force-unwraps
+    // the results. Validate once before entering the library, including for
+    // offline exports and old transcripts restored on a background queue.
+    static func mathFontURL(in app: Bundle) -> URL? {
+        guard let packageURL = app.url(forResource: "SwiftMath_SwiftMath", withExtension: "bundle"),
+              let package = Bundle(url: packageURL),
+              let fontsURL = package.url(forResource: "mathFonts", withExtension: "bundle"),
+              let fonts = Bundle(url: fontsURL),
+              let file = fonts.url(forResource: "latinmodern-math", withExtension: "otf"),
+              let provider = CGDataProvider(filename: file.path), CGFont(provider) != nil,
+              let table = fonts.url(forResource: "latinmodern-math", withExtension: "plist"),
+              let data = try? Data(contentsOf: table),
+              let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              values["version"] as? String == "1.3",
+              let constants = values["constants"] as? [String: Any], !constants.isEmpty else { return nil }
+        return file
+    }
+
+    private static let hasMathFont = mathFontURL(in: .main) != nil
+
     private func formulaImage(_ formula: String, display: Bool, color: UIColor) -> UIImage? {
         #if canImport(SwiftMath)
-        guard !formula.isEmpty, formula.utf16.count <= 380, size <= 96,
+        guard !formula.isEmpty, formula.utf16.count <= 380, size > 0, size <= 96, Self.hasMathFont,
               !formula.contains("\\rule"), !formula.contains("\\space"), !formula.contains("\\kern") else { return nil }
         let key = "\(formula)\(display)\(size)\(color)" as NSString
         if let rendered = Self.images.object(forKey: key) { return rendered }
-        var equation = MathImage(latex: formula, fontSize: min(40, size), textColor: color, labelMode: display ? .display : .text)
+        // MathImage registers a process-wide font, then calls fatalError on
+        // registration failure. MTMathImage uses the same Latin Modern face
+        // directly from its CGFont without changing the process registry.
+        let equation = MTMathImage(latex: formula, fontSize: min(40, size), textColor: color,
+                                   labelMode: display ? .display : .text)
+        // Even an empty TeX group must produce a non-zero renderer size.
+        equation.contentInsets = UIEdgeInsets(top: 0.5, left: 0.5, bottom: 0.5, right: 0.5)
         guard let image = equation.asImage().1 else { return nil }
         Self.images.setObject(image, forKey: key, cost: Int(image.size.height * image.size.width * 16))
         return image
@@ -468,6 +499,9 @@ struct NativeRichEditor: UIViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+        var canvasChange: ((UITextView) -> Void)?
+        var canvasEnd: (() -> Void)?
+        var canvasSelection: (() -> Void)?
         var source: Binding<String>
         private weak var editor: UITextView?
         private var previous: String?
@@ -551,8 +585,13 @@ struct NativeRichEditor: UIViewRepresentable {
             textViewDidChange(view)
         }
 
+        func textViewDidEndEditing(_ textView: UITextView) { canvasEnd?() }
+
+        func textViewDidChangeSelection(_ textView: UITextView) { canvasSelection?() }
+
         func textViewDidChange(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
+            if let canvasChange { canvasChange(textView); return }
             if textView.text.utf16.count > 16_000 { textView.text = textView.text.tutorLimit(16_000) }
             if textView.text != source.wrappedValue { source.wrappedValue = textView.text }
         }
