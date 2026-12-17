@@ -242,11 +242,14 @@ actor SemanticSearch {
         }
         let lexical = LexicalQuery(query)
         let known = try keywordOrder(lexical, passages: passages, scope: scope).filter { includes(passages[$0]) }
-        let added = additions.enumerated().map { offset, passage in
+        let scoredAdditions: [(id: Int, score: Int)] = additions.enumerated().map { offset, passage in
             let text = BoardSearchIndex.fold(passage.text)
-            return (id: passages.count + offset, score: lexical.terms.filter { text.contains($0) }.count)
-        }.filter { $0.score > 0 && includes(corpus[$0.id]) }
-            .sorted { $0.score == $1.score ? $0.id < $1.id : $0.score > $1.score }.prefix(16).map(\.id)
+            let score = lexical.terms.filter { term in text.contains(term) }.count
+            return (id: passages.count + offset, score: score)
+        }
+        let added = scoredAdditions.filter { $0.score > 0 && includes(corpus[$0.id]) }
+            .sorted { $0.score == $1.score ? $0.id < $1.id : $0.score > $1.score }
+            .prefix(16).map(\.id)
         let words = added.isEmpty ? known : Self.fusion(lexical: known, semantic: added).map(\.0)
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
