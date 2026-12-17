@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 
 struct DeskIcon: View {
@@ -95,7 +96,9 @@ struct DeskLayout {
         let navigationWidth = max(1, safe.width - 66)
         focusButtonWidth = navigationWidth >= 470 ? 142 : 44
         let focusSpace = focused ? focusButtonWidth + 8 : 0
-        boardPickerWidth = paged && !focused ? 44 : max(44, min(168, navigationWidth - 52 - focusSpace))
+        boardPickerWidth = paged && !focused
+            ? (navigationWidth >= 300 ? 112 : 44)
+            : max(44, min(168, navigationWidth - 52 - focusSpace))
         navigation = CGRect(origin: safe.origin, size: CGSize(width: 52 + boardPickerWidth + focusSpace, height: 48))
 
         // Give the dock, not the navigation, responsibility for avoiding the corner.
@@ -211,6 +214,42 @@ extension WritingDesk {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
             contextualControls(layout)
+            if collectedQuestion == nil, let studyReturn, !editorBusy {
+                HStack(spacing: 4) {
+                    switch studyReturn {
+                    case .question(let id):
+                        Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
+                            if saveCurrent() { questionResume = id; showQuestions = true; self.studyReturn = nil }
+                        }
+                    case .search(let resume):
+                        Button("返回搜索结果", systemImage: "magnifyingglass") {
+                            searchResume = resume
+                            panel = .search
+                            self.studyReturn = nil
+                        }
+                    }
+                    Button("关闭返回提示", systemImage: "xmark") { self.studyReturn = nil }
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }.buttonStyle(.bordered).padding(5).deskMaterial()
+                 .frame(maxWidth: max(1, layout.workWidth - 12))
+                 .position(x: layout.workCenter, y: layout.work.minY + 76)
+            } else if collectedQuestion != nil, !editorBusy {
+                HStack(spacing: 6) {
+                    Label("已收录", systemImage: "checkmark.circle").font(.footnote)
+                    Button("查看") {
+                        if saveCurrent() {
+                            questionResume = collectedQuestion?.id
+                            collectedQuestion = nil
+                            showQuestions = true
+                        }
+                    }.frame(minHeight: 44)
+                    Button("撤销") { undoSelectionCollection() }.frame(minHeight: 44).disabled(collectingQuestion)
+                    Button { collectedQuestion = nil } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }.accessibilityLabel("关闭收录提示")
+                }.buttonStyle(.bordered).padding(4).deskMaterial()
+                 .position(x: layout.work.midX, y: layout.work.minY + 76)
+            }
             if meter && !filesOpen && !board.palette {
                 CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
                     .font(.caption.monospacedDigit()).padding(8).deskMaterial()
@@ -224,15 +263,7 @@ extension WritingDesk {
                     sheetInPlace = nil
                 }.id(block.id)
             }
-            if let block = editingInPlace {
-                InlineEditor(block: block, viewport: board.visible, zoom: board.canvas.zoomScale) { result in
-                    if var result {
-                        if result.text != block.text { result.exerciseCode = nil }
-                        board.apply(result, centerNew: false)
-                    }
-                    editingInPlace = nil
-                }.id(block.id)
-            }
+
         }
         .coordinateSpace(name: "writing-desk")
         .buttonStyle(.plain)
@@ -245,7 +276,7 @@ extension WritingDesk {
                 if saveCurrent() { showLibrary = true }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
-            }.accessibilityLabel("个人主页").accessibilityIdentifier("go-home")
+            }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
             boardPicker(width: layout.boardPickerWidth)
             if board.isFocused { exitFocusButton(width: layout.focusButtonWidth) }
         }
@@ -301,6 +332,14 @@ extension WritingDesk {
             if board.status == .unreadable {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
+            } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
+                ViewThatFits(in: .horizontal) {
+                    lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
+                    lassoActions(ink, words: false).fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) { lassoActions(ink, words: false) }
+                }
+                .frame(minHeight: 54).frame(width: layout.workWidth)
+                .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else {
                 ViewThatFits(in: .horizontal) {
                     contextualBar.fixedSize(horizontal: true, vertical: false)
@@ -363,11 +402,7 @@ extension WritingDesk {
 
     func beginText(at point: CGPoint) {
         closePopups()
-        if let item = board.hit(point), item.kind == .text { editingInPlace = item; return }
-        let width = max(96, min(544, board.visible.maxX - point.x - 18 / board.canvas.zoomScale))
-        editingInPlace = BoardBlock(kind: .text, title: "文字",
-            frame: CGRect(origin: point, size: CGSize(width: width, height: 120)),
-            color: board.tools.textColor ?? "#282828", size: board.tools.textSize ?? 20)
+        board.beginCanvasText(at: point)
     }
 
     private func exitFocusButton(width: CGFloat) -> some View {
@@ -411,38 +446,47 @@ extension WritingDesk {
                     Text(verbatim: book.name).lineLimit(1).truncationMode(.middle).font(.subheadline)
                     Spacer(minLength: 0)
                 }
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-            }.padding(.horizontal, width >= 100 ? 14 : 8).frame(width: width, height: 48).deskMaterial()
-        }.accessibilityLabel(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
+                if width < 82 { Image(systemName: "books.vertical").font(.subheadline) }
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }.padding(.horizontal, width >= 100 ? 14 : 4).frame(width: width, height: 48).deskMaterial()
+        }.accessibilityLabel("切换笔记本")
+         .accessibilityValue(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
     }
 
     private var saveLabel: String {
         if board.status != .saved { return NSLocalizedString(board.status.rawValue, comment: "") }
-        if !account.backupEnabled { return String(localized: "已存本机 · 同步已关闭") }
-        return account.backupMessage.isEmpty ? String(localized: "已保存到本机") : account.backupMessage
+        return String(localized: "已保存到本机")
     }
 
-    private func statusBar(width: CGFloat) -> some View {
+    @ViewBuilder private func statusBar(width: CGFloat) -> some View {
         let failed = board.status == .failed
-        return Button {
-            if failed { board.save() }
-            else if board.status == .unreadable { board.restore() }
-            else { board.fitPages() }
-        } label: {
-            HStack(spacing: 6) {
-                if failed { Image(systemName: "exclamationmark.circle.fill") }
-                Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
-                if !failed && board.status != .unreadable && width >= 200 {
-                    Text(verbatim: "\(board.zoomPercent)%").monospacedDigit().fontWeight(.semibold)
+        HStack(spacing: 6) {
+            if failed || board.status == .unreadable {
+                Button {
+                    if failed { board.save() } else { board.restore() }
+                } label: {
+                    Label(LocalizedStringKey(failed ? "保存失败，重试" : "重新读取笔记"),
+                          systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
+            } else {
+                Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
+                Menu {
+                    if account.backupEnabled, !account.backupMessage.isEmpty {
+                        Text(verbatim: account.backupMessage)
+                    }
+                    Button("适合页面", systemImage: "arrow.up.left.and.arrow.down.right") { board.fitPages() }
+                } label: {
+                    Text("\(board.zoomPercent)%").monospacedDigit().fontWeight(.semibold)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.accessibilityLabel("缩放与同步详情")
+                 .accessibilityValue(Text("\(board.zoomPercent)%"))
             }
-            .font(.caption).foregroundStyle(failed ? Color.red : Color.primary)
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .frame(maxWidth: width, minHeight: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel(Text(verbatim: saveLabel))
-        .accessibilityHint(failed ? Text("重试") : board.status == .unreadable ? Text("重新读取") : Text("还原到原始缩放比例"))
+        .font(.caption).padding(.horizontal, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: width, minHeight: 44)
         .accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
     }
 
@@ -488,28 +532,36 @@ extension WritingDesk {
                     self.staged = nil
                 }.frame(minHeight: 44)
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
-        } else if board.instrument == .lasso, let selectedInk = board.inkSelection {
-            HStack(spacing: 0) {
+        } else if let item = board.activeBlock { selection(item) }
+    }
+
+    private func lassoActions(_ ink: PKDrawing, words: Bool) -> some View {
+            HStack(spacing: 3) {
                 Button {
-                    if let focus = TutorFocus(selectedInk) { showTutor(auto: false, focus: focus) }
-                } label: { icon("text.bubble") }
+                    if let focus = TutorFocus(ink) { showTutor(auto: false, focus: focus) }
+                } label: {
+                    lassoLabel("问助教", symbol: "text.bubble", words: words)
+                }
                 .accessibilityLabel("询问圈选笔迹").accessibilityIdentifier("lasso-tutor")
                 .disabled(tutorVisible && !tutorCollapsed)
-                Button { panel = .recognition } label: {
-                    Label("识别手写", systemImage: "text.viewfinder").padding(.horizontal, 14).frame(height: 44)
-                }.accessibilityIdentifier("ink-recognize")
-                Button { panel = .tidy } label: { icon("text.alignleft") }
-                    .accessibilityLabel("智能整理").disabled(selectedInk.strokes.count > 2500)
-                Button { panel = .equation } label: { icon("function") }.accessibilityLabel("识别公式")
+                Button { collectSelection(ink) } label: {
+                    lassoLabel("收进题目本", symbol: "book.pages", words: words)
+                }.accessibilityLabel("收进题目本").accessibilityIdentifier("lasso-add-question")
+                 .disabled(collectingQuestion)
                 Menu {
+                    Button("识别手写", systemImage: "text.viewfinder") { panel = .recognition }
+                        .accessibilityIdentifier("ink-recognize")
+                    Button("智能整理", systemImage: "text.alignleft") { panel = .tidy }
+                        .disabled(ink.strokes.count > 2500)
+                    Button("识别公式", systemImage: "function") { panel = .equation }
                     Button("AI 整理草图",systemImage:"wand.and.stars") {
-                        if let focus = TutorFocus(selectedInk) {
+                        if let focus = TutorFocus(ink) {
                             graphLaunch = GraphLaunch(sketch: focus.selectionImage,
                                 captured: GraphSketch.selection(focus.ink), assistant: true)
                         }
                     }
-                    Button("加入题目本", systemImage: "book.pages") {
-                        if let focus = TutorFocus(selectedInk), saveCurrent() {
+                    Button("编辑后收进题目本", systemImage: "square.and.pencil") {
+                        if let focus = TutorFocus(ink), saveCurrent() {
                             questionSeed = focus
                             showQuestions = true
                         }
@@ -518,16 +570,23 @@ extension WritingDesk {
                     if board.hasLassoLabels {
                         Section("连同圈内文字") { lassoTransforms(includeLabels: true) }
                     }
-                } label: { icon("rotate.right") }
-                .accessibilityLabel("圈选笔迹的更多操作")
-                .accessibilityHint("包含加入题目本、缩放和旋转。")
-                Button { board.groupInk(true) } label: { icon("square.stack.3d.up") }.accessibilityLabel("组合笔迹")
-                if board.groupedSelection {
-                    Button { board.groupInk(false) } label: { icon("rectangle.on.rectangle.slash") }.accessibilityLabel("取消组合")
-                }
-                Button { board.transformSelection(by: nil) } label: { icon("trash") }.accessibilityLabel("移除笔迹")
+                    Button("组合笔迹", systemImage: "square.stack.3d.up") { board.groupInk(true) }
+                    if board.groupedSelection {
+                        Button("取消组合", systemImage: "rectangle.on.rectangle.slash") { board.groupInk(false) }
+                    }
+                    Button("移除笔迹", systemImage: "trash", role: .destructive) { board.transformSelection(by: nil) }
+                } label: {
+                    lassoLabel("更多", symbol: "ellipsis", words: words)
+                }.accessibilityLabel("圈选笔迹的更多操作")
             }.padding(3).deskMaterial()
-        } else if let item = board.activeBlock { selection(item) }
+    }
+
+    @ViewBuilder private func lassoLabel(_ name: LocalizedStringKey, symbol: String, words: Bool) -> some View {
+        if words {
+            Label(name, systemImage: symbol).padding(.horizontal, 8).frame(minHeight: 44)
+        } else {
+            Image(systemName: symbol).frame(minWidth: 44, minHeight: 44)
+        }
     }
 
     @ViewBuilder private func lassoTransforms(includeLabels: Bool) -> some View {
@@ -538,6 +597,7 @@ extension WritingDesk {
     }
 
     private func closePopups() {
+        board.finishCanvasText()
         board.palette = false
         filesOpen = false
     }
@@ -628,6 +688,7 @@ extension WritingDesk {
                 if board.instrument != .pen { board.instrument = .pen }
             }
         }
+        .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写") : Text("选中这支笔"))
     }
 
     private func toolButtons(step: CGFloat) -> some View {
@@ -696,79 +757,6 @@ struct Lens: View {
         } else {
             Capsule().fill(.blue.opacity(0.18)).overlay(Capsule().stroke(.white.opacity(0.8)))
         }
-    }
-}
-
-private struct InlineEditor: View {
-    // Keep a private draft for this block ID. Only Done or a valid outside tap commits it.
-    @State private var block: BoardBlock
-    let viewport: CGRect
-    let zoom: CGFloat
-    let commit: (BoardBlock?) -> Void
-
-    init(block: BoardBlock, viewport: CGRect, zoom: CGFloat, commit: @escaping (BoardBlock?) -> Void) {
-        _block = State(initialValue: block)
-        self.viewport = viewport
-        self.zoom = zoom
-        self.commit = commit
-    }
-
-    @State private var invalidSize = false
-    private var tooLong: Bool { block.text.utf16.count > 16_000 }
-    @Environment(\.colorScheme) private var scheme
-
-    // Keep the saved ink intact when a custom color is hard to see on the editor background.
-    private var editorInk: UIColor {
-        let ink = UIColor(inkHex: block.color)
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-        guard ink.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return .label }
-        func linear(_ c: CGFloat) -> Double {
-            c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4)
-        }
-        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        let contrast = scheme == .dark ? (luminance + 0.05) / 0.05 : 1.05 / (luminance + 0.05)
-        return contrast < 4.5 ? .label : ink
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, min(geo.size.width - 16, max(208, block.frame.width * zoom)))
-            let h = max(1, min(geo.size.height - 16, max(148, min(geo.size.height * 0.7, block.frame.height * zoom + 60))))
-            Button(action: save) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
-            VStack(spacing: 0) {
-                NativeRichEditor(text: $block.text, size: min(80, max(10, block.size * zoom)),
-                                 color: editorInk, autofocus: true)
-                    .onChange(of: block.text) { invalidSize = false }
-                if tooLong || invalidSize {
-                    Text(tooLong ? String(localized: "文字超过 16000 字符") : String(localized: "内容超过画板支持的范围"))
-                        .font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
-                }
-                Divider()
-                HStack {
-                    Button("取消") { commit(nil) }.frame(minWidth: 44, minHeight: 44)
-                        .accessibilityIdentifier("text-cancel").keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("完成") { save() }.frame(minWidth: 44, minHeight: 44)
-                        .fontWeight(.semibold).disabled(tooLong || invalidSize)
-                        .accessibilityIdentifier("text-done")
-                }.padding(.horizontal, 8)
-            }.frame(width: w, height: h).background(.background, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.42)).allowsHitTesting(false))
-                .offset(x: max(8, min(geo.size.width-w-8, (block.frame.minX-viewport.minX)*zoom)),
-                        y: max(8, min(geo.size.height-h-8, (block.frame.minY-viewport.minY)*zoom)))
-        }
-    }
-
-    private func save() {
-        guard !tooLong else { return }
-        if block.text.isEmpty { commit(nil); return }
-        let bounds = (block.text as NSString).boundingRect(with: CGSize(width: block.frame.width, height: 100000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: block.size)], context: nil)
-        var result = block
-        if result.title == "文字" { result.title = String(result.text.prefix(32)) }
-        result.frame.size.height = max(32, ceil(bounds.height) + 12)
-        guard result.valid else { invalidSize = true; return }
-        commit(result)
     }
 }
 

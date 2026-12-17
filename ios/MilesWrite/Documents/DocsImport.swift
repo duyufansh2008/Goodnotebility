@@ -199,7 +199,9 @@ enum Documents {
     }
 
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        // Only the requested, orientation-correct thumbnail needs decoded pixels.
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -211,8 +213,21 @@ enum Documents {
     }
 
     static func document(_ data: Data?) throws -> PDFDocument {
-        guard let data, let pdf = PDFDocument(data: data), !pdf.isLocked,
-              (1...1000).contains(pdf.pageCount) else { throw DocumentError.pdf }
+        guard let data else { throw DocumentError.pdf }
+        return try validatedPDF(PDFDocument(data: data))
+    }
+
+    /// Only pass the reader's own protected snapshot, never a mutable provider URL.
+    static func readerPDF(snapshot: URL?, fallback data: Data?) throws -> PDFDocument {
+        if let snapshot, let valid = try? validatedPDF(PDFDocument(url: snapshot)) { return valid }
+        // The OS may purge temporary files; an already-open note still owns its original bytes.
+        return try document(data)
+    }
+
+    private static func validatedPDF(_ candidate: PDFDocument?) throws -> PDFDocument {
+        guard let pdf = candidate, !pdf.isLocked, (1...1000).contains(pdf.pageCount) else {
+            throw DocumentError.pdf
+        }
         return pdf
     }
 

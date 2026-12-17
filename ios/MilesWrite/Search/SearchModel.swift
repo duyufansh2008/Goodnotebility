@@ -421,12 +421,7 @@ struct LocalSearchMaintenance: ViewModifier {
     @AppStorage("inkInterval") private var interval = 30
     @AppStorage("inkPackRevision") private var packs = ""
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
-    private static var systemRestricted: Bool {
-        let info = ProcessInfo.processInfo
-        return info.isLowPowerModeEnabled || [.critical, .serious].contains(info.thermalState)
-    }
-    @State private var restricted = Self.systemRestricted
-
+    @State private var attemptedRetry = 0
     private struct Request: Equatable {
         let enabled, active, suspended, coreML: Bool
         let retry: Int
@@ -435,18 +430,10 @@ struct LocalSearchMaintenance: ViewModifier {
 
     func body(content: Content) -> some View {
         let request = Request(enabled: enabled || images, active: phase == .active && !locked,
-                              suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry,
+                              suspended: lowPower || scheduler.systemRestricted || scheduler.busy, coreML: coreML, retry: model.retry,
                               mode: mode + (enabled ? "-ink" : ""), images: images, interval: interval, packs: packs)
         content
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                scheduler.memoryWarning()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                restricted = Self.systemRestricted
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
-                restricted = Self.systemRestricted
-            }
+            .onChange(of: lowPower) { _, _ in scheduler.loadChanged() }
             .onChange(of: enabled || images) { _, on in
                 if !on {
                     model.stop()
@@ -466,6 +453,13 @@ struct LocalSearchMaintenance: ViewModifier {
                     await BoardSearchIndex.shared.retireEngine()
                     return
                 }
+                // Native Vision has no engine to warm. Explicit retry/reconfigure
+                // keeps the existing engine safety checks, not the speculative gate.
+                if request.retry == attemptedRetry && InkOptions.model != .vision {
+                    do { try await scheduler.checkpoint(.prefetch) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                attemptedRetry = request.retry
                 await model.start()
             }
             .task(id: Job(request: request, books: books, ready: model.ready || model.error != nil), priority: .utility) {

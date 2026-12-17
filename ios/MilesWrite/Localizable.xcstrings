@@ -1,6 +1,1716 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Apple 登录已失效，已返回访客。笔记仍在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Apple sign-in is no longer valid. You are in guest mode. Your notes remain on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入已失效，已返回訪客。筆記仍在本機。"
+          }
+        }
+      }
+    },
+    "暂时无法验证 Apple 登录，已返回访客。笔记仍在本机；联网后可重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in could not be verified right now. You are in guest mode. Your notes remain on this device; sign in again when online."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法驗證 Apple 登入，已返回訪客。筆記仍在本機；連線後可重新登入。"
+          }
+        }
+      }
+    },
+    "账户已删除，但这台设备未能移除关联的本机模型密钥。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account deleted, but the linked model API key could not be removed from this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶已刪除，但這部裝置未能移除相關的本機模型密鑰。"
+          }
+        }
+      }
+    },
+    "确认并验证 Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm and verify Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認並驗證 Apple 帳戶"
+          }
+        }
+      }
+    },
+    "删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After deletion, Apple sign-in cannot recover this workspace. Export notes you want to keep first. Files in iCloud and Google Drive are not deleted."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除後無法透過 Apple 登入取回此空間。請先輸出要保留的筆記。此操作不會刪除 iCloud 或 Google 雲端硬碟中的檔案。"
+          }
+        }
+      }
+    },
+    "Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 帳戶"
+          }
+        }
+      }
+    },
+    "Apple 登录账户已删除，Apple 授权已提交撤销。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your sign-in account was deleted. Apple authorization has been queued for revocation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入帳戶已刪除，Apple 授權已提交撤銷。"
+          }
+        }
+      }
+    },
+    "Apple 登录暂不可用，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in is unavailable. Please try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入暫不可用，請重試。"
+          }
+        }
+      }
+    },
+    "Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in opens a separate notebook space on this device. It does not turn on iCloud backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入只會開啟獨立的本機筆記空間，不會開啟 iCloud 備份。"
+          }
+        }
+      }
+    },
+    "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This edit will not fit on the page. Your previous text is unchanged. Split it into smaller sections or use an infinite canvas."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次輸入無法完整放在這一頁，已保留之前的文字。請分段輸入或使用無限畫布。"
+          }
+        }
+      }
+    },
+    "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device Apple model · May look up public sources through miles.bar using only the text of this question."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機 · 可透過 miles.bar 查詢公開資料，僅傳送這次輸入的文字。"
+          }
+        }
+      }
+    },
+    "选区太大，请缩小圈选后再收录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selection is too large. Select a smaller area and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取範圍太大，請縮小圈選後再收錄。"
+          }
+        }
+      }
+    },
+    "这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These options only control Google Drive sync. To save an editable backup separately, use the note’s file menu."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些選項只控制 Google Drive 同步。若要個別儲存可編輯備份，請使用筆記中的檔案選單。"
+          }
+        }
+      }
+    },
+    "允许查阅画板资料时，助教可收到目录及所需片段。原文件与音频留在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowing access to board materials can send the tutor a directory and relevant excerpts. Original files and audio stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許查閱畫板資料時，助教可收到目錄及所需片段。原始檔案與音訊留在此裝置。"
+          }
+        }
+      }
+    },
+    "新建笔记本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增筆記本"
+          }
+        }
+      }
+    },
+    "更多新建选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More creation options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多新增選項"
+          }
+        }
+      }
+    },
+    "查看本机笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Notes on This Device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看此裝置上的筆記"
+          }
+        }
+      }
+    },
+    "切换到本机笔记，不会上传": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to notes on this device without uploading."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換到此裝置的筆記，不會上傳。"
+          }
+        }
+      }
+    },
+    "返回刚才的题卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Question Card"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回剛才的題卡"
+          }
+        }
+      }
+    },
+    "返回搜索结果": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Search Results"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回搜尋結果"
+          }
+        }
+      }
+    },
+    "关闭返回提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss return shortcut"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉返回捷徑"
+          }
+        }
+      }
+    },
+    "讲义要怎样放进笔记？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How should this handout be added?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "講義要怎樣放進筆記？"
+          }
+        }
+      }
+    },
+    "把 %lld 页插入笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert %lld Pages into Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把 %lld 頁插入筆記"
+          }
+        }
+      }
+    },
+    "保留整份作一份讲义": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep as One Complete Handout"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留整份作為一份講義"
+          }
+        }
+      }
+    },
+    "按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert individual pages to write on each page. To share the original from the reader, keep the complete handout."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按頁插入可逐頁書寫。若要從閱讀器分享原件，請保留整份講義。"
+          }
+        }
+      }
+    },
+    "未能完成操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Complete Action"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能完成操作"
+          }
+        }
+      }
+    },
+    "对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話"
+          }
+        }
+      }
+    },
+    "本次提问资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What This Question Shares"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次提問資料"
+          }
+        }
+      }
+    },
+    "学习资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study Materials"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "學習資料"
+          }
+        }
+      }
+    },
+    "按复习顺序练错题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Mistakes in Order"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按複習順序練錯題"
+          }
+        }
+      }
+    },
+    "更多助教操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More tutor actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多助教操作"
+          }
+        }
+      }
+    },
+    "提问文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提問文字"
+          }
+        }
+      }
+    },
+    "画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canvas image"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫面"
+          }
+        }
+      }
+    },
+    "允许查阅画板资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access to board materials"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許查閱畫板資料"
+          }
+        }
+      }
+    },
+    "所选附件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected attachments"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選附件"
+          }
+        }
+      }
+    },
+    "可用记忆与笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available memory and notes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可用記憶與筆記"
+          }
+        }
+      }
+    },
+    "发送给：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送給：%@"
+          }
+        }
+      }
+    },
+    "可能包含：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "May include: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可能包含：%@"
+          }
+        }
+      }
+    },
+    "App 的助教服务": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app’s tutor service"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 的助教服務"
+          }
+        }
+      }
+    },
+    "查看或调整本次提问的资料范围": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review or change what this question can share."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看或調整本次提問的資料範圍。"
+          }
+        }
+      }
+    },
+    "输入问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入問題"
+          }
+        }
+      }
+    },
+    "询问笔记或输入问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask about the notes or enter a question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詢問筆記或輸入問題"
+          }
+        }
+      }
+    },
+    "询问圈选内容": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask about the selection"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詢問圈選內容"
+          }
+        }
+      }
+    },
+    "把第一道题放进来": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Your First Question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入第一道題"
+          }
+        }
+      }
+    },
+    "拍照或手动添加": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a Photo or Enter Manually"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍照或手動新增"
+          }
+        }
+      }
+    },
+    "也可以回笔记里圈选原题。这里空白处依然能手写。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can also circle a question in your notes. Write by hand anywhere here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "也可以回到筆記圈選原題。仍可在此處的空白位置手寫。"
+          }
+        }
+      }
+    },
+    "清除筛选": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Filters"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除篩選"
+          }
+        }
+      }
+    },
+    "原笔记已移走或归档": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original note moved or archived"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原筆記已移走或封存"
+          }
+        }
+      }
+    },
+    "%@ · 文档第 %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Document Page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 文件第 %lld 頁"
+          }
+        }
+      }
+    },
+    "这道题已经更改，请在题目本中处理。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This question has changed. Manage it in the Question Book."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這道題已更改，請在題目本中處理。"
+          }
+        }
+      }
+    },
+    "高级模型选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced Model Options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進階模型選項"
+          }
+        }
+      }
+    },
+    "检查只发三个测试样例，不发送笔记。接口可能计费。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This check sends three samples, not your notes. Your provider may charge for it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查只會傳送三個測試樣例，不會傳送筆記。服務可能收費。"
+          }
+        }
+      }
+    },
+    "填写接口和密钥，获取模型列表后再保存。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an endpoint and key, then fetch models before saving."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入端點和密鑰，取得模型清單後再儲存。"
+          }
+        }
+      }
+    },
+    "请选择助教模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a tutor model."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請選擇助教模型。"
+          }
+        }
+      }
+    },
+    "提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected content goes to this endpoint for questions and AI naming. Choose a model with image support when using images."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提問和要求 AI 命名時，所選內容會直接傳送至此端點。使用圖片時請選擇支援圖片的模型。"
+          }
+        }
+      }
+    },
+    "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An infinite canvas has no notebook PDF. Select a document to export, save an editable backup, or share the current view as an image."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無限畫布沒有整本 PDF。請先選擇要匯出的文件，或儲存可編輯備份、將目前畫面分享為圖片。"
+          }
+        }
+      }
+    },
+    "请选择可编辑的笔记备份（.mwpk 或 .mileswrite）。原笔记不会被覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an editable notebook backup (.mwpk or .mileswrite). The original notebook will not be overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請選擇可編輯的筆記備份（.mwpk 或 .mileswrite）。原筆記不會被覆寫。"
+          }
+        }
+      }
+    },
+    "已收录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to Question Book"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已收錄"
+          }
+        }
+      }
+    },
+    "查看": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
+          }
+        }
+      }
+    },
+    "关闭收录提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss saved question status"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉收錄提示"
+          }
+        }
+      }
+    },
+    "返回书架": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Library"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回書架"
+          }
+        }
+      }
+    },
+    "切换笔记本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換筆記本"
+          }
+        }
+      }
+    },
+    "保存失败，重试": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Failed, Retry"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存失敗，重試"
+          }
+        }
+      }
+    },
+    "重新读取笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新讀取筆記"
+          }
+        }
+      }
+    },
+    "适合页面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fit Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適合頁面"
+          }
+        }
+      }
+    },
+    "缩放与同步详情": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom and sync details"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮放與同步詳情"
+          }
+        }
+      }
+    },
+    "问助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問助教"
+          }
+        }
+      }
+    },
+    "收进题目本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Question Book"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收進題目本"
+          }
+        }
+      }
+    },
+    "编辑后收进题目本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit and Save to Question Book"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編輯後收進題目本"
+          }
+        }
+      }
+    },
+    "再次点按可调颜色、粗细与手指书写": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap again for color, width, and finger writing options."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次點按可調整顏色、粗幼與手指書寫。"
+          }
+        }
+      }
+    },
+    "选中这支笔": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select this pen."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取這支筆。"
+          }
+        }
+      }
+    },
+    "在下方插入空白页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Blank Page Below"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在下方插入空白頁"
+          }
+        }
+      }
+    },
+    "另建无限白板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a Separate Infinite Whiteboard"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另建無限白板"
+          }
+        }
+      }
+    },
+    "本页纸张": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paper for This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁紙張"
+          }
+        }
+      }
+    },
+    "分享此页 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share PDF of This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享此頁 PDF"
+          }
+        }
+      }
+    },
+    "分享整本 PDF · %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Full Notebook PDF · %lld Pages"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享整本 PDF · %lld 頁"
+          }
+        }
+      }
+    },
+    "分享《%@》批注 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Annotated PDF: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享《%@》的註記 PDF"
+          }
+        }
+      }
+    },
+    "保存可编辑备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Editable Backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存可編輯備份"
+          }
+        }
+      }
+    },
+    "分享当前画面（图片）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Current View as Image"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將目前畫面分享為圖片"
+          }
+        }
+      }
+    },
+    "从备份恢复为新副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Backup as a New Copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從備份還原為新副本"
+          }
+        }
+      }
+    },
+    "用手指写字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write with a Finger"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用手指書寫"
+          }
+        }
+      }
+    },
+    "双指移动画布": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move the canvas with two fingers"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙指移動畫布"
+          }
+        }
+      }
+    },
+    "单指移动画布": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move the canvas with one finger"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "單指移動畫布"
+          }
+        }
+      }
+    },
+    "搜索开始时的画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board Where Search Started"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始搜尋時的畫板"
+          }
+        }
+      }
+    },
+    "指定文档页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Document Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指定文件頁"
+          }
+        }
+      }
+    },
+    "试试搜课程名称或「机会成本」，查找笔记或讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search a course name or try “opportunity cost” to find notes and handouts."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試試搜尋課程名稱或「機會成本」，找出筆記或講義。"
+          }
+        }
+      }
+    },
+    "启用手写搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Handwriting Search"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用手寫搜尋"
+          }
+        }
+      }
+    },
+    "改查整个书架": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Entire Library"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋整個書架"
+          }
+        }
+      }
+    },
+    "搜索设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Settings"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋設定"
+          }
+        }
+      }
+    },
+    "导入旧版 .mileswrite 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Legacy .mileswrite Backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入舊版 .mileswrite 備份"
+          }
+        }
+      }
+    },
+    "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a legacy .mileswrite backup. The original notebook will not be overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請選擇舊版 .mileswrite 備份。原筆記不會被覆寫。"
+          }
+        }
+      }
+    },
+    "外发前会核对接收方和资料范围，未获授权不会发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recipient and what’s shared are checked before sending. Nothing is sent without approval."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對外傳送前會核對接收方和資料範圍，未獲授權不會傳送。"
+          }
+        }
+      }
+    },
+    "Apple 本机 · 只处理文字，不外发": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple on-device · Text only, nothing sent"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 裝置端 · 只處理文字，不對外傳送"
+          }
+        }
+      }
+    },
+    "外发前核对授权": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission checked before sending"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對外傳送前核對授權"
+          }
+        }
+      }
+    },
+    "查找本机历史副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find local history copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尋找本機歷史副本"
+          }
+        }
+      }
+    },
+    "本机历史副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機歷史副本"
+          }
+        }
+      }
+    },
+    "选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a time, then save the checked copy under On My iPhone or On My iPad in Files. Your shelf stays unchanged and nothing uploads automatically."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇一個時間點，檢查後將副本儲存至「檔案」的「我的 iPhone」或「我的 iPad」。不會修改書架或自動上傳。"
+          }
+        }
+      }
+    },
+    "未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local history copies were found to check. Original files were kept; other files aren’t assigned to this workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到可供檢查的本機歷史。原檔案已保留；不會猜測其他檔案的歸屬。"
+          }
+        }
+      }
+    },
+    "无法读取本机历史。请解锁设备后重试；原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history could not be read. Unlock the device and try again. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取本機歷史。請解鎖裝置後重試；原檔案未改動。"
+          }
+        }
+      }
+    },
+    "副本未保存。原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy was not saved. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本未儲存。原檔案未改動。"
+          }
+        }
+      }
+    },
+    "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version is incomplete or cannot open on its own. Try another time. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個版本不完整或不能獨立開啟。請試試其他時間點，原檔案未改動。"
+          }
+        }
+      }
+    },
     "无限画布没有整本 PDF。请先选择要导出的文档，或使用「原生备份」保存画布、「导出可见区域 PNG」保存当前视图。": {
       "extractionState": "manual",
       "localizations": {
@@ -26421,114 +28131,223 @@
         }
       }
     },
-    "Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。": {
+    "联网查公开资料（仅发送查询）": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple sign-in opens a separate notebook space on this device. It does not turn on iCloud backup."
+            "value": "Search public sources (query only)"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 登入只會開啟獨立的本機筆記空間，不會開啟 iCloud 備份。"
+            "value": "連線搜尋公開資料（只傳送查詢）"
           }
         }
       }
     },
-    "Apple 登录暂不可用，请重试。": {
+    "仅公开查询会联网；Apple 模型在本机整理摘录。": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple sign-in is unavailable. Please try again."
+            "value": "Only the search query goes online. Apple summarizes the public excerpts on device."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 登入暫不可用，請重試。"
+            "value": "只有公開查詢會連線；Apple 模型會在本機整理摘錄。"
           }
         }
       }
     },
-    "Apple 登录账户已删除，Apple 授权已提交撤销。": {
+    "仅公开查询会联网；当前模型只收到查询和公开摘录。": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your sign-in account was deleted. Apple authorization has been queued for revocation."
+            "value": "Only the search query goes to search. Your active model receives the query and public excerpts."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 登入帳戶已刪除，Apple 授權已提交撤銷。"
+            "value": "只有公開查詢會送往搜尋服務；目前模型只會收到查詢及公開摘錄。"
           }
         }
       }
     },
-    "Apple 账户": {
+    "公开来源：维基百科": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple Account"
+            "value": "Public sources: Wikipedia"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 帳戶"
+            "value": "公開來源：維基百科"
           }
         }
       }
     },
-    "删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。": {
+    "公开来源：网页搜索": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After deletion, Apple sign-in cannot recover this workspace. Export notes you want to keep first. Files in iCloud and Google Drive are not deleted."
+            "value": "Public sources: web search"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "刪除後無法透過 Apple 登入取回此空間。請先輸出要保留的筆記。此操作不會刪除 iCloud 或 Google 雲端硬碟中的檔案。"
+            "value": "公開來源：網頁搜尋"
           }
         }
       }
     },
-    "确认并验证 Apple 账户": {
+    "请输入不超过 240 个字符的单行公开查询。": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Confirm and verify Apple Account"
+            "value": "Enter a single-line public query of up to 240 characters."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確認並驗證 Apple 帳戶"
+            "value": "請輸入不超過 240 個字元的單行公開查詢。"
           }
         }
       }
     },
-    "账户已删除，但这台设备未能移除关联的本机模型密钥。": {
+    "公开资料服务暂不可用，未改用模型猜测。": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Account deleted, but the linked model API key could not be removed from this device."
+            "value": "Public search is unavailable. No answer was guessed."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "帳戶已刪除，但這部裝置未能移除相關的本機模型密鑰。"
+            "value": "公開資料服務暫不可用，未改用模型猜測。"
+          }
+        }
+      }
+    },
+    "联网查询不发送附件。请移除附件后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web searches never send attachments. Remove the attachment and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線查詢不會傳送附件。請移除附件後重試。"
+          }
+        }
+      }
+    },
+    "正在查找公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching public sources"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搜尋公開資料"
+          }
+        }
+      }
+    },
+    "正在整理公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarizing public sources"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在整理公開資料"
+          }
+        }
+      }
+    },
+    "没有找到可核对的公开摘录。请换个关键词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No verifiable public excerpts were found. Try different keywords."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到可核對的公開摘錄。請換個關鍵詞。"
+          }
+        }
+      }
+    },
+    "Apple 本机模型未能完成讲解。仅列出公开摘录，未改用云端模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Apple on-device model could not answer. Only the excerpts are shown; no cloud model was used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型未能完成講解。只列出公開摘錄，未改用雲端模型。"
+          }
+        }
+      }
+    },
+    "当前模型未能完成讲解。仅列出公开摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your current model could not answer. Only the public excerpts are shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前模型未能完成講解。只列出公開摘錄。"
           }
         }
       }

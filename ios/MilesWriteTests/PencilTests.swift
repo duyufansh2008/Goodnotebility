@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import UIKit
 import XCTest
@@ -49,19 +50,17 @@ final class PencilTests: XCTestCase {
         }
     }
 
-    func testRealSamplesKeepCorrectionsButExcludePredictions() {
+    func testRealSamplesOnlyAcceptMatchingPendingCorrections() {
         let first = InkSample(point: .zero, time: 1, force: 0.2, altitude: 1, azimuth: 0, roll: 0)
         let corrected = InkSample(point: .zero, time: 1, force: 0.7, altitude: 0.9, azimuth: 2, roll: 1.4)
-        let ghost = InkSample(point: CGPoint(x: 5, y: 5), time: 2, force: 0.8, altitude: 1, azimuth: 0, roll: 0)
         var trace = StrokeTrace()
         trace.append(first, estimate: 40)
-        trace.predict([ghost])
-        trace.revise(first, estimate: 41, final: true)
+        trace.revise(corrected, estimate: 41, final: true)
+        XCTAssertEqual(trace.samples, [first])
+        XCTAssertNil(trace.dirtyIndex)
         trace.revise(corrected, estimate: 40, final: true)
         trace.revise(first, estimate: 40, final: true)
-        trace.finish()
         XCTAssertEqual(trace.samples, [corrected])
-        XCTAssertTrue(trace.preview.isEmpty)
     }
 }
 
@@ -475,7 +474,6 @@ extension PencilTests {
         for style in ["单线", "毛笔"] {
             c.tools.style = style
             XCTAssertTrue(c.observesNativeKnot)
-            XCTAssertFalse(c.trace.needsPredictions)
             c.trace.onContactChanged?(true)
             XCTAssertTrue(c.cursor.inContact)
             c.trace.onContactChanged?(false)
@@ -510,7 +508,7 @@ extension PencilTests {
     }
 
     @MainActor
-    func testIdleMonitorAndNativeToolPredictionPolicy() async throws {
+    func testIdleMonitorAndNativeDrawingTools() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
@@ -519,12 +517,12 @@ extension PencilTests {
         if !c.ready { c.restore() }
         for style in ["铅笔", "钢笔", "单线", "毛笔", "蜡笔", "芦苇笔", "水彩"] {
             c.tools.style = style
-            XCTAssertFalse(c.trace.needsPredictions)
+            XCTAssertTrue(c.canvas.tool is PKInkingTool)
         }
         c.instrument = .marker
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, .marker)
         c.instrument = .eraser
-        XCTAssertFalse(c.trace.needsPredictions)
+        XCTAssertTrue(c.canvas.tool is PKEraserTool)
         c.meter.tick(lowPower: false)
         XCTAssertTrue(c.meter.driving)
         try await Task.sleep(for: .milliseconds(500))
@@ -848,6 +846,7 @@ extension PencilTests {
         XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
     }
 
+    @MainActor
     func testTutorPlanUsesNativeInkAndPreservesLaterPencilWork() throws {
         let center = CGPoint(x:520,y:480)
         let initial = mark(center,PKInk(.pen,color:.black))
@@ -924,5 +923,134 @@ extension PencilTests {
                 TutorStep(action:.text,target:"view",box:[0,0,1000,1000],value:"x")
             ],seed:MathGraph(),revise:false))
         }
+    }
+}
+
+extension PencilTests {
+    @MainActor
+    func testAssistMovementRetimesOriginalHoldAndPressureCanShortenIt() {
+        let assist = InkAssist()
+        let start = ProcessInfo.processInfo.systemUptime
+        var holds = 0
+        let timer = assist.schedule(.hold, at: start + 60) { _ in holds += 1 }
+        let initial = timer.fireDate
+        for move in 1...120 {
+            XCTAssertTrue(assist.retimePendingHold(to: start + 60 + Double(move)))
+        }
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), 120, accuracy: 0.05)
+        // A heavier press uses 0.50s rather than 0.72s. The new absolute
+        // deadline may move backwards; use the same timer for that too.
+        XCTAssertTrue(assist.retimePendingHold(to: start + 59.78))
+        XCTAssertEqual(timer.fireDate.timeIntervalSince(initial), -0.22, accuracy: 0.05)
+        timer.fire()
+        timer.fire()
+        XCTAssertEqual(holds, 1)
+        XCTAssertFalse(assist.retimePendingHold(to: start + 61))
+    }
+
+    @MainActor
+    func testAssistMovementAfterCueAndLiftNeverFireOldConfirmation() {
+        let assist = InkAssist()
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        var confirmation: Timer?
+        var confirmations = 0
+        let first = assist.schedule(.hold, at: deadline) { live in
+            confirmation = live.schedule(.confirmation, at: deadline) { _ in confirmations += 1 }
+        }
+        first.fire()
+        XCTAssertEqual(confirmation?.isValid, true)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
+        let moved = assist.schedule(.hold, at: deadline) { _ in XCTFail("Lift cancelled this hold") }
+        XCTAssertEqual(confirmation?.isValid, false)
+        confirmation?.fire()
+        assist.cancel()
+        XCTAssertFalse(moved.isValid)
+        moved.fire()
+        XCTAssertEqual(confirmations, 0)
+        XCTAssertFalse(assist.retimePendingHold(to: deadline))
+    }
+}
+
+
+extension PencilTests {
+    @MainActor
+    func testHandoutPublishesOnceAndBecomesDurableOnlyAfterSave() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = makeBoard(path)
+        let first = try Tutor.textBlock("First"), second = try Tutor.textBlock("Second")
+        var counts: [Int] = []
+        let observation = c.$blocks.dropFirst().sink { counts.append($0.count) }
+        defer { observation.cancel() }
+        c.undoManager?.removeAllActions()
+        try c.addHandout([first, second], beside: nil)
+        let receipt = try XCTUnwrap(c.lastNotebookEdit)
+        XCTAssertEqual(counts, [2])
+        XCTAssertEqual(c.blocks.map(\.id), [first.id, second.id])
+        XCTAssertFalse(c.lastNotebookEditIsDurable)
+        XCTAssertFalse(c.mayReload)
+        c.save()
+        XCTAssertTrue(c.lastNotebookEditIsDurable)
+        XCTAssertEqual(try BoardStore(url: path).load().blocks, c.blocks)
+        c.undo()
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertEqual(c.lastNotebookEdit?.id, receipt.id)
+        XCTAssertEqual(c.lastNotebookEdit?.revision, receipt.revision + 1)
+        XCTAssertFalse(c.lastNotebookEditIsDurable)
+        c.redo()
+        XCTAssertEqual(c.blocks.map(\.id), [first.id, second.id])
+        XCTAssertEqual(c.lastNotebookEdit?.id, receipt.id)
+        XCTAssertEqual(counts, [2, 0, 2])
+    }
+
+    @MainActor
+    func testInvalidLateObjectOrStaleRemovalCannotLeaveInkBehind() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = makeBoard(path)
+        let first = try Tutor.textBlock("first")
+        c.change(first.id, to: first)
+        c.save()
+        c.undoManager?.removeAllActions()
+        let stroke = mark(CGPoint(x: 70, y: 80), PKInk(.pen, color: .red))
+        let ok = try Tutor.textBlock("valid")
+        var invalid = try Tutor.textBlock("invalid")
+        invalid.id = "../bad"
+        var stale = first
+        stale.text = "no longer exact"
+        XCTAssertThrowsError(try c.applyNotebookEdit(removing: first, adding: [ok, invalid], appending: [stroke]))
+        XCTAssertThrowsError(try c.applyNotebookEdit(removing: stale, adding: [ok], appending: [stroke]))
+        XCTAssertThrowsError(try c.applyNotebookEdit(adding: [ok, first], appending: [stroke]))
+        XCTAssertEqual(c.blocks, [first])
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        XCTAssertNil(c.lastNotebookEdit)
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertFalse(c.undoManager?.canUndo == true)
+    }
+
+    @MainActor
+    func testCompoundEditPromotesAndUndoesTheExactReserveSheetWithInk() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = BoardStore(url: path)
+        _ = try store.save(Board.notebook())
+        let c = makeBoard(path)
+        let original = try XCTUnwrap(c.pages)
+        let anchor = CGPoint(x: 95, y: original.frame(1).minY + 90)
+        var text = try Tutor.textBlock("annotation")
+        text.center(at: anchor)
+        let stroke = mark(anchor, PKInk(.pen, color: .red))
+        c.undoManager?.removeAllActions()
+        try c.applyNotebookEdit(adding: [text], appending: [stroke])
+        let promoted = try XCTUnwrap(c.pages)
+        XCTAssertEqual(promoted.sheets.count, original.sheets.count + 1)
+        c.undo()
+        XCTAssertEqual(c.pages, original)
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.redo()
+        XCTAssertEqual(c.pages, promoted)
+        XCTAssertEqual(c.blocks.map(\.id), [text.id])
+        XCTAssertEqual(c.drawing.strokes.count, 1)
     }
 }

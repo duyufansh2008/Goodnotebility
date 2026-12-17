@@ -119,7 +119,12 @@ struct DocumentReader: View {
                     }
                     if source != nil || (block.supportsMarkup && count > 0) {
                         Menu {
-                            if let source { ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") } }
+                            if let source {
+                                ShareLink(item: source) {
+                                    Label(LocalizedStringKey(block.kind == .pdf && count == 1 ? "分享此页 PDF" : "分享原文件"),
+                                          systemImage: "square.and.arrow.up")
+                                }
+                            }
                             if block.supportsMarkup && count > 0 {
                                 Button {
                                     if block.kind == .pdf { exportPDF() }
@@ -134,7 +139,7 @@ struct DocumentReader: View {
                 if count > 1 && !showOriginal { rail }
             }
             .sheet(isPresented: $navigator) {
-                DocumentNavigator(block: $block, book: book, count: count, chapters: chapters) { index, bounds in
+                DocumentNavigator(block: $block, book: book, count: count, chapters: chapters, snapshot: source) { index, bounds in
                     mark = bounds.map { ReaderMark(page: index, bounds: $0) }
                     if index != block.page {
                         previousPage = block.page
@@ -142,6 +147,7 @@ struct DocumentReader: View {
                         block.page = index
                     }
                 }
+                .id(block.id)
             }
             .task(id: mark) {
                 guard mark != nil else { return }
@@ -798,6 +804,13 @@ private struct MarkupCanvas: UIViewRepresentable {
         var lastDrawing = PKDrawing()
         var didEdit: (() -> Void)?
 
+        func canvasViewDidBeginUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: true)
+        }
+        func canvasViewDidEndUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: false)
+        }
+
         func canvasViewDrawingDidChange(_ view: PKCanvasView) {
             guard view.drawing != lastDrawing else { return }
             lastDrawing = view.drawing
@@ -922,10 +935,11 @@ private struct DocumentNavigator: View {
     let book: Notebook?
     let count: Int
     let chapters: [String]
+    let snapshot: URL?
     let jump: (Int, CGRect?) -> Void
     @State private var markedBounds = [Int: CGRect]()
     @AppStorage("readerThumbnails") private var thumbnails = true
-    @State private var summaries = ReaderSummaries()
+    @State private var readerText = NavigatorTextReader()
     @Environment(\.dismiss) private var dismiss
     @State private var filter = 0
     @State private var query = ""
@@ -990,6 +1004,10 @@ private struct DocumentNavigator: View {
             }
             .searchable(text: $query, prompt: "搜索")
             .task(id: query) { await search() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                // Drop only this navigator's derived state, not its onscreen PDFView or thumbnails.
+                Task { await readerText.trim() }
+            }
         }
     }
 
@@ -1006,7 +1024,7 @@ private struct DocumentNavigator: View {
             else if chapters.indices.contains(index), !chapters[index].hasPrefix("\u{2}") {
                 Text(String(chapters[index].prefix(90))).foregroundStyle(.secondary).lineLimit(1)
             } else if block.kind == .pdf {
-                PageSummary(source: summaries, bytes: block.data, index: index)
+                PageSummary(source: readerText, snapshot: snapshot, bytes: block.data, index: index)
             }
             Spacer()
             if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
@@ -1033,53 +1051,102 @@ private struct DocumentNavigator: View {
                 if marked.insert(page).inserted { markedBounds[page] = bounds }
             }
         }
-        let annotations = marked
-        let text = chapters
-        let count = count
-        let task = Task.detached(priority: .userInitiated) { () -> [Int] in
-            let document = source.kind == .pdf ? try? Documents.document(source.data) : nil
-            var results: [Int] = []
-            for index in 0..<count {
-                if Task.isCancelled { return [] }
-                let found = autoreleasepool {
-                    let content = text.indices.contains(index) ? text[index] : document?.page(at: index)?.string ?? ""
-                    return content.localizedStandardContains(term) ||
-                        source.notes[index]?.localizedStandardContains(term) == true ||
-                        source.chapterNames?[index]?.localizedStandardContains(term) == true
-                }
-                if found || annotations.contains(index) { results.append(index) }
-            }
-            return results
-        }
-        let results = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let results = await readerText.matches(term, count: count, pdf: source.kind == .pdf,
+                                               snapshot: snapshot, bytes: source.data, chapters: chapters,
+                                               notes: source.notes, titles: source.chapterNames ?? [:], marked: marked)
         if !Task.isCancelled { hits = results; searching = false }
     }
 }
 
-// One short-lived document for text previews. PDFKit views never share their
-// mutable PDFDocument with the background reader.
-private actor ReaderSummaries {
+// Text summaries and searches share one background parser while this navigator is open.
+// PDFView keeps a separate PDFDocument on its own executor. No full-page text is retained here.
+private actor NavigatorTextReader {
     private var document: PDFDocument?
-    private var values = [Int: String]()
-    func summary(_ index: Int, bytes: Data?) -> String {
-        if let value = values[index] { return value }
+    private var summaries = [Int: String]()
+    private var searches = 0
+    private var trimAfterSearch = false
+    private var lastRead = ContinuousClock.now
+    private var idleRelease: Task<Void, Never>?
+
+    private func releaseWhenIdle() {
+        guard document != nil, searches == 0 else { return }
+        lastRead = .now
+        let stamp = lastRead
+        idleRelease?.cancel()
+        idleRelease = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            await self?.releaseIfCurrent(stamp)
+        }
+    }
+
+    private func releaseIfCurrent(_ stamp: ContinuousClock.Instant) {
+        guard stamp == lastRead, searches == 0 else { return }
+        document = nil
+        idleRelease = nil
+    }
+
+    private func open(_ snapshot: URL?, _ bytes: Data?) -> PDFDocument? {
+        if document == nil { document = try? Documents.readerPDF(snapshot: snapshot, fallback: bytes) }
+        return document
+    }
+
+    func trim() {
+        idleRelease?.cancel()
+        idleRelease = nil
+        summaries.removeAll()
+        if searches == 0 { document = nil }
+        else { trimAfterSearch = true }
+    }
+
+    func summary(_ index: Int, snapshot: URL?, bytes: Data?) -> String {
+        if let value = summaries[index] { return value }
         guard !Task.isCancelled else { return "" }
-        if document == nil { document = try? Documents.document(bytes) }
-        let value = String((document?.page(at: index)?.string ?? "").prefix(90))
-        values[index] = value
+        let value = autoreleasepool {
+            String((open(snapshot, bytes)?.page(at: index)?.string ?? "").prefix(90))
+        }
+        summaries[index] = value
+        releaseWhenIdle()
         return value
+    }
+
+    func matches(_ term: String, count: Int, pdf: Bool, snapshot: URL?, bytes: Data?, chapters: [String],
+                 notes: [Int: String], titles: [Int: String], marked: Set<Int>) async -> [Int] {
+        guard !Task.isCancelled else { return [] }
+        searches += 1
+        defer {
+            searches -= 1
+            if searches == 0 {
+                if trimAfterSearch { trimAfterSearch = false; document = nil }
+                else { releaseWhenIdle() }
+            }
+        }
+        let reader = pdf ? open(snapshot, bytes) : nil
+        var found = [Int]()
+        for index in 0..<count {
+            guard !Task.isCancelled else { return [] }
+            let hit = autoreleasepool {
+                let content = chapters.indices.contains(index) ? chapters[index] : reader?.page(at: index)?.string ?? ""
+                return content.localizedStandardContains(term) || notes[index]?.localizedStandardContains(term) == true ||
+                    titles[index]?.localizedStandardContains(term) == true || marked.contains(index)
+            }
+            if hit { found.append(index) }
+            // Let visible text rows and newer queries run between short batches.
+            if index % 4 == 3 { await Task.yield() }
+        }
+        return found
     }
 }
 
 private struct PageSummary: View {
-    let source: ReaderSummaries
+    let source: NavigatorTextReader
+    let snapshot: URL?
     let bytes: Data?
     let index: Int
     @State private var value = ""
     var body: some View {
         Text(value).foregroundStyle(.secondary).lineLimit(1)
             .task(id: index) {
-                let text = await source.summary(index, bytes: bytes)
+                let text = await source.summary(index, snapshot: snapshot, bytes: bytes)
                 if !Task.isCancelled { value = text }
             }
     }

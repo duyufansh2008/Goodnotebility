@@ -5,7 +5,7 @@ final class HomeTests: XCTestCase {
     func testNativeDemoAndOpenLocalBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -57,7 +57,7 @@ final class HomeTests: XCTestCase {
     func testQuestionBoardEntryAndPersistence() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let entry = app.buttons["library-questions"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 12))

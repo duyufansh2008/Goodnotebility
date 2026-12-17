@@ -156,13 +156,33 @@ struct CloudArchive {
         let identity = Data(SHA256.hash(data:mapping))
         let previous = checkpoint.merkle?.aliases == identity ? checkpoint.merkle : nil
         var tree = CloudMerkle(aliases:identity)
+        // A newly inserted/split chunk shifts following attachment leaves. Build
+        // the fallback index only on a positional miss. Never trust a digest
+        // alone: the existing alias, receipt and per-object binding checks apply.
+        var positionsByDigest: [Data:Int]?
+        func priorLeaf(for digest: Data, at i: Int) throws -> CloudMerkle.Leaf? {
+            guard let previous else { return nil }
+            if previous.leaves.indices.contains(i), previous.leaves[i].digest == digest { return previous.leaves[i] }
+            guard (2...100_000).contains(previous.leaves.count),
+                  previous.leaves.indices.contains(i) || positionsByDigest != nil else { return nil }
+            if positionsByDigest == nil {
+                var positions = [Data:Int]()
+                for (index, leaf) in previous.leaves.enumerated() {
+                    if index.isMultiple(of: 256) { try Task.checkCancellation() }
+                    // Ambiguous digest: let the normal decoder check the chunk.
+                    positions[leaf.digest] = positions[leaf.digest] == nil ? index : -1
+                }
+                positionsByDigest = positions
+            }
+            guard let index = positionsByDigest?[digest], index >= 0 else { return nil }
+            return previous.leaves[index]
+        }
         try chunks(board) { data, legacy in
             try Task.checkCancellation()
             let digest = Data(SHA256.hash(data:data))
             let i = tree.leaves.count
-            if let previous, previous.leaves.indices.contains(i) {
-                let leaf = previous.leaves[i]
-                if leaf.digest == digest, leaf.keys.count <= 100_000,
+            if let leaf = try priorLeaf(for: digest, at: i) {
+                if leaf.keys.count <= 100_000,
                    checkpoint.pending.isDisjoint(with:leaf.keys),
                    CloudMerkle.Leaf.bind(digest,leaf.keys,hashes:checkpoint.hashes) == leaf.binding {
                     for key in leaf.keys {
@@ -248,11 +268,19 @@ struct CloudArchive {
 
     @discardableResult
     mutating func apply(_ data: Data, only boardID: String? = nil) throws -> Bool {
+        let ids = try applyAndIndex(data, only: boardID)
+        return boardID.map { ids.contains($0) } ?? !ids.isEmpty
+    }
+
+    /// Complete routing for this pack, including tombstones and older versions.
+    /// Only the requested board's values are applied; every routing key and
+    /// stamp is validated before the caller is allowed to cache membership.
+    mutating func applyAndIndex(_ data: Data, only boardID: String?) throws -> Set<String> {
         guard let pack = try JSONSerialization.jsonObject(with: data) as? Object,
               pack["format"] as? String == "miles-write-drive", Self.boolean(pack["version"]) == nil,
               pack["version"] as? Int == 1,
               let edits = pack["changes"] as? [Object], edits.count <= 48 else { throw CloudFailure.invalid }
-        var relevant = false
+        var ids = Set<String>()
         for edit in edits {
             guard let key = edit["key"] as? [String], key.count == 2,
                   key[0] == "home" || Self.validUUID(key[0]),
@@ -264,8 +292,8 @@ struct CloudArchive {
                 throw CloudFailure.invalid
             }
             let board = key[0], item = key[1]
+            ids.insert(board)
             if let boardID, boardID != board { continue }
-            relevant = true
             guard !deleted.contains(board) else { continue }
             let value = edit["value"] as? Object
             if item.isEmpty {
@@ -289,7 +317,7 @@ struct CloudArchive {
             }
             values[board, default: [:]][item] = Entry(revision: revision, writer: writer, value: value)
         }
-        return relevant
+        return ids
     }
 
     static func portable(_ records: [Object]) throws -> Data {

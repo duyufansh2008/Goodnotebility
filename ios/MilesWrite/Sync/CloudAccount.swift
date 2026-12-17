@@ -104,6 +104,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var workspaceLocked = false
     @Published private(set) var visitingGuest = false
     private var pendingGuest = false
+    // Never reveal the previous workspace's history behind a failed switch.
+    var intendedWorkspaceKey: String { Library.key((workspaceLocked ? pendingGuest : visitingGuest) ? "" : subject) }
     var inAccountWorkspace: Bool {
         !workspaceLocked && !visitingGuest && !subject.isEmpty && library?.workspace == Library.key(subject)
     }
@@ -146,11 +148,25 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     func validateAppleCredential() async {
         guard let owner = nativeApple else { return }
-        let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: owner.user)
-        var check: NativeApple.Status?
-        if state == .authorized { check = try? await NativeApple.call(.status, owner.body) }
-        guard !Task.isCancelled, nativeApple?.receipt == owner.receipt else { return }
-        if state != .authorized || check?.valid != true { clear() }
+        let unavailable = String(localized: "暂时无法验证 Apple 登录，已返回访客。笔记仍在本机；联网后可重新登录。")
+        let invalid = String(localized: "Apple 登录已失效，已返回访客。笔记仍在本机。")
+        let issue: String?
+        do {
+            let state = try await ASAuthorizationAppleIDProvider().credentialState(forUserID: owner.user)
+            switch state {
+            case .authorized:
+                let status: NativeApple.Status = try await NativeApple.call(.status, owner.body)
+                issue = status.valid ? nil : invalid
+            case .revoked, .notFound, .transferred:
+                issue = invalid
+            @unknown default:
+                issue = unavailable
+            }
+        } catch { issue = unavailable }
+        guard !Task.isCancelled, nativeApple?.receipt == owner.receipt, let issue else { return }
+        // Fail closed in both cases without removing the user's stored notebook files.
+        clear()
+        message = issue
     }
 
     func deleteAppleAccount(expected subjectToDelete: String, anchor: UIWindow?) async throws {
@@ -180,7 +196,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // Only a website session can load or edit the shared journal. Native sign-in
     // keeps the public release feed and never starts cookie-based journal polling.
     var journalSubject: String { (usesNativeGoogle || usesApple) ? "" : subject }
-    private(set) var generation: UInt64 = 0
+    private(set) var generation: UInt64 = 0 {
+        didSet { driveBatchRoutes = DriveBatchRoutes() }
+    }
+    // Metadata only, main-actor isolated; cleared on every identity transition.
+    var driveBatchRoutes = DriveBatchRoutes()
 
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {
         (notes ? notability : drive) && inAccountWorkspace && subject == owner && generation == requestGeneration

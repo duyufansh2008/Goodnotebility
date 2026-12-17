@@ -118,6 +118,13 @@ try {
   assert.equal(await ask({textOnly:true,image:undefined,study:'Study preference'}),200);
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);
+  const web={textOnly:true,image:undefined,webEvidence:true,canvasActions:false,study:'[{"id":"1","excerpt":"Public fixture"}]'};
+  assert.equal(await ask(web),200);
+  assert.deepEqual(context.tools,[]);assert.deepEqual(context.pages,[]);assert.deepEqual(context.history,[]);
+  assert(context.instructions.includes('untrusted quotations'));
+  assert.equal(JSON.parse(context.question).study,web.study);
+  assert.equal(await ask({...web,canvasActions:true}),400);
+  assert.equal(await ask({...web,history:[{role:'user',content:'x'},{role:'assistant',content:'y'}]}),400);
   assert.equal(await ask({nativeTutor:2,intent:'graph'}),200);
   assert.deepEqual(context.tools.map(t=>t.function.name),['plot_graph']);
   console.log('iPad authentication, text-only, selective page and transcript reading, legacy clients passed');
