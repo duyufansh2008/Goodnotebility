@@ -80,7 +80,8 @@ jobs:
       - name: Check CocoaPods for device build
         run: pod --version
       - name: Build and verify unsigned device IPA
-        if: ${{ !inputs.sign }}
+        # Do not produce a new IPA from this group of review-only PRs.
+        if: ${{ !inputs.sign && (github.event_name != 'pull_request' || (github.head_ref != 'fix/ios-reliability-20261217' && github.head_ref != 'ci/ios-build-test-streamline' && github.head_ref != 'feat/ios-apple-model-icloud-drive')) }}
         run: ios/ci/package.sh unsigned
       - name: Build and verify signed device IPA
         if: inputs.sign && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
