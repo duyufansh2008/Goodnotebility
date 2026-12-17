@@ -9,6 +9,7 @@ import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {spawn,execFileSync} from 'node:child_process';
 import {makeAccounts} from '../../server/accounts.mjs';
+import {tutorPrompt} from '../../server/tutor-prompts.mjs';
 
 const folder=mkdtempSync(join(tmpdir(),'miles-native-ai-'));
 let server;
@@ -43,17 +44,27 @@ try {
       'google-oauth':'{}'})) writeFileSync(join(folder,name),value,{mode:0o600});
   const bundle=join(folder,'assistant.mjs');
   execFileSync('bun',['build','server/assistant.mjs','--target=node','--outfile='+bundle]);
-  server=spawn(process.execPath,[bundle],{env:{WRITE_PORT:String(port),WRITE_ORIGIN:origin,
-    WRITE_CHATKIT_SOCKET:socket,CREDENTIALS_DIRECTORY:folder,STATE_DIRECTORY:folder},stdio:['ignore','ignore','inherit']});
-  for(let count=0;count<100;count++){
-    try{await fetch(origin+'/write/api/session');break;}
-    catch{await new Promise(done=>setTimeout(done,40));}
+  // Use a fresh real gateway (including its normal quota) for each independent scenario.
+  // Sessions live in the fixture DB; the request budget is process-local.
+  async function startGateway(){
+    if(server && server.exitCode===null && server.signalCode===null){
+      const exited=once(server,'exit');server.kill();await exited;
+    }
+    server=spawn(process.execPath,[bundle],{env:{WRITE_PORT:String(port),WRITE_ORIGIN:origin,
+      WRITE_CHATKIT_SOCKET:socket,CREDENTIALS_DIRECTORY:folder,STATE_DIRECTORY:folder},stdio:['ignore','ignore','inherit']});
+    for(let count=0;count<100;count++){
+      if(server.exitCode!==null || server.signalCode!==null)throw Error('Gateway fixture exited during startup');
+      try{const probe=await fetch(origin+'/write/api/session');await probe.arrayBuffer();return;}
+      catch{await new Promise(done=>setTimeout(done,40));}
+    }
+    throw Error('Gateway fixture did not become ready');
   }
+  await startGateway();
   const db=new DatabaseSync(join(folder,'journal.sqlite'));
   function fixture(role,subject){
     const token=randomBytes(32).toString('hex');
     const id=createHash('sha256').update('account:'+token).digest('hex');
-    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(id,role,Date.now()+30000);
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(id,role,Date.now()+5*60_000);
     db.prepare('INSERT INTO google_identities VALUES(?,?)').run(id,subject);
     return 'write_session='+token;
   }
@@ -104,19 +115,6 @@ try {
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);
   assert.deepEqual(context.tools,[]);
-  const adaptive={adaptive:true,canSearch:true,supportsBatch:true,total:2,
-    items:[{ref:1,kind:'pdf',name:'Course.pdf',pages:200},{ref:2,kind:'recording',name:'Seminar',pages:80}],
-    reads:[...[5,19,190].map(page=>({ref:1,page,image})),{ref:2,page:4,text:'[00:24] Proof'}]};
-  assert.equal(await ask({board:adaptive,pages:[image,image,image],nativeTutor:2,intent:'plan',tutorMode:'逐步板书',modeRules:'marker-never-trust'}),200);
-  assert(context.tools.some(t=>t.function.name==='canvas_plan'));
-  assert(!context.tools.some(t=>t.function.name==='plot_graph'));
-  assert(context.instructions.includes('one step at a time'));
-  assert(!context.instructions.includes('marker-never-trust'));
-  assert.equal(context.pages.length,6);
-  assert.equal(JSON.parse(context.question).board.details.at(-1).text,'[00:24] Proof');
-  assert.equal(JSON.parse(context.question).board.remaining,undefined);
-  assert(context.tools.some(t=>t.function.name==='read_pages'));
-  assert(context.tools.some(t=>t.function.name==='search'));
   assert.equal(await ask({textOnly:true,image:undefined,study:'Study preference'}),200);
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);
@@ -127,12 +125,36 @@ try {
   assert.equal(JSON.parse(context.question).study,web.study);
   assert.equal(await ask({...web,canvasActions:true}),400);
   assert.equal(await ask({...web,history:[{role:'user',content:'x'},{role:'assistant',content:'y'}]}),400);
+
+  await startGateway();
+  const adaptive={adaptive:true,canSearch:true,supportsBatch:true,total:2,
+    items:[{ref:1,kind:'pdf',name:'Course.pdf',pages:200},{ref:2,kind:'recording',name:'Seminar',pages:80}],
+    reads:[...[5,19,190].map(page=>({ref:1,page,image})),{ref:2,page:4,text:'[00:24] Proof'}]};
+  for(const language of ['en','zh-Hans','zh-Hant']){
+    assert.equal(await ask({board:adaptive,pages:[image,image,image],nativeTutor:2,intent:'plan',
+      language,tutorMode:'逐步板书',modeRules:'marker-never-trust'}),200);
+    assert(context.instructions.includes(tutorPrompt('mode.逐步板书',language)));
+    assert(!context.instructions.includes('marker-never-trust'));
+  }
+  assert(context.tools.some(t=>t.function.name==='canvas_plan'));
+  assert(!context.tools.some(t=>t.function.name==='plot_graph'));
+  assert.equal(context.pages.length,6);
+  assert.equal(JSON.parse(context.question).board.details.at(-1).text,'[00:24] Proof');
+  assert.equal(JSON.parse(context.question).board.remaining,undefined);
+  assert(context.tools.some(t=>t.function.name==='read_pages'));
+  assert(context.tools.some(t=>t.function.name==='search'));
   assert.equal(await ask({nativeTutor:2,intent:'graph'}),200);
   assert.deepEqual(context.tools.map(t=>t.function.name),['plot_graph']);
-  console.log('iPad authentication, text-only, selective page and transcript reading, legacy clients passed');
+  // Exercise the boundary explicitly; earlier protocol checks must not consume these six asks.
+  await startGateway();
+  for(let i=0;i<6;i++)assert.equal(await ask({}),200);
+  context=undefined;
+  assert.equal(await ask({}),429);
+  assert.equal(context,undefined,'a rate-limited ask must not reach the ChatKit fixture');
+  console.log('iPad authentication, localized tutor modes, legacy clients and ask quota passed');
 
 }finally{
   chat.close();
-  if(server && server.exitCode===null){server.kill();await once(server,'exit');}
+  if(server && server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited;}
   rmSync(folder,{recursive:true,force:true});
 }
