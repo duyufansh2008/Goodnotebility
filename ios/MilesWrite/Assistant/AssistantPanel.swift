@@ -975,7 +975,11 @@ struct AssistantPanel: View {
         if !textOnly {
             if focus != nil { items.append(String(localized: "圈选笔迹")) }
             else {
-                if preview != nil { items.append(String(localized: "画面")) }
+                // A new snapshot is obtained lazily on Send unless a prepared frame is pinned.
+                // Predict its possible scope without capturing the screen just to render this label.
+                if (pinScreenshot && preview != nil) || TutorSources.permitsCanvasCapture(blocks(), in: viewport()) {
+                    items.append(String(localized: "画面"))
+                }
                 if includeBoard { items.append(String(localized: "允许查阅画板资料")) }
             }
         }

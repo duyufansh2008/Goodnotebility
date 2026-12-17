@@ -34,9 +34,12 @@ struct BoardSearch: View {
     var resume: SearchResume?
     @State private var settingsOpen = false
     @State private var restoredResult = false
-    private var scopeBook: UUID? { resume?.current ?? current?.id }
-    private var scopeDocument: String? { resume?.documentID ?? (document?.supportsMarkup == true ? document?.id : nil) }
-    private var scopePage: Int? { resume?.documentPage ?? document?.page }
+    private var scopeBook: UUID? { if let resume { return resume.current }; return current?.id }
+    private var scopeDocument: String? {
+        if let resume { return resume.documentID }
+        return document?.supportsMarkup == true ? document?.id : nil
+    }
+    private var scopePage: Int? { if let resume { return resume.documentPage }; return document?.page }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("semanticSearch") private var semantic = false

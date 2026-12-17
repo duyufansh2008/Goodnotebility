@@ -96,7 +96,12 @@ extension WritingDesk {
         draft.outcome = .unanswered
         draft.confirmedQuestion = true
         draft.created = .now
-        draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        if !board.isFocused, let anchor = Documents.questionPDFAnchor(ink, in: board.blocks) {
+            draft.source = QuestionSource(book: book.id, block: anchor.block, page: anchor.page,
+                                          bounds: anchor.bounds, pageCoordinates: true)
+        } else {
+            draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        }
         let card = draft
         collectingQuestion = true
         Task {
