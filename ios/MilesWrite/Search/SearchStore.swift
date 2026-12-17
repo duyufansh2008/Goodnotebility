@@ -87,6 +87,15 @@ final class SearchStore {
         return point
     }
 
+    /// Verified body-unchanged suffix: advance the search location and the
+    /// version atomically, without touching any indexed content or grams.
+    func advanceBody(_ key: String, from: String, to: String, center: CGPoint) throws -> Bool {
+        try Task.checkCancellation()
+        try run("UPDATE books SET revision=?,x=?,y=? WHERE k=? AND revision=?",
+                [to, String(Double(center.x)), String(Double(center.y)), key, from])
+        return sqlite3_changes(db) == 1
+    }
+
     func fingerprints(_ key: String) throws -> Set<String> {
         var result = Set<String>()
         try run("SELECT fingerprint FROM parts WHERE book=?", [key]) {
@@ -108,9 +117,12 @@ final class SearchStore {
 
     // Only write changed parts. A blank recognition also gets a fingerprint.
     func commit(_ key: String, revision: String, center: CGPoint,
-                keep: Set<String>, changes: [String: [Entry]]) throws {
+                keep: Set<String>, changes: [String: [Entry]], expectedRevision: String? = nil) throws {
         try run("BEGIN IMMEDIATE")
         do {
+            if let expectedRevision, try self.center(key, revision: expectedRevision) == nil {
+                throw SearchModelError.changed
+            }
             let old = try fingerprints(key)
             guard keep.isSubset(of: old) else { throw CancellationError() }
             try run("""

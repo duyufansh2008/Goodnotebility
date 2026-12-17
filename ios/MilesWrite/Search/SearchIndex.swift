@@ -152,6 +152,18 @@ actor BoardSearchIndex {
     }
     private var index: SearchStore?
     private var epoch = 0
+    var workspaceEpoch: Int { epoch }
+    // A single bounded, disposable map of object IDs to SQLite part keys.
+    // No pages, recognition results, attachment bytes or strokes are retained.
+    private struct BodyAnchor {
+        let key: String
+        let version: String
+        let languages: [String]
+        let files: BoardStore.JournalFiles
+        let checkpoint: UUID?
+        let owners: [String: String]
+    }
+    private var bodyAnchor: BodyAnchor?
     private var store: SearchStore {
         get throws {
             if let index { return index }
@@ -196,6 +208,7 @@ actor BoardSearchIndex {
     func closeWorkspace() {
         retireWhenIdle(.ocr)
         epoch += 1
+        bodyAnchor = nil
         attachments.removeAll()
         grouping = nil
         clearRelated()
@@ -292,27 +305,35 @@ actor BoardSearchIndex {
         key(book, ink: true) + ":" + (try revision(book, ink: true)) + ":" + String(preparation) + ":" + String(epoch)
     }
 
-    func warm(_ book: Notebook, intake: (scope: String, since: Date)? = nil) async {
+    func warm(_ book: Notebook, intake: (scope: String, since: Date)? = nil,
+              changes: [NotebookChangeSet] = [], workspaceTicket: Int? = nil) async {
+        let generation = epoch
+        guard workspaceTicket == nil || workspaceTicket == generation else { return }
         do {
             try SearchModel.checkPower()
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            guard !book.archived, InkOptions.enabled || InkOptions.images else { return }
+            try Task.checkCancellation()
+            guard generation == epoch, !book.archived, InkOptions.enabled || InkOptions.images else { return }
             let request = try warmRequest(book)
             guard warming.insert(request).inserted else { return }
             defer { warming.remove(request) }
             // Coalesce repeats before entering the common queue; only the
             // admitted request opens its Board, even across multiple windows.
             try await LocalWorkScheduler.shared.withAutomaticNotebook {
-                try await self.warmAdmitted(book, request: request, intake: intake)
+                try await self.warmAdmitted(book, request: request, generation: generation, intake: intake, changes: changes)
             }
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
     }
 
-    private func warmAdmitted(_ book: Notebook, request: String, intake: (scope: String, since: Date)?) async throws {
+    private func warmAdmitted(_ book: Notebook, request: String, generation: Int,
+                              intake: (scope: String, since: Date)?, changes: [NotebookChangeSet]) async throws {
         try await LocalWorkScheduler.shared.checkpoint(.indexing)
-        guard InkOptions.enabled || InkOptions.images, try warmRequest(book) == request else { return }
+        try Task.checkCancellation()
+        try SearchModel.checkPower()
+        guard generation == epoch, !book.archived, InkOptions.enabled || InkOptions.images,
+              try warmRequest(book) == request else { return }
         // Share one immutable decode across text and ink, but never
         // stamp an older scene with a newer revision after an await.
         let initial = try revision(book, ink: false)
@@ -321,7 +342,9 @@ actor BoardSearchIndex {
             return
         }
         let snapshot = (version: initial, board: try book.store.load())
-        try await update(book, ink: false, background: true, snapshot: snapshot)
+        try await update(book, ink: false, background: true, snapshot: snapshot, changes: changes)
+        try Task.checkCancellation()
+        guard generation == epoch else { return }
         try await update(book, ink: true, background: true, snapshot: snapshot, intake: intake)
     }
 
@@ -334,6 +357,7 @@ actor BoardSearchIndex {
 
     func clearIndex() throws {
         epoch += 1
+        bodyAnchor = nil
         attachments.removeAll()
         grouping = nil
         clearRelated()
@@ -434,7 +458,8 @@ actor BoardSearchIndex {
 
     @discardableResult
     func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false,
-                snapshot: (version: String, board: Board)? = nil, intake: (scope: String, since: Date)? = nil) async throws -> CGPoint {
+                snapshot: (version: String, board: Board)? = nil, intake: (scope: String, since: Date)? = nil,
+                changes: [NotebookChangeSet] = []) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
@@ -449,16 +474,57 @@ actor BoardSearchIndex {
         if deferImages && !InkOptions.enabled { throw SearchModelError.unavailable }
         if ink { try requireInkEngine() }
         if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
+        // The exact pair is sampled on each side of indexing. Partial proofs
+        // are intentionally memory-only: after relaunch use normal fingerprints.
+        let disk = ink ? nil : try? book.store.journalFiles()
         let board = try snapshot?.board ?? book.store.load()
         let interval = BoardSignposts.begin("Index update")
         defer { BoardSignposts.end("Index update", interval) }
-        var parts = Parts(previous: refresh ? [] : try store.fingerprints(id), since: intake?.since)
+        var restricted: Set<String>?
+        var expectedBodyRevision: String?
+        var owners = [String: String]()
+        let previous: Set<String>
+        if !ink, !refresh, let anchor = bodyAnchor, anchor.key == id, let disk,
+           anchor.languages == Locale.preferredLanguages,
+           let coverage = NotebookChangeSet.coverage(changes, book: book, from: anchor.files, through: disk),
+           try store.center(id, revision: anchor.version) != nil {
+            switch coverage.scope {
+            case .appendedInk, .viewport:
+                // A suffix contains only ink and viewport. Even if it was
+                // externally replaced, the same immutable base owns ALL text.
+                if anchor.files.base == disk.base { restricted = [] }
+            case let .textObjects(region):
+                // The decoded base must be the writer's own new checkpoint;
+                // a replacement under the same path or an unproven replay
+                // can never inherit the previous materialized text parts.
+                if let prior = coverage.previousCheckpoint, anchor.checkpoint == prior, disk.suffix == nil,
+                   let last = changes.last, board.baseline == last.commit.checkpoint {
+                    restricted = region.objectIDs
+                }
+            case .all: break
+            }
+            if let restricted {
+                if restricted.isEmpty, !Task.isCancelled,
+                   try book.store.journalFiles() == disk, try revision(book, ink: false) == version,
+                   try store.advanceBody(id, from: anchor.version, to: version, center: board.center) {
+                    bodyAnchor = BodyAnchor(key: id, version: version, languages: anchor.languages,
+                                            files: disk, checkpoint: anchor.checkpoint, owners: anchor.owners)
+                    return board.center
+                }
+                expectedBodyRevision = anchor.version
+                owners = anchor.owners.filter { !restricted.contains($0.key) }
+                previous = Set(anchor.owners.values)
+            } else { previous = try store.fingerprints(id) }
+        } else { previous = refresh ? [] : try store.fingerprints(id) }
+        var parts = Parts(previous: previous, since: intake?.since)
+        if restricted != nil { parts.keep = Set(owners.values) }
         if ink {
             beginRuntime(.ocr)
             defer { endRuntime(.ocr) }
             try await recognizeBoard(board, book: book, key: id, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
+                if let restricted, !restricted.contains(item.id) { continue }
                 try Task.checkCancellation()
                 if background && (index.isMultiple(of: 16) || item.data != nil) {
                     try await LocalWorkScheduler.shared.checkpoint(.indexing)
@@ -493,6 +559,7 @@ actor BoardSearchIndex {
                 if item.kind == .pdf {
                     let prefix = "pdf-copyable:" + tag + ":"
                     let positioned = prefix + String(describing: item.frame)
+                    owners[item.id] = positioned
                     guard !parts.reuse(positioned) else { continue }
                     if let previous = parts.previous.first(where: { $0.hasPrefix(prefix) }) {
                         let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
@@ -508,8 +575,11 @@ actor BoardSearchIndex {
                             guard try self.revision(book, ink: false) == version else { throw SearchModelError.changed }
                         }
                     } else { parts.changes[positioned] = try Self.entries(Board(blocks: [item])) }
-                } else if !parts.reuse(tag) {
-                    parts.changes[tag] = try Self.entries(Board(blocks: [item]), includeGraphFormulas: true)
+                } else {
+                    owners[item.id] = tag
+                    if !parts.reuse(tag) {
+                        parts.changes[tag] = try Self.entries(Board(blocks: [item]), includeGraphFormulas: true)
+                    }
                 }
             }
         }
@@ -519,7 +589,15 @@ actor BoardSearchIndex {
         guard try revision(book, ink: ink) == version else { throw SearchModelError.changed }
         if !refresh, let cached = try store.center(id, revision: version) { return cached }
         if ink { try requireInkEngine() }
-        try store.commit(id, revision: stamp, center: board.center, keep: parts.keep, changes: parts.changes)
+        if let disk, try book.store.journalFiles() != disk { throw SearchModelError.changed }
+        try store.commit(id, revision: stamp, center: board.center, keep: parts.keep, changes: parts.changes,
+                         expectedRevision: expectedBodyRevision)
+        if !ink {
+            let sameBase = bodyAnchor?.key == id && bodyAnchor?.files.base == disk?.base
+            let checkpoint = board.baseline ?? (sameBase ? bodyAnchor?.checkpoint : nil)
+            bodyAnchor = disk.map { BodyAnchor(key: id, version: stamp, languages: Locale.preferredLanguages,
+                                               files: $0, checkpoint: checkpoint, owners: owners) }
+        }
         if ink {
             NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
             NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
