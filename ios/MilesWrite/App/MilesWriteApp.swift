@@ -251,7 +251,16 @@ struct WritingDesk: View {
                 }
             }
             .overlay { if showLibrary { webHome } }
-            .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
+            .overlay {
+                if account.workspaceLocked {
+                    WorkspaceRecovery(account: account, library: library)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !account.workspaceLocked && library.books.isEmpty {
+                    LocalRecoveryButton(account: account, library: library).padding()
+                }
+            }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {

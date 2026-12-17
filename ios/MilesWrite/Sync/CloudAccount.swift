@@ -104,6 +104,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var workspaceLocked = false
     @Published private(set) var visitingGuest = false
     private var pendingGuest = false
+    // Never reveal the previous workspace's history behind a failed switch.
+    var intendedWorkspaceKey: String { Library.key((workspaceLocked ? pendingGuest : visitingGuest) ? "" : subject) }
     var inAccountWorkspace: Bool {
         !workspaceLocked && !visitingGuest && !subject.isEmpty && library?.workspace == Library.key(subject)
     }
