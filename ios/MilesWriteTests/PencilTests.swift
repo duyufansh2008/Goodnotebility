@@ -668,7 +668,7 @@ extension PencilTests {
             let copy = try GraphProposal.read(GraphTutor.context(source), base: source).0
             XCTAssertEqual(copy.layers, source.layers)
         }
-        XCTAssertLessThan(GraphTutor.instructions.utf16.count, 1490)
+        XCTAssertLessThan(try XCTUnwrap(TutorCompletion.prompts["graph"]).utf16.count, 1490)
         let half = GraphLayer(kind: .formula, text: "x^2+y^2=9", lower: 0, upper: 3)
         let circle = try XCTUnwrap(GraphFunction(half, source))
         let view = GraphViewport(source, CGSize(width: 640, height: 480))

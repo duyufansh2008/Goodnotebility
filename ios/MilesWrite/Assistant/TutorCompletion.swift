@@ -13,8 +13,31 @@ struct TutorCompletion {
     static let instructions = ["studyInstructions", "interactivePrompt"]
         .compactMap { contract[$0] as? String }.joined(separator: "\n")
 
+    static let prompts = contract["nativePrompts"] as? [String:String] ?? [:]
+    static func guidance(_ body: TutorJSON) -> String {
+        let intent = body["intent"] as? String ?? "auto"
+        var parts = [prompts["core"], body["modeRules"] as? String]
+        if intent != "explain" {
+            parts.append(prompts["tools"])
+            parts.append(prompts["graph"])
+            if intent == "graph" { parts.append("Call plot_graph once evidence is ready.") }
+            if intent == "plan" { parts.append("Use canvas_plan once evidence is ready.") }
+        }
+        if body["study"] != nil { parts.append(contract["studyInstructions"] as? String) }
+        if body["collect"] as? Bool == true { parts.append(prompts["intake"]) }
+        if body["interactive"] as? Bool == true { parts.append(contract["interactivePrompt"] as? String) }
+        if body["retryTools"] as? Bool == true { parts.append("The requested drawing was missing. Call the tool now unless required data is missing.") }
+        return parts.compactMap { $0 }.joined(separator: "\n")
+    }
+
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
-        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 8 else { throw TutorError() }
+        guard var definitions = contract["tools"] as? [TutorJSON], !definitions.isEmpty else { throw TutorError() }
+        let native = body["nativeTutor"] as? Int == 2
+        let intent = body["intent"] as? String ?? "auto"
+        if native {
+            guard let extra = contract["nativeTools"] as? [TutorJSON] else { throw TutorError() }
+            definitions += extra
+        }
         let board = body["board"] as? TutorJSON
         let items = board?["items"] as? [TutorJSON] ?? []
         let reads = board?["reads"] as? [TutorJSON] ?? []
@@ -29,7 +52,11 @@ struct TutorCompletion {
             if count > 0 && item["kind"] as? String != "recording" { edit = true }
         }
         return definitions.filter { definition in
-            switch (definition["function"] as? TutorJSON)?["name"] as? String {
+            guard let name = (definition["function"] as? TutorJSON)?["name"] as? String else { return false }
+            if native && intent != "auto" && !["search","inspect","read_pages"].contains(name) {
+                return (name == "plot_graph" && intent == "graph") || (name == "canvas_plan" && intent == "plan")
+            }
+            switch name {
             case "read_pages": return adaptive && inspect && items.contains { ["pdf", "word", "presentation", "epub", "recording"].contains($0["kind"] as? String ?? "") }
             case "search": return inspect && board?["canSearch"] as? Bool == true
             case "inspect": return inspect

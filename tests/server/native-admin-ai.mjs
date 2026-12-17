@@ -92,7 +92,11 @@ try {
   const adaptive={adaptive:true,canSearch:true,supportsBatch:true,total:2,
     items:[{ref:1,kind:'pdf',name:'Course.pdf',pages:200},{ref:2,kind:'recording',name:'Seminar',pages:80}],
     reads:[...[5,19,190].map(page=>({ref:1,page,image})),{ref:2,page:4,text:'[00:24] Proof'}]};
-  assert.equal(await ask({board:adaptive,pages:[image,image,image]}),200);
+  assert.equal(await ask({board:adaptive,pages:[image,image,image],nativeTutor:2,intent:'plan',tutorMode:'逐步板书',modeRules:'marker-never-trust'}),200);
+  assert(context.tools.some(t=>t.function.name==='canvas_plan'));
+  assert(!context.tools.some(t=>t.function.name==='plot_graph'));
+  assert(context.instructions.includes('one step at a time'));
+  assert(!context.instructions.includes('marker-never-trust'));
   assert.equal(context.pages.length,6);
   assert.equal(JSON.parse(context.question).board.details.at(-1).text,'[00:24] Proof');
   assert.equal(JSON.parse(context.question).board.remaining,undefined);
@@ -101,6 +105,8 @@ try {
   assert.equal(await ask({textOnly:true,image:undefined,study:'Study preference'}),200);
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);
+  assert.equal(await ask({nativeTutor:2,intent:'graph'}),200);
+  assert.deepEqual(context.tools.map(t=>t.function.name),['plot_graph']);
   console.log('iPad authentication, text-only, selective page and transcript reading, legacy clients passed');
 
 }finally{

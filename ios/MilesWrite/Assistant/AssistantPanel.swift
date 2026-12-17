@@ -27,6 +27,18 @@ struct AssistantPanel: View {
     var locateSearch: ((SearchHit) -> Void)? = nil
     var openQuestions: (() -> Void)? = nil
     var openGraph: ((GraphLaunch) -> Void)? = nil
+    var controller: CanvasController? = nil
+    var collapse: (() -> Void)? = nil
+    var expand: (() -> Void)? = nil
+    var expanded = false
+    @State private var mode = "自动"
+    @State private var plan: TutorDraft?
+    @State private var progressCount = 1
+    @State private var receipt: TutorReceipt?
+    @State private var course = TutorNotebookStyle()
+    @State private var styleSheet = false
+    @State private var capturedArea: CGRect?
+    @State private var capturedBoard: Board?
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
     @State private var showHistory = false
@@ -90,48 +102,13 @@ struct AssistantPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { if focus == nil && !pinScreenshot { refreshCapture() }; showCapture = true } label: {
-                    HStack(spacing: 6) {
-                        if let preview, !textOnly {
-                            Image(uiImage: preview).resizable().scaledToFill().frame(width: 40, height: 30)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                        }
-                        Text(LocalizedStringKey(textOnly ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹")).font(.subheadline).lineLimit(1)
-                    }
-                }.accessibilityLabel("检查本次画面").disabled(request != nil)
-                Spacer(minLength: 0)
-                if let search {
-                    Button { search() } label: { DeskIcon("search", size: 18).frame(width: 36, height: 44).contentShape(Rectangle()) }
-                        .accessibilityIdentifier("chat-search").accessibilityLabel("搜索画板")
-                }
-                Button {
-                    modelSettings = true
-                } label: {
-                    Image(systemName: "cpu").frame(width: 38, height: 44)
-                }.accessibilityLabel("AI 模型").disabled(request != nil)
-                historyMenu.disabled(request != nil || !ready)
-                Button {
-                    if let close { close() } else { dismiss() }
-                } label: { DeskIcon("close", size: 18).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
-            }.padding(.horizontal, 14).padding(.top, 6).foregroundStyle(.primary)
+            header
             Divider()
             if focus != nil {
                 focusActions
                 if localOCR && !textOnly { selectionReview }
             }
-            if openGraph != nil {
-                Button {
-                    let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
-                    let sketch = textOnly ? nil : focus?.image
-                    openGraph?(GraphLaunch(target: target, sketch: sketch,
-                        captured: textOnly ? nil : GraphSketch.selection(focus?.ink), prompt: message, assistant: true))
-                } label: {
-                    Label(focus == nil ? "数学与经济学作图" : "AI 整理草图",systemImage:"chart.xyaxis.line")
-                        .font(.subheadline.weight(.medium)).frame(minHeight:40)
-                }.disabled(request != nil)
-            }
+            tutorBar
             transcript
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .image, .plainText, .commaSeparatedText,
@@ -160,6 +137,10 @@ struct AssistantPanel: View {
                 }
         }
         .deskGlass(radius: 26)
+        .onChange(of:progressCount) { _,_ in showPreview() }
+        .sheet(isPresented:$styleSheet) {
+            TutorStyle(key:boardID,selection:focus?.ink,style:course) { course = $0 }
+        }
         .sheet(isPresented: $showCapture) { captureSheet }
         .sheet(item: $practiceSheet) { page in
             TutorMistakeBook(page: page, library: library, locate: locateSearch, compose: { message = $0 })
@@ -209,6 +190,7 @@ struct AssistantPanel: View {
             delivery = TutorDelivery()
             activeWorkspace = library.workspace
             activeBook = library.current.id
+            course = TutorNotebookStyle.load(boardID)
             refreshDestination()
             do {
                 history = try TutorThread.load(boardID)
@@ -252,6 +234,7 @@ struct AssistantPanel: View {
             if !enabled && delivery.pending != nil { cancel() }
         }
         .onDisappear {
+            clearPreview()
             cancel()
             let wasFocused = focus != nil
             focus = nil
@@ -265,6 +248,13 @@ struct AssistantPanel: View {
     }
 
     private func resetTools() {
+        clearPreview()
+        receipt = nil
+        course = TutorNotebookStyle()
+        styleSheet = false
+        mode = "自动"
+        capturedBoard = nil
+        capturedArea = nil
         memoryKey = nil
         practiceSheet = nil
         handout = nil
@@ -285,6 +275,8 @@ struct AssistantPanel: View {
     }
 
     private func refreshCapture() {
+        capturedArea = focus == nil ? viewport() : nil
+        capturedBoard = controller?.scene
         preview = focus?.image ?? snapshot()
         if let focus {
             canvasDescription = focus.context
@@ -393,6 +385,118 @@ struct AssistantPanel: View {
         } else { destination = "" }
     }
 
+    private var header: some View {
+        HStack(spacing:2) {
+            Button {
+                if focus == nil && !pinScreenshot { refreshCapture() }
+                showCapture = true
+            } label: {
+                HStack(spacing:6) {
+                    if let preview, !textOnly {
+                        Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
+                            .clipShape(RoundedRectangle(cornerRadius:6))
+                    }
+                    Text(LocalizedStringKey(textOnly ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹"))
+                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                }.frame(minHeight:44)
+            }.accessibilityLabel("检查本次画面").disabled(request != nil)
+            Spacer(minLength:0)
+            historyMenu.disabled(request != nil || !ready)
+            if let expand {
+                Button(action:expand) {
+                    Image(systemName:expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width:44,height:44)
+                }.accessibilityLabel(LocalizedStringKey(expanded ? "恢复宽度" : "加宽助教"))
+            }
+            if let collapse {
+                Button(action:collapse) { Image(systemName:"minus").frame(width:44,height:44) }
+                    .accessibilityLabel("收起助教").accessibilityIdentifier("chat-minimize")
+            }
+            Button {
+                if let close { close() } else { dismiss() }
+            } label: { DeskIcon("close",size:17).frame(width:44,height:44).contentShape(Rectangle()) }
+                .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
+        }.padding(.horizontal,12).padding(.top,6).foregroundStyle(.primary)
+    }
+
+    private var tutorBar: some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack(spacing:16) {
+                Menu {
+                    Picker("助教模式",selection:$mode) {
+                        ForEach(["自动","仅讲解","只给提示","引导思考","快速回答","深度讲解","数学作图","智能批注",
+                                 "逐步板书","批改","课堂学习","整理笔记","考试复习"],id:\.self) { value in
+                            Text(LocalizedStringKey(value)).tag(value)
+                        }
+                    }
+                    Button("助教偏好",systemImage:"slider.horizontal.3") { styleSheet = true }
+                } label: {
+                    HStack(spacing:5) {
+                        Image(systemName:"sparkles")
+                        Text(LocalizedStringKey(mode))
+                        Image(systemName:"chevron.down").font(.caption2)
+                    }
+                }.accessibilityLabel("助教模式").disabled(request != nil)
+                if receipt != nil {
+                    Button("撤销助教操作",systemImage:"arrow.uturn.backward",action:undoPlan).disabled(request != nil)
+                }
+                if let openGraph {
+                    Button {
+                        let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
+                        openGraph(GraphLaunch(target:target,sketch:textOnly ? nil : focus?.image,
+                            captured:textOnly ? nil : GraphSketch.selection(focus?.ink),prompt:message,assistant:true))
+                    } label: {
+                        Label(focus == nil ? "数学与经济学作图" : "AI 整理草图",systemImage:"chart.xyaxis.line")
+                    }.disabled(request != nil)
+                }
+                if let search {
+                    Button("搜索画板",systemImage:"magnifyingglass",action:search).labelStyle(.iconOnly)
+                        .accessibilityIdentifier("chat-search")
+                }
+                Button("AI 模型",systemImage:"cpu") { modelSettings = true }.labelStyle(.iconOnly).disabled(request != nil)
+            }.font(.subheadline.weight(.medium)).frame(minHeight:44).padding(.horizontal,16)
+        }.scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func clearPreview() {
+        controller?.tutorGhost.clear()
+        plan = nil
+    }
+
+    private func showPreview() {
+        guard let controller, let plan else { return }
+        controller.tutorGhost.show(Array(plan.parts.prefix(progressCount)),in:controller)
+    }
+
+    private func locateStep() {
+        guard let controller, let box = plan?.parts.prefix(progressCount).last?.bounds else { return }
+        controller.go(to:CGPoint(x:box.midX,y:box.midY))
+        collapse?()
+    }
+
+    private func commit() {
+        guard let plan, let controller, activeWorkspace == library.workspace, !account.workspaceLocked,
+              activeBook == library.current.id, draftID == boardID, thread.turns.last?.id == plan.id else { return }
+        do {
+            receipt = try controller.applyTutor(plan,count:progressCount)
+            added.insert(plan.id)
+            clearPreview()
+            if receipt?.parts.contains(where:\.changesOriginal) == true { focus = nil }
+            if !pinScreenshot { refreshCapture() }
+        } catch { errorText = error.localizedDescription }
+    }
+
+    private func undoPlan() {
+        guard let controller, let receipt, activeWorkspace == library.workspace,
+              activeBook == library.current.id, !account.workspaceLocked else { return }
+        do {
+            try controller.undoTutor(receipt)
+            self.receipt = nil
+            clearPreview()
+            if !pinScreenshot { refreshCapture() }
+        } catch { errorText = error.localizedDescription }
+    }
+
     private var historyMenu: some View {
         Menu {
             if let openQuestions { Button("题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
@@ -417,6 +521,8 @@ struct AssistantPanel: View {
     }
 
     private func select(_ item: TutorThread) {
+        clearPreview()
+        receipt = nil
         speech.stop()
         thread = item
         interrupted = ""
@@ -467,6 +573,13 @@ struct AssistantPanel: View {
                             Button("打开图形编辑器",systemImage:"chart.xyaxis.line") {
                                 openGraph(GraphLaunch(initial:math))
                             }.disabled(request != nil)
+                        }
+                        if let report = turn.nativeReport {
+                            Label(report,systemImage:"hammer").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let plan, plan.id == turn.id {
+                            TutorPreview(draft:plan,count:$progressCount,apply:commit,dismiss:clearPreview,locate:locateStep,
+                                read:{ speech.read($0,id:turn.id) })
                         }
                         actions(turn)
                     }
@@ -573,7 +686,7 @@ struct AssistantPanel: View {
         let body = TutorAnswer.split(turn.answer).body
         let speaking = speech.current == turn.id
         return HStack(spacing: 8) {
-            if turn.isEdit != true {
+            if turn.isEdit != true && plan?.id != turn.id && (turn.nativeSteps == nil || turn.output != nil) {
                 Button(LocalizedStringKey(added.contains(turn.id) ? "已加入" : "加入画板"), systemImage: "plus.square.on.square") {
                     do {
                         let item = try turn.boardItem()
@@ -836,7 +949,8 @@ struct AssistantPanel: View {
         }
         guard delivery.begin(outgoing) else { return }
         let question = outgoing.question
-        let selection = focus
+        let selection = textOnly ? nil : focus
+        clearPreview()
         let reviewed = includeReading && selection?.id == reviewedSelection && !textOnly && localOCR
             ? selectionText.tutorTrim.tutorLimit(1600) : ""
         let searchEnabled = includeBoard && !textOnly && selection == nil
@@ -870,8 +984,15 @@ struct AssistantPanel: View {
         let previousGraph = includeHistory ? thread.turns.last.flatMap {
             $0.providerID == route.providerID ? $0.output?.mathGraph : nil
         } : nil
-        let drawingRequest = outgoing.previousAnswer.isEmpty &&
-            GraphTutor.requestsGraph(question,continuing:previousGraph != nil)
+        let selected = searchEnabled ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
+        let applied = includeHistory && searchEnabled ? receipt?.parts.flatMap(\.objects).last { $0.mathGraph != nil } : nil
+        let liveGraph = applied.flatMap { item in blocks().first { $0 == item && item.id == thread.turns.last?.output?.id } }
+        let sourceGraph = selected ?? liveGraph
+        let intent = TutorIntent(question,continuing:previousGraph != nil || sourceGraph != nil,mode:mode)
+        let chosen: TutorIntent.Route = outgoing.previousAnswer.isEmpty ? intent.route : .explain
+        let drawingRequest = chosen == .graph
+        let wantsTool = drawingRequest || chosen == .plan
+        let seed = sourceGraph?.mathGraph ?? previousGraph ?? MathGraph()
         let collect = includePractice && !drawingRequest && QuestionIntake.enabled(context)
         let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         start("正在读取当前画面") {
@@ -892,39 +1013,8 @@ struct AssistantPanel: View {
                 picture = try await Tutor.encodedCapture(capture)
             }
             try Task.checkCancellation()
-            if drawingRequest {
-                status = "数学作图"
-                let source = searchEnabled ? blocks().first(where:{ $0.id == selectedID })?.mathGraph : nil
-                let seed = source ?? previousGraph ?? MathGraph()
-                let prompt = GraphTutor.instructions + "\nStudent: " + question
-                guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
-                var body: TutorJSON = ["protocol":"chatkit","threadId":thread.id.uuidString.lowercased(),
-                    "question":prompt,"language":Tutor.language,"pages":outgoing.pages,"canvasActions":false,
-                    "history":includeHistory ? thread.history(for:route.providerID) : [],
-                    "study":GraphTutor.context(seed)]
-                if route.personal != nil { body["graphRequest"] = true }
-                if let picture { body["image"] = picture }
-                else { body["textOnly"] = true }
-                let response = try await Tutor.stream(account:account,route:route,body:body) { _ in }
-                try route.check(account)
-                guard context == library.workspace, current.id == library.current.id,
-                      delivery.pending?.id == outgoing.id, response.proposal == nil else { throw TutorError() }
-                let (graph,note) = try GraphProposal.read(response.answer,base:seed)
-                let block = try graph.block(BoardBlock(kind:.image,frame:CGRect(x:0,y:0,width:510,height:340)))
-                let answer = note.isEmpty ? graph.layers.map(\.title).joined(separator:"\n") : note
-                let turn = TutorTurn(id:outgoing.id,question:question,answer:answer.isEmpty ? block.title : answer,
-                    sources:outgoing.pages.isEmpty ? [] : [outgoing.name],output:block,providerID:route.providerID,
-                    anchor:selection?.ink.bounds,sourceFocusID:selection?.id,requests:response.requestCount,
-                    inputBytes:response.requestBytes,excludeFromPractice:true)
-                delivery.complete(outgoing.id)
-                thread.turns.append(turn)
-                thread.updated = Date()
-                history.removeAll { $0.id == thread.id }
-                history.insert(thread,at:0)
-                save()
-                partial = ""
-                return
-            }
+            let original = picture == nil ? controller?.scene : capturedBoard
+            let capture = picture == nil ? nil : capturedArea
             let recognition = !reviewed.isEmpty && TutorWorkspace.safe(reviewed) ? "圈选识别（请核对）" + reviewed : ""
             let useHistory = includeHistory
             let memory = try TutorMemory.load(route.memoryKey)
@@ -962,11 +1052,15 @@ struct AssistantPanel: View {
                 catalog.include(snippets)
             }
             let attachmentHint = outgoing.pages.isEmpty ? "" : "附件与原页码 · " + outgoing.name.tutorLimit(180)
-            let study = [picture == nil ? "" : canvasDescription, recognition, attachmentHint, useHistory ? early : "", contextNotes]
+            let graphContext = !seed.layers.isEmpty && (drawingRequest || chosen == .auto) ? GraphTutor.context(seed) : ""
+            let goals = includeMemory && memory.enabled ? course.course : ""
+            let study = [graphContext, picture == nil ? "" : canvasDescription, recognition, attachmentHint, goals, useHistory ? early : "", contextNotes]
                 .filter { !$0.isEmpty }.joined(separator: "\n").tutorLimit(6000)
             var calls = 0, sentBytes = 0
             var retriedPhotos = false
             var answerFromReads = false
+            var retryTools = false
+            var rounds = 0
             while true {
                 try Task.checkCancellation()
                 try route.check(account)
@@ -974,11 +1068,15 @@ struct AssistantPanel: View {
                       !workspaceSearch || inspect,
                       catalog.excerpts.allSatisfy({ $0.hit(in: library.books) != nil }),
                       catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
-                status = catalog.reads.isEmpty ? "思考中" : "正在查看资料"
+                rounds += 1
+                guard rounds <= 5 else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                status = drawingRequest ? "数学作图" : chosen == .plan ? "正在准备板书" : catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var first: Int?
                 let summarize = collect && (QuestionIntake.problem(question) || selection != nil ||
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
-                var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(outgoing.prompt) : outgoing.prompt, "language": Tutor.language,
+                var body: TutorJSON = ["question": outgoing.prompt, "language": Tutor.language,
+                    "nativeTutor":2, "intent":chosen.rawValue,"interactive":intent.interactive,"collect":summarize,
+                    "modeRules":intent.directive, "tutorMode":mode, "retryTools":retryTools,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if let picture { body["image"] = picture }
@@ -991,7 +1089,7 @@ struct AssistantPanel: View {
                 let labels = try combined.merge(catalog)
                 let citations = combined
                 let reply = try await Tutor.stream(account: account, route: route, body: body) { progress in
-                    if !Task.isCancelled && delivery.pending?.id == outgoing.id {
+                    if !wantsTool && !progress.tutorTrim.hasPrefix("{") && !Task.isCancelled && delivery.pending?.id == outgoing.id {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
                         let visible = catalog.citedAnswer(TutorFocus.clean(progress), labels: labels)
                         partialCitations = citations
@@ -1014,11 +1112,39 @@ struct AssistantPanel: View {
                         continue
                     }
                 }
+                if wantsTool && reply.proposal == nil && !retryTools && rounds < 5 {
+                    retryTools = true
+                    partial = ""
+                    continue
+                }
                 var answer = reply.answer
+                var staged: TutorDraft?
                 var output: BoardBlock?
                 if let value = reply.proposal {
                     guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
                     switch value["kind"] as? String {
+                    case "plot_graph", "canvas_plan":
+                        guard chosen != .explain, let original else { throw TutorError() }
+                        let steps: [TutorStep]
+                        let isPlot = value["kind"] as? String == "plot_graph"
+                        if isPlot, let raw = value["graph"] as? String, chosen != .plan {
+                            steps = [TutorStep(action:.graph,target:"new",value:raw)]
+                        } else {
+                            guard chosen != .graph, let operations = value["operations"] as? [TutorJSON],
+                                  (1...24).contains(operations.count) else { throw TutorError() }
+                            let bytes = try JSONSerialization.data(withJSONObject:operations)
+                            steps = try JSONDecoder().decode([TutorStep].self,from:bytes)
+                        }
+                        var planner = TutorPlanner(base:original,focus:selection,catalog:catalog,capture:capture,
+                            previous:useHistory && includeBoard && !textOnly ? receipt : nil,
+                            source:sourceGraph,alphabet:course.alphabet,accent:course.accent)
+                        let proposal = try planner.build(id:outgoing.id,steps:steps,seed:seed,revise:isPlot)
+                        staged = proposal
+                        output = proposal.graph
+                        var notes = proposal.parts.map(\.note).filter { !$0.isEmpty }
+                        if let text = value["answer"] as? String, !text.tutorTrim.isEmpty { notes.insert(text,at:0) }
+                        answer = catalog.citedAnswer(notes.joined(separator:"\n"),labels:labels)
+                        if answer.isEmpty { answer = output?.title ?? steps.map { $0.action.title }.joined(separator:" · ") }
                     case "search":
                         status = "正在检索相关页"
                         try await catalog.searchRequested(value, current: blocks())
@@ -1032,8 +1158,9 @@ struct AssistantPanel: View {
                         // A previous group read can already satisfy the entire request.
                         // Finish with the same evidence and no tools, at most once.
                         if !added {
-                            guard route.personal != nil else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
-                            answerFromReads = true
+                            if wantsTool && !retryTools { retryTools = true }
+                            else if !wantsTool { answerFromReads = true }
+                            else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
                         }
                         partial = outgoing.previousAnswer
                         continue
@@ -1064,13 +1191,21 @@ struct AssistantPanel: View {
                 if let paths = reply.proposal?["diagram"] as? TutorJSON, output?.kind == .image {
                     diagram = try JSONDecoder().decode(TutorDiagram.self, from: JSONSerialization.data(withJSONObject: paths))
                 } else if reply.proposal?["kind"] as? String == "previous" { diagram = thread.turns.last?.diagram }
-                let turn = TutorTurn(id: outgoing.id, question: question, answer: answer,
+                var turn = TutorTurn(id: outgoing.id, question: question, answer: answer,
                                      sources: (outgoing.pages.isEmpty ? [] : [outgoing.name]) + citations.references.map(\.label), output: output,
                                      references: citations.references, isEdit: edit != nil, providerID: route.providerID,
                                      snippets: catalog.excerpts, anchor: marked ?? selection?.ink.bounds, diagram: diagram,
                                      sourceFocusID: selection?.id,
                                      elapsedMS: Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000),
                                      firstTextMS: first, requests: calls, inputBytes: sentBytes, excludeFromPractice: !collect)
+                turn.toolName = reply.proposal?["kind"] as? String
+                if let staged {
+                    turn.nativeSteps = staged.parts.map(\.step)
+                    turn.nativeReport = staged.parts.map { $0.step.action.title }.joined(separator:" → ")
+                    progressCount = mode == "逐步板书" ? 1 : staged.parts.count
+                    plan = staged
+                    showPreview()
+                }
                 // A proposal is always a preview. Only the local Add or Apply buttons commit changes.
                 delivery.complete(outgoing.id)
                 thread.turns.append(turn)

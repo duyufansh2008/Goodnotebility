@@ -67,7 +67,7 @@ jobs:
       - name: Verify graph calculations and interchange
         run: |
           swiftc -typecheck -swift-version 6 -warnings-as-errors -strict-concurrency=complete ios/MilesWrite/Assistant/TutorPhotos.swift ios/MilesWrite/Settings/DiagnosticSamples.swift
-          swiftc -swift-version 6 -warnings-as-errors -strict-concurrency=complete ios/MilesWrite/Ink/{GraphExpression,MathGraph,GraphSketch}.swift ios/ci/GraphChecks.swift -o "$RUNNER_TEMP/GraphChecks"
+          swiftc -swift-version 6 -warnings-as-errors -strict-concurrency=complete ios/MilesWrite/Ink/{GraphExpression,MathGraph,GraphSketch}.swift ios/MilesWrite/Assistant/TutorIntent.swift ios/ci/GraphChecks.swift -o "$RUNNER_TEMP/GraphChecks"
           "$RUNNER_TEMP/GraphChecks"
       - name: Check canvas input, colors and frame pacing on macOS
         run: |
