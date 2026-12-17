@@ -1,4 +1,5 @@
 import BackgroundTasks
+import PencilKit
 import SwiftUI
 import Combine
 import os
@@ -21,7 +22,12 @@ enum BoardSignposts {
 @MainActor
 final class LocalWorkScheduler: ObservableObject {
     static let shared = LocalWorkScheduler()
-    enum Job: Sendable, Hashable { case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice }
+    enum Job: Sendable, Hashable {
+        case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice
+        // Tasks with no visible result yet: PDF neighbour warming and automatic OCR preparation.
+        // Unlike demanded results they can wait through low power or a recording.
+        case prefetch
+    }
     struct Load {
         var writing = false
         var speech = false
@@ -36,6 +42,7 @@ final class LocalWorkScheduler: ObservableObject {
             switch job {
             case .shelf: return writing || hot || recovering || capturing || speech
             case .thumbnail: return writing || recovering || hot
+            case .prefetch: return writing || capturing || speech || warm || hot || lowPower || recovering
             case .practice: return writing || capturing || speech || recovering || hot
             case .indexing: return writing || capturing || warm || suspendOCR
             case .recognition: return writing || suspendOCR
@@ -46,6 +53,7 @@ final class LocalWorkScheduler: ObservableObject {
     }
 
     private var writers = NSHashTable<PencilTrace>.weakObjects()
+    private let nativeWriters = NSHashTable<PKCanvasView>.weakObjects()
     private var voices = NSHashTable<RecordingSession>.weakObjects()
     private var settleUntil = ContinuousClock.now
     // Only spread the first wave after contention. Steady state scans do not
@@ -66,42 +74,144 @@ final class LocalWorkScheduler: ObservableObject {
         case .indexing: .milliseconds(85)
         case .shelf: .milliseconds(135)
         case .summary, .practice: .milliseconds(190)
+        case .prefetch: .milliseconds(240)
         }
     }
     private var waiters = [UUID: AsyncStream<Void>.Continuation]()
     private var notifications = Set<AnyCancellable>()
+    private var fallback: Task<Void, Never>?
+    private var signalGeneration: UInt = 0
+    private var neighbourInFlight = false
+    @Published private(set) var systemRestricted: Bool
+
+    // Read thermalState *before* registration as required by Foundation. Take another
+    // sample after subscribing to close the observation-start window.
+    private struct SystemConditions {
+        let thermal: ProcessInfo.ThermalState
+        let lowPower: Bool
+        init(_ system: ProcessInfo = .processInfo) {
+            thermal = system.thermalState
+            lowPower = system.isLowPowerModeEnabled
+        }
+        var hot: Bool { thermal == .serious || thermal == .critical }
+    }
+    private var conditions: SystemConditions
 
     init() {
+        let initial = SystemConditions()
+        conditions = initial
+        systemRestricted = initial.hot || initial.lowPower
         for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange] {
             NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
-                Task { @MainActor in self?.loadChanged() }
+                Task { @MainActor in self?.refreshSystemConditions() }
             }.store(in: &notifications)
         }
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+            .sink { [weak self] _ in Task { @MainActor in self?.memoryWarning() } }
+            .store(in: &notifications)
+        refreshSystemConditions()
+    }
+
+    private func refreshSystemConditions() {
+        conditions = SystemConditions()
+        let restricted = conditions.hot || conditions.lowPower
+        if systemRestricted != restricted { systemRestricted = restricted }
+        loadChanged()
     }
 
     func loadChanged() {
         if !waiters.isEmpty { beginRecoveryWave(at: max(.now, settleUntil)) }
+        signalWaiters()
+    }
+
+    private func signalWaiters() {
+        signalGeneration &+= 1
+        fallback?.cancel()
+        fallback = nil
         let pending = waiters.values
         waiters.removeAll(keepingCapacity: true)
         for waiter in pending { waiter.finish() }
     }
 
-    private func waitForChange() async throws {
+    private func waitForChange(since generation: UInt, weakOwner: Bool = false) async throws {
+        try Task.checkCancellation()
+        guard generation == signalGeneration else { return }
         let id = UUID()
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         waiters[id] = continuation
-        defer { waiters[id] = nil }
-        // Weak input owners may disappear without a final event. A single
-        // low-frequency fallback prevents an orphaned wait in that case.
-        let fallback = Task {
-            do { try await Task.sleep(for: .seconds(5), tolerance: .seconds(1)) }
-            catch { return }
-            continuation.finish()
+        defer {
+            waiters[id] = nil
+            if waiters.isEmpty { fallback?.cancel(); fallback = nil }
         }
-        defer { fallback.cancel() }
+        // Weak input owners may disappear without a final event. All waiting jobs
+        // share one recovery wake, rather than one timer per thumbnail/page/worker.
+        if weakOwner && fallback == nil {
+            fallback = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5), tolerance: .seconds(1)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                self?.signalWaiters()
+            }
+        }
         for await _ in stream {}
         try Task.checkCancellation()
     }
+
+    /// Keep at most one speculative tile queued for the raster actor. A visible
+    /// page does not wait for this permit. Synchronous drawing already in progress
+    /// is not interruptible: check demand again at the next tile boundary.
+    func beginNeighbourPDF() async throws {
+        while true {
+            try await checkpoint(.prefetch)
+            try Task.checkCancellation()
+            if load.shouldWait(.prefetch) { continue }
+            if !neighbourInFlight { neighbourInFlight = true; return }
+            try await waitForChange(since: signalGeneration)
+        }
+    }
+
+    func endNeighbourPDF() {
+        neighbourInFlight = false
+        signalWaiters()
+    }
+    // A serial actor does not bound memory across awaits. Several automatic
+    // callers can otherwise retain different decoded Boards while waiting for
+    // Vision, PencilKit or the search store. Reserve one *logical* working set
+    // before loading, not a guessed CPU/GPU percentage or a byte limit on a book.
+    private var notebookOwner: UUID?
+    private var notebookQueue = [(id: UUID, signal: AsyncStream<Void>.Continuation)]()
+
+    /// Only for automatic extraction. The operation must not re-enter this
+    /// permit. User search/rebuild, saves, sync, PencilKit and PDF use no slot.
+    func withAutomaticNotebook(_ operation: @MainActor () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        let id = UUID()
+        if notebookOwner == nil {
+            notebookOwner = id
+        } else {
+            let (stream, signal) = AsyncStream<Void>.makeStream()
+            notebookQueue.append((id, signal))
+            // Task cancellation also ends iteration. No polling, semaphore or
+            // lock around a suspended operation; a release wakes one waiter.
+            for await _ in stream {}
+        }
+        defer { releaseNotebook(id) }
+        try Task.checkCancellation()
+        try await operation()
+    }
+
+    private func releaseNotebook(_ id: UUID) {
+        guard notebookOwner == id else {
+            // Cancellation before handoff: do not release the real owner.
+            notebookQueue.removeAll { $0.id == id }
+            return
+        }
+        guard !notebookQueue.isEmpty else { notebookOwner = nil; return }
+        let next = notebookQueue.removeFirst()
+        notebookOwner = next.id
+        next.signal.finish()
+    }
+
     private var recovery: Task<Void, Never>?
     @Published private(set) var recovering = false
     @Published private(set) var speechCount = 0
@@ -118,10 +228,25 @@ final class LocalWorkScheduler: ObservableObject {
         }
     }
 
+    // Journal pen/marker and the PDF annotation editor have no active passive
+    // trace. Observe PencilKit's real begin/end edges; never process input samples.
+    func nativeContact(_ canvas: PKCanvasView, active: Bool) {
+        if active {
+            nativeWriters.add(canvas)
+            // PencilKit can call its delegate before the recognizer changes state.
+            settleUntil = max(settleUntil, .now + .milliseconds(320))
+        } else if nativeWriters.contains(canvas) {
+            nativeWriters.remove(canvas)
+            settleUntil = .now + .milliseconds(320)
+            beginRecoveryWave(at: settleUntil)
+            loadChanged()
+        }
+    }
+
     func beginSpeech(live: Bool) async throws {
         // Independent windows can recover different recordings. Admit one
         // offline decoder at a time and always let live audio enter immediately.
-        while !live && speechCount > 0 { try await waitForChange() }
+        while !live && speechCount > 0 { try await waitForChange(since: signalGeneration) }
         try Task.checkCancellation()
         speechCount += 1
     }
@@ -129,7 +254,8 @@ final class LocalWorkScheduler: ObservableObject {
 
     func memoryWarning() {
         recovery?.cancel()
-        recovering = true
+        if !recovering { recovering = true }
+        loadChanged()
         Task { await DocumentRasterizer.shared.releasePDF() }
         recovery = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(20)) } catch { return }
@@ -139,12 +265,14 @@ final class LocalWorkScheduler: ObservableObject {
     }
 
     private var load: Load {
-        let system = ProcessInfo.processInfo
-        return Load(writing: writers.allObjects.contains { $0.trackingInput } || ContinuousClock.now < settleUntil,
+        let nativeWriting = nativeWriters.allObjects.contains { canvas in
+            let state = canvas.drawingGestureRecognizer.state
+            return canvas.window != nil && (state == .began || state == .changed)
+        }
+        return Load(writing: nativeWriting || writers.allObjects.contains { $0.trackingInput } || ContinuousClock.now < settleUntil,
                     speech: speechCount > 0, capturing: voices.allObjects.contains { $0.capturing },
-                    lowPower: system.isLowPowerModeEnabled || UserDefaults.standard.bool(forKey: "lowPower"),
-                    warm: system.thermalState == .fair,
-                    hot: system.thermalState == .serious || system.thermalState == .critical,
+                    lowPower: conditions.lowPower || UserDefaults.standard.bool(forKey: "lowPower"),
+                    warm: conditions.thermal == .fair, hot: conditions.hot,
                     recovering: recovering)
     }
 
@@ -181,7 +309,7 @@ final class LocalWorkScheduler: ObservableObject {
             if current.writing && ContinuousClock.now < settleUntil {
                 try await Task.sleep(until: settleUntil, clock: .continuous)
             } else {
-                try await waitForChange()
+                try await waitForChange(since: signalGeneration, weakOwner: current.writing || current.capturing)
             }
         }
     }
@@ -249,12 +377,16 @@ enum OfflineMaintenance {
             for book in books where !book.archived {
                 guard eligible() else { return false }
                 try SearchModel.checkPower()
-                try await LocalWorkScheduler.shared.checkpoint(.indexing)
-                try await worker.update(book, ink: false, background: true)
-                // A cold launch must not cache a degraded pass as a full
-                // Paddle result. Let the normal foreground pass load the model.
-                if eligible(), InkOptions.enabled, InkOptions.mode == "pencil" || InkOptions.mode == "vision" {
-                    try await worker.update(book, ink: true, background: true)
+                try await LocalWorkScheduler.shared.withAutomaticNotebook {
+                    try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                    // An expiration, unlock or foreground transition can happen in the queue.
+                    guard eligible() else { throw CancellationError() }
+                    try await worker.update(book, ink: false, background: true)
+                    // A cold launch must not cache a degraded pass as a full
+                    // Paddle result. Let the normal foreground pass load the model.
+                    if eligible(), InkOptions.enabled, InkOptions.mode == "pencil" || InkOptions.mode == "vision" {
+                        try await worker.update(book, ink: true, background: true)
+                    }
                 }
             }
             return true

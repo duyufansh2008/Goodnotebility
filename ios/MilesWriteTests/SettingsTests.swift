@@ -21,6 +21,57 @@ final class SettingsTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(Paper.self, from: Data(#"{"pattern":"unknown","tone":"白色"}"#.utf8)))
     }
 
+    @MainActor
+    func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        // A fixed device-pixel window keeps even the 8× zoom case small.
+        func pixels(_ draw: (CGContext) -> Void) throws -> Data {
+            let width = 320, height = 320
+            let g = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                                            bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            g.setFillColor(gray: 0.35, alpha: 1)
+            g.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            draw(g)
+            return Data(bytes: try XCTUnwrap(g.data), count: g.bytesPerRow * height)
+        }
+
+        let cases: [(CGPoint, CGFloat, CGFloat, UIUserInterfaceStyle, Paper.Tone)] = [
+            (CGPoint(x: 3.25, y: 5.5), 0.25, 1, .light, .cream), // Entire page + margins, like a thumbnail
+            (CGPoint(x: -420.375, y: -642.625), 0.713, 2, .dark, .auto), // Last row and right edge
+            (CGPoint(x: -12.25, y: -46.375), 1, 3, .light, .auto),
+            (CGPoint(x: -175.5, y: -183.125), 8, 3, .dark, .black)
+        ]
+        for (origin, zoom, displayScale, style, tone) in cases {
+            let rect = CGRect(origin: origin, size: CGSize(width: NotePages.size.width * zoom,
+                                                           height: NotePages.size.height * zoom))
+            let paper = Paper(pattern: .dots, tone: tone)
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let actual = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                NotePages.paint(paper, in: rect, context: g, traits: traits)
+            }
+            // Independent reference: the previous renderer appended each ellipse directly.
+            let expected = try pixels { g in
+                g.scaleBy(x: displayScale, y: displayScale)
+                g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
+                g.fill(rect)
+                g.clip(to: rect)
+                g.translateBy(x: rect.minX, y: rect.minY)
+                let scale = rect.width / NotePages.size.width
+                g.scaleBy(x: scale, y: scale)
+                g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
+                for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                    for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                        g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                    }
+                }
+                g.fillPath()
+            }
+            XCTAssertEqual(actual, expected, "zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
+        }
+    }
+
     func testAppearanceAndBrushSettings() throws {
         XCTAssertNil(Paper.appearanceScheme("system"))
         XCTAssertEqual(Paper.appearanceScheme("dark"), .dark)
@@ -76,22 +127,23 @@ final class SettingsTests: XCTestCase {
 }
 
 extension SettingsTests {
-    func testTutorPlacementResetsToCurrentViewportAfterZoom() throws {
-        let screen = CGSize(width: 820, height: 1180)
-        let viewport = CGRect(x: 150, y: 420, width: 410, height: 590)
-        let pose = TutorPose.placed(at: nil, viewport: viewport, zoom: 2, screen: screen)
-        XCTAssertTrue(pose.valid)
-        let first = pose.projected(viewport, zoom: 2)
-        XCTAssertEqual(first.width, 448)
-        XCTAssertEqual(first.minX, 12)
-        let larger = pose.scaled(1.5, anchor: .center, zoom: 2).projected(viewport, zoom: 2)
-        XCTAssertEqual(larger.midX, first.midX)
-        XCTAssertEqual(larger.midY, first.midY)
-        let moved = CGRect(x: 4800, y: 9200, width: screen.width / 8, height: screen.height / 8)
-        let reopened = TutorPose.placed(at: nil, viewport: moved, zoom: 8, screen: screen)
-        let projected = reopened.projected(moved, zoom: 8)
-        XCTAssertTrue(CGRect(origin: .zero, size: screen).contains(projected))
-        XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
+    func testTutorDockUsesOnlyWindowGeometry() {
+        for edge in ToolbarEdge.allCases {
+            for size in [CGSize(width:390,height:750),CGSize(width:1194,height:834),CGSize(width:1024,height:1366)] {
+                let desk = DeskLayout(size:size,insets:EdgeInsets(),edge:edge)
+                let normal = desk.tutorPanel(wide:false)
+                let wide = desk.tutorPanel(wide:true)
+                XCTAssertTrue(desk.work.contains(normal))
+                XCTAssertTrue(desk.work.contains(wide))
+                XCTAssertFalse(desk.dock.intersects(normal))
+                if edge == .right { XCTAssertEqual(desk.dock.minX-normal.maxX,10,accuracy:0.001) }
+                if size.width > 900 {
+                    XCTAssertGreaterThan(normal.width,448)
+                    XCTAssertGreaterThan(normal.height,500)
+                    XCTAssertGreaterThan(wide.width,normal.width)
+                }
+            }
+        }
     }
 }
 
@@ -111,15 +163,46 @@ extension SettingsTests {
             XCTAssertLessThanOrEqual(layout.step, 48)
             XCTAssertEqual(layout.scrolls, layout.safe.height < 624)
             XCTAssertGreaterThanOrEqual(layout.dock.minX - 10 - layout.panelWidth, layout.safe.minX)
-            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: false) + 52, layout.workWidth)
-            let focusExtra: CGFloat = layout.workWidth >= 470 ? 150 : 52
-            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: true) + 52 + focusExtra, layout.workWidth)
+            XCTAssertLessThanOrEqual(layout.boardPickerWidth + 52, layout.workWidth)
+            let focused = DeskLayout(size: size, insets: insets, focused: true)
+            XCTAssertLessThanOrEqual(focused.navigation.width, layout.workWidth)
             XCTAssertGreaterThanOrEqual(layout.footerWidth, 44)
         }
     }
 }
 
 extension SettingsTests {
+    func testNavigationRemainsInSafeCornerWithEveryToolbarEdge() {
+        // Split view, portrait phone, notched landscape phone, and full-screen iPad.
+        let windows: [(CGSize, EdgeInsets)] = [
+            (.init(width: 320, height: 380), .init(top: 24, leading: 0, bottom: 20, trailing: 0)),
+            (.init(width: 390, height: 844), .init(top: 47, leading: 0, bottom: 34, trailing: 0)),
+            (.init(width: 844, height: 390), .init(top: 0, leading: 47, bottom: 21, trailing: 47)),
+            (.init(width: 1024, height: 1366), .init(top: 24, leading: 0, bottom: 20, trailing: 0))
+        ]
+        for (size, insets) in windows {
+            for (paged, focused) in [(true, false), (false, false), (true, true)] {
+                let initial = DeskLayout(size: size, insets: insets, paged: paged, focused: focused)
+                XCTAssertEqual(initial.navigation.origin, CGPoint(x: max(14, insets.leading), y: max(12, insets.top)))
+                for edge in ToolbarEdge.allCases {
+                    let moved = DeskLayout(size: size, insets: insets, edge: edge, paged: paged, focused: focused)
+                    XCTAssertEqual(moved.navigation, initial.navigation)
+                    XCTAssertEqual(moved.boardPickerWidth, initial.boardPickerWidth)
+                    XCTAssertFalse(moved.dock.intersects(moved.navigation))
+                    XCTAssertTrue(moved.safe.contains(moved.navigation))
+                    XCTAssertTrue(moved.safe.contains(moved.dock))
+                    XCTAssertFalse(moved.dock.intersects(moved.work))
+                    if !edge.horizontal {
+                        let width = min(228, moved.panelWidth)
+                        let origin = moved.panelOrigin(width: width, slot: 0)
+                        let palette = CGRect(origin: origin, size: .init(width: width, height: moved.work.maxY - origin.y))
+                        XCTAssertFalse(palette.intersects(moved.navigation))
+                    }
+                }
+            }
+        }
+    }
+
     func testToolbarEdgesPreserveSpaceForControlsAndFlyouts() {
         let windows: [(CGSize, EdgeInsets)] = [
             (CGSize(width: 320, height: 568), EdgeInsets()),
@@ -165,6 +248,77 @@ extension SettingsTests {
         XCTAssertEqual(SettingsSample(monitor.inputSamples).p95, 0.001, accuracy: 0.00001)
         monitor.reset()
         XCTAssertTrue(monitor.inputSamples.isEmpty)
+    }
+
+    @MainActor
+    func testSpeculativeWorkYieldsWithoutDisablingVisibleRefinement() {
+        typealias Load = LocalWorkScheduler.Load
+        let constraints: [WritableKeyPath<Load, Bool>] = [
+            \.writing, \.capturing, \.speech, \.warm, \.hot, \.lowPower, \.recovering
+        ]
+        for pressure in constraints {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertTrue(state.shouldWait(.prefetch))
+            state[keyPath: pressure] = false
+            XCTAssertFalse(state.shouldWait(.prefetch))
+        }
+        for pressure in [\Load.warm, \Load.lowPower, \Load.capturing, \Load.speech] {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertFalse(state.shouldWait(.thumbnail))
+        }
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .indexing), LocalWorkScheduler.delay(for: .prefetch))
+    }
+
+    @MainActor
+    func testAutomaticNotebookBudgetDoesNotReleaseItsOwnerWhenAWaiterCancels() async throws {
+        let scheduler = LocalWorkScheduler()
+        let entered = AsyncStream<Void>.makeStream()
+        let finish = AsyncStream<Void>.makeStream()
+        var order = [String]()
+        let first = Task {
+            try await scheduler.withAutomaticNotebook {
+                order.append("first")
+                entered.continuation.finish()
+                for await _ in finish.stream {}
+                order.append("finished")
+            }
+        }
+        for await _ in entered.stream {}
+        let queued = AsyncStream<Void>.makeStream()
+        let second = Task {
+            queued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("cancelled") }
+        }
+        for await _ in queued.stream {}
+        let lastQueued = AsyncStream<Void>.makeStream()
+        let last = Task {
+            lastQueued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("last") }
+        }
+        for await _ in lastQueued.stream {}
+        second.cancel()
+        do { try await second.value; XCTFail("Cancelled optional extraction must not run") }
+        catch is CancellationError {}
+        XCTAssertEqual(order, ["first"])
+        finish.continuation.finish()
+        try await first.value
+        try await last.value
+        XCTAssertEqual(order, ["first", "finished", "last"])
+    }
+
+    @MainActor
+    func testFailedAutomaticNotebookReturnsTheBudget() async throws {
+        let scheduler = LocalWorkScheduler()
+        enum Expected: Error { case failure }
+        do {
+            try await scheduler.withAutomaticNotebook { throw Expected.failure }
+            XCTFail("Must preserve the failure")
+        } catch Expected.failure {}
+        var admitted = false
+        try await scheduler.withAutomaticNotebook { admitted = true }
+        XCTAssertTrue(admitted)
     }
 
     @MainActor
@@ -233,5 +387,173 @@ extension SettingsTests {
         monitor.reset()
         monitor.presentedMetalFrame(after: 0.020, epoch: epoch)
         XCTAssertTrue(monitor.presentationSamples.isEmpty)
+    }
+}
+
+extension SettingsTests {
+    func testTutorialDistinguishesNewInstallFromAnUpgradeWithoutReadingNotes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let suite = "TutorialTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        // The first library and launch marker can appear before the sheet is visible.
+        try Data().write(to: root.appending(path: "Library.json"))
+        defaults.set(["launch"], forKey: "deviceEvents.v1")
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        TutorialLaunch.didShow(defaults: defaults)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .seen)
+
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        try fm.removeItem(at: root.appending(path: "Library.json"))
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        for name in ["Notebook.mwpk", "Workspaces"] {
+            defaults.removePersistentDomain(forName: suite)
+            let evidence = root.appending(path: name)
+            try Data().write(to: evidence)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+            try fm.removeItem(at: evidence)
+        }
+        let markers: [(String, Any)] = [("nativePrivacyNoticeSeen", true), ("deviceEvents.v1", ["launch"])]
+        for (key, value) in markers {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(value, forKey: key)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        }
+    }
+
+    func testNotebookPDFScopeNeverGuessesFromViewport() throws {
+        let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
+        let selectedImage = BoardBlock(kind: .image, title: "Photo")
+        let pages = NotePages(sheets: [.init(), .init()])
+        if case .notebook(let scope) = try NotebookPDFExport.scope(pages: pages, selected: selectedPDF) {
+            XCTAssertEqual(scope, pages)
+        } else {
+            XCTFail("A paged notebook must export the whole notebook even when an attachment is selected")
+        }
+        if case .attachment(let scope) = try NotebookPDFExport.scope(pages: nil, selected: selectedPDF) {
+            XCTAssertEqual(scope.id, selectedPDF.id)
+        } else {
+            XCTFail("Only the explicitly selected document may be exported from an infinite board")
+        }
+        XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: nil))
+        XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: selectedImage))
+    }
+
+    @MainActor
+    func testStudyRequestsWaitForSaveAndDispatchInOrderExactlyOnce() throws {
+        let access = StudyAccess()
+        access.send(.create("Revision"))
+        access.send(.search("quadratic"))
+        let first = try XCTUnwrap(access.request?.id)
+        XCTAssertFalse(access.canDispatchRequest(id: first, workspace: "account", boardSaved: false))
+        access.activateRequests(in: "account")
+
+        var events: [String] = []
+        let route: (StudyAccess.Action) -> Void = { action in
+            switch action {
+            case .create(let title): events.append("create:" + title)
+            case .search(let term): events.append("search:" + term)
+            default: XCTFail("Unexpected request")
+            }
+        }
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: false, save: {
+            events.append("save failed")
+            return false
+        }, route: route)
+        XCTAssertEqual(events, ["save failed"])
+        XCTAssertEqual(access.request?.id, first)
+        XCTAssertFalse(access.canDispatchRequest(id: first, workspace: "account", boardSaved: false))
+        XCTAssertTrue(access.canDispatchRequest(id: first, workspace: "account", boardSaved: true))
+
+        let save = { events.append("saved"); return true }
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: true, save: save, route: route)
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: true, save: save, route: route)
+        let next = try XCTUnwrap(access.request?.id)
+        XCTAssertNotEqual(first, next)
+        access.dispatchRequest(id: next, workspace: "account", boardSaved: true, save: save, route: route)
+        XCTAssertEqual(events, ["save failed", "saved", "create:Revision", "saved", "search:quadratic"])
+        XCTAssertNil(access.request)
+    }
+
+    @MainActor
+    func testStudyRequestCannotRouteAcrossWorkspaces() throws {
+        let access = StudyAccess()
+        access.activateRequests(in: "guest")
+        access.send(.search("private query"))
+        let request = try XCTUnwrap(access.request?.id)
+        access.dispatchRequest(id: request, workspace: "guest", boardSaved: false, save: {
+            access.updateRequestWorkspace("account")
+            access.send(.questions)
+            return true
+        }, route: { _ in XCTFail("Old request crossed a workspace boundary") })
+        let next = try XCTUnwrap(access.request?.id)
+        XCTAssertNotEqual(next, request)
+        XCTAssertFalse(access.canDispatchRequest(id: next, workspace: "guest", boardSaved: true))
+        XCTAssertTrue(access.canDispatchRequest(id: next, workspace: "account", boardSaved: true))
+    }
+
+    @MainActor
+    func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {
+        XCTAssertFalse(CanvasController.canCapture(.zero))
+        XCTAssertFalse(CanvasController.canCapture(.null))
+        XCTAssertFalse(CanvasController.canCapture(.infinite))
+        XCTAssertFalse(CanvasController.canCapture(CGRect(x: CGFloat.nan, y: 0, width: 400, height: 500)))
+        XCTAssertTrue(CanvasController.canCapture(CGRect(x: -1400, y: -800, width: 400, height: 500)))
+    }
+
+    func testTutorLocalizedActionsAndConfirmation() throws {
+        let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
+                        "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
+                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "本机语音输入", "数学与经济学作图", "AI 整理草图"]
+        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
+            let locale = try XCTUnwrap(Bundle(path:path))
+            for key in keys {
+                let value = locale.localizedString(forKey:key,value:"NOT_TRANSLATED",table:nil)
+                XCTAssertNotEqual(value,"NOT_TRANSLATED","\(code) missing \(key)")
+                XCTAssertFalse(value.isEmpty)
+            }
+        }
+        var turn = TutorTurn(question:"",answer:"",sources:[],output:nil)
+        turn.nativeReport = "old language"
+        XCTAssertEqual(turn.localizedReport,"old language")
+        turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
+        XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
+    }
+}
+
+extension SettingsTests {
+    @MainActor
+    func testSpotlightResultNeverResolvesAgainstAnotherWorkspaceOrLegacyUUID() throws {
+        let book = Notebook(id: UUID(), name: "Sample", filename: "sample.mwpk")
+        let guest = StudyAccess.SpotlightLink(owner: StudyAccess.SpotlightLink.ownerKey(""), bookID: book.id)
+        let link = try XCTUnwrap(StudyAccess.SpotlightLink(identifier: guest.identifier))
+        XCTAssertEqual(link, guest)
+        XCTAssertEqual(link.resolve(in: [book], workspace: "", enabled: true, locked: false)?.id, book.id)
+        XCTAssertNil(link.resolve(in: [book], workspace: "another", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: false, locked: false))
+        XCTAssertNil(link.resolve(in: [book], workspace: "", enabled: true, locked: true))
+        var archived = book
+        archived.archived = true
+        XCTAssertNil(link.resolve(in: [archived], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(link.resolve(in: [], workspace: "", enabled: true, locked: false))
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: book.id.uuidString))
+        let malformed = "board-v2." + String(repeating: "g", count: 64) + "." + book.id.uuidString
+        XCTAssertNil(StudyAccess.SpotlightLink(identifier: malformed))
+    }
+
+    @MainActor
+    func testSpotlightContinuationUsesOnlyABoundedNonemptySearchTerm() {
+        XCTAssertNil(StudyAccess.continuationText("  \n "))
+        XCTAssertEqual(StudyAccess.continuationText("  機會成本 opportunity cost\n"), "機會成本 opportunity cost")
+        let long = String(repeating: "問", count: 150)
+        XCTAssertEqual(StudyAccess.continuationText(long), String(long.prefix(96)))
     }
 }

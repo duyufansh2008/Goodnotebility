@@ -1,0 +1,386 @@
+import CloudKit
+import SwiftUI
+import UIKit
+
+/// These keys are deliberately unrelated to CloudAccount, Google grants and Drive preferences.
+struct ICloudBackupPreferences {
+    struct Receipt: Codable, Equatable {
+        let stamp: ICloudBackupSnapshot.Stamp
+        let date: Date
+    }
+
+    let defaults: UserDefaults
+    init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+    private func key(_ scope: String) -> String {
+        "iCloud.autoBackup.v1.consent." + ICloudBackupSnapshot.digest(Data(scope.utf8))
+    }
+    func consent(_ scope: String) -> String? { defaults.string(forKey: key(scope)) }
+    func authorize(_ owner: ICloudBackupOwner?, scope: String) {
+        if let owner { defaults.set(owner.fingerprint, forKey: key(scope)) }
+        else { defaults.removeObject(forKey: key(scope)) }
+    }
+    private func receiptKey(_ owner: ICloudBackupOwner, scope: String, book: UUID) -> String {
+        "iCloud.autoBackup.v1.receipt." + ICloudBackupSnapshot.digest(Data((owner.fingerprint + "/" + scope + "/" + book.uuidString).utf8))
+    }
+    func receipt(_ owner: ICloudBackupOwner, scope: String, book: UUID) -> Receipt? {
+        guard let data = defaults.data(forKey: receiptKey(owner, scope: scope, book: book)) else { return nil }
+        return try? JSONDecoder().decode(Receipt.self, from: data)
+    }
+    func confirm(_ stamp: ICloudBackupSnapshot.Stamp, date: Date, owner: ICloudBackupOwner, scope: String, book: UUID) throws {
+        let data = try JSONEncoder().encode(Receipt(stamp: stamp, date: date))
+        defaults.set(data, forKey: receiptKey(owner, scope: scope, book: book))
+    }
+}
+
+@MainActor
+enum ICloudBackupPass {
+    struct Result {
+        var lastConfirmed: Date?
+        var wait: TimeInterval?
+        var oversized = 0
+        var unreadable = 0
+        mutating func retry(in seconds: TimeInterval) { wait = min(wait ?? seconds, seconds) }
+        mutating func confirm(_ date: Date) { lastConfirmed = max(lastConfirmed ?? date, date) }
+    }
+
+    /// One pass over app-owned durable files, never the live drawing. It commits
+    /// receipts only from confirmed writes and only while the original scope is current.
+    static func run(books: [Notebook], owner: ICloudBackupOwner, scope: String,
+                    backend: any ICloudBackupBackend, preferences: ICloudBackupPreferences,
+                    now: Date = .now, minimumInterval: TimeInterval = 300,
+                    verify: () throws -> Void, progress: (Date) -> Void = { _ in }) async throws -> Result {
+        var outcome = Result()
+        for book in books where !book.archived {
+            try Task.checkCancellation()
+            try verify()
+            let stamp: ICloudBackupSnapshot.Stamp
+            do {
+                guard let saved = try ICloudBackupSnapshot.stamp(book) else { continue }
+                stamp = saved
+            } catch {
+                outcome.unreadable += 1
+                continue
+            }
+            if let previous = preferences.receipt(owner, scope: scope, book: book.id) {
+                outcome.confirm(previous.date)
+                if previous.stamp == stamp { continue }
+                let remaining = minimumInterval - now.timeIntervalSince(min(now, previous.date))
+                if remaining > 0 { outcome.retry(in: remaining); continue }
+            }
+            let snapshot: ICloudBackupSnapshot
+            do {
+                snapshot = try await NotebookBackup.background { try ICloudBackupSnapshot.fromDisk(book, stamp: stamp) }
+            } catch is CancellationError { throw CancellationError() }
+            catch ICloudBackupFailure.localChanged { outcome.retry(in: 15); continue }
+            catch ICloudBackupFailure.tooLarge { outcome.oversized += 1; continue }
+            catch { outcome.unreadable += 1; continue }
+            try verify()
+            let date = try await backend.upload(snapshot, owner: owner, scope: scope)
+            try Task.checkCancellation()
+            try verify()
+            try preferences.confirm(stamp, date: date, owner: owner, scope: scope, book: book.id)
+            outcome.confirm(date)
+            progress(date)
+        }
+        return outcome
+    }
+}
+
+@MainActor
+final class ICloudAutoBackup: ObservableObject {
+    private struct Context: Equatable {
+        let scope: String
+        let generation: UInt64
+    }
+
+    @Published private(set) var enabled = false
+    @Published private(set) var owner: ICloudBackupOwner?
+    @Published private(set) var accountFailure: ICloudBackupFailure?
+    @Published private(set) var uploadFailure: ICloudBackupFailure?
+    @Published private(set) var lastConfirmed: Date?
+    @Published private(set) var queued = false
+    @Published private(set) var working = false
+    @Published private(set) var oversized = 0
+    @Published private(set) var unreadable = 0
+    @Published private(set) var identityVersion = UUID()
+
+    private let backend: (any ICloudBackupBackend)?
+    private let preferences: ICloudBackupPreferences
+    private weak var library: Library?
+    private weak var account: CloudAccount?
+    private var context: Context?
+    private var sleeper: Task<Void, Never>?
+    private var job: Task<Void, Never>?
+    private var probe: Task<Void, Never>?
+    private var dirtySince: Date?
+    private var revision = UUID()
+    private var retryAt: Date?
+    private var phase: ScenePhase = .inactive
+    private var lease = UIBackgroundTaskIdentifier.invalid
+
+    init(backend: (any ICloudBackupBackend)? = CloudKitBackupStore.configured(),
+         preferences: ICloudBackupPreferences = ICloudBackupPreferences()) {
+        self.backend = backend
+        self.preferences = preferences
+        if backend == nil { accountFailure = .unconfigured }
+    }
+
+    private var current: Context? {
+        guard let library, let account, !account.workspaceLocked, !library.books.isEmpty,
+              library.workspace.isEmpty || account.inAccountWorkspace else { return nil }
+        return Context(scope: library.workspace, generation: account.generation)
+    }
+
+    func bind(_ library: Library, account: CloudAccount) {
+        self.library = library
+        self.account = account
+        guard current != context else { return }
+        cancelIdentity()
+        context = current
+        enabled = context.flatMap { preferences.consent($0.scope) } != nil
+        if enabled { saved() }
+    }
+
+    func didChangeAppleAccount() {
+        // First invalidate all old tasks and views. Never reuse an unchecked
+        // owner: the next pass obtains a fresh ID and compares the consent.
+        // A transient availability notification is not necessarily an account switch.
+        cancelIdentity()
+        enabled = context.flatMap { preferences.consent($0.scope) } != nil
+        if enabled { saved(immediately: true) } else { refreshAccount() }
+    }
+
+    func refreshAccount() {
+        guard let backend, let context, current == context, probe == nil, job == nil else { return }
+        let tag = identityVersion
+        probe = Task {
+            defer { if tag == identityVersion { probe = nil } }
+            do {
+                let found = try await backend.currentOwner()
+                try Task.checkCancellation()
+                try check(context, tag)
+                accept(found, context)
+            } catch {
+                guard !Task.isCancelled, current == context, tag == identityVersion else { return }
+                identify(error, context)
+            }
+        }
+    }
+
+    func turnOn(_ expected: ICloudBackupOwner) {
+        guard let context, current == context, owner == expected, accountFailure == nil, backend != nil else { return }
+        preferences.authorize(expected, scope: context.scope)
+        enabled = true
+        retryAt = nil
+        saved(immediately: true)
+    }
+
+    func turnOff() {
+        guard let context, current == context else { return }
+        preferences.authorize(nil, scope: context.scope)
+        let oldOwner = owner
+        cancelIdentity()
+        owner = oldOwner
+        enabled = false
+    }
+
+    func saved(immediately: Bool = false) {
+        guard enabled, current == context else { return }
+        revision = UUID()
+        queued = true
+        let now = Date.now
+        if dirtySince == nil { dirtySince = now }
+        let due = immediately ? now : min(now.addingTimeInterval(35), (dirtySince ?? now).addingTimeInterval(120))
+        schedule(due)
+    }
+
+    func scene(_ phase: ScenePhase) {
+        self.phase = phase
+        switch phase {
+        case .active:
+            endLease()
+            if enabled {
+                if uploadFailure == .quota || uploadFailure == .temporarilyUnavailable {
+                    uploadFailure = nil; retryAt = nil
+                }
+                saved(immediately: true)
+            }
+        case .background:
+            guard enabled, queued || working else { return }
+            if lease == .invalid {
+                lease = UIApplication.shared.beginBackgroundTask(withName: "Goodnotebility iCloud backup") { [weak self] in
+                    Task { @MainActor in self?.expireLease() }
+                }
+            }
+            if lease != .invalid { schedule(.now.addingTimeInterval(1)) }
+        default: break
+        }
+    }
+
+    func retry() {
+        if enabled {
+            // CloudKit Retry-After applies even to manual retries.
+            if case .retry? = uploadFailure {} else { uploadFailure = nil; retryAt = nil }
+            saved(immediately: true)
+        } else { refreshAccount() }
+    }
+
+    func backups() async throws -> [ICloudBackupEntry] {
+        guard let backend, let context, current == context else { throw ICloudBackupFailure.unconfigured }
+        let tag = identityVersion
+        let found = try await backend.currentOwner()
+        try check(context, tag)
+        if let owner, owner != found { throw ICloudBackupFailure.accountChanged }
+        accept(found, context)
+        let entries = try await backend.list(owner: found, scope: context.scope)
+        try Task.checkCancellation()
+        try check(context, tag)
+        guard owner == found else { throw ICloudBackupFailure.accountChanged }
+        return entries
+    }
+
+    func restore(_ entry: ICloudBackupEntry) async throws {
+        guard let backend, let context, current == context, let owner else { throw ICloudBackupFailure.accountChanged }
+        let tag = identityVersion
+        let restored = try await backend.load(entry, owner: owner, scope: context.scope)
+        try Task.checkCancellation()
+        try check(context, tag)
+        guard self.owner == owner, let library else { throw ICloudBackupFailure.accountChanged }
+        // The original note is never opened for writing by a cloud restore.
+        let suffix = String(localized: "（iCloud 副本）")
+        try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
+    }
+
+    private func schedule(_ due: Date) {
+        sleeper?.cancel()
+        guard phase == .active || lease != .invalid, job == nil else { return }
+        guard uploadFailure != .quota, uploadFailure != .temporarilyUnavailable else { endLease(); return }
+        let next = max(retryAt ?? due, due)
+        let lag = max(0, next.timeIntervalSinceNow)
+        if phase != .active && lag > 5 { endLease(); return }
+        sleeper = Task {
+            do { try await Task.sleep(for: .seconds(lag)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self.start()
+        }
+    }
+
+    private func start() {
+        guard job == nil, enabled, let backend, let context,
+              current == context, let library, phase == .active || lease != .invalid else { return }
+        let tag = identityVersion, sourceRevision = revision, books = library.books
+        job = Task {
+            working = true
+            dirtySince = nil
+            defer {
+                // Do not overlap uploads: a cancelled old task may still be
+                // unwinding a CloudKit callback after the user switches workspace.
+                working = false
+                job = nil
+                if enabled, revision != sourceRevision, current == self.context {
+                    schedule(Date.now.addingTimeInterval(2))
+                } else if phase != .active { endLease() }
+            }
+            do {
+                let found: ICloudBackupOwner
+                do { found = try await backend.currentOwner() }
+                catch {
+                    try check(context, tag)
+                    identify(error, context)
+                    throw error
+                }
+                try check(context, tag)
+                accept(found, context)
+                guard enabled else { return }
+                uploadFailure = nil
+                let result = try await ICloudBackupPass.run(books: books, owner: found, scope: context.scope,
+                       backend: backend, preferences: preferences, verify: {
+                    try self.check(context, tag)
+                    guard self.enabled, self.owner == found,
+                          self.preferences.consent(context.scope) == found.fingerprint else {
+                        throw ICloudBackupFailure.accountChanged
+                    }
+                }, progress: { date in self.lastConfirmed = max(self.lastConfirmed ?? date, date) })
+                try check(context, tag)
+                lastConfirmed = result.lastConfirmed
+                oversized = result.oversized
+                unreadable = result.unreadable
+                queued = result.wait != nil || revision != sourceRevision
+                retryAt = result.wait.map { Date.now.addingTimeInterval($0) }
+                if result.wait != nil, revision == sourceRevision { revision = UUID() }
+            } catch {
+                guard !Task.isCancelled, current == context, tag == identityVersion else { return }
+                let failure = (error as? ICloudBackupFailure) ?? .temporarilyUnavailable
+                uploadFailure = failure
+                queued = enabled
+                switch failure {
+                case .noAccount, .restricted, .accountChanged, .unconfigured: identify(error, context)
+                case .quota, .temporarilyUnavailable: break
+                case .retry(let seconds):
+                    retryAt = Date.now.addingTimeInterval(TimeInterval(seconds)); revision = UUID()
+                default:
+                    retryAt = Date.now.addingTimeInterval(60); revision = UUID()
+                }
+            }
+        }
+    }
+
+    private func check(_ context: Context, _ tag: UUID) throws {
+        try Task.checkCancellation()
+        guard current == context, self.context == context, identityVersion == tag else { throw ICloudBackupFailure.accountChanged }
+    }
+
+    private func accept(_ found: ICloudBackupOwner, _ context: Context) {
+        if let consent = preferences.consent(context.scope), consent != found.fingerprint {
+            preferences.authorize(nil, scope: context.scope)
+            enabled = false
+            queued = false
+            lastConfirmed = nil
+        }
+        owner = found
+        accountFailure = nil
+    }
+
+    private func identify(_ error: Error, _ context: Context) {
+        let failure = error as? ICloudBackupFailure ?? .temporarilyUnavailable
+        owner = nil
+        accountFailure = failure
+        if failure == .noAccount || failure == .restricted || failure == .accountChanged {
+            preferences.authorize(nil, scope: context.scope)
+            enabled = false
+            queued = false
+            lastConfirmed = nil
+        }
+    }
+
+    private func cancelIdentity() {
+        identityVersion = UUID()
+        revision = UUID()
+        sleeper?.cancel(); sleeper = nil
+        probe?.cancel(); probe = nil
+        job?.cancel()
+        dirtySince = nil; retryAt = nil
+        owner = nil
+        accountFailure = backend == nil ? .unconfigured : nil
+        uploadFailure = nil
+        lastConfirmed = nil
+        queued = false
+        oversized = 0
+        unreadable = 0
+        endLease()
+    }
+
+    private func expireLease() {
+        guard lease != .invalid else { return }
+        sleeper?.cancel(); sleeper = nil
+        job?.cancel()
+        endLease()
+    }
+
+    private func endLease() {
+        guard lease != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lease)
+        lease = .invalid
+    }
+}

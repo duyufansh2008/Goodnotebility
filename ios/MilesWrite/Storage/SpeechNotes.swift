@@ -3,7 +3,7 @@ import CryptoKit
 import Speech
 import SherpaOnnx
 
-enum VoiceEngine: String, CaseIterable {
+enum VoiceEngine: String, CaseIterable, Sendable {
     case automatic, apple, xasr
     var label: String {
         switch self {
@@ -132,7 +132,7 @@ enum XASR {
     }
 }
 
-enum SpeechSamples {
+enum SpeechSamples: Sendable {
     case microphone(AsyncThrowingStream<[Float], Error>)
     case files([Recording.Clip])
 

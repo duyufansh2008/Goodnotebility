@@ -3,6 +3,25 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testRuntimeDeadlineCannotEvictReenteredOrOverlappingUsers() {
+        var state = SearchRuntimeUse()
+        let firstIdle = state.generation
+        state.enter()
+        state.enter()
+        let busyTicket = state.generation
+        state.leave()
+        XCTAssertFalse(state.canRetire(busyTicket))
+        state.leave()
+        XCTAssertFalse(state.canRetire(firstIdle))
+        state.invalidate() // rescheduling the deadline supersedes any queued callback
+        let latest = state.generation
+        XCTAssertFalse(state.canRetire(busyTicket))
+        XCTAssertTrue(state.canRetire(latest))
+        state.enter()
+        state.leave()
+        XCTAssertFalse(state.canRetire(latest))
+    }
+
     func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
         for model in [SearchModel.small, .medium, .quality] {
             for file in SearchAsset.suite(model) {
@@ -48,13 +67,6 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(entries.first { $0.text.contains("rice") }?.block, sheet.id)
     }
 
-    func testNoVisionForBlankBoardAndNoArchivedResults() async throws {
-        let archived = Notebook(id: UUID(), name: "hidden", filename: UUID().uuidString, archived: true)
-        let matches = try await BoardSearchIndex.shared.search(archived, query: "hidden", recognize: false, limit: 5)
-        XCTAssertTrue(matches.isEmpty)
-        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
-    }
-
     func testCacheReplacedOnAtomicSave() async throws {
         let id = UUID()
         let book = Notebook(id: id, name: "board", filename: id.uuidString + ".mwpk")
@@ -70,6 +82,32 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(removed.isEmpty)
     }
 
+    @MainActor
+    func testBackgroundPDFIndexYieldsWithoutChangingPageLocations() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 160, height: 200)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { pdf in
+            for page in 0..<19 {
+                pdf.beginPage()
+                ("text \(page)" as NSString).draw(at: CGPoint(x: 10, y: 10),
+                                                 withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+        }
+        let block = BoardBlock(kind: .pdf, title: "Fixture", frame: rect.offsetBy(dx: 40, dy: 60),
+                               data: data, notes: [4: "page note"])
+        let worker = BoardSearchIndex()
+        let foreground = try BoardSearchIndex.entries(Board(blocks: [block]))
+        let recorder = PDFCheckpointRecorder()
+        let background = try await worker.backgroundPDFEntries(block) { await recorder.record() }
+        XCTAssertEqual(background, foreground)
+        XCTAssertEqual(background.last?.page, 18)
+        let checks = await recorder.count
+        XCTAssertGreaterThanOrEqual(checks, 2)
+        do {
+            _ = try await worker.backgroundPDFEntries(block) { throw CancellationError() }
+            XCTFail("An interrupted slice must not return a partial index")
+        } catch is CancellationError {}
+    }
+
     func testPaddleCTCAndDetectorEdges() throws {
         let scores: [Float] = [0.01,0.8,0.19, 0.01,0.85,0.14, 1,0,0, 0.1,0.9,0]
         let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: ["","甲","乙"])
@@ -83,6 +121,43 @@ final class SearchTests: XCTestCase {
             for x in 29..<32 { map[row * 32 + x] = 0.95 }
         }
         XCTAssertEqual(PaddleSearch.regions(map, width: 32, height: 16).count, 2)
+    }
+
+    func testManagedPacksRequireMatchingTeamVersionAndCompiledDigest() throws {
+        let asset = try XCTUnwrap(SearchAsset.suite(.small).last)
+        let id = OCRPackCatalog.packID(asset), team = "A1B2C3D4E5"
+        let catalog = OCRPackCatalog(teamID: team, versions: [id: 1])
+        XCTAssertTrue(catalog.valid(for: team))
+        XCTAssertFalse(catalog.valid(for: "Z1B2C3D4E5"))
+        XCTAssertFalse(OCRPackCatalog(teamID: team, versions: ["../file": 1]).valid(for: team))
+        XCTAssertFalse(OCRPackCatalog(teamID: team, versions: [id: 0]).valid(for: team))
+        XCTAssertEqual(catalog.version(for: asset), 1)
+        XCTAssertNil(catalog.version(for: SearchAsset(name: asset.name, bytes: asset.bytes, digest: "other")))
+        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
+    }
+
+    func testManagedPackStagingNeverReplacesCacheWithUnverifiedOrTrailingBytes() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let file = folder.appending(path: "input")
+        let dest = folder.appending(path: "model")
+        let asset = SearchAsset(name: "model", bytes: 3, digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        func install(_ value: String) throws {
+            try Data(value.utf8).write(to: file)
+            let input = try FileHandle(forReadingFrom: file)
+            defer { try? input.close() }
+            try OCRPackStaging.install(input, asset: asset, in: folder)
+        }
+        try Data("old".utf8).write(to: dest)
+        for bad in ["ab", "xyz", "abcd"] {
+            XCTAssertThrowsError(try install(bad))
+            XCTAssertEqual(try Data(contentsOf: dest), Data("old".utf8))
+            XCTAssertFalse(fm.fileExists(atPath: folder.appending(path: ".ocr-managed.part").path))
+        }
+        try install("abc")
+        XCTAssertEqual(try Data(contentsOf: dest), Data("abc".utf8))
     }
 
     func testSearchAssetRejectsCorruption() throws {
@@ -157,21 +232,17 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(primary.reviewed(by: truncated).text, "中因文字")
     }
 
-    func testPaddleSmallRealDetectionAndRecognition() async throws {
-        let result = try await readSample("12345678", using: .small)
-        let digits = result.filter { $0.isNumber }
-        XCTAssertTrue(digits.contains("12345678"), "PP-OCRv6 Small returned \(result)")
-    }
-
-    func testPaddleMediumRealChineseRecognition() async throws {
-        let result = try await readSample("中国文字", using: .medium)
-        let compact = result.filter { !$0.isWhitespace }
-        XCTAssertTrue(compact.contains("中国文字"), "PP-OCRv6 Medium returned \(result)")
-    }
-
-    func testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse() async throws {
-        let result = try await readSample("中国文字", using: .quality)
-        XCTAssertTrue(result.filter { !$0.isWhitespace }.contains("中国文字"), "PP-OCRv6 Enhanced returned \(result)")
+    func testLivePaddleModelsAndVerifiedCacheReuse() async throws {
+        let cases: [(SearchModel, String)] = [(.small, "12345678"), (.medium, "中国文字"), (.quality, "中国文字")]
+        for (model, text) in cases {
+            do {
+                let result = try await readSample(text, using: model)
+                let compact = model == .small ? result.filter(\.isNumber) : result.filter { !$0.isWhitespace }
+                XCTAssertTrue(compact.contains(text), "PP-OCRv6 \(model) returned \(result)")
+            } catch {
+                XCTFail("PP-OCRv6 \(model) could not recognize the fixture: \(error)")
+            }
+        }
         try await SearchAsset.download(.quality) { transfer in
             XCTAssertEqual(transfer.phase, .checking, "A verified cache must not trigger a new transfer")
         }
@@ -259,7 +330,8 @@ extension SearchTests {
         XCTAssertTrue(cues.allSatisfy { $0.page == nil && $0.block == card.id && $0.localRecording == true })
     }
 
-    func testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex() async throws {
+    func testWarmIndexRespectsRecordingAndArchivePrivacy() async throws {
+        XCTAssertTrue(BoardSearchIndex.inkTiles(PKDrawing()).isEmpty)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -278,7 +350,13 @@ extension SearchTests {
         let filtered = try await worker.search(book, query: "private", recognize: false, limit: 5,
                                                includeRecordings: false)
         XCTAssertTrue(filtered.isEmpty)
+        let cached = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertEqual(cached.count, local.count, "The privacy assertion below must exercise a populated cache")
         book.archived = true
+        // Check before prune: a cache populated while the book was visible is
+        // precisely where a missing archive guard would expose private text.
+        let archived = try await worker.search(book, query: "private", recognize: false, limit: 5, cachedOnly: true)
+        XCTAssertTrue(archived.isEmpty)
         try await worker.prune([book], includeInk: false)
     }
 
@@ -338,6 +416,38 @@ extension SearchTests {
 }
 
 extension SearchTests {
+    func testHanPairKeywordsKeepPDFLocationAndFoldScripts() async throws {
+        let engine = SemanticSearch()
+        let pdf = BoardSearchIndex.Entry(text: "PDF:電磁感應的量測，café", label: "PDF", point: .zero,
+                                         block: "fixture", page: 4)
+        let other = BoardSearchIndex.Entry(text: "RNA helicase", label: "PDF", point: .zero, page: 9)
+        let rows = [other, pdf]
+        for text in ["磁感应", "cafe", "磁感應 ω=2πf"] {
+            let ids = try await engine.keywordOrder(.init(text), passages: rows, scope: "fixture")
+            XCTAssertTrue(ids.contains(1))
+            XCTAssertEqual(ids.compactMap { rows[$0].block }, ["fixture"])
+            XCTAssertEqual(ids.map { rows[$0].page }, [4])
+        }
+        XCTAssertEqual(SemanticSearch.hanPairColumn("甲乙、乙丙"), "甲乙 0 乙丙")
+        XCTAssertEqual(SemanticSearch.hanPairColumn("甲乙PDF乙丙"), "甲乙 0 乙丙")
+        XCTAssertTrue(SemanticSearch.LexicalQuery("磁感應").match.contains("hanPairs : \"磁感 感应\""))
+        let literal = try await engine.keywordOrder(.init("café \" NOT :( *"), passages: rows, scope: "fixture")
+        XCTAssertEqual(literal, [1], "Punctuation and FTS operators must not turn text into an expression.")
+    }
+
+    func testSearchCategoryIsExplicitAndNeverIncludesArchivedBooks() {
+        let econ = Notebook(id: UUID(), name: "Notes", filename: "a.mwpk", category: "ECON")
+        let other = Notebook(id: UUID(), name: "ECON", filename: "b.mwpk", category: "ICT")
+        var hidden = econ
+        hidden.archived = true
+        let scope = BoardSearchScope.category("ECON")
+        XCTAssertTrue(scope.includes(econ, currentID: other.id))
+        XCTAssertFalse(scope.includes(other, currentID: other.id))
+        XCTAssertFalse(scope.includes(hidden, currentID: nil))
+        XCTAssertFalse(BoardSearchScope.all.includes(hidden, currentID: nil))
+        XCTAssertFalse(BoardSearchScope.page.includes(econ, currentID: other.id))
+    }
+
     func testRelatedIndexIsPartitionedAndReusable() async throws {
         let engine = SemanticSearch()
         let a = BoardSearchIndex.Entry(text: "energy potential", label: "A", point: .zero)
@@ -350,5 +460,103 @@ extension SearchTests {
         _ = try await engine.ranked([b], query: "triangle", scope: "tutor")
         let after = await engine.tablesBuilt
         XCTAssertEqual(after, 2)
+    }
+}
+
+extension SearchTests {
+    func testRelatedCandidateOutsideRecentLimitAndRecordingIsolation() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        var rows: [String: [BoardSearchIndex.Entry]] = [:]
+        for n in 0..<1_100 {
+            rows["part-\(n)"] = [.init(text: "unrelated paragraph \(n)", label: "later", point: .zero)]
+        }
+        rows["old-handout"] = [.init(text: "Photosynthesis stores light energy in sugars",
+                                     label: "handout", point: .zero, block: "old", page: 5)]
+        rows["recorded-handout"] = [.init(text: "Photosynthesis in private lecture",
+                                          label: "recording", point: .zero, localRecording: true)]
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: rows)
+        let first = try store.passages("book", recordings: false)
+        XCTAssertEqual(first.count, 1024)
+        XCTAssertEqual(first, try store.passages("book", recordings: false))
+        XCTAssertFalse(first.contains { $0.localRecording == true })
+        let hints = try store.relatedCandidates("book", query: "explain photosynthesis", recordings: false)
+        XCTAssertEqual(hints.compactMap(\.page), [5])
+        XCTAssertFalse(hints.contains { $0.localRecording == true })
+        XCTAssertTrue(try store.relatedCandidates("book", query: "explain photosynthesis", recordings: true)
+            .contains { $0.localRecording == true })
+    }
+
+    func testIndexOnlyPencilReadingKeepsSearchableAlternatives() throws {
+        let reading = BoardSearchIndex.Reading(choices: [], variants: [" ", "測試 test"])
+        XCTAssertTrue(reading.choices.isEmpty)
+        XCTAssertEqual(reading.searchVariants, ["測試 test"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let row = BoardSearchIndex.Entry(text: "", label: "ink", point: .zero, alternatives: reading.searchVariants)
+        try store.commit("book", revision: "a", center: .zero, keep: [], changes: ["line": [row]])
+        var matched = [BoardSearchIndex.Entry]()
+        try store.candidates("book", query: BoardSearchIndex.fold("测试"), fuzzy: true) {
+            matched += $0
+            return true
+        }
+        XCTAssertEqual(matched, [row])
+        XCTAssertTrue(try store.spotlightText("book").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+}
+
+private actor PDFCheckpointRecorder {
+    private(set) var count = 0
+    func record() { count += 1 }
+}
+
+extension SearchTests {
+    func testGraphFormulaEvidenceIsLocalAndResolvesOnlyOriginalLayer() throws {
+        let source = GraphLayer(kind: .formula, text: "y=x^2", label: "Kinetic energy")
+        let hidden = GraphLayer(kind: .formula, text: "y=x+1", label: "Secret", hidden: true)
+        var graph = MathGraph()
+        graph.layers = [source, hidden]
+        var item = BoardBlock(kind: .image, data: Data([1]), mathArchive: try GraphArchive(graph))
+        let board = Board(blocks: [item])
+        XCTAssertTrue(try BoardSearchIndex.entries(board).allSatisfy { $0.graphFormula == nil })
+        let rows = try BoardSearchIndex.entries(board, includeGraphFormulas: true)
+        let row = try XCTUnwrap(rows.first)
+        let anchor = try XCTUnwrap(row.graphFormula)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(row.text, "Kinetic energy · y=x^2")
+        XCTAssertEqual(row.block, item.id)
+        XCTAssertEqual(anchor.layerID, source.id)
+        XCTAssertTrue(anchor.resolves(in: item))
+
+        // A move or reorder is fine; reopening a different equation or a hidden
+        // layer with the same ID is not, even if another layer shares its label.
+        graph.layers.reverse()
+        item.frame.origin = CGPoint(x: 60, y: 90)
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertTrue(anchor.resolves(in: item))
+        graph.layers[1].text = "y=x^3"
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+        graph.layers[1] = source
+        graph.layers[1].hidden = true
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+        graph.layers = [GraphLayer(kind: .formula, text: source.text, label: source.label)]
+        item.mathArchive = try GraphArchive(graph)
+        XCTAssertFalse(anchor.resolves(in: item))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        try store.commit("book", revision: "1", center: .zero, keep: [], changes: ["graph": rows])
+        XCTAssertEqual(try store.payload("book", fingerprint: "graph").first?.graphFormula, anchor)
+        XCTAssertTrue(try store.spotlightText("book").isEmpty)
+        XCTAssertTrue(try store.passages("book", recordings: true).isEmpty)
+        XCTAssertEqual(try store.passages("book", recordings: false, graphFormulas: true).first?.graphFormula, anchor)
+        XCTAssertTrue(try store.relatedCandidates("book", query: "explain kinetic", recordings: false).isEmpty)
+        XCTAssertEqual(try store.relatedCandidates("book", query: "explain kinetic", recordings: false,
+                                                  graphFormulas: true).first?.graphFormula, anchor)
     }
 }

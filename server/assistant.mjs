@@ -1,6 +1,8 @@
+import {nativeTools,nativeModes} from './native-tutor.mjs';
 import {requestLanguage} from '../shared/language.ts';
 import {translate} from '../src/locales/i18n.ts';
-import {streamChatKit} from './chatkit-proxy.mjs';
+import {confirmedNativeRecipient,streamChatKit} from './chatkit-proxy.mjs';
+import {appleConfiguration} from './apple-identity.mjs';
 import {createResearchRoute} from './tutor-web.mjs';
 import { openAccess } from './access.mjs';
 import {localizedTutorTools,tutorPrompt} from './tutor-prompts.mjs';
@@ -11,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 const nameKey=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/name-key','utf8').trim();
 const origin=process.env.WRITE_ORIGIN || 'https://miles.bar';
-const access=openAccess({filename:process.env.STATE_DIRECTORY+'/journal.sqlite',origin,
+const access=openAccess({filename:process.env.STATE_DIRECTORY+'/journal.sqlite',origin,apple:appleConfiguration(),
   google:JSON.parse(readFileSync(process.env.CREDENTIALS_DIRECTORY+'/google-oauth','utf8')).web,
   credentials:JSON.parse(readFileSync(process.env.CREDENTIALS_DIRECTORY+'/accounts','utf8'))});
 const webSearch=createResearchRoute({origin,session:access.session,enabled:()=>process.env.WRITE_TUTOR_WEB_DISABLED!=='1',paidKey:()=>process.env.TUTOR_TAVILY_KEY?.trim()});
@@ -38,6 +40,10 @@ function readImage(value) {
 }
 async function handle(req,res){
   if(req.url==='/write/api/tutor/web')return webSearch(req,res);
+  if(req.url==='/write/api/ios/ai-recipient' && req.method==='GET'){
+    if(!await confirmedNativeRecipient())throw fail(503,'无法核实 AI 接收方');
+    res.end(JSON.stringify({recipient:'to-tokens-v1'}));return;
+  }
   const adminRoute=req.url==='/write/api/admin/ask' || req.url==='/write/api/admin/name';
   const naming=req.url==='/write/api/name' || req.url==='/write/api/admin/name';
   if(!adminRoute && !naming && req.url!=='/write/api/ask')return access.route(req,res);
@@ -105,25 +111,45 @@ async function handle(req,res){
       const native=stream && data.protocol==='chatkit';
       if(native && (typeof data.threadId!=='string' || !/^[a-f0-9-]{36}$/i.test(data.threadId)))throw fail(400,'无效的对话记录');
       const context=native && actions?board:undefined;
-      const instructions = (web ? ['permitted','publicEvidence','language']
-        : recording ? ['permitted','recording','noCue','formatLanguage']
-        : [textOnly?'hostText':'hostTutor','permitted','language',actions && 'hostActions',
-           native && 'interactive',native && study && 'study',context && 'hostBoard',native && omitCapture && 'noCapture'])
-        .filter(Boolean).map(prompt).join('\n');
       const question=data.question.trim() || local('解释这张画布');
-      const available=context?.available ?? (actions?tools:[]);
+      const v2=adminRoute && native && actions && !recording && data.nativeTutor===2;
+      const responding=v2 && data.answerFromReads===true;
+      const intent=['graph','plan','auto','explain'].includes(data.intent)?data.intent:'auto';
+      let available=context?.available ?? (actions?tools:[]);
+      const parts = web ? ['permitted','publicEvidence','language']
+        : recording ? ['permitted','recording','noCue','metadataLanguage']
+        : [textOnly?'hostText':'hostTutor','permitted','language',actions && 'hostActions',
+           native && 'interactive',native && study && 'study',context && 'hostBoard',native && omitCapture && 'noCapture'];
+      if(v2){
+        const reads=available.filter(t=>['inspect','read_pages','search'].includes(t.function.name));
+        const selected=intent==='graph'?nativeTools.slice(0,1):intent==='plan'?nativeTools.slice(1):nativeTools;
+        const repairing=data.retryTools===true && (intent==='plan' || intent==='graph');
+        available=responding?[]:repairing?selected:intent==='explain'?reads:
+          intent==='auto'?[...available,...selected]:[...reads,...selected];
+        parts.splice(0,parts.length,'native.core','permitted','language','native.subjects',
+          typeof data.tutorMode==='string' && Object.hasOwn(nativeModes,data.tutorMode) && 'mode.'+data.tutorMode,
+          !data.image && 'noCapture', context && 'hostBoard', study && 'study',
+          data.collect===true && 'native.intake',
+          responding ? 'native.respond' : intent==='explain' ? 'native.explain' : 'native.tools',
+          !responding && intent!=='explain' && 'native.graph',
+          data.interactive===true && 'interactive',
+          !responding && intent==='graph' && 'native.graphCall',
+          !responding && intent==='plan' && 'native.planCall',
+          data.retryTools===true && 'native.retry');
+      }
       await streamChatKit({threadId:native?data.threadId:randomUUID(),
         question:context || study?JSON.stringify({question,attachmentPages:pages.length,board:context?.context,study}):question,
-        toolResults:{read_pages:local('正在读取…'),search:local('正在读取…'),inspect:local('正在读取…'),edit:local('预览修改'),text:local('文字已准备好'),diagram:local('教学图已生成'),sheet:local('Excel 已生成'),previous:local('上一条回答已准备好')},
+        toolResults:{plot_graph:local('数学作图'),canvas_plan:local('预览修改'),read_pages:local('正在读取…'),search:local('正在读取…'),inspect:local('正在读取…'),edit:local('预览修改'),text:local('文字已准备好'),diagram:local('教学图已生成'),sheet:local('Excel 已生成'),previous:local('上一条回答已准备好')},
         streamError:local('AI 回答中断，请重试'),
+        ...(adminRoute && req.headers['x-write-model-recipient']==='to-tokens-v1' && {requiredRecipient:'to-tokens-v1'}),
         history:data.history.map(({role,content})=>({role,content})),image:data.image,pages:context?[...pages,...context.pages]:pages,
-        instructions,
+        instructions:parts.filter(Boolean).map(prompt).join('\n'),
         tools:localizedTutorTools(adminRoute && !data.history.length?available.filter(t=>t.function.name!=='previous'):available,language)},
         res,signal,native?'chatkit':stream?'legacy':'json');
       return;
     }
     const messages=[
-      {role:'system',content:['permitted','hostName','formatLanguage'].map(prompt).join('\n')},
+      {role:'system',content:['permitted','hostName','metadataLanguage'].map(prompt).join('\n')},
       {role:'user',content:[{type:'text',text:data.context || local('根据所附资料取名')},...content(pages)]}
     ];
     const upstream=await fetch('https://totokens.cc/v1/chat/completions',{method:'POST',redirect:'error',

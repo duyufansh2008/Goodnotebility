@@ -1,10 +1,13 @@
 import AVFoundation
+import CoreTransferable
+import Darwin
 import Foundation
 import ImageIO
 import PDFKit
 import QuickLook
 import QuickLookThumbnailing
 import UIKit
+import UniformTypeIdentifiers
 
 enum DocumentError: String, LocalizedError {
     case invalid = "文件损坏、加密或格式不匹配。"
@@ -13,6 +16,7 @@ enum DocumentError: String, LocalizedError {
     case spreadsheet = "可编辑表格支持 60 行、12 列，每格最多 240 个字符。"
     case residualInk = "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。"
     case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
+    case pdfExtraction = "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。"
     case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
     case slides = "演示文稿超过 120 页，请拆分后导入。"
     var errorDescription: String? { rawValue }
@@ -198,7 +202,9 @@ enum Documents {
     }
 
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        // Only the requested, orientation-correct thumbnail needs decoded pixels.
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -210,9 +216,51 @@ enum Documents {
     }
 
     static func document(_ data: Data?) throws -> PDFDocument {
-        guard let data, let pdf = PDFDocument(data: data), !pdf.isLocked,
-              (1...1000).contains(pdf.pageCount) else { throw DocumentError.pdf }
+        guard let data else { throw DocumentError.pdf }
+        return try validatedPDF(PDFDocument(data: data))
+    }
+
+    /// Only pass the reader's own protected snapshot, never a mutable provider URL.
+    static func readerPDF(snapshot: URL?, fallback data: Data?) throws -> PDFDocument {
+        if let snapshot, let valid = try? validatedPDF(PDFDocument(url: snapshot)) { return valid }
+        // The OS may purge temporary files; an already-open note still owns its original bytes.
+        return try document(data)
+    }
+
+    private static func validatedPDF(_ candidate: PDFDocument?) throws -> PDFDocument {
+        guard let pdf = candidate, !pdf.isLocked, (1...1000).contains(pdf.pageCount) else {
+            throw DocumentError.pdf
+        }
         return pdf
+    }
+
+    // Display and PDFView accessibility are independent of content extraction.
+    // App search, OCR and online tutor attachments share the author's copy policy.
+    static func permitsPDFExtraction(_ pdf: PDFDocument) -> Bool {
+        !pdf.isLocked && pdf.allowsCopying
+    }
+
+    static func extractionPDF(_ data: Data?) throws -> PDFDocument {
+        let pdf = try document(data)
+        guard permitsPDFExtraction(pdf) else { throw DocumentError.pdfExtraction }
+        return pdf
+    }
+
+    // Sample the vertical bands occupied by embedded text. Checking only for
+    // an empty string misses scans with a real-text header, footer or page number.
+    static func needsPDFPageOCR(_ page: PDFPage) -> Bool {
+        let count = page.numberOfCharacters
+        guard count >= 96 else { return true }
+        let paper = page.bounds(for: .cropBox)
+        guard paper.height.isFinite, paper.height > 0 else { return false }
+        var bands = Set<Int>()
+        for index in stride(from: 0, to: count, by: max(1, count / 256)) {
+            let box = page.characterBounds(at: index).intersection(paper)
+            guard !box.isEmpty, !box.isNull else { continue }
+            bands.insert(min(7, Int((box.midY - paper.minY) / paper.height * 8)))
+            if bands.count >= 4 { return false }
+        }
+        return true
     }
 
     static func pageSize(_ page: PDFPage) -> CGSize {
@@ -239,5 +287,106 @@ enum Documents {
             return block.text.utf8.reduce(1) { $1 == 12 ? $0 + 1 : $0 }
         default: return 1
         }
+    }
+}
+
+// An elected, typed drop, not an editable notebook or a URL to open later.
+// Core Transferable's received URL can disappear when the importing closure returns.
+struct DroppedAttachment: Transferable {
+    enum Contents: Sendable {
+        case pdf([CGSize])
+        case image(CGSize, String)
+    }
+    let data: Data
+    let contents: Contents
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .pdf, shouldAttemptToOpenInPlace: false) { file in
+            try receive(file.file, as: .pdf)
+        }
+        FileRepresentation(importedContentType: .image, shouldAttemptToOpenInPlace: false) { file in
+            try receive(file.file, as: .image)
+        }
+    }
+
+    static func receive(_ url: URL, as type: UTType) throws -> Self {
+        guard url.isFileURL, type == .pdf || type == .image else { throw DocumentError.unsupported }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let descriptor = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw DocumentError.invalid }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_size > 0 else { throw DocumentError.invalid }
+        guard info.st_size <= Int64(Documents.maxBytes) else { throw DocumentError.large }
+        // Even a source that grows after fstat cannot bypass the read limit.
+        var bytes = Data()
+        let expected = Int(info.st_size)
+        while bytes.count < expected {
+            try Task.checkCancellation()
+            guard let chunk = try handle.read(upToCount: min(1 << 20, expected - bytes.count)), !chunk.isEmpty
+            else { throw DocumentError.invalid }
+            bytes.append(chunk)
+        }
+        guard try handle.read(upToCount: 1)?.isEmpty != false else { throw DocumentError.invalid }
+        try Task.checkCancellation()
+        if type == .pdf {
+            guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
+            return Self(data: bytes, contents: .pdf(try Documents.pageSizes(Documents.document(bytes))))
+        }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let identifier = CGImageSourceGetType(source),
+              let actual = UTType(identifier as String), actual.conforms(to: .image),
+              let ext = actual.preferredFilenameExtension,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+              let h = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+              (1...65536).contains(w.int64Value), (1...65536).contains(h.int64Value),
+              w.int64Value * h.int64Value <= 120_000_000,
+              let preview = Documents.thumbnail(bytes, maxPixel: 1800)
+        else { throw DocumentError.invalid }
+        return Self(data: bytes, contents: .image(preview.size, ext))
+    }
+
+    static func hasPDFHeader(_ data: Data) -> Bool {
+        data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
+    }
+
+    static func filename(_ suggestion: String?, ext: String) -> String {
+        // The provider supplies a display suggestion, never a path or content type.
+        let leaf = (suggestion ?? "").components(separatedBy: CharacterSet(charactersIn: "/\\:")).last ?? ""
+        let stem = (leaf as NSString).deletingPathExtension.components(separatedBy: .controlCharacters).joined()
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return (stem.isEmpty ? (ext == "pdf" ? "PDF" : "Image") : String(stem.prefix(80))) + "." + ext
+    }
+
+    func block(named suggestion: String?) -> BoardBlock {
+        switch contents {
+        case let .pdf(sizes):
+            var item = BoardBlock(kind: .pdf, title: Self.filename(suggestion, ext: "pdf"), data: data, pdfSizes: sizes)
+            item.updatePDFFrame()
+            return item
+        case let .image(size, ext):
+            let fit = Documents.fit(size, in: CGSize(width: 520, height: 620))
+            return BoardBlock(kind: .image, title: Self.filename(suggestion, ext: ext),
+                              frame: CGRect(origin: .zero, size: fit), data: data)
+        }
+    }
+}
+
+// Only the explicitly elected original PDF. Data is already the app's in-memory
+// storage format: no temp export, mutable original URL or archive is transferred.
+struct OriginalHandoutTransfer: Transferable {
+    let filename: String
+    let read: @MainActor @Sendable () throws -> Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .pdf) { (item: Self) in try await item.read() }
+            .suggestedFileName { $0.filename }
     }
 }

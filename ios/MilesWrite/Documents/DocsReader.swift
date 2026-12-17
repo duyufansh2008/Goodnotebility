@@ -1,4 +1,5 @@
 import AVKit
+import CryptoKit
 import PDFKit
 import PencilKit
 import QuickLook
@@ -118,7 +119,12 @@ struct DocumentReader: View {
                     }
                     if source != nil || (block.supportsMarkup && count > 0) {
                         Menu {
-                            if let source { ShareLink(item: source) { Label("分享原文件", systemImage: "square.and.arrow.up") } }
+                            if let source {
+                                ShareLink(item: source) {
+                                    Label(LocalizedStringKey(block.kind == .pdf && count == 1 ? "分享此页 PDF" : "分享原文件"),
+                                          systemImage: "square.and.arrow.up")
+                                }
+                            }
                             if block.supportsMarkup && count > 0 {
                                 Button {
                                     if block.kind == .pdf { exportPDF() }
@@ -133,7 +139,7 @@ struct DocumentReader: View {
                 if count > 1 && !showOriginal { rail }
             }
             .sheet(isPresented: $navigator) {
-                DocumentNavigator(block: $block, book: book, count: count, chapters: chapters) { index, bounds in
+                DocumentNavigator(block: $block, book: book, count: count, chapters: chapters, snapshot: source) { index, bounds in
                     mark = bounds.map { ReaderMark(page: index, bounds: $0) }
                     if index != block.page {
                         previousPage = block.page
@@ -141,6 +147,7 @@ struct DocumentReader: View {
                         block.page = index
                     }
                 }
+                .id(block.id)
             }
             .task(id: mark) {
                 guard mark != nil else { return }
@@ -162,7 +169,7 @@ struct DocumentReader: View {
                 }.presentationDetents([.medium, .large])
             }
             .fullScreenCover(item: $markupPage) { target in
-                PageMarkup(block: target, pdf: pdf) { bytes in
+                PageMarkup(block: target, pdf: pdf, book: book) { bytes in
                     var map = block.markupInk ?? [:]
                     map[target.page] = bytes
                     block.markupInk = map.isEmpty ? nil : map
@@ -479,9 +486,63 @@ private struct PDFReader: UIViewRepresentable {
     }
 }
 
+/// A page-local recovery copy; never part of sync/export or the committed drawing.
+actor DocumentMarkupDrafts {
+    static let shared = DocumentMarkupDrafts()
+    private static let limit = 32 * 1024 * 1024
+    let directory: URL
+
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "ReaderMarkupDrafts")) {
+        self.directory = directory
+    }
+
+    struct Payload: Codable, Equatable, Sendable {
+        let base: Data
+        let ink: Data?
+    }
+
+    func read(_ key: String, base: Data) throws -> Payload? {
+        let url = directory.appending(path: key)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Self.limit + 1
+        guard size <= Self.limit else { throw DocumentError.large }
+        let entry = try PropertyListDecoder().decode(Payload.self, from: Data(contentsOf: url))
+        return entry.base == base ? entry : nil
+    }
+
+    func write(_ payload: Payload, key: String) throws {
+        try Task.checkCancellation()
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let bytes = try encoder.encode(payload)
+        guard bytes.count <= Self.limit else { throw DocumentError.large }
+        try bytes.write(to: folder.appending(path: key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func remove(_ key: String, base: Data) throws {
+        guard try read(key, base: base) != nil else { return }
+        try FileManager.default.removeItem(at: directory.appending(path: key))
+    }
+
+    nonisolated static func digest(_ data: Data?) -> Data { Data(SHA256.hash(data: data ?? Data())) }
+
+    nonisolated static func key(scope: String, document: String, page: Int, source: Data?) -> String {
+        var bytes = Data("\(scope)|\(document)|\(page)|".utf8)
+        bytes.append(digest(source))
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 private struct PageMarkup: View {
     let block: BoardBlock
     let pdf: PDFDocument?
+    let book: Notebook?
     let finish: (Data?) -> Void
     @State private var canvas = PKCanvasView()
     @State private var tool = 0
@@ -489,37 +550,41 @@ private struct PageMarkup: View {
     @State private var preview: UIImage?
     @State private var size = CGSize.zero
     @State private var failed = false
+    @State private var startingInk: Data?
+    @State private var draftKey: String?
+    @State private var base = Data()
+    @State private var draftTask: Task<Void, Never>?
+    @State private var dirty = false
+    @State private var saving = false
+    @State private var confirmDiscard = false
+    @State private var draftError: String?
+    @AppStorage("fingerDrawing") private var fingerDrawing = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var markupScale: CGFloat { min(1, 4096 / max(1, size.width, size.height)) }
 
     var body: some View {
         NavigationStack {
-            GeometryReader { proxy in
+            Group {
                 if let preview {
-                    let rect = Documents.fit(size, in: proxy.size)
-                    ZStack {
-                        Image(uiImage: preview).resizable()
-                        MarkupCanvas(view: canvas, tool: tool, color: UIColor(color),
-                                     existing: block.markupInk?[block.page], scale: rect.width / size.width)
-                    }
-                    .frame(width: rect.width, height: rect.height)
-                    .clipped()
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                    .clipped()
+                    MarkupCanvas(view: canvas, image: preview, pageSize: size, scale: markupScale,
+                                 tool: tool, color: UIColor(color), existing: startingInk,
+                                 fingerDrawing: fingerDrawing, didEdit: queueDraft)
+                        .allowsHitTesting(!saving)
                 } else if failed {
                     ContentUnavailableView("无法预览此页", systemImage: "exclamationmark.triangle")
                 } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
             .navigationTitle("批注第 \(block.page + 1) 页").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        if dirty { confirmDiscard = true } else { dismiss() }
+                    }.disabled(saving)
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        guard canvas.tag > 0, canvas.bounds.width > 0 else { return }
-                        let scale = size.width / canvas.bounds.width
-                        let drawing = canvas.drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
-                        finish(drawing.strokes.isEmpty ? nil : drawing.dataRepresentation())
-                        dismiss()
-                    }.disabled(preview == nil)
+                    Button("保存") { saveMarkup() }.disabled(preview == nil || saving)
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("撤销", systemImage: "arrow.uturn.backward") { canvas.undoManager?.undo() }
@@ -535,56 +600,222 @@ private struct PageMarkup: View {
             }
         }
         .interactiveDismissDisabled()
+        .confirmationDialog("丢弃未保存的批注？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("丢弃批注", role: .destructive) { discardMarkup() }
+            Button("继续编辑", role: .cancel) {}
+        }
+        .alert("无法处理批注草稿", isPresented: Binding(get: { draftError != nil }, set: { if !$0 { draftError = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(draftError ?? "") }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && dirty && !saving { queueDraft(immediate: true) }
+        }
         .task {
             var clean = block
             clean.mode = "single"
             clean.markupInk = nil
             guard let dimensions = try? Documents.markupSize(block, index: block.page, pdf: pdf),
                   let page = await DocumentRasterizer.shared.image(clean, preferredEdge: 2048) else { failed = true; return }
+            startingInk = block.markupInk?[block.page]
+            if let book {
+                let scope = book.directory.standardizedFileURL.path + "|" + book.id.uuidString
+                let source = block.data ?? Data(block.text.utf8)
+                let documentID = clean.id, pageIndex = clean.page
+                let oldInk = startingInk
+                let (key, fingerprint) = await Task.detached(priority: .userInitiated) {
+                    (DocumentMarkupDrafts.key(scope: scope, document: documentID, page: pageIndex, source: source),
+                     DocumentMarkupDrafts.digest(oldInk))
+                }.value
+                draftKey = key
+                base = fingerprint
+                do {
+                    if let recovered = try await DocumentMarkupDrafts.shared.read(key, base: base) {
+                        if let bytes = recovered.ink { _ = try PKDrawing(data: bytes) }
+                        startingInk = recovered.ink
+                        dirty = true
+                    }
+                } catch { draftError = error.localizedDescription }
+            }
+            guard !Task.isCancelled else { return }
             size = dimensions
             preview = page
         }
+    }
+
+    private func inkOnPage() -> Data? {
+        guard canvas.tag > 0, !canvas.drawing.strokes.isEmpty else { return nil }
+        let scale = 1 / markupScale
+        guard scale.isFinite, scale > 0 else { return nil }
+        return canvas.drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale)).dataRepresentation()
+    }
+
+    private func queueDraft() { queueDraft(immediate: false) }
+
+    private func queueDraft(immediate: Bool) {
+        dirty = true
+        guard !saving, let key = draftKey else { return }
+        draftTask?.cancel()
+        draftTask = Task {
+            do {
+                if !immediate { try await Task.sleep(for: .milliseconds(280)) }
+                let payload = DocumentMarkupDrafts.Payload(base: base, ink: inkOnPage())
+                try await DocumentMarkupDrafts.shared.write(payload, key: key)
+            } catch is CancellationError {} catch { draftError = error.localizedDescription }
+        }
+    }
+
+    private func saveMarkup() {
+        guard canvas.tag > 0, canvas.bounds.width > 0, !saving else { return }
+        guard dirty else { dismiss(); return }
+        saving = true
+        draftTask?.cancel()
+        let ink = inkOnPage()
+        Task {
+            defer { saving = false }
+            do {
+                if let key = draftKey {
+                    // Retain the recovery copy until the notebook revision is visible;
+                    // leaving this view does not prove the parent write succeeded.
+                    try await DocumentMarkupDrafts.shared.write(.init(base: base, ink: ink), key: key)
+                }
+                finish(ink)
+                dismiss()
+            } catch { draftError = error.localizedDescription }
+        }
+    }
+
+    private func discardMarkup() {
+        saving = true
+        draftTask?.cancel()
+        Task {
+            defer { saving = false }
+            do {
+                if let key = draftKey { try await DocumentMarkupDrafts.shared.remove(key, base: base) }
+                dismiss()
+            } catch { draftError = error.localizedDescription }
+        }
+    }
+}
+
+/// Zoom the page container, not the drawing. Native undo can keep snapshots
+/// in a single coordinate space across rotation, pinch, and Split View.
+private final class MarkupScrollView: UIScrollView, UIScrollViewDelegate {
+    let paper = UIView()
+    private var viewport = CGSize.zero
+    private var updatingFit = false
+
+    init(canvas: PKCanvasView, image: UIImage, pageSize: CGSize) {
+        super.init(frame: .zero)
+        delegate = self
+        contentInsetAdjustmentBehavior = .never
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        paper.frame = CGRect(origin: .zero, size: pageSize)
+        paper.clipsToBounds = true
+        contentSize = pageSize
+        addSubview(paper)
+        let preview = UIImageView(image: image)
+        preview.contentMode = .scaleToFill
+        preview.frame = paper.bounds
+        paper.addSubview(preview)
+        canvas.frame = paper.bounds
+        paper.addSubview(canvas)
+        let finger = NSNumber(value: UITouch.TouchType.direct.rawValue)
+        pinchGestureRecognizer?.allowedTouchTypes = [finger]
+        panGestureRecognizer.allowedTouchTypes = [finger]
+    }
+
+    required init?(coder: NSCoder) { fatalError("No storyboard") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !updatingFit, bounds.size != viewport, bounds.width > 0, bounds.height > 0 else { return }
+        let oldMin = minimumZoomScale
+        let ratio = viewport == .zero ? 1 : zoomScale / oldMin
+        viewport = bounds.size
+        let fit = min(bounds.width / paper.bounds.width, bounds.height / paper.bounds.height)
+        guard fit.isFinite, fit > 0 else { return }
+        updatingFit = true
+        maximumZoomScale = max(maximumZoomScale, fit * 6)
+        minimumZoomScale = fit
+        setZoomScale(min(6, max(1, ratio)) * fit, animated: false)
+        maximumZoomScale = fit * 6
+        centerPaper()
+        updatingFit = false
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { paper }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPaper() }
+
+    private func centerPaper() {
+        let x = max(0, (bounds.width - paper.frame.width) / 2)
+        let y = max(0, (bounds.height - paper.frame.height) / 2)
+        let next = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        if contentInset != next { contentInset = next }
     }
 }
 
 private struct MarkupCanvas: UIViewRepresentable {
     let view: PKCanvasView
+    let image: UIImage
+    let pageSize: CGSize
+    let scale: CGFloat
     let tool: Int
     let color: UIColor
     let existing: Data?
-    let scale: CGFloat
+    let fingerDrawing: Bool
+    let didEdit: () -> Void
 
-    func makeUIView(context: Context) -> PKCanvasView {
+    func makeUIView(context: Context) -> MarkupScrollView {
         view.isOpaque = false
         view.backgroundColor = .clear
-        view.drawingPolicy = .anyInput
         view.isScrollEnabled = false
-        return view
+        view.contentInsetAdjustmentBehavior = .never
+        let size = CGSize(width: pageSize.width * scale, height: pageSize.height * scale)
+        let scroll = MarkupScrollView(canvas: view, image: image, pageSize: size)
+        if let existing, let drawing = try? PKDrawing(data: existing) {
+            view.drawing = drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        context.coordinator.lastDrawing = view.drawing
+        view.delegate = context.coordinator
+        view.tag = 1
+        return scroll
     }
-    func updateUIView(_ view: PKCanvasView, context: Context) {
-        guard scale.isFinite, scale > 0 else { return }
+
+    func updateUIView(_ scroll: MarkupScrollView, context: Context) {
+        context.coordinator.didEdit = didEdit
+        let allowsFinger = fingerDrawing || UIDevice.current.userInterfaceIdiom == .phone
+        let policy: PKCanvasViewDrawingPolicy = allowsFinger ? .anyInput : .pencilOnly
+        if view.drawingPolicy != policy { view.drawingPolicy = policy }
+        scroll.panGestureRecognizer.minimumNumberOfTouches = allowsFinger ? 2 : 1
         if tool == 2 {
             if !(view.tool is PKEraserTool) { view.tool = PKEraserTool(.vector) }
         } else {
             let type: PKInkingTool.InkType = tool == 1 ? .marker : .pen
+            let width = max(0.5, (tool == 1 ? 15 : 2.8) * scale)
             let previous = view.tool as? PKInkingTool
-            if previous?.inkType != type || previous?.color != color || previous?.width != (tool == 1 ? 15 : 2.8) {
-                view.tool = PKInkingTool(type, color: color, width: tool == 1 ? 15 : 2.8)
+            if previous?.inkType != type || previous?.color != color || previous?.width != width {
+                view.tool = PKInkingTool(type, color: color, width: width)
             }
         }
-        if context.coordinator.scale == 0 {
-            if let existing, let drawing = try? PKDrawing(data: existing) {
-                view.drawing = drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
-            }
-            view.tag = 1
-        } else if scale != context.coordinator.scale {
-            let ratio = scale / context.coordinator.scale
-            view.drawing = view.drawing.transformed(using: CGAffineTransform(scaleX: ratio, y: ratio))
-        }
-        context.coordinator.scale = scale
     }
-    @MainActor final class Coordinator {
-        var scale: CGFloat = 0
+
+    @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var lastDrawing = PKDrawing()
+        var didEdit: (() -> Void)?
+
+        func canvasViewDidBeginUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: true)
+        }
+        func canvasViewDidEndUsingTool(_ view: PKCanvasView) {
+            LocalWorkScheduler.shared.nativeContact(view, active: false)
+        }
+
+        func canvasViewDrawingDidChange(_ view: PKCanvasView) {
+            guard view.drawing != lastDrawing else { return }
+            lastDrawing = view.drawing
+            didEdit?()
+        }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
 }
@@ -704,10 +935,11 @@ private struct DocumentNavigator: View {
     let book: Notebook?
     let count: Int
     let chapters: [String]
+    let snapshot: URL?
     let jump: (Int, CGRect?) -> Void
     @State private var markedBounds = [Int: CGRect]()
     @AppStorage("readerThumbnails") private var thumbnails = true
-    @State private var summaries = ReaderSummaries()
+    @State private var readerText = NavigatorTextReader()
     @Environment(\.dismiss) private var dismiss
     @State private var filter = 0
     @State private var query = ""
@@ -772,6 +1004,10 @@ private struct DocumentNavigator: View {
             }
             .searchable(text: $query, prompt: "搜索")
             .task(id: query) { await search() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                // Drop only this navigator's derived state, not its onscreen PDFView or thumbnails.
+                Task { await readerText.trim() }
+            }
         }
     }
 
@@ -788,7 +1024,7 @@ private struct DocumentNavigator: View {
             else if chapters.indices.contains(index), !chapters[index].hasPrefix("\u{2}") {
                 Text(String(chapters[index].prefix(90))).foregroundStyle(.secondary).lineLimit(1)
             } else if block.kind == .pdf {
-                PageSummary(source: summaries, bytes: block.data, index: index)
+                PageSummary(source: readerText, snapshot: snapshot, bytes: block.data, index: index)
             }
             Spacer()
             if block.markupInk?[index] != nil { Image(systemName: "pencil.tip") }
@@ -815,53 +1051,102 @@ private struct DocumentNavigator: View {
                 if marked.insert(page).inserted { markedBounds[page] = bounds }
             }
         }
-        let annotations = marked
-        let text = chapters
-        let count = count
-        let task = Task.detached(priority: .userInitiated) { () -> [Int] in
-            let document = source.kind == .pdf ? try? Documents.document(source.data) : nil
-            var results: [Int] = []
-            for index in 0..<count {
-                if Task.isCancelled { return [] }
-                let found = autoreleasepool {
-                    let content = text.indices.contains(index) ? text[index] : document?.page(at: index)?.string ?? ""
-                    return content.localizedStandardContains(term) ||
-                        source.notes[index]?.localizedStandardContains(term) == true ||
-                        source.chapterNames?[index]?.localizedStandardContains(term) == true
-                }
-                if found || annotations.contains(index) { results.append(index) }
-            }
-            return results
-        }
-        let results = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let results = await readerText.matches(term, count: count, pdf: source.kind == .pdf,
+                                               snapshot: snapshot, bytes: source.data, chapters: chapters,
+                                               notes: source.notes, titles: source.chapterNames ?? [:], marked: marked)
         if !Task.isCancelled { hits = results; searching = false }
     }
 }
 
-// One short-lived document for text previews. PDFKit views never share their
-// mutable PDFDocument with the background reader.
-private actor ReaderSummaries {
+// Text summaries and searches share one background parser while this navigator is open.
+// PDFView keeps a separate PDFDocument on its own executor. No full-page text is retained here.
+private actor NavigatorTextReader {
     private var document: PDFDocument?
-    private var values = [Int: String]()
-    func summary(_ index: Int, bytes: Data?) -> String {
-        if let value = values[index] { return value }
+    private var summaries = [Int: String]()
+    private var searches = 0
+    private var trimAfterSearch = false
+    private var lastRead = ContinuousClock.now
+    private var idleRelease: Task<Void, Never>?
+
+    private func releaseWhenIdle() {
+        guard document != nil, searches == 0 else { return }
+        lastRead = .now
+        let stamp = lastRead
+        idleRelease?.cancel()
+        idleRelease = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            await self?.releaseIfCurrent(stamp)
+        }
+    }
+
+    private func releaseIfCurrent(_ stamp: ContinuousClock.Instant) {
+        guard stamp == lastRead, searches == 0 else { return }
+        document = nil
+        idleRelease = nil
+    }
+
+    private func open(_ snapshot: URL?, _ bytes: Data?) -> PDFDocument? {
+        if document == nil { document = try? Documents.readerPDF(snapshot: snapshot, fallback: bytes) }
+        return document
+    }
+
+    func trim() {
+        idleRelease?.cancel()
+        idleRelease = nil
+        summaries.removeAll()
+        if searches == 0 { document = nil }
+        else { trimAfterSearch = true }
+    }
+
+    func summary(_ index: Int, snapshot: URL?, bytes: Data?) -> String {
+        if let value = summaries[index] { return value }
         guard !Task.isCancelled else { return "" }
-        if document == nil { document = try? Documents.document(bytes) }
-        let value = String((document?.page(at: index)?.string ?? "").prefix(90))
-        values[index] = value
+        let value = autoreleasepool {
+            String((open(snapshot, bytes)?.page(at: index)?.string ?? "").prefix(90))
+        }
+        summaries[index] = value
+        releaseWhenIdle()
         return value
+    }
+
+    func matches(_ term: String, count: Int, pdf: Bool, snapshot: URL?, bytes: Data?, chapters: [String],
+                 notes: [Int: String], titles: [Int: String], marked: Set<Int>) async -> [Int] {
+        guard !Task.isCancelled else { return [] }
+        searches += 1
+        defer {
+            searches -= 1
+            if searches == 0 {
+                if trimAfterSearch { trimAfterSearch = false; document = nil }
+                else { releaseWhenIdle() }
+            }
+        }
+        let reader = pdf ? open(snapshot, bytes) : nil
+        var found = [Int]()
+        for index in 0..<count {
+            guard !Task.isCancelled else { return [] }
+            let hit = autoreleasepool {
+                let content = chapters.indices.contains(index) ? chapters[index] : reader?.page(at: index)?.string ?? ""
+                return content.localizedStandardContains(term) || notes[index]?.localizedStandardContains(term) == true ||
+                    titles[index]?.localizedStandardContains(term) == true || marked.contains(index)
+            }
+            if hit { found.append(index) }
+            // Let visible text rows and newer queries run between short batches.
+            if index % 4 == 3 { await Task.yield() }
+        }
+        return found
     }
 }
 
 private struct PageSummary: View {
-    let source: ReaderSummaries
+    let source: NavigatorTextReader
+    let snapshot: URL?
     let bytes: Data?
     let index: Int
     @State private var value = ""
     var body: some View {
         Text(value).foregroundStyle(.secondary).lineLimit(1)
             .task(id: index) {
-                let text = await source.summary(index, bytes: bytes)
+                let text = await source.summary(index, snapshot: snapshot, bytes: bytes)
                 if !Task.isCancelled { value = text }
             }
     }

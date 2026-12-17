@@ -1,6 +1,7 @@
 import {openDiagnostics} from "./ios-diagnostics.mjs";
 import {openRenderPerformance} from './render-performance.mjs';
 import {reportPath} from '../shared/report-shape.mjs';
+import {openAppleIdentity} from './apple-identity.mjs';
 import {googleAuth} from './google.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createPrivateKey, randomBytes, scrypt, sign, timingSafeEqual } from 'node:crypto';
@@ -21,7 +22,7 @@ async function body(req,limit){
   for await(const chunk of req){size+=chunk.length;if(size>limit)throw fail(413,'内容过大');chunks.push(chunk);}
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw fail(400,'请求格式无效');}
 }
-export function openAccess({filename,credentials,origin,google,googleRequest}){
+export function openAccess({filename,credentials,origin,google,googleRequest,apple,appleRequest}){
   const privateKey=createPrivateKey({key:credentials.key,format:'jwk'});
   const admin=credentials.admin;
   const googleAdminEmail=credentials.googleAdminEmail?.trim().toLowerCase();
@@ -36,6 +37,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     CREATE INDEX IF NOT EXISTS journal_rev ON journal(rev);`);
   const renderPerformance=openRenderPerformance(db,origin);
   const diagnostics=openDiagnostics(db);
+  const appleIdentity=openAppleIdentity(db,apple,appleRequest);
   const revision=db.prepare('SELECT coalesce(max(rev),0) AS rev FROM journal');
   const seed=db.prepare('INSERT OR IGNORE INTO journal VALUES(?,?,?,0)');
   db.exec('BEGIN IMMEDIATE');
@@ -96,6 +98,16 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(path===reportPath)return renderPerformance.handle(req,res,url,requireSession);
     if(req.method!=='GET' && req.headers.origin!==origin)throw fail(403,'请从画布发起请求');
     const reply=value=>res.end(JSON.stringify(value));
+    if(path.startsWith('/write/api/auth/apple/native/')){
+      const action=path.slice('/write/api/auth/apple/native/'.length);
+      if(action==='capability' && req.method==='GET')return reply({available:!!appleIdentity});
+      if(!appleIdentity)throw fail(503,'Apple 登录暂不可用。');
+      if(req.method!=='POST')throw fail(405,'请求方法无效');
+      if(action==='challenge')return reply(appleIdentity.challenge(await body(req,1024),req.headers['x-real-ip'] || req.socket.remoteAddress));
+      if(action==='status' || action==='logout')return reply(appleIdentity.receipt(await body(req,1024),action==='logout'));
+      if(action==='complete')return reply(await appleIdentity.complete(await body(req,24*1024)));
+      throw fail(404,'找不到接口');
+    }
     if(path==="/write/api/ios/diagnostics"){
       const receipt=await diagnostics.submit(req,body);
       res.statusCode=201;
@@ -105,6 +117,12 @@ export function openAccess({filename,credentials,origin,google,googleRequest}){
     if(path==='/write/api/auth/google/ios' && req.method==='GET' && auth)return auth.beginNative(req,res,url);
     if(path==='/write/api/auth/google/ios' && req.method==='POST' && auth)
       return reply(describe(auth.completeNative(req,res,await body(req,1024))));
+    if(path==='/write/api/account/delete' && auth){
+      if(req.method!=='POST')throw fail(405,'请求方法无效');
+      // Native proof is self-contained and bound to the verified subject.
+      // Cookie output is intentionally omitted: the client clears its own session.
+      return reply(auth.completeDelete(await body(req,1024)));
+    }
     if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
       const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
     }

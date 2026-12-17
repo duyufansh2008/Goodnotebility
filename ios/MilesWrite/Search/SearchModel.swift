@@ -39,6 +39,7 @@ enum SearchModel: String, CaseIterable {
 struct SearchTransfer: Sendable {
     enum Phase: String, Sendable {
         case checking = "正在检查本机模型"
+        case managedDownload = "正在从 Apple 下载识别文件"
         case downloading = "正在下载识别文件"
         case verifying = "正在校验识别文件"
         case loading = "正在加载本机模型"
@@ -103,8 +104,10 @@ struct SearchTransferView: View {
 
 enum SearchModelError: LocalizedError {
     case integrity, invalid, unavailable, changed
+    case chooseSource(appleAvailable: Bool)
     var errorDescription: String? {
         switch self {
+        case .chooseSource: return searchText("此识别模型尚未安装。请选择下载来源，笔记仍可离线使用。")
         case .changed: return searchText("画板或识别模型已更新，请重试。")
         case .integrity: return searchText("识别文件校验失败。请重新下载。")
         case .invalid: return searchText("模型输出与字典不匹配，请重新加载。")
@@ -216,12 +219,24 @@ struct SearchAsset {
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
     }
 
-    static func download(_ model: SearchModel, recognitionOnly: Bool = false, progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
+    static func download(_ model: SearchModel, recognitionOnly: Bool = false, source: OCRAssetSource = .automatic,
+                         progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard model != .vision else { return }
         progress(SearchTransfer(phase: .checking))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let assets = suite(model).enumerated().compactMap { recognitionOnly && $0.offset == 1 ? nil : $0.element }
         let files = try assets.filter { try !$0.verified($0.url) }
+        guard !files.isEmpty else { return }
+        switch source {
+        case .apple:
+            try await OCRManagedPacks.shared.install(files, progress: progress)
+            return
+        case .automatic where OCRPackCatalog.requested:
+            let catalog = OCRPackCatalog.current
+            let available = files.allSatisfy { catalog?.version(for: $0) != nil }
+            throw SearchModelError.chooseSource(appleAvailable: available)
+        case .automatic, .existing: break
+        }
         var total = files.reduce(0) { $0 + ($1.upstream?.bytes ?? $1.bytes) }
         var base = 0
         for file in files {
@@ -348,8 +363,19 @@ final class DocumentOCR: ObservableObject {
     @Published private(set) var ready = false
     @Published var retry = 0
     private var request = UUID()
+    @Published private(set) var appleChoice: Bool?
+    private var selection: (source: OCRAssetSource, model: SearchModel, images: Bool)?
+
+    func choose(_ source: OCRAssetSource) {
+        guard let appleChoice, source == .existing || (source == .apple && appleChoice) else { return }
+        selection = (source, InkOptions.model, InkOptions.images)
+        self.appleChoice = nil
+        retry += 1
+    }
 
     func stop() {
+        selection = nil
+        appleChoice = nil
         request = UUID()
         transfer = nil
         ready = false
@@ -361,6 +387,11 @@ final class DocumentOCR: ObservableObject {
     }
 
     func start() async {
+        let target = InkOptions.model, images = InkOptions.images
+        let choice = selection
+        let source: OCRAssetSource = choice?.model == target && choice?.images == images ? (choice?.source ?? .automatic) : .automatic
+        selection = nil
+        appleChoice = nil
         let id = UUID()
         request = id
         ready = false
@@ -368,7 +399,7 @@ final class DocumentOCR: ObservableObject {
         transfer = SearchTransfer(phase: .checking)
         defer { if id == request { transfer = nil } }
         do {
-            try await BoardSearchIndex.shared.prepare(InkOptions.model) { value in
+            try await BoardSearchIndex.shared.prepare(target, source: source, includesImages: images) { value in
                 Task { @MainActor in
                     if self.request == id && self.transfer != nil { self.transfer = value }
                 }
@@ -376,7 +407,13 @@ final class DocumentOCR: ObservableObject {
             try Task.checkCancellation()
             if id == request { ready = true }
         } catch {
-            if id == request && !Task.isCancelled { self.error = error.localizedDescription }
+            guard id == request && !Task.isCancelled else { return }
+            if let error = error as? SearchModelError, case let .chooseSource(available) = error {
+                appleChoice = available
+            } else if source == .apple {
+                appleChoice = true
+            }
+            self.error = error.localizedDescription
         }
     }
 }
@@ -402,7 +439,12 @@ struct DocumentOCRStatus: View {
             if let transfer = model.transfer { SearchTransferView(transfer: transfer) }
             if let issue = model.error {
                 Text(issue).foregroundStyle(.secondary)
-                Button(searchText("重新加载")) { model.retry += 1 }
+                if let apple = model.appleChoice {
+                    if apple { Button(searchText("从 Apple 下载")) { model.choose(.apple) } }
+                    Button(searchText("从原模型来源下载")) { model.choose(.existing) }
+                } else {
+                    Button(searchText("重新加载")) { model.retry += 1 }
+                }
             }
         }.font(.subheadline)
     }
@@ -421,12 +463,7 @@ struct LocalSearchMaintenance: ViewModifier {
     @AppStorage("inkInterval") private var interval = 30
     @AppStorage("inkPackRevision") private var packs = ""
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
-    private static var systemRestricted: Bool {
-        let info = ProcessInfo.processInfo
-        return info.isLowPowerModeEnabled || [.critical, .serious].contains(info.thermalState)
-    }
-    @State private var restricted = Self.systemRestricted
-
+    @State private var attemptedRetry = 0
     private struct Request: Equatable {
         let enabled, active, suspended, coreML: Bool
         let retry: Int
@@ -435,18 +472,10 @@ struct LocalSearchMaintenance: ViewModifier {
 
     func body(content: Content) -> some View {
         let request = Request(enabled: enabled || images, active: phase == .active && !locked,
-                              suspended: lowPower || restricted || scheduler.busy, coreML: coreML, retry: model.retry,
+                              suspended: lowPower || scheduler.systemRestricted || scheduler.busy, coreML: coreML, retry: model.retry,
                               mode: mode + (enabled ? "-ink" : ""), images: images, interval: interval, packs: packs)
         content
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                scheduler.memoryWarning()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                restricted = Self.systemRestricted
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
-                restricted = Self.systemRestricted
-            }
+            .onChange(of: lowPower) { _, _ in scheduler.loadChanged() }
             .onChange(of: enabled || images) { _, on in
                 if !on {
                     model.stop()
@@ -466,6 +495,13 @@ struct LocalSearchMaintenance: ViewModifier {
                     await BoardSearchIndex.shared.retireEngine()
                     return
                 }
+                // Native Vision has no engine to warm. Explicit retry/reconfigure
+                // keeps the existing engine safety checks, not the speculative gate.
+                if request.retry == attemptedRetry && InkOptions.model != .vision {
+                    do { try await scheduler.checkpoint(.prefetch) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                attemptedRetry = request.retry
                 await model.start()
             }
             .task(id: Job(request: request, books: books, ready: model.ready || model.error != nil), priority: .utility) {

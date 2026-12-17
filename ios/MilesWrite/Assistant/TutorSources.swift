@@ -5,6 +5,14 @@ import UIKit
 /// The directory is scoped to the open board. Search runs on the device.
 /// The model sees transient references and page hints, never a storage key or an index.
 enum TutorSources {
+    // Unknown viewport means there is no safe way to exclude any of its PDF blocks.
+    static func permitsCanvasCapture(_ blocks: [BoardBlock], in viewport: CGRect?) -> Bool {
+        !blocks.contains { block in
+            block.kind == .pdf && (viewport.map { $0.intersects(block.canvasBounds) } ?? true) &&
+                (try? Documents.extractionPDF(block.data)) == nil
+        }
+    }
+
     static func displayName(_ item: BoardBlock) -> String {
         if !item.title.tutorTrim.isEmpty && TutorWorkspace.safe(item.title) { return item.title.tutorLimit(255) }
         if item.kind == .text { return String(localized: "文字") }
@@ -100,7 +108,7 @@ enum TutorSources {
         var pdf: PDFDocument?
         var text: String?
         if item.kind == .pdf {
-            let document = try Documents.document(item.data)
+            let document = try Documents.extractionPDF(item.data)
             guard let selected = document.page(at: copy.page) else { throw DocumentError.pdf }
             if let content = selected.string?.tutorTrim, !content.isEmpty {
                 guard TutorWorkspace.safe(content) else { throw TutorError("资料已改变，请重新提问") }
@@ -231,31 +239,40 @@ private actor TutorPageSearch {
         }
         switch file.kind {
         case .pdf:
-            let pdf = try Documents.document(file.data)
-            var blanks = [Int]()
+            let pdf = try Documents.extractionPDF(file.data)
+            var scans = [Int]()
             for i in 0..<pdf.pageCount {
                 if i.isMultiple(of: 16) { try await yieldToInput() }
                 try Task.checkCancellation()
                 autoreleasepool {
-                    let text = pdf.page(at: i)?.string?.tutorTrim ?? ""
-                    if text.isEmpty { blanks.append(i) }
-                    else { consider(text, page: i + 1) }
+                    guard let page = pdf.page(at: i) else { return }
+                    let text = page.string?.tutorTrim ?? ""
+                    if !text.isEmpty { consider(text, page: i + 1) }
+                    if recognize && Documents.needsPDFPageOCR(page) { scans.append(i) }
+                    else if text.isEmpty { scanned = true }
                 }
             }
             // Native scanned pages have no text layer. Use installed Vision only with explicit
             // recognition permission, and stop early once there are enough matching pages.
-            scanned = !blanks.isEmpty
+            scanned = scanned || !scans.isEmpty
             if recognize && !matches.contains(where: { $0.score >= 100 }) {
-                for i in blanks {
+                for i in scans {
                     do { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
                     catch { try Task.checkCancellation(); break }
                     guard (try? SearchModel.checkPower()) != nil else { break }
                     let text = autoreleasepool { () -> String? in
                         guard let page = pdf.page(at: i),
                               let image = page.thumbnail(of: CGSize(width: 1000, height: 1320), for: .cropBox).cgImage else { return nil }
-                        return try? BoardSearchIndex.tutorText(image)
+                        return try? BoardSearchIndex.tutorText(image, separator: "\n")
                     }
-                    if let text { consider(text, page: i + 1) }
+                    if let text {
+                        let embedded = BoardSearchIndex.fold(pdf.page(at: i)?.string ?? "")
+                        let novel = text.components(separatedBy: .newlines).filter {
+                            let line = BoardSearchIndex.fold($0)
+                            return !line.isEmpty && !embedded.contains(line)
+                        }.joined(separator: "\n")
+                        consider(novel, page: i + 1)
+                    }
                     if matches.filter({ $0.score >= 100 }).count >= 2 { break }
                 }
             }

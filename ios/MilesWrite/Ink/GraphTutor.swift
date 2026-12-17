@@ -10,36 +10,28 @@ struct GraphLaunch: Identifiable {
     var prompt = ""
     var assistant = false
     var initial: MathGraph?
+    var sourceLayer: UUID?
 }
 
 enum GraphTutor {
     static func requestsGraph(_ text: String, continuing: Bool) -> Bool {
-        let s = text.lowercased().filter { !$0.isWhitespace }
-            .replacingOccurrences(of: "画布", with: "").replacingOccurrences(of: "畫布", with: "")
-        guard s.utf16.count < 500, !s.contains("不要画"), !s.contains("不要畫"),
-            !["别画", "別畫", "不用画", "不用畫", "不要作图", "不要作圖", "不要拉直", "别拉直", "別拉直",
-              "don'tdraw", "donotdraw", "don'tplot", "donotplot", "don'tstraighten", "donotstraighten"]
-                .contains(where: s.contains)
-        else { return false }
-        let action = ["画", "畫", "绘制", "繪製", "作图", "作圖", "plot", "draw", "graphof", "生成", "标准化", "標準化",
-                      "整理草图", "整理草圖", "拉直", "校直", "规整", "規整", "straighten"]
-        if s.contains("整理") && (s.contains("草图") || s.contains("草圖")) { return true }
-        let subject = [
-            "函数", "函數", "坐标", "座標", "供需", "供给", "供給", "需求", "抛物线", "拋物線", "经济学", "經濟學",
-            "曲线", "曲線", "草图", "草圖", "直线", "直線", "图像", "圖像", "y=", "f(x)", "x=", "y＝", "sin(", "cos(",
-            "圆", "圓", "线段", "線段", "三角形", "折线", "折線", "画直", "畫直", "拉直", "校直",
-            "supply", "demand", "function", "parabola", "sketch", "curve", "axes", "equilibrium",
-            "circle", "ellipse", "triangle", "line",
-        ]
-        if action.contains(where: s.contains) && subject.contains(where: s.contains) { return true }
-        return continuing
-            && ["平移", "右移", "左移", "上移", "下移", "改成", "再加", "增加一条", "修改图", "修改圖", "shift", "addacurve"].contains(
-                where: s.contains)
+        TutorIntent(text, continuing: continuing).route == .graph
     }
 
-    static func editPrompt(_ question: String) throws -> String {
-        try TutorPrompts.text("graphEdit") + "\n" + TutorPrompts.text("student") + question
+    /// A local, checked route for an exact equation if a provider returns prose.
+    /// Never guess how to transform a previous graph or transcribe an image.
+    static func literal(_ question: String) -> String? {
+        let raw = question.lowercased().replacingOccurrences(of:" ",with:"")
+            .replacingOccurrences(of:"²",with:"^2").replacingOccurrences(of:"³",with:"^3")
+            .replacingOccurrences(of:"＝",with:"=").replacingOccurrences(of:"−",with:"-")
+        guard raw.count <= 128, let prefix = raw.range(of:#"^(?:请|請)?(?:帮我|幫我|给我|給我)?(?:画出|畫出|画|畫|绘制|繪製|plot|draw|graph)(?:函数|函數)?"#,options:.regularExpression) else { return nil }
+        let expression = String(raw[prefix.upperBound...]).trimmingCharacters(in:CharacterSet(charactersIn:"。！？!?"))
+        guard expression.hasPrefix("y=") || expression.hasPrefix("f(x)=") || expression.hasPrefix("x="),
+              (try? GraphRule(expression)) != nil,
+              let data = try? JSONSerialization.data(withJSONObject:["series":[["equation":expression]]]) else { return nil }
+        return String(decoding:data,as:UTF8.self)
     }
+
     static func context(_ graph: MathGraph) -> String {
         graph.tutorPayload().text
     }
@@ -49,20 +41,18 @@ enum GraphTutor {
         prompt: String, history: [[String: String]], explain: Bool
     ) async throws -> String {
         let route = try TutorRoute(account: account)
-        let full = try explain
-            ? TutorPrompts.text("graphExplain") + "\n" + TutorPrompts.text("student") + prompt
-            : editPrompt(prompt)
-        guard full.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
+        guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
         var body: TutorJSON = [
-            "question": full,
+            "question": prompt, "nativeTutor": 2, "intent": explain ? "explain" : "graph",
             "language": Tutor.language, "history": Array(history.suffix(6)), "protocol": "chatkit",
-            "threadId": UUID().uuidString.lowercased(), "pages": [String](), "canvasActions": false,
+            "threadId": UUID().uuidString.lowercased(), "pages": [String](), "canvasActions": true,
             "study": context(graph),
         ]
         if let image { body["image"] = try await Tutor.encodedCapture(image) } else { body["textOnly"] = true }
-        if route.personal != nil { body["graphRequest"] = true }
         let reply = try await Tutor.stream(account: account, route: route, body: body) { _ in }
         try route.check(account)
+        if !explain, let spec = reply.proposal?["graph"] as? String { return spec }
+        if !explain, reply.proposal == nil, let exact = literal(prompt) { return exact }
         guard reply.proposal == nil else { throw TutorError("请重试，助教未返回可编辑图形。") }
         return reply.answer
     }
@@ -388,10 +378,26 @@ enum OfflineGraph {
             throw GraphError("请补充直线的斜率或另一个点。")
         }
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), case .available = SystemLanguageModel.default.availability,
-           SystemLanguageModel.default.supportsLocale(Locale.current) {
+        if #available(iOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            switch model.availability {
+            case .available: break
+            case .unavailable(.modelNotReady):
+                throw GraphError("本机语言模型仍在准备。现在可直接输入公式，每行一条。")
+            case .unavailable(.appleIntelligenceNotEnabled):
+                throw GraphError("请在系统设置中启用 Apple Intelligence，或直接输入公式。")
+            case .unavailable(.deviceNotEligible):
+                throw GraphError("这台设备不支持本机语言模型。可直接输入公式，每行一条。")
+            case .unavailable:
+                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+            @unknown default:
+                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+            }
+            guard model.supportsLocale(Locale.current) else {
+                throw GraphError("本机语言模型不支持当前语言。可直接输入公式，每行一条。")
+            }
             let instructions = try TutorPrompts.joined(["offlineGraph", "formatLanguage"])
-            let session = LanguageModelSession(instructions: instructions)
+            let session = LanguageModelSession(model: model, instructions: instructions)
             let intent: LocalGraphIntent
             do {
                 intent = try await session.respond(to: source, generating: LocalGraphIntent.self).content
@@ -399,7 +405,7 @@ enum OfflineGraph {
                 throw CancellationError()
             } catch {
                 try Task.checkCancellation()
-                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+                throw GraphError("本机模型未能理解这次作图要求，请简化文字或直接输入公式。")
             }
             try Task.checkCancellation()
             guard intent.clarification.isEmpty else { throw GraphError(String(intent.clarification.prefix(240))) }

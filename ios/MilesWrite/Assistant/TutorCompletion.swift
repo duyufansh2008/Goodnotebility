@@ -31,17 +31,27 @@ enum TutorPrompts {
         try keys.map { try text($0, language: language) }.joined(separator: "\n")
     }
 
+    private static func localizedSchema(_ schema: Any, field: String? = nil, language: String?) throws -> Any {
+        if let list = schema as? [Any] {
+            return try list.map { try localizedSchema($0, language: language) }
+        }
+        guard let original = schema as? TutorJSON else { return schema }
+        var result = original
+        for (key, value) in original {
+            if key == "description", let field {
+                result[key] = try text(field == "place" ? "tool.place" : "field." + field, language: language)
+            } else {
+                result[key] = try localizedSchema(value, field: key, language: language)
+            }
+        }
+        return result
+    }
+
     static func localizedTool(_ tool: TutorJSON, language: String?) throws -> TutorJSON {
         guard var function = tool["function"] as? TutorJSON, let name = function["name"] as? String,
-              var parameters = function["parameters"] as? TutorJSON,
-              var properties = parameters["properties"] as? TutorJSON else { throw TutorError() }
+              let parameters = function["parameters"] as? TutorJSON else { throw TutorError() }
         function["description"] = try text("tool." + name, language: language)
-        if var place = properties["place"] as? TutorJSON {
-            place["description"] = try text("tool.place", language: language)
-            properties["place"] = place
-            parameters["properties"] = properties
-            function["parameters"] = parameters
-        }
+        function["parameters"] = try localizedSchema(parameters, language: language)
         var result = tool
         result["function"] = function
         return result
@@ -58,8 +68,38 @@ struct TutorCompletion {
               let data = try? JSONSerialization.jsonObject(with: bytes) as? TutorJSON else { return [:] }
         return data
     }()
+    static func guidance(_ body: TutorJSON) throws -> String {
+        let intent = body["intent"] as? String ?? "auto"
+        var keys = ["native.core"]
+        if let mode = body["tutorMode"] as? String,
+           ["逐步板书","引导思考","只给提示","快速回答","深度讲解","课堂学习","批改","考试复习","整理笔记"].contains(mode) {
+            keys.append("mode." + mode)
+        }
+        if let subject = body["tutorSubject"] as? String, ["economics","physics","chemistry","math"].contains(subject) {
+            keys.append("subject." + subject)
+        }
+        if intent == "explain" { keys.append("native.explain") }
+        else {
+            keys += ["native.tools", "native.graph"]
+            if intent == "graph" { keys.append("native.graphCall") }
+            if intent == "plan" { keys.append("native.planCall") }
+        }
+        if body["study"] != nil { keys.append("study") }
+        if body["collect"] as? Bool == true { keys.append("native.intake") }
+        if body["interactive"] as? Bool == true { keys.append("interactive") }
+        if body["retryTools"] as? Bool == true { keys.append("native.retry") }
+        keys += ["native.customContext", "language"]
+        return try TutorPrompts.joined(keys, language: body["language"] as? String)
+    }
+
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
-        guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 8 else { throw TutorError() }
+        guard var definitions = contract["tools"] as? [TutorJSON], !definitions.isEmpty else { throw TutorError() }
+        let native = body["nativeTutor"] as? Int == 2
+        let intent = body["intent"] as? String ?? "auto"
+        if native {
+            guard let extra = contract["nativeTools"] as? [TutorJSON] else { throw TutorError() }
+            definitions += extra
+        }
         let board = body["board"] as? TutorJSON
         let items = board?["items"] as? [TutorJSON] ?? []
         let reads = board?["reads"] as? [TutorJSON] ?? []
@@ -74,7 +114,14 @@ struct TutorCompletion {
             if count > 0 && item["kind"] as? String != "recording" { edit = true }
         }
         return try definitions.filter { definition in
-            switch (definition["function"] as? TutorJSON)?["name"] as? String {
+            guard let name = (definition["function"] as? TutorJSON)?["name"] as? String else { return false }
+            if native, body["retryTools"] as? Bool == true, ["graph","plan"].contains(intent) {
+                return name == (intent == "graph" ? "plot_graph" : "canvas_plan")
+            }
+            if native && intent != "auto" && !["search","inspect","read_pages"].contains(name) {
+                return (name == "plot_graph" && intent == "graph") || (name == "canvas_plan" && intent == "plan")
+            }
+            switch name {
             case "read_pages": return adaptive && inspect && items.contains { ["pdf", "word", "presentation", "epub", "recording"].contains($0["kind"] as? String ?? "") }
             case "search": return inspect && board?["canSearch"] as? Bool == true
             case "inspect": return inspect

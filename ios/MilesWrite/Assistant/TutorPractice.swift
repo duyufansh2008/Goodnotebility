@@ -78,7 +78,7 @@ extension TutorFocus {
 
 struct TutorPracticeBar: View {
     @Binding var focus: TutorFocus?
-    let snapshot: () -> UIImage
+    let snapshot: () -> UIImage?
     let drawing: () -> PKDrawing
     let viewport: () -> CGRect?
     let changed: () -> Void
@@ -194,7 +194,7 @@ private struct TutorFormulaCheck: View {
 
 private struct TutorRegionReview: View {
     let original: TutorFocus
-    let snapshot: () -> UIImage
+    let snapshot: () -> UIImage?
     let drawing: () -> PKDrawing
     let viewport: () -> CGRect?
     let redo: Bool

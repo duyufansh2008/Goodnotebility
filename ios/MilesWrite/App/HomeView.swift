@@ -12,6 +12,9 @@ extension WritingDesk {
                 }, create: {
                     try create(.notebook(), Board.noteTitle())
                     showLibrary = false
+                }, createWhiteboard: {
+                    try create(Board())
+                    showLibrary = false
                 }, remove: { item in
                     guard !account.workspaceLocked, !item.archived else { throw CloudFailure.identity }
                     if item.id == book.id && !saveCurrent() { throw CocoaError(.fileWriteUnknown) }
@@ -164,18 +167,28 @@ private struct PublicHome: View {
     }
 
     @ViewBuilder private var accessButtons: some View {
-        Button {
-            Task {
-                await account.perform { try await account.google() }
-                if !account.subject.isEmpty { back() }
+        if account.offersSignIn {
+            if account.appleAvailable {
+                NativeAppleButton { window in
+                    Task {
+                        await account.perform { try await account.apple(anchor: window) }
+                        if account.usesApple, !account.workspaceLocked { back() }
+                    }
+                }.frame(width: 207, height: 48).disabled(account.working).accessibilityIdentifier("home-apple")
             }
-        } label: {
-            if account.working { ProgressView().frame(width: 165, height: 48) }
-            else { pill(copy.google, primary: true) }
+            Button {
+                Task {
+                    await account.perform { try await account.google() }
+                    if !account.subject.isEmpty { back() }
+                }
+            } label: {
+                if account.working { ProgressView().frame(width: 165, height: 48) }
+                else { pill(copy.google, primary: true) }
+            }
+            .accessibilityIdentifier("home-google")
+            .disabled(account.working)
         }
-        .accessibilityIdentifier("home-google")
-        .disabled(account.working)
-        Button(action: start) { pill(copy.tryWriting, primary: false) }
+        Button(action: start) { pill(copy.tryWriting, primary: !account.offersSignIn) }
             .accessibilityIdentifier("home-start")
             .disabled(account.working)
     }
@@ -215,8 +228,10 @@ private struct PublicHome: View {
             .padding(.bottom, pad)
             Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
-                Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                if account.offersSignIn {
+                    Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
+                    Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
+                }
                 Text(copy.tutorTitle).font(.system(size: 18, weight: .semibold))
                 Text(copy.tutorUse).lineSpacing(6).foregroundStyle(muted)
             }.font(.system(size: 16)).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)
@@ -548,6 +563,7 @@ private struct PersonalShelf: View {
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
     let create: () throws -> Void
+    let createWhiteboard: () throws -> Void
     let remove: (Notebook) throws -> Void
     let intro: () -> Void
     let settings: (Bool) -> Void
@@ -560,8 +576,10 @@ private struct PersonalShelf: View {
     @State private var categorizing: Notebook?
     @State private var categoryName = ""
     @State private var failure: String?
+    @State private var localNotesAvailable = false
     private let copy = HomeCopy.active
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var shelfPhase
     @Environment(\.dynamicTypeSize) private var typeSize
     private let buttonBlue = Color(UIColor(inkHex: "#155fc5"))
     private var accent: Color { adaptive("#155fc5", "#9ec3ff") }
@@ -608,6 +626,9 @@ private struct PersonalShelf: View {
         .buttonStyle(.plain)
         .foregroundStyle(adaptive("#172437", "#edf3ff"))
         .background(adaptive("#f6f7fa", "#1c2128").ignoresSafeArea())
+        .task(id: library.workspace) {
+            localNotesAvailable = account.inAccountWorkspace && (try? library.guestCandidates().isEmpty) == false
+        }
         .onChange(of: library.books) { _, books in
             if let filter, library.categories.isEmpty || !books.contains(where: { !$0.archived && ($0.category ?? "") == filter }) {
                 self.filter = nil
@@ -655,25 +676,45 @@ private struct PersonalShelf: View {
                     .font(compact ? .title.bold() : .largeTitle.bold())
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
                 Button(action: newBook) {
                     HStack(spacing: 7) {
                         DeskIcon("plus", size: 20)
-                        Text(copy.create).font(.subheadline.weight(.semibold))
+                        Text("新建笔记本").font(.subheadline.weight(.semibold))
                     }
                     .padding(.horizontal, compact ? 14 : 20).padding(.vertical, 6)
                     .frame(minHeight: 44).foregroundStyle(.white).background(buttonBlue, in: Capsule())
                 }.layoutPriority(1).accessibilityIdentifier("library-create")
+                    Menu {
+                        Button("新建无限白板", systemImage: "rectangle.on.easel") {
+                            do { try createWhiteboard() } catch { failure = error.localizedDescription }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).deskMaterial()
+                    }.accessibilityLabel("更多新建选项")
+                }
             }
             Button { settings(true) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
-                    Text(account.backupMessage.isEmpty ? workspaceLabel : account.backupMessage)
-                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(workspaceLabel)
+                        if !account.backupMessage.isEmpty {
+                            Text(account.backupMessage).font(.footnote)
+                        }
+                    }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "chevron.right").font(.caption2)
                 }
                 .font(.subheadline).foregroundStyle(muted)
                 .frame(minHeight: 44).contentShape(Rectangle())
             }.accessibilityIdentifier("library-account")
+            if account.inAccountWorkspace && !account.workspaceLocked && localNotesAvailable {
+                Button("查看本机笔记", systemImage: "iphone") {
+                    do { try account.changeWorkspace(guest: true) }
+                    catch { failure = error.localizedDescription }
+                }.buttonStyle(.bordered).frame(minHeight: 44)
+                 .accessibilityHint("切换到本机笔记，不会上传")
+            }
         }
     }
 
@@ -745,6 +786,7 @@ private struct PersonalShelf: View {
 
     private var workspaceLabel: String {
         if account.subject.isEmpty { return copy.local }
+        if account.usesApple && !account.visitingGuest { return String(localized: "Apple 账户") }
         return account.visitingGuest ? copy.guest : copy.cloud
     }
 
@@ -791,20 +833,33 @@ private struct PersonalShelf: View {
         return assigned
     }
 
+    private struct PreviewScope: Hashable {
+        let workspace: String
+        let directory: URL
+        let generation: UInt64
+        let enabled: Bool
+    }
+
     private func shelf(categories: [String], compact: Bool, singleColumn: Bool) -> some View {
         let numbers = folios
         let columns = singleColumn ? [GridItem(.flexible())] : compact
             ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: 204), spacing: 26)]
         let visible = library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 22 : 32) {
-            ForEach(visible) { item in
-                shelfItem(item, position: numbers[item.id] ?? 0, compact: compact, categories: categories)
+        let scope = PreviewScope(workspace: library.workspace, directory: library.current.directory,
+                                 generation: account.generation, enabled: !account.workspaceLocked && shelfPhase == .active)
+        return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
+            LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 22 : 32) {
+                ForEach(visible) { item in
+                    shelfItem(item, position: numbers[item.id] ?? 0, compact: compact, categories: categories,
+                              worker: worker, revision: revision, scope: scope)
+                }
             }
-        }
+        }.id(scope)
     }
 
-    private func shelfItem(_ item: Notebook, position: Int, compact: Bool, categories: [String]) -> some View {
+    private func shelfItem(_ item: Notebook, position: Int, compact: Bool, categories: [String],
+                           worker: ShelfThumbnailWorker, revision: UInt, scope: PreviewScope) -> some View {
         let current = item.id == library.current.id
         return ZStack(alignment: .bottomTrailing) {
             Button {
@@ -813,6 +868,17 @@ private struct PersonalShelf: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
                         .aspectRatio(1.46, contentMode: .fit)
+                        .overlay {
+                            if scope.enabled {
+                                ShelfThumbnailTile(book: item, dark: scheme == .dark, worker: worker, revision: revision) {
+                                    !account.workspaceLocked && account.generation == scope.generation &&
+                                    library.workspace == scope.workspace && library.current.directory == item.directory &&
+                                    library.books.contains { $0.id == item.id && !$0.archived }
+                                }
+                                .id(scheme == .dark)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                            }
+                        }
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: item.name).font(.body.weight(.medium))

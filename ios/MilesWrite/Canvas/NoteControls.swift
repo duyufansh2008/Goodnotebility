@@ -13,7 +13,7 @@ extension WritingDesk {
             }
             VStack(spacing: 0) {
                 Button { board.showPage(board.currentPage - 1) } label: {
-                    Image(systemName: "chevron.up").frame(width: 42, height: 40).contentShape(Rectangle())
+                    Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button { panel = .pages } label: {
                     VStack(spacing: 4) {
@@ -21,9 +21,11 @@ extension WritingDesk {
                         Divider().frame(width: 12)
                         Text(verbatim: String(pages.count)).foregroundStyle(.secondary)
                     }.frame(width: 42, height: 50).contentShape(Rectangle())
-                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-page-count")
+                }.accessibilityLabel("页面缩略图")
+                    .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
+                    .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1) } label: {
-                    Image(systemName: "chevron.down").frame(width: 42, height: 40).contentShape(Rectangle())
+                    Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
             }
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
@@ -44,15 +46,13 @@ extension WritingDesk {
 
     private var pageTools: some View {
         HStack(spacing: 3) {
-            Text("新内容").font(.caption.weight(.medium)).foregroundStyle(accent)
-                .padding(.vertical, 4).padding(.horizontal, 9).background(accent.opacity(0.09), in: Capsule())
-            pageAction("白板", "rectangle.on.easel") {
-                perform { try create(Board()) }
+            pageAction("在下方插入空白页", "plus") {
+                guard let pages = board.pages else { return }
+                var sheets = pages.sheets
+                let index = min(board.currentPage + 1, sheets.count)
+                sheets.insert(NotePages.Sheet(), at: index)
+                board.editPages(sheets, focus: index)
             }
-            Divider().frame(height: 20)
-            pageAction("横线", "line.3.horizontal") { board.setPattern(.lines) }
-            pageAction("网格", "square.grid.3x3") { board.setPattern(.grid) }
-            pageAction("点", "ellipsis.rectangle") { board.setPattern(.dots) }
             Divider().frame(height: 20)
             pageAction("导入", "square.and.arrow.down") { panel = .importFile }
             if VNDocumentCameraViewController.isSupported {
@@ -65,8 +65,9 @@ extension WritingDesk {
                 Button("点阵纸") { board.setPattern(.dots) }
                 Divider()
                 Button("纸张设置") { showSettings = true }
+                Button("另建无限白板", systemImage: "rectangle.on.easel") { perform { try create(Board()) } }
             } label: {
-                Label("模板", systemImage: "rectangle.split.3x1")
+                Label("本页纸张", systemImage: "rectangle.split.3x1")
                     .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
             }
         }
@@ -119,52 +120,54 @@ private struct PagePosition: View {
 }
 
 struct NotePageList: View {
+    private enum Destination: Hashable {
+        case sheet(UUID)
+        case reserve
+    }
+
     @ObservedObject var board: CanvasController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @AccessibilityFocusState(for: .voiceOver) private var focusedPage: Destination?
+    @State private var initialFocus: Destination?
+    @State private var positioned = false
     @State private var deleting: UUID?
     @State private var renderer: NoteRenderer?
 
     var body: some View {
         NavigationStack {
-            List {
-                if let pages = board.pages {
-                    ForEach(Array(pages.sheets.enumerated()), id: \.element.id) { index, sheet in
-                        HStack(spacing: 16) {
-                            Button {
-                                board.showPage(index)
+            ScrollViewReader { proxy in
+                List {
+                    if let pages = board.pages {
+                        ForEach(Array(pages.sheets.enumerated()), id: \.element.id) { index, sheet in
+                            pageRow(index, sheet: sheet, in: pages)
+                        }
+                        if pages.count > pages.sheets.count {
+                            Button("前往末尾空白页", systemImage: "doc") {
+                                board.showPage(pages.sheets.count)
                                 dismiss()
-                            } label: {
-                                HStack(spacing: 16) {
-                                    PagePreview(index: index, renderer: renderer)
-                                        .id(sheet.id)
-                                    Text("第 \(index + 1) 页")
-                                    if index == board.currentPage {
-                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                                    }
-                                    Spacer()
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Menu {
-                                Button("在下方插页", systemImage: "plus") { insert(index + 1, in: pages) }
-                                if index > 0 {
-                                    Button("上移", systemImage: "arrow.up") { move(index, to: index - 1, in: pages) }
-                                }
-                                if index + 1 < pages.sheets.count {
-                                    Button("下移", systemImage: "arrow.down") { move(index, to: index + 1, in: pages) }
-                                }
-                                if pages.sheets.count > 1 {
-                                    Button("删除此页", systemImage: "trash", role: .destructive) { deleting = sheet.id }
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
-                            }.accessibilityLabel("页面操作")
+                            }
+                            .accessibilityAddTraits(board.currentPage == pages.sheets.count ? .isSelected : [])
+                            .accessibilityFocused($focusedPage, equals: .reserve)
+                            .task(id: initialFocus) { takeInitialFocus(.reserve) }
+                            .id(Destination.reserve)
                         }
                     }
-                    if pages.count > pages.sheets.count {
-                        Button("前往末尾空白页", systemImage: "doc") {
-                            board.showPage(pages.sheets.count)
-                            dismiss()
-                        }
+                }
+                .onAppear {
+                    guard !positioned, let pages = board.pages else { return }
+                    positioned = true
+                    let index = board.currentPage
+                    if pages.sheets.indices.contains(index) {
+                        let id = pages.sheets[index].id
+                        if voiceOver { initialFocus = .sheet(id) }
+                        // The List already knows this stable ForEach ID; avoid
+                        // adding a second .id to every row of a long notebook.
+                        proxy.scrollTo(id, anchor: .center)
+                    } else if index == pages.sheets.count && pages.count > index {
+                        if voiceOver { initialFocus = .reserve }
+                        proxy.scrollTo(Destination.reserve, anchor: .center)
                     }
                 }
             }
@@ -190,6 +193,61 @@ struct NotePageList: View {
                 }
             }
         }
+    }
+
+    private func pageRow(_ index: Int, sheet: NotePages.Sheet, in pages: NotePages) -> some View {
+        let current = index == board.currentPage
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return HStack(spacing: 16) {
+            Button {
+                board.showPage(index)
+                dismiss()
+            } label: {
+                layout {
+                    PagePreview(index: index, renderer: renderer)
+                    HStack {
+                        Text("第 \(index + 1) 页")
+                            .fixedSize(horizontal: false, vertical: true)
+                        if current {
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("第 \(index + 1) 页，共 \(pages.count) 页"))
+            .accessibilityAddTraits(current ? .isSelected : [])
+            .accessibilityFocused($focusedPage, equals: .sheet(sheet.id))
+            .task(id: initialFocus) { takeInitialFocus(.sheet(sheet.id)) }
+            Menu {
+                Button("在下方插页", systemImage: "plus") { insert(index + 1, in: pages) }
+                if index > 0 {
+                    Button("上移", systemImage: "arrow.up") { move(index, to: index - 1, in: pages) }
+                }
+                if index + 1 < pages.sheets.count {
+                    Button("下移", systemImage: "arrow.down") { move(index, to: index + 1, in: pages) }
+                }
+                if pages.sheets.count > 1 {
+                    Button("删除此页", systemImage: "trash", role: .destructive) { deleting = sheet.id }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel(Text("第 \(index + 1) 页的操作"))
+        }
+    }
+
+    private func takeInitialFocus(_ destination: Destination) {
+        // A far-away row may only exist after the initial scroll. Once focus
+        // lands (or VoiceOver is off), let the user explore without recentering.
+        guard !Task.isCancelled, initialFocus == destination else { return }
+        initialFocus = nil
+        if voiceOver { focusedPage = destination }
     }
 
     private func move(_ from: Int, to: Int, in pages: NotePages) {

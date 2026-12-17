@@ -140,10 +140,17 @@ enum TutorRelayWeb {
 
     typealias Exchange = (URLRequest) async throws -> HTTPReply
 
-    static func verify(_ profile: TutorProfile, exchange: Exchange = transport) async throws -> Verification {
+    static func verify(_ profile: TutorProfile, validate: TutorWeb.DispatchCheck? = nil,
+                       exchange: Exchange? = nil) async throws -> Verification {
+        let send: Exchange = exchange ?? {
+            guard let validate else { throw unavailable }
+            return try await transport($0, validate: validate)
+        }
+        try await validate?()
         try Task.checkCancellation()
         let request = try makeRequest(profile, question: sample, method: .responses, forced: true, diagnostic: true)
-        let reply = try await exchange(request)
+        let reply = try await send(request)
+        try await validate?()
         try Task.checkCancellation()
         if reply.status == 200 {
             _ = try parse(reply.content, forced: true)
@@ -153,7 +160,9 @@ enum TutorRelayWeb {
         // Rejected at validation, before generation. Never retry a partial/ambiguous successful request.
         if reply.status == 404 || reply.status == 405 { return .unsupported }
         let fallback = try makeRequest(profile, question: sample, method: .preview, forced: true, diagnostic: true)
-        let alternate = try await exchange(fallback)
+        try await validate?()
+        let alternate = try await send(fallback)
+        try await validate?()
         try Task.checkCancellation()
         if alternate.status == 200 {
             _ = try parse(alternate.content, forced: true)
@@ -163,12 +172,19 @@ enum TutorRelayWeb {
         throw unavailable
     }
 
-    static func answer(_ profile: TutorProfile, question: String, forced: Bool, exchange: Exchange = transport) async throws -> Reply {
+    static func answer(_ profile: TutorProfile, question: String, forced: Bool,
+                       validate: TutorWeb.DispatchCheck? = nil, exchange: Exchange? = nil) async throws -> Reply {
         guard let method = profile.searchAccess?.verification.method, profile.searchAccess?.enabled == true else {
             throw TutorError("请在 AI 模型设置中开启并验证网页搜索。")
         }
         try Task.checkCancellation()
-        let result = try await exchange(makeRequest(profile, question: question, method: method, forced: forced))
+        let send: Exchange = exchange ?? {
+            guard let validate else { throw unavailable }
+            return try await transport($0, validate: validate)
+        }
+        try await validate?()
+        let result = try await send(makeRequest(profile, question: question, method: method, forced: forced))
+        try await validate?()
         try Task.checkCancellation()
         guard result.status == 200 else { throw unavailable }
         return try parse(result.content, forced: forced)
@@ -186,9 +202,10 @@ enum TutorRelayWeb {
         return URLSession(configuration: config, delegate: CloudTransport(), delegateQueue: nil)
     }()
 
-    static func transport(_ request: URLRequest) async throws -> HTTPReply {
+    @MainActor private static func transport(_ request: URLRequest, validate: TutorWeb.DispatchCheck) async throws -> HTTPReply {
         guard let target = request.url, let host = target.host, TutorWeb.isPublicHost(host),
               await Task.detached(priority: .utility, operation: { publicResolution(host) }).value else { throw unavailable }
+        try validate()
         try Task.checkCancellation()
         do {
             let (bytes, response) = try await session.bytes(for: request)

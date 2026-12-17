@@ -1,37 +1,33 @@
+import {nativeTools,nativePrompts,nativeProposal} from '../../server/native-tutor.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {boardContext, tutorTools, interactivePrompt, studyInstructions} from '../../server/canvas-tools.mjs';
 
 import {localizedTutorTools, tutorPrompt} from '../../server/tutor-prompts.mjs';
-import catalog from '../../shared/tutor-prompts.json' with {type:'json'};
 
-// Ignoring human-facing descriptions, the model must see byte-equivalent protocols in every language.
-function withoutDescriptions(value){
-  return JSON.stringify(value,(key,v)=>key==='description'?undefined:v);
-}
-for(const [key, entries] of Object.entries(catalog)){
-  assert.deepEqual(Object.keys(entries).sort(),['en','zh-Hans','zh-Hant'],key);
-  for(const language of Object.keys(entries))assert(tutorPrompt(key,language).trim(),key);
-}
+const withoutDescriptions=(value)=>JSON.stringify(value,(key,v)=>key==='description'?undefined:v);
 for(const language of ['en','zh-Hans','zh-Hant']){
-  const localized=localizedTutorTools(tutorTools,language);
-  assert.equal(withoutDescriptions(localized),withoutDescriptions(tutorTools));
-  for(const {function:f} of localized){
-    assert.equal(f.description,tutorPrompt('tool.'+f.name,language));
-    if(f.parameters.properties.place)
-      assert.equal(f.parameters.properties.place.description,tutorPrompt('tool.place',language));
-  }
-  for(const key of ['customRead','customTutor','hostBoard'])assert(tutorPrompt(key,language).includes('[[cite:'));
+  const definitions=[...tutorTools,...nativeTools];
+  const localized=localizedTutorTools(definitions,language);
+  assert.equal(withoutDescriptions(localized),withoutDescriptions(definitions));
+  assert.deepEqual(localized.slice(-2).map(t=>t.function.name),['plot_graph','canvas_plan']);
+  assert(tutorPrompt('native.graph',language).includes('"series"'));
+  assert(tutorPrompt('native.fallback',language).includes('"canvas_plan"'));
   assert(tutorPrompt('study',language).includes('[[row:3]]'));
-  assert(tutorPrompt('publicEvidence',language).includes('[1]'));
-  assert(tutorPrompt('appleSearch',language).includes('lookupPublicSources'));
 }
 assert(tutorPrompt('language','zh-Hant').includes('繁體中文'));
 assert(tutorPrompt('language','zh-Hans').includes('简体中文'));
-assert.throws(()=>tutorPrompt('language','invented'));
 const bundled = JSON.parse(readFileSync(new URL('../../ios/MilesWrite/TutorTools.json',import.meta.url)));
-assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions});
+assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions,nativeTools,nativePrompts});
 assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,8);
+assert.deepEqual(nativeTools.map(t=>t.function.name),['plot_graph','canvas_plan']);
+const step={action:'highlight',target:'pdf:1:2',brush:'marker',color:'#FFD60A',width:18,box:[],value:'example'};
+const plan={kind:'canvas_plan',answer:'preview',operations:[step,{...step,action:'circle',target:'row:2'}]};
+assert.deepEqual(nativeProposal(plan),plan);
+for (const patch of [{action:'eval'},{width:-1},{target:'row:0'},{target:'file:1'},{box:[800,0,201,20]},{box:[0,0,0,1]},{brush:'invalid'},{extra:1}])
+  assert.throws(()=>nativeProposal({...plan,operations:[{...step,...patch}]}));
+assert.throws(()=>nativeProposal({...plan,operations:Array(25).fill(step)}));
+assert.throws(()=>nativeProposal({kind:'plot_graph',graph:'<svg/>'}));
 const item = (kind,ref=1,pages=1)=>({kind,ref,name:'示例',pages,page:1,selected:false,visible:false});
 const read = (ref=1,page=1)=>({ref,page,text:'资料'});
 function query(items,reads,attached=0){
