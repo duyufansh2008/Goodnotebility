@@ -12,7 +12,7 @@ enum NotebookPDFExport {
 
     private struct ScopeMissing: LocalizedError {
         var errorDescription: String? {
-            String(localized: "无限画布没有整本 PDF。请先选择要导出的文档，或使用「原生备份」保存画布、「导出可见区域 PNG」保存当前视图。")
+            String(localized: "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。")
         }
     }
 
@@ -22,6 +22,12 @@ enum NotebookPDFExport {
         // An infinite board is not a page. Never label a viewport image (or
         // an arbitrary attachment) as the user's canvas PDF.
         throw ScopeMissing()
+    }
+}
+
+private struct BackupSelectionError: LocalizedError {
+    var errorDescription: String? {
+        String(localized: "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。")
     }
 }
 
@@ -68,6 +74,68 @@ extension WritingDesk {
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene
             return try WebBoard.export(snapshot, visible: board.visible)
+        }
+    }
+
+    func collectSelection(_ ink: PKDrawing) {
+        guard !collectingQuestion, !account.workspaceLocked, board.ready, !board.inkBusy,
+              library.current.id == book.id, let focus = TutorFocus(ink) else { return }
+        guard let jpeg = focus.selectionImage.jpegData(compressionQuality: 0.72), jpeg.count <= 1_500_000 else {
+            board.issue = String(localized: "选区太大，请缩小圈选后再收录。")
+            return
+        }
+        // Remaining on the page must not finish an ongoing lecture recording.
+        let previous = board.savedContentRevision
+        board.save()
+        guard board.status == .saved else { return }
+        if previous != board.savedContentRevision { account.didSave() }
+        let scope = library.workspace
+        let generation = account.generation
+        var draft = TutorMistake(id: UUID(), book: book.id, bounds: ink.bounds,
+                                prompt: String(localized: "圈选笔迹"), reason: "", solution: "")
+        draft.outcome = .unanswered
+        draft.confirmedQuestion = true
+        draft.created = .now
+        if !board.isFocused, let anchor = Documents.questionPDFAnchor(ink, in: board.blocks) {
+            draft.source = QuestionSource(book: book.id, block: anchor.block, page: anchor.page,
+                                          bounds: anchor.bounds, pageCoordinates: true)
+        } else {
+            draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        }
+        let card = draft
+        collectingQuestion = true
+        Task {
+            defer { collectingQuestion = false }
+            do {
+                let saved = try await TutorMistakeStore.shared.collectSelection(card, scope: scope, image: jpeg)
+                guard library.workspace == scope, account.generation == generation,
+                      library.current.id == book.id, !account.workspaceLocked else { return }
+                collectedQuestion = saved
+            } catch {
+                if library.current.id == book.id, account.generation == generation, !account.workspaceLocked {
+                    board.issue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func undoSelectionCollection() {
+        guard !collectingQuestion, !account.workspaceLocked, let card = collectedQuestion else { return }
+        let scope = library.workspace
+        let generation = account.generation
+        collectingQuestion = true
+        Task {
+            defer { collectingQuestion = false }
+            do {
+                try await TutorMistakeStore.shared.undoCollectedSelection(card, scope: scope)
+                guard library.workspace == scope, account.generation == generation,
+                      !account.workspaceLocked else { return }
+                collectedQuestion = nil
+            } catch {
+                if library.current.id == book.id, account.generation == generation, !account.workspaceLocked {
+                    board.issue = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -269,6 +337,8 @@ extension WritingDesk {
     }
 
     func paste() {
+        guard !busy, !account.workspaceLocked, library.current.id == book.id else { return }
+        let generation = account.generation
         let clipboard = UIPasteboard.general
         if let provider = clipboard.itemProviders.first,
            let type = provider.registeredContentTypes.first(where: { type in
@@ -293,12 +363,18 @@ extension WritingDesk {
                         defer { busy = false; try? FileManager.default.removeItem(at: root) }
                         do {
                             let item = try await Documents.load(local)
-                            if library.current.id == book.id { try await stageDocument(item) }
-                        } catch { board.issue = error.localizedDescription }
+                            guard !Task.isCancelled, importStillCurrent(generation) else { return }
+                            try stageDocument(item)
+                        } catch {
+                            if importStillCurrent(generation) { board.issue = error.localizedDescription }
+                        }
                     }
                 } catch {
                     try? FileManager.default.removeItem(at: root)
-                    Task { @MainActor in busy = false; board.issue = error.localizedDescription }
+                    Task { @MainActor in
+                        busy = false
+                        if importStillCurrent(generation) { board.issue = error.localizedDescription }
+                    }
                 }
             }
         } else if let data = clipboard.data(forPasteboardType: "com.adobe.pdf") {
@@ -312,8 +388,13 @@ extension WritingDesk {
         } else { board.issue = String(localized: "支持的文档可从文件或剪贴板导入。") }
     }
 
+    func importStillCurrent(_ generation: UInt64) -> Bool {
+        library.current.id == book.id && !account.workspaceLocked && account.generation == generation
+    }
+
     func placePDF(_ data: Data) {
-        guard !busy else { return }
+        let generation = account.generation
+        guard !busy, importStillCurrent(generation) else { return }
         busy = true
         Task {
             defer { busy = false }
@@ -322,19 +403,46 @@ extension WritingDesk {
                     guard data.count <= Documents.maxBytes else { throw DocumentError.large }
                     return try Documents.pageSizes(Documents.document(data))
                 }.value
-                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
-                      let first = sizes.first else { return }
-                try await stageDocument(BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
+                guard !Task.isCancelled, importStillCurrent(generation), let first = sizes.first else { return }
+                try stageDocument(BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
                                                    data: data, pdfSizes: sizes))
-            } catch { board.issue = error.localizedDescription }
+            } catch {
+                if importStillCurrent(generation) { board.issue = error.localizedDescription }
+            }
         }
     }
 
-    private func stageDocument(_ item: BoardBlock) async throws {
+    private func stageDocument(_ item: BoardBlock) throws {
         guard item.kind == .pdf, board.pages != nil else { staged = item; return }
-        let files = try await Task.detached(priority: .userInitiated) { try NotePages.splitPDF(item) }.value
-        guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
-        try board.insertPages(files)
+        if Documents.pageCount(item) > 1 { importedPDFChoice = item }
+        else { try board.insertPages([NotePages.singleImportPage(item)]) }
+    }
+
+    func placeWholeHandout(_ item: BoardBlock) {
+        guard library.current.id == book.id, !account.workspaceLocked, board.ready else { return }
+        importedPDFChoice = nil
+        placementPoint = nil
+        staged = item
+    }
+
+    func insertHandoutPages(_ item: BoardBlock) {
+        guard !busy, library.current.id == book.id, !account.workspaceLocked else { return }
+        importedPDFChoice = nil
+        busy = true
+        let generation = account.generation
+        Task {
+            defer { busy = false }
+            do {
+                let files = try await Task.detached(priority: .userInitiated) { try NotePages.splitPDF(item) }.value
+                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
+                      generation == account.generation else { return }
+                try board.insertPages(files)
+            } catch {
+                if library.current.id == book.id, generation == account.generation, !account.workspaceLocked {
+                    board.issue = error.localizedDescription
+                }
+            }
+        }
     }
 
     func importPhoto(_ item: PhotosPickerItem) {
@@ -360,9 +468,10 @@ extension WritingDesk {
         }
     }
 
-    func load(_ url: URL, importedCopy: Bool = false) {
-        guard url.isFileURL, !busy else { return }
+    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false) {
+        guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         busy = true
+        let context = backupContext
         Task {
             defer {
                 busy = false
@@ -372,7 +481,9 @@ extension WritingDesk {
             }
             do {
                 let ext = url.pathExtension.lowercased()
-                if ext == "mwpk" || ext == "mileswrite" {
+                let isBackup = ext == "mwpk" || ext == "mileswrite"
+                if legacyBackupOnly && ext != "mileswrite" { throw BackupSelectionError() }
+                if isBackup {
                     // Only a dedicated legacy backup extension enters restore;
                     // ordinary JSON files do not silently become notebooks.
                     let legacy = ext == "mileswrite"
@@ -387,7 +498,8 @@ extension WritingDesk {
                         let data = try Data(contentsOf: url, options: .mappedIfSafe)
                         return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
                     }.value
-                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
+                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    if legacyBackupOnly && (!board.ready || board.inkBusy || board.voice.locked) { return }
                     let name = url.deletingPathExtension().lastPathComponent
                     if legacy {
                         guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
@@ -397,10 +509,14 @@ extension WritingDesk {
                     }
                 } else {
                     let file = try await Documents.load(url)
-                    guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked else { return }
-                    try await stageDocument(file)
+                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    try stageDocument(file)
                 }
-            } catch { board.issue = error.localizedDescription }
+            } catch {
+                if context == backupContext, !account.workspaceLocked {
+                    board.issue = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -444,23 +560,39 @@ extension WritingDesk {
     }
 
     func beginFileBackup(_ picker: DeskPanel) {
-        guard (picker == .backupFolder || picker == .restoreBackup), !busy, board.ready,
+        guard (picker == .backupFolder || picker == .restoreBackup || picker == .restoreLegacyBackup),
+              !busy, board.ready,
               !board.inkBusy, !board.voice.locked, !account.workspaceLocked, library.current.id == book.id else { return }
         filesOpen = false
         backupTicket = backupContext
+        backupPickerID = UUID()
         panel = picker
     }
 
     func cancelFileBackup() {
         backupTicket = nil
+        backupPickerID = nil
         backupJob?.cancel()
-        if panel == .backupFolder || panel == .restoreBackup { panel = nil }
+        if panel == .backupFolder || panel == .restoreBackup || panel == .restoreLegacyBackup { panel = nil }
     }
 
-    func completeFileBackup(_ url: URL?, restore: Bool) {
-        panel = nil
-        guard let expected = backupTicket else { return }
+    private func finishBackupPicker(_ pickerID: UUID?) -> NotebookBackupTicket? {
+        guard let pickerID, pickerID == backupPickerID, let expected = backupTicket else { return nil }
+        backupPickerID = nil
         backupTicket = nil
+        panel = nil
+        return expected
+    }
+
+    func completeLegacyFileRestore(_ url: URL?, pickerID: UUID?) {
+        guard let expected = finishBackupPicker(pickerID), let url, expected == backupContext,
+              book.id == expected.book, !busy, board.ready, !board.inkBusy, !board.voice.locked,
+              !account.workspaceLocked else { return }
+        load(url, importedCopy: true, legacyBackupOnly: true)
+    }
+
+    func completeFileBackup(_ url: URL?, restore: Bool, pickerID: UUID?) {
+        guard let expected = finishBackupPicker(pickerID) else { return }
         guard let url, !busy, expected == backupContext, book.id == expected.book, !account.workspaceLocked,
               board.ready, !board.inkBusy, !board.voice.locked, saveCurrent() else { return }
         let title = book.name
