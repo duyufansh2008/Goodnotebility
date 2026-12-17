@@ -39,12 +39,12 @@ struct NotebookChangeSet: Sendable {
     // Different projections acknowledge different facts. Never use these to
     // skip a save, create a cloud receipt or decide two whole notebooks match.
     enum Projection {
-        case pagedCover(CGRect), strokeAndObjectCounts, recordingPresence
+        case pagedCover(CGRect), strokeAndObjectCounts, bodyRows, recordingPresence, driveRecords
     }
 
     static func preserves(_ view: Projection, across change: Scope) -> Bool {
         switch (view, change) {
-        case (_, .viewport), (.recordingPresence, .appendedInk):
+        case (_, .viewport), (.bodyRows, .appendedInk), (.recordingPresence, .appendedInk):
             return true
         case let (.pagedCover(cover), .appendedInk(region)):
             return !cover.insetBy(dx: -2, dy: -2).intersects(region.bounds)
@@ -104,6 +104,7 @@ struct NotebookChangeSet: Sendable {
         let after: BoardStore.JournalFiles?
         let checkpoint: UUID
         let scope: Scope
+        let center: CGPoint
     }
 
     let notebookID: UUID
@@ -118,21 +119,25 @@ struct NotebookChangeSet: Sendable {
     /// File names alone, timestamps alone or a newer in-memory revision are
     /// not sufficient. A skipped/evicted event deliberately costs a full pass.
     static func coverage(_ events: [Self], book: Notebook, from: BoardStore.JournalFiles,
-                         through: BoardStore.JournalFiles) -> (scope: Scope, previousCheckpoint: UUID?)? {
+                         through: BoardStore.JournalFiles) -> (scope: Scope, previousCheckpoint: UUID?, center: CGPoint)? {
         guard from != through, from.base != nil,
               let start = events.lastIndex(where: { $0.commit.before == from }),
               let last = events.last, last.commit.after == through else { return nil }
         let first = events[start]
         var files = from, seq = first.sequence
+        var checkpoint = first.previousCheckpoint, content = first.contentRevision
         var scope = Scope.viewport
         for event in events[start...] {
             guard event.notebookID == book.id, event.url == book.store.url,
                   event.session == first.session, event.sequence == seq,
+                  event.previousCheckpoint == checkpoint, event.contentRevision >= content,
                   event.commit.before == files, let after = event.commit.after, after.base != nil else { return nil }
             scope = scope.adding(event.commit.scope)
             files = after
+            checkpoint = event.commit.checkpoint
+            content = event.contentRevision
             seq &+= 1
         }
-        return (scope, first.previousCheckpoint)
+        return (scope, first.previousCheckpoint, last.commit.center)
     }
 }

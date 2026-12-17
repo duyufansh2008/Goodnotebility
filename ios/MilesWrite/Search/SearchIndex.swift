@@ -162,6 +162,7 @@ actor BoardSearchIndex {
         let files: BoardStore.JournalFiles
         let checkpoint: UUID?
         let owners: [String: String]
+        let selfContained: Bool
     }
     private var bodyAnchor: BodyAnchor?
     private struct RecognitionAnchor {
@@ -173,6 +174,7 @@ actor BoardSearchIndex {
         var files: BoardStore.JournalFiles
         var checkpoint: UUID?
         let hasMarkup: Bool
+        var selfContained: Bool
     }
     private var recognitionAnchor: RecognitionAnchor?
     // Only two aliases. A proven row-preserving advance has the same semantic
@@ -365,7 +367,7 @@ actor BoardSearchIndex {
             try await update(book, ink: true, background: true, intake: intake, changes: changes)
             return
         }
-        let snapshot = (version: initial, board: try book.store.load())
+        let snapshot = IndexSnapshot(revision: initial, files: try? book.store.journalFiles())
         try await update(book, ink: false, background: true, snapshot: snapshot, changes: changes)
         try Task.checkCancellation()
         guard generation == epoch else { return }
@@ -485,15 +487,34 @@ actor BoardSearchIndex {
         for ink in [false,true] { _ = try await update(book, ink: ink, refresh: true) }
     }
 
+    // Shared by the two serial warm lanes; allocated before either lane, but
+    // only decodes on a real reconciliation. Never survives this warm request.
+    final class IndexSnapshot {
+        let revision: String
+        let files: BoardStore.JournalFiles?
+        private var board: Board?
+        init(revision: String, files: BoardStore.JournalFiles?) {
+            self.revision = revision
+            self.files = files
+        }
+        func load(_ book: Notebook) throws -> Board {
+            if let board { return board }
+            let saved = try book.store.load()
+            board = saved
+            return saved
+        }
+    }
+
     @discardableResult
     func update(_ book: Notebook, ink: Bool, refresh: Bool = false, background: Bool = false,
-                snapshot: (version: String, board: Board)? = nil, intake: (scope: String, since: Date)? = nil,
+                snapshot: IndexSnapshot? = nil, intake: (scope: String, since: Date)? = nil,
                 changes: [NotebookChangeSet] = []) async throws -> CGPoint {
         try Task.checkCancellation()
         guard !book.archived else { throw CancellationError() }
         let generation = epoch
         let modelGeneration = preparation
         if ink { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
+        guard generation == epoch, !ink || modelGeneration == preparation else { throw CancellationError() }
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
         let deferImages = ink && InkOptions.images && (engine?.includesImages != true || engine?.model != InkOptions.model)
@@ -502,11 +523,42 @@ actor BoardSearchIndex {
         if !refresh, deferImages, let cached = try store.center(id, revision: stamp) { return cached }
         if deferImages && !InkOptions.enabled { throw SearchModelError.unavailable }
         if ink { try requireInkEngine() }
-        if let snapshot, try revision(book, ink: false) != snapshot.version { throw SearchModelError.changed }
         // The exact pair is sampled on each side of indexing. Partial proofs
         // are intentionally memory-only: after relaunch use normal fingerprints.
         let disk = try? book.store.journalFiles()
-        let board = try snapshot?.board ?? book.store.load()
+        if let snapshot {
+            guard snapshot.files == disk, try revision(book, ink: false) == snapshot.revision
+            else { throw SearchModelError.changed }
+        }
+        // The publish-side file pair witnesses both the change and its saved
+        // center. Don't reopen the PKDrawing/attachments merely to read it.
+        if !refresh, !ink, let anchor = bodyAnchor, anchor.key == id, anchor.selfContained, let disk,
+           anchor.languages == Locale.preferredLanguages, anchor.files.base == disk.base,
+           let proof = NotebookChangeSet.coverage(changes, book: book, from: anchor.files, through: disk),
+           NotebookChangeSet.preserves(.bodyRows, across: proof.scope),
+           !Task.isCancelled, try book.store.journalFiles() == disk, try revision(book, ink: false) == version,
+           try store.advanceProjection(id, from: anchor.version, to: version, center: proof.center) {
+            carryRows(id, from: anchor.version, to: version, ink: false)
+            bodyAnchor = BodyAnchor(key: id, version: version, languages: anchor.languages,
+                                    files: disk, checkpoint: anchor.checkpoint, owners: anchor.owners,
+                                    selfContained: anchor.selfContained)
+            return proof.center
+        }
+        if !refresh, ink, var anchor = recognitionAnchor, anchor.key == id, anchor.selfContained, let disk,
+           anchor.configuration == recognitionConfiguration(book), anchor.deferred == deferImages,
+           anchor.modelGeneration == modelGeneration, anchor.files.base == disk.base,
+           let proof = NotebookChangeSet.coverage(changes, book: book, from: anchor.files, through: disk),
+           proof.scope == .viewport, !Task.isCancelled, try book.store.journalFiles() == disk,
+           try revision(book, ink: true) == version,
+           try store.advanceProjection(id, from: anchor.version, to: stamp, center: proof.center) {
+            carryRows(id, from: anchor.version, to: stamp, ink: true)
+            anchor.version = stamp
+            anchor.files = disk
+            recognitionAnchor = anchor
+            NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
+            return proof.center
+        }
+        let board = try snapshot?.load(book) ?? book.store.load()
         let interval = BoardSignposts.begin("Index update")
         defer { BoardSignposts.end("Index update", interval) }
         if ink, !refresh, var anchor = recognitionAnchor, anchor.key == id,
@@ -515,8 +567,6 @@ actor BoardSearchIndex {
            let proof = NotebookChangeSet.coverage(changes, book: book, from: anchor.files, through: disk) {
             let unchanged: Bool
             switch proof.scope {
-            case .viewport:
-                unchanged = anchor.files.base == disk.base
             case .textObjects:
                 // Moving ordinary text over a markup document may change which
                 // strokes are attributed to that document. Never shortcut it.
@@ -533,6 +583,7 @@ actor BoardSearchIndex {
                 anchor.version = stamp
                 anchor.files = disk
                 anchor.checkpoint = board.baseline ?? anchor.checkpoint
+                anchor.selfContained = board.isSelfContained
                 recognitionAnchor = anchor
                 NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
                 NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
@@ -548,10 +599,6 @@ actor BoardSearchIndex {
            let coverage = NotebookChangeSet.coverage(changes, book: book, from: anchor.files, through: disk),
            try store.center(id, revision: anchor.version) != nil {
             switch coverage.scope {
-            case .appendedInk, .viewport:
-                // A suffix contains only ink and viewport. Even if it was
-                // externally replaced, the same immutable base owns ALL text.
-                if anchor.files.base == disk.base { restricted = [] }
             case let .textObjects(region):
                 // The decoded base must be the writer's own new checkpoint;
                 // a replacement under the same path or an unproven replay
@@ -560,17 +607,9 @@ actor BoardSearchIndex {
                    let last = changes.last, board.baseline == last.commit.checkpoint {
                     restricted = region.objectIDs
                 }
-            case .all: break
+            default: break
             }
             if let restricted {
-                if restricted.isEmpty, !Task.isCancelled,
-                   try book.store.journalFiles() == disk, try revision(book, ink: false) == version,
-                   try store.advanceProjection(id, from: anchor.version, to: version, center: board.center) {
-                    carryRows(id, from: anchor.version, to: version, ink: false)
-                    bodyAnchor = BodyAnchor(key: id, version: version, languages: anchor.languages,
-                                            files: disk, checkpoint: anchor.checkpoint, owners: anchor.owners)
-                    return board.center
-                }
                 expectedBodyRevision = anchor.version
                 owners = anchor.owners.filter { !restricted.contains($0.key) }
                 previous = Set(anchor.owners.values)
@@ -654,17 +693,21 @@ actor BoardSearchIndex {
                          expectedRevision: expectedBodyRevision)
         rowsByLane[ink] = (id, stamp, UUID().uuidString)
         if ink {
+            let prior = recognitionAnchor
+            let sameBase = prior?.key == id && prior?.files.base == disk?.base
             recognitionAnchor = disk.map { files in
                 RecognitionAnchor(key: id, version: stamp, configuration: recognitionConfiguration(book),
                     modelGeneration: modelGeneration, deferred: deferImages, files: files,
-                    checkpoint: board.baseline, hasMarkup: board.blocks.contains { $0.supportsMarkup })
+                    checkpoint: board.baseline ?? (sameBase ? prior?.checkpoint : nil),
+                    hasMarkup: board.blocks.contains { $0.supportsMarkup }, selfContained: board.isSelfContained)
             }
         }
         if !ink {
             let sameBase = bodyAnchor?.key == id && bodyAnchor?.files.base == disk?.base
             let checkpoint = board.baseline ?? (sameBase ? bodyAnchor?.checkpoint : nil)
             bodyAnchor = disk.map { BodyAnchor(key: id, version: stamp, languages: Locale.preferredLanguages,
-                                               files: $0, checkpoint: checkpoint, owners: owners) }
+                                               files: $0, checkpoint: checkpoint, owners: owners,
+                                               selfContained: board.isSelfContained) }
         }
         if ink {
             NotificationCenter.default.post(name: .inkIndexReady, object: book.id)
@@ -764,7 +807,8 @@ actor BoardSearchIndex {
         let stamp = try revision(book, ink: ink)
         guard try store.center(indexKey, revision: stamp) != nil else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
-        guard generation == epoch else { throw CancellationError() }
+        guard generation == epoch, try revision(book, ink: ink) == stamp,
+              try store.center(indexKey, revision: stamp) != nil else { throw CancellationError() }
         beginRuntime(.related)
         defer { endRuntime(.related) }
         let engine = semantic ?? SemanticSearch()

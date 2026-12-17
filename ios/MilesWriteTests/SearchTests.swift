@@ -36,7 +36,7 @@ final class SearchTests: XCTestCase {
                                                                      objects: Set(dirty.map(\.id))))
             return NotebookChangeSet(notebookID: book.id, url: book.store.url, session: session, sequence: seq,
                 previousCheckpoint: prior, contentRevision: seq,
-                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region)))
+                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region), center: .zero))
         }
         first.text = "newfirst"
         let a = try write([first, kept, removed], dirty: [first], seq: 1)
@@ -74,10 +74,13 @@ final class SearchTests: XCTestCase {
         let cover = CGRect(x: 0, y: 0, width: 100, height: 80)
         let event = NotebookChangeSet(notebookID: book.id, url: store.url, session: session, sequence: 1,
             previousCheckpoint: checkpoint, contentRevision: 1,
-            commit: .init(before: first, after: second, checkpoint: checkpoint, scope: .viewport))
+            commit: .init(before: first, after: second, checkpoint: checkpoint, scope: .viewport, center: .zero))
         ledger.publish([event], at: store.url)
         XCTAssertTrue(ledger.unchanged(.pagedCover(cover), book: book, from: first, through: second))
         XCTAssertTrue(ledger.unchanged(.strokeAndObjectCounts, book: book, from: first, through: second))
+        XCTAssertEqual(NotebookChangeSet.coverage([event], book: book, from: first, through: second)?.center, .zero)
+        XCTAssertTrue(ledger.unchanged(.driveRecords, book: book, from: first, through: second))
+        XCTAssertFalse(NotebookChangeSet.preserves(.driveRecords, across: .appendedInk(region)))
         XCTAssertTrue(NotebookChangeSet.preserves(.pagedCover(cover), across: .appendedInk(region)))
         XCTAssertFalse(NotebookChangeSet.preserves(.pagedCover(region.bounds), across: .appendedInk(region)))
         XCTAssertFalse(NotebookChangeSet.preserves(.strokeAndObjectCounts, across: .appendedInk(region)))

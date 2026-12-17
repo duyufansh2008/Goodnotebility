@@ -201,6 +201,25 @@ actor DriveSnapshotWorker {
     // identity, title or exported payload is cached here. Explicit file checks
     // still surround the export and its caller still processes the remote feed.
     private var recordingBlocker: (url: URL, files: BoardStore.JournalFiles)?
+    // A recent successful conversion proved this base self-contained. No raw
+    // bytes, receipt or pending state is retained. Only the caller knows
+    // whether the previous wire records were actually acknowledged by Drive.
+    private var selfContainedBases: [(url: URL, base: BoardFileVersion.File)] = []
+
+    func hasSameDriveRecords(_ book: Notebook, previouslyExported: BoardFileVersion?,
+                             current: BoardFileVersion) throws -> Bool {
+        guard !Task.isCancelled, let previous = previouslyExported,
+              selfContainedBases.contains(where: { $0.url == book.store.url && $0.base == previous.base }),
+              previous.titleDigest == current.titleDigest,
+              NotebookChangeSet.Ledger.shared.unchanged(.driveRecords, book: book,
+                  from: previous.journalFiles, through: current.journalFiles),
+              try BoardFileVersion(book) == current else { return false }
+        // Drive v1 stages the title + records only. WebBoard's view (including
+        // saved zoom) is deliberately ignored by CloudArchive.stage in both
+        // v4 and v5. Never reuse across edits, retries or an unproven suffix.
+        return true
+    }
+
     func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) async throws -> Data? {
         let interval = BoardSignposts.begin("Drive snapshot")
         defer { BoardSignposts.end("Drive snapshot", interval) }
@@ -229,6 +248,11 @@ actor DriveSnapshotWorker {
         }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
+        selfContainedBases.removeAll { $0.url == book.store.url }
+        if scene.isSelfContained {
+            selfContainedBases.append((book.store.url, version.base))
+            if selfContainedBases.count > 8 { selfContainedBases.removeFirst() }
+        }
         return result
     }
 }

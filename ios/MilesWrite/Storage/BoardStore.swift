@@ -19,6 +19,9 @@ struct Board: Sendable {
 
     // Used only by local autosave. Portable exports always contain a complete board.
     var baseline: UUID?
+    // Runtime dependency only, never serialized by the native or portable codec.
+    var hasSharedAssets = false
+    var isSelfContained: Bool { !hasSharedAssets && !blocks.contains { $0.kind == .recording } }
 
     func offset(in viewport: CGSize) -> CGPoint {
         func axis(_ point: CGFloat, _ available: CGFloat, _ extent: CGFloat) -> CGFloat {
@@ -274,7 +277,8 @@ struct BoardStore {
             try? Documents.expandPDF(&blocks[index], drawing: &drawing, above: above)
         }
         return Board(drawing: drawing, zoom: file.zoom, center: file.center,
-                     blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(), inkGroups: groups, baseline: file.baseline)
+                     blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(),
+                     inkGroups: groups, baseline: file.baseline, hasSharedAssets: file.assets != nil)
     }
 
     static func encode(_ board: Board) throws -> Data {
