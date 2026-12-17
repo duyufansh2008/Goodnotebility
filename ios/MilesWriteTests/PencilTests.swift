@@ -1,4 +1,6 @@
 import Combine
+import Observation
+import os
 import PencilKit
 import UIKit
 import XCTest
@@ -21,6 +23,36 @@ final class PencilTests: XCTestCase {
         }
         return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: date),
                         transform: .identity, mask: nil, randomSeed: seed)
+    }
+
+    @MainActor
+    func testInkControlEdgesDoNotBroadcastToTheDesk() {
+        let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        let busyChanges = OSAllocatedUnfairLock(initialState: 0)
+        let shapeChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = c.inkControls.busy } onChange: { busyChanges.withLock { $0 += 1 } }
+        withObservationTracking { _ = c.inkControls.offersShape } onChange: { shapeChanges.withLock { $0 += 1 } }
+
+        var deskChanges = 0
+        let subscription = c.objectWillChange.sink { _ in deskChanges += 1 }
+        defer { subscription.cancel() }
+
+        c.inkSelection = nil
+        c.inkSelection = nil
+        c.inkControls.updateShape(false)
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        XCTAssertTrue(c.inkControls.busy)
+        XCTAssertEqual(busyChanges.withLock { $0 }, 1)
+        XCTAssertEqual(shapeChanges.withLock { $0 }, 0)
+        XCTAssertEqual(deskChanges, 0)
+
+        c.inkControls.updateShape(true)
+        XCTAssertEqual(shapeChanges.withLock { $0 }, 1)
+        XCTAssertEqual(deskChanges, 0)
+        c.inkSelection = PKDrawing()
+        c.inkSelection = nil
+        c.inkSelection = nil
+        XCTAssertEqual(deskChanges, 2, "Notify once for selection and once for dismissal, never for an already-empty lasso.")
     }
 
     func testCorrectionIdentityTracksPartialErasureButNotPageTranslation() {

@@ -194,15 +194,7 @@ extension WritingDesk {
             if board.palette || filesOpen {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
-            if board.shapeProposal != nil {
-                Button(action: board.applyShape) {
-                    Label("停笔整形", systemImage: "wand.and.stars")
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                }
-                .buttonStyle(.plain).deskGlass(radius: 22)
-                .position(x: size.width / 2, y: max(64, size.height - 120))
-                .accessibilityIdentifier("apply-ink-shape")
-            }
+            ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
             noteControls(layout)
             navigationControls(layout)
             toolPanels(layout)
@@ -941,5 +933,25 @@ private struct CanvasFrameBadge: View {
 
     var body: some View {
         Text("画面 \(meter.fps) FPS · \(zoom)%")
+    }
+}
+
+// The rest of the desk does not read this signal. The action fetches the
+// controller's current proposal at tap time, never the previous drawing.
+private struct ShapeOfferControl: View {
+    let state: CanvasInkControlState
+    let size: CGSize
+    let apply: () -> Void
+
+    var body: some View {
+        if state.offersShape {
+            Button(action: apply) {
+                Label("停笔整形", systemImage: "wand.and.stars")
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain).deskGlass(radius: 22)
+            .position(x: size.width / 2, y: max(64, size.height - 120))
+            .accessibilityIdentifier("apply-ink-shape")
+        }
     }
 }
