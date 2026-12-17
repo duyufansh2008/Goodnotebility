@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import UIKit
 import XCTest
@@ -967,5 +968,89 @@ extension PencilTests {
         moved.fire()
         XCTAssertEqual(confirmations, 0)
         XCTAssertFalse(assist.retimePendingHold(to: deadline))
+    }
+}
+
+
+extension PencilTests {
+    @MainActor
+    func testHandoutPublishesOnceAndBecomesDurableOnlyAfterSave() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = makeBoard(path)
+        let first = try Tutor.textBlock("First"), second = try Tutor.textBlock("Second")
+        var counts: [Int] = []
+        let observation = c.$blocks.dropFirst().sink { counts.append($0.count) }
+        defer { observation.cancel() }
+        c.undoManager?.removeAllActions()
+        try c.addHandout([first, second], beside: nil)
+        let receipt = try XCTUnwrap(c.lastNotebookEdit)
+        XCTAssertEqual(counts, [2])
+        XCTAssertEqual(c.blocks.map(\.id), [first.id, second.id])
+        XCTAssertFalse(c.lastNotebookEditIsDurable)
+        XCTAssertFalse(c.mayReload)
+        c.save()
+        XCTAssertTrue(c.lastNotebookEditIsDurable)
+        XCTAssertEqual(try BoardStore(url: path).load().blocks, c.blocks)
+        c.undo()
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertEqual(c.lastNotebookEdit?.id, receipt.id)
+        XCTAssertEqual(c.lastNotebookEdit?.revision, receipt.revision + 1)
+        XCTAssertFalse(c.lastNotebookEditIsDurable)
+        c.redo()
+        XCTAssertEqual(c.blocks.map(\.id), [first.id, second.id])
+        XCTAssertEqual(c.lastNotebookEdit?.id, receipt.id)
+        XCTAssertEqual(counts, [2, 0, 2])
+    }
+
+    @MainActor
+    func testInvalidLateObjectOrStaleRemovalCannotLeaveInkBehind() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let c = makeBoard(path)
+        let first = try Tutor.textBlock("first")
+        c.change(first.id, to: first)
+        c.save()
+        c.undoManager?.removeAllActions()
+        let stroke = mark(CGPoint(x: 70, y: 80), PKInk(.pen, color: .red))
+        let ok = try Tutor.textBlock("valid")
+        var invalid = try Tutor.textBlock("invalid")
+        invalid.id = "../bad"
+        var stale = first
+        stale.text = "no longer exact"
+        XCTAssertThrowsError(try c.applyNotebookEdit(removing: first, adding: [ok, invalid], appending: [stroke]))
+        XCTAssertThrowsError(try c.applyNotebookEdit(removing: stale, adding: [ok], appending: [stroke]))
+        XCTAssertThrowsError(try c.applyNotebookEdit(adding: [ok, first], appending: [stroke]))
+        XCTAssertEqual(c.blocks, [first])
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        XCTAssertNil(c.lastNotebookEdit)
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertFalse(c.undoManager?.canUndo == true)
+    }
+
+    @MainActor
+    func testCompoundEditPromotesAndUndoesTheExactReserveSheetWithInk() throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = BoardStore(url: path)
+        _ = try store.save(Board.notebook())
+        let c = makeBoard(path)
+        let original = try XCTUnwrap(c.pages)
+        let anchor = CGPoint(x: 95, y: original.frame(1).minY + 90)
+        var text = try Tutor.textBlock("annotation")
+        text.center(at: anchor)
+        let stroke = mark(anchor, PKInk(.pen, color: .red))
+        c.undoManager?.removeAllActions()
+        try c.applyNotebookEdit(adding: [text], appending: [stroke])
+        let promoted = try XCTUnwrap(c.pages)
+        XCTAssertEqual(promoted.sheets.count, original.sheets.count + 1)
+        c.undo()
+        XCTAssertEqual(c.pages, original)
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertTrue(c.drawing.strokes.isEmpty)
+        c.redo()
+        XCTAssertEqual(c.pages, promoted)
+        XCTAssertEqual(c.blocks.map(\.id), [text.id])
+        XCTAssertEqual(c.drawing.strokes.count, 1)
     }
 }

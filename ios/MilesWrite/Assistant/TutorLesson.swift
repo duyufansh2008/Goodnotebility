@@ -279,10 +279,14 @@ extension CanvasController {
         }
         let stroke = PKStroke(ink: PKInk(.pen, color: .systemRed),
                               path: PKStrokePath(controlPoints: points, creationDate: Date()))
-        undoManager?.beginUndoGrouping()
-        defer { undoManager?.endUndoGrouping() }
-        replaceInk(PKDrawing(strokes: drawing.strokes + [stroke]))
-        addLesson(item, beside: frame)
+        var block = item
+        block.frame = lessonFrame(item.frame.size, beside: frame)
+        try applyNotebookEdit(adding: [block], appending: [stroke])
+        instrument = .move
+        selected = block.id
+        if let committed = activeBlock, !visible.intersects(committed.frame) {
+            go(to: CGPoint(x: committed.frame.midX, y: committed.frame.midY))
+        }
     }
 
     func splitDiagram(_ item: BoardBlock) throws {
@@ -312,10 +316,7 @@ extension CanvasController {
             guard copy.valid else { throw TutorError() }
             return copy
         }
-        undoManager?.beginUndoGrouping()
-        defer { undoManager?.endUndoGrouping() }
-        change(item.id, to: nil, drawing: PKDrawing(strokes: drawing.strokes + ink.strokes))
-        for label in labels { change(label.id, to: label) }
+        try applyNotebookEdit(removing: item, adding: labels, appending: ink.strokes)
     }
 }
 

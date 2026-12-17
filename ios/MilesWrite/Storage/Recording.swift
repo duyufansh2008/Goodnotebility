@@ -5,7 +5,7 @@ import Foundation
 
 /// All times are seconds of captured audio. A pause never adds a gap.
 struct Recording: Codable, Equatable {
-    struct Clip: Codable, Equatable {
+    struct Clip: Codable, Equatable, Sendable {
         let duration: Double
         let audio: Data
         let digest: String
@@ -71,7 +71,7 @@ struct Recording: Codable, Equatable {
             a.duration == b.duration && a.digest == b.digest
         }
     }
-    struct Cue: Codable, Equatable, Identifiable {
+    struct Cue: Codable, Equatable, Identifiable, Sendable {
         var id = UUID()
         var time: Double
         var text: String

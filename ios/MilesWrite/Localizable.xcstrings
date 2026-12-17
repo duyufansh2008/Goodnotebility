@@ -1,104 +1,36 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "选定的画板": {
+    "图形公式": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Selected Notebook"
+            "value": "Graph formulas"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "選定的畫板"
+            "value": "圖形公式"
           }
         }
       }
     },
-    "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。": {
+    "原公式已更改或移除，请重新搜索。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This shortcut can’t open the notebook. Choose a permitted notebook in the current workspace."
+            "value": "The original formula changed or was removed. Search again."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此捷徑無法打開畫板。請在目前空間重新選擇已授權的畫板。"
-          }
-        }
-      }
-    },
-    "打开指定画板": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open a Specific Notebook"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打開指定畫板"
-          }
-        }
-      }
-    },
-    "打开 ${notebook}": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open ${notebook}"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打開 ${notebook}"
-          }
-        }
-      }
-    },
-    "开启后可在快捷指令中按标题选取本画板，不会共享正文。关闭后，原快捷指令将无法打开它。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose this notebook by title in Shortcuts without sharing its contents. Turning this off invalidates existing shortcuts for this notebook."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開啟後可在捷徑中按標題選取本畫板，不會分享內文。關閉後，原捷徑將無法打開它。"
-          }
-        }
-      }
-    },
-    "允许快捷指令打开本画板": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Shortcuts to Open This Notebook"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允許捷徑打開本畫板"
+            "value": "原公式已更改或移除，請重新搜尋。"
           }
         }
       }
@@ -7562,6 +7494,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "題目、解答和相關圖片僅保存在本機題目本。"
+          }
+        }
+      }
+    },
+    "选定的画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選定的畫板"
+          }
+        }
+      }
+    },
+    "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This shortcut can’t open the notebook. Choose a permitted notebook in the current workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此捷徑無法打開畫板。請在目前空間重新選擇已授權的畫板。"
+          }
+        }
+      }
+    },
+    "打开指定画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a Specific Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開指定畫板"
+          }
+        }
+      }
+    },
+    "打开 ${notebook}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open ${notebook}"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開 ${notebook}"
+          }
+        }
+      }
+    },
+    "开启后可在快捷指令中按标题选取本画板，不会共享正文。关闭后，原快捷指令将无法打开它。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose this notebook by title in Shortcuts without sharing its contents. Turning this off invalidates existing shortcuts for this notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後可在捷徑中按標題選取本畫板，不會分享內文。關閉後，原捷徑將無法打開它。"
+          }
+        }
+      }
+    },
+    "允许快捷指令打开本画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Shortcuts to Open This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許捷徑打開本畫板"
           }
         }
       }

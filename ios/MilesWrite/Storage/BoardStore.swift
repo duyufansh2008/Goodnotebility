@@ -35,7 +35,7 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
-    private var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
+    var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     private struct File: Codable {
         let version: Int

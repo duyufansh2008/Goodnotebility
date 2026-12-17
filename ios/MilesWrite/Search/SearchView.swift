@@ -12,9 +12,14 @@ struct SearchResume {
     let resultBlock: String?
     let resultPage: Int?
     let resultPoint: CGPoint
+    var resultFormula: GraphFormulaLocation?
+    var resultCue: RecordingLocation?
 
     func matches(_ hit: SearchHit) -> Bool {
-        hit.book.id == resultBook && hit.block == resultBlock && hit.page == resultPage && hit.point == resultPoint
+        guard hit.book.id == resultBook, hit.block == resultBlock, hit.page == resultPage,
+              hit.graphFormula == resultFormula, hit.recording == resultCue else { return false }
+        // A moved graph is still the same evidence; two layers or cues at its centre are not.
+        return resultFormula != nil || resultCue != nil || hit.point == resultPoint
     }
 }
 
@@ -34,9 +39,12 @@ struct BoardSearch: View {
     var resume: SearchResume?
     @State private var settingsOpen = false
     @State private var restoredResult = false
-    private var scopeBook: UUID? { resume?.current ?? current?.id }
-    private var scopeDocument: String? { resume?.documentID ?? (document?.supportsMarkup == true ? document?.id : nil) }
-    private var scopePage: Int? { resume?.documentPage ?? document?.page }
+    private var scopeBook: UUID? { if let resume { return resume.current }; return current?.id }
+    private var scopeDocument: String? {
+        if let resume { return resume.documentID }
+        return document?.supportsMarkup == true ? document?.id : nil
+    }
+    private var scopePage: Int? { if let resume { return resume.documentPage }; return document?.page }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("semanticSearch") private var semantic = false
@@ -44,7 +52,6 @@ struct BoardSearch: View {
     @ObservedObject private var documents = DocumentOCR.shared
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @AppStorage("lowPower") private var lowPower = false
-    @State private var restricted = BoardSearch.restrictedByOS
     @State private var confirmRemoval = false
     @State private var engineError: String?
     @State private var query = ""
@@ -53,11 +60,6 @@ struct BoardSearch: View {
     @State private var incomplete = false
     @State private var opening: UUID?
     @State private var revision = 0
-
-    private static var restrictedByOS: Bool {
-        let process = ProcessInfo.processInfo
-        return process.isLowPowerModeEnabled || [.serious, .critical].contains(process.thermalState)
-    }
 
     private struct Request: Equatable {
         let text: String
@@ -73,10 +75,10 @@ struct BoardSearch: View {
     }
     private var request: Request {
         Request(text: query, semantic: semantic, recognize: recognize, active: phase == .active,
-                paused: restricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
+                paused: scheduler.systemRestricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
                 area: area, source: source, images: images)
     }
-    private var enabled: Bool { (recognize || images) && !restricted && !lowPower }
+    private var enabled: Bool { (recognize || images) && !scheduler.systemRestricted && !lowPower }
 
     var body: some View {
         NavigationStack {
@@ -169,12 +171,6 @@ struct BoardSearch: View {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                restricted = Self.restrictedByOS
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
-                restricted = Self.restrictedByOS
-            }
             .task(id: opening) {
                 guard let opening, let row = hits.first(where: { $0.id == opening }) else { return }
                 let key = request
@@ -185,10 +181,10 @@ struct BoardSearch: View {
                 guard !Task.isCancelled, self.opening == opening, key == request else { return }
                 let point = row.block == nil ? (bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point) : row.point
                 navigate(row.book, Destination(point: point, block: row.block, page: row.page,
-                                               bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil, recording: row.recording),
+                                               bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil, recording: row.recording, graphFormula: row.graphFormula),
                          SearchResume(query: query, area: area, source: source, current: scopeBook, documentID: scopeDocument,
                                       documentPage: scopePage, resultBook: row.book.id, resultBlock: row.block,
-                                      resultPage: row.page, resultPoint: row.point))
+                                      resultPage: row.page, resultPoint: row.point, resultFormula: row.graphFormula, resultCue: row.recording))
                 dismiss()
             }
             .onReceive(NotificationCenter.default.publisher(for: .inkIndexReady).receive(on: RunLoop.main)) { notice in
@@ -301,7 +297,7 @@ struct BoardSearch: View {
             for (index, book) in queue.enumerated() {
                 for ink in (cached ? modes : [false]) {
                     guard !Task.isCancelled, key == request else { return }
-                    if ink && [.body, .voice].contains(key.source) { continue }
+                    if ink && [.body, .voice, .formula].contains(key.source) { continue }
                     if !ink && [.ink, .image].contains(key.source) { continue }
                     do {
                         if cached, try await worker.cached(book, ink: ink) == false {
@@ -310,7 +306,7 @@ struct BoardSearch: View {
                         }
                         if !cached { progress = "\(searchText("正在搜索")) · \(index + 1)/\(queue.count)  \(book.name)" }
                         let rows = try await worker.search(book, query: term, recognize: ink, limit: BoardSearchIndex.resultLimit,
-                                                           cachedOnly: cached, source: key.source, block: key.area == 2 ? scopeDocument : nil,
+                                                           includeGraphFormulas: true, cachedOnly: cached, source: key.source, block: key.area == 2 ? scopeDocument : nil,
                                                            page: key.area == 2 ? scopePage : nil)
                         guard !Task.isCancelled && key == request else { return }
                         if !rows.isEmpty { publish(rows, ink: ink) }
@@ -326,10 +322,14 @@ struct BoardSearch: View {
             for ink in modes {
                 for book in active {
                     guard !Task.isCancelled, key == request else { return }
-                    guard let rows = try? await worker.related(book, query: text, ink: ink) else { continue }
+                    guard let rows = try? await worker.related(book, query: text, ink: ink, includeGraphFormulas: true) else { continue }
                     guard !Task.isCancelled, key == request else { return }
                     let novel = rows.filter { row in
-                        !hits.contains { $0.book.id == row.book.id && $0.snippet == row.snippet && $0.point == row.point }
+                        !hits.contains {
+                            $0.book.id == row.book.id && $0.block == row.block && $0.page == row.page &&
+                                $0.snippet == row.snippet && $0.point == row.point &&
+                                $0.graphFormula == row.graphFormula && $0.recording == row.recording
+                        }
                     }
                     hits = SearchHit.ranked(hits, adding: novel, limit: BoardSearchIndex.resultLimit)
                 }
@@ -366,7 +366,7 @@ private struct SearchResultRow: View {
     @ViewBuilder private var details: some View {
         if row.relevance != nil { Text("相关").fontWeight(.semibold) }
         else if row.approximate { Text(searchText("近似")).fontWeight(.semibold) }
-        Text(row.label)
+        Text(row.graphFormula == nil ? row.label : String(localized: "图形公式"))
         if let cue = row.recording {
             Label(Recording.clock(cue.time), systemImage: "waveform").monospacedDigit()
         } else if let page = row.page {

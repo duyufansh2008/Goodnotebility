@@ -14,7 +14,51 @@ final class StudyAccess: ObservableObject {
     enum Action {
         case create(String), search(String), open(UUID), resume(String, CGPoint), library, openCurrent, questions, scan
         case openShortcut(UUID)
+        case spotlightItem(SpotlightLink)
+        case spotlightSearch(text: String, workspace: String)
+
+        var fromSpotlight: Bool {
+            switch self {
+            case .spotlightItem, .spotlightSearch: return true
+            default: return false
+            }
+        }
     }
+    /// Public system results outlive both the active scene and its signed-in workspace.
+    /// Never resolve a legacy bare UUID against a different user's restored library.
+    struct SpotlightLink: Equatable {
+        let owner: String
+        let bookID: UUID
+        var identifier: String { "board-v2." + owner + "." + bookID.uuidString }
+
+        static func ownerKey(_ workspace: String) -> String {
+            SearchStore.hash(Data(("spotlight-v2:" + workspace).utf8))
+        }
+
+        init(owner: String, bookID: UUID) { self.owner = owner; self.bookID = bookID }
+
+        init?(identifier: String) {
+            // "board-v2." + 64 lowercase SHA-256 digits + "." + canonical UUID.
+            guard identifier.utf8.count == 110 else { return nil }
+            let parts = identifier.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0] == "board-v2", parts[1].utf8.count == 64,
+                  parts[1].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  let id = UUID(uuidString: String(parts[2])) else { return nil }
+            self.init(owner: String(parts[1]), bookID: id)
+        }
+
+        func resolve(in books: [Notebook], workspace: String, enabled: Bool, locked: Bool) -> Notebook? {
+            guard enabled, !locked, owner == Self.ownerKey(workspace) else { return nil }
+            return books.first { $0.id == bookID && !$0.archived }
+        }
+    }
+
+    static func continuationText(_ value: String) -> String? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return String(text.prefix(96))
+    }
+
     struct Request: Identifiable {
         let id = UUID()
         let action: Action
@@ -82,6 +126,7 @@ final class StudyAccess: ObservableObject {
     private var generation = 0
     private var permissionRevision = 0
     private var exposedKeys = Set<String>()
+    private var exposedHandwriting = false
 
     func update(_ books: [Item], spotlight: Bool, widget: Bool, workspace: String,
                 notebooks: [Notebook], changed: UUID? = nil) {
@@ -102,28 +147,40 @@ final class StudyAccess: ObservableObject {
             previous?.cancel()
             permissionRevision += 1
         }
+        // This transition can happen while another request waits for an editor save.
+        // Discard it even if the user unlocks or re-enables Spotlight before that save.
+        if (!spotlight || (ready && books.isEmpty)), requests.contains(where: { $0.action.fromSpotlight }) {
+            requests.removeAll { $0.action.fromSpotlight }
+            if let waitingForSave, !requests.contains(where: { $0.id == waitingForSave }) {
+                self.waitingForSave = nil
+            }
+        }
         let authorization = permissionRevision
         generation += 1
         let token = generation
         let selected = contentKeys
+        let includeHandwriting = InkOptions.enabled
+        let owner = SpotlightLink.ownerKey(workspace)
         indexing = Task {
             await previous?.value
             defer { if self.generation == token { self.indexing = nil } }
             guard !Task.isCancelled, authorization == self.permissionRevision else { return }
             let index = CSSearchableIndex.default()
             do {
-                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty || !exposedKeys.isSubset(of: selected)
+                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty ||
+                    !exposedKeys.isSubset(of: selected) || (exposedHandwriting && !includeHandwriting)
                 if reset {
                     try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
                     published.removeAll()
                     lastWorkspace = workspace
                     exposedKeys.removeAll()
+                    exposedHandwriting = false
                 }
                 guard spotlight, !books.isEmpty else { return }
                 let ids = Set(books.map(\.id))
                 let stale = published.keys.filter { !ids.contains($0) }
                 if !stale.isEmpty {
-                    try await index.deleteSearchableItems(withIdentifiers: stale.map(\.uuidString))
+                    try await index.deleteSearchableItems(withIdentifiers: stale.map { SpotlightLink(owner: owner, bookID: $0).identifier })
                     for id in stale { published[id] = nil }
                 }
                 let byID = Dictionary(uniqueKeysWithValues: notebooks.map { ($0.id, $0) })
@@ -135,23 +192,28 @@ final class StudyAccess: ObservableObject {
                     guard changed == nil || reset || changed == book.id else { continue }
                     var text = ""
                     if let notebook = byID[book.id], selected.contains(Self.contentKey(notebook)) {
-                        text = await BoardSearchIndex.shared.spotlightText(notebook)
+                        text = await BoardSearchIndex.shared.spotlightText(notebook, includeHandwriting: includeHandwriting)
                     }
                     let digest = SearchStore.hash(Data((book.title + "\0" + text).utf8))
                     guard published[book.id] != digest else { continue }
                     updates[book.id] = digest
-                    let attributes = CSSearchableItemAttributeSet(contentType: UTType.data)
+                    // Donate a textual search projection, not a shareable notebook file or URL.
+                    // title/textContent are the system semantic-index inputs on supported devices.
+                    let attributes = CSSearchableItemAttributeSet(contentType: UTType.plainText)
                     attributes.title = book.title
+                    attributes.displayName = book.title
                     attributes.textContent = text.isEmpty ? nil : text
                     attributes.keywords = book.title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
                         .prefix(12).map(String.init)
-                    records.append(CSSearchableItem(uniqueIdentifier: book.id.uuidString, domainIdentifier: Self.domain,
+                    let link = SpotlightLink(owner: owner, bookID: book.id)
+                    records.append(CSSearchableItem(uniqueIdentifier: link.identifier, domainIdentifier: Self.domain,
                                                     attributeSet: attributes))
                 }
                 try Task.checkCancellation()
                 guard authorization == self.permissionRevision else { return }
                 if !records.isEmpty { try await index.indexSearchableItems(records) }
                 exposedKeys = selected
+                exposedHandwriting = includeHandwriting
                 published.merge(updates) { _, value in value }
             } catch {
                 lastWorkspace = nil
@@ -287,9 +349,18 @@ extension WritingDesk {
     func systemActions<Content: View>(_ content: Content, busy: Bool) -> some View {
         content
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                guard spotlightTitles, let value = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
-                      let id = UUID(uuidString: value) else { return }
-                access.send(.open(id))
+                guard spotlightTitles, !account.workspaceLocked,
+                      let value = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                      let link = StudyAccess.SpotlightLink(identifier: value) else { return }
+                access.send(.spotlightItem(link))
+            }
+            .onContinueUserActivity(CSQueryContinuationActionType) { activity in
+                guard spotlightTitles, !account.workspaceLocked,
+                      let value = activity.userInfo?[CSSearchQueryString] as? String,
+                      let text = StudyAccess.continuationText(value) else { return }
+                // Free text from Spotlight has no owner token. Bind to the observed workspace;
+                // never replay it in another workspace after sign-in / cold-start restoration.
+                access.send(.spotlightSearch(text: text, workspace: library.workspace))
             }
             .onContinueUserActivity(StudyAccess.handoff) { activity in
                 guard useHandoff, let info = activity.userInfo, let remote = info["board"] as? String,
@@ -341,14 +412,26 @@ extension WritingDesk {
         }, route: route)
     }
 
+    private func startSearch(_ text: String) {
+        searchResume = nil
+        shortcutQuery = text
+        showLibrary = false
+        panel = .search
+    }
+
     private func route(_ action: StudyAccess.Action) {
         switch action {
         case .create(let title):
             perform { try library.create(.notebook(), title: title.isEmpty ? Board.noteTitle() : title); showLibrary = false }
         case .search(let text):
-            shortcutQuery = text
-            showLibrary = false
-            panel = .search
+            startSearch(text)
+        case let .spotlightSearch(text, workspace):
+            guard spotlightTitles, !account.workspaceLocked, workspace == library.workspace else { return }
+            startSearch(text)
+        case .spotlightItem(let link):
+            guard let match = link.resolve(in: library.books, workspace: library.workspace,
+                                           enabled: spotlightTitles, locked: account.workspaceLocked) else { return }
+            perform { try library.open(match); showLibrary = false }
         case .scan:
             guard VNDocumentCameraViewController.isSupported else {
                 library.problem = String(localized: "此设备不支持文档扫描")

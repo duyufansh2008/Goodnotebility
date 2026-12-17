@@ -301,6 +301,30 @@ extension Documents {
         }
     }
 
+    /// Persist a page anchor only for a selection wholly owned by one visible PDF page.
+    /// Mixed/free ink keeps its world bounds; overlapping blocks obey the export ownership rule.
+    static func questionPDFAnchor(_ drawing: PKDrawing, in blocks: [BoardBlock]) -> (block: String, page: Int, bounds: CGRect)? {
+        let strokes = drawing.strokes
+        guard let first = strokes.first else { return nil }
+        let extent = drawing.bounds
+        var above = [InkOccluder]()
+        for block in blocks.reversed() {
+            let overlay = InkOccluder(block)
+            defer { above.append(overlay) }
+            guard block.kind == .pdf, block.supportsMarkup, overlay.extent.intersects(extent),
+                  let layout = try? PageLayout(block), let page = layout.owner(of: first),
+                  let frame = layout.frames.first(where: { $0.index == page }) else { continue }
+            guard strokes.allSatisfy({ stroke in
+                let point = inkAnchor(stroke, useStart: layout.strip != nil)
+                return layout.owner(of: stroke) == page && !above.contains(where: { $0.obscures(stroke, at: point) })
+            }), let transform = try? layout.worldToPage(page, frame.rect) else { continue }
+            let local = drawing.transformed(using: transform).bounds
+            guard !local.isNull, !local.isEmpty, local.midX.isFinite, local.midY.isFinite else { return nil }
+            return (block.id, page, local)
+        }
+        return nil
+    }
+
     /// Match annotation export for rotated pages, continuous PDFs and page gutters.
     static func focusInk(_ block: BoardBlock, in drawing: PKDrawing, above: [BoardBlock] = [],
                          contains: (CGPoint) -> Bool = { _ in true }) -> IndexSet {
@@ -709,19 +733,28 @@ final class PDFPageTile: UIImageView {
     private var tier: CGFloat = 0
     private var source: Data?
     private var ink: Data?
+    private var displayedInk: Data?
+    private var waitingForNeighbour = false
 
-    func cancel() { task?.cancel(); task = nil }
+    func cancel() {
+        task?.cancel()
+        task = nil
+        waitingForNeighbour = false
+    }
 
-    func render(_ file: BoardBlock, page: Int, edge: CGFloat) {
+    func render(_ file: BoardBlock, page: Int, edge: CGFloat, demanded: Bool) {
         let next = tier >= edge && tier < 2.2 * edge ? tier
             : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
         let sameSource = source == file.data
-        guard !sameSource || tier != next || ink != file.pageInk?[page] else { return }
-        let resolutionOnly = sameSource && ink == file.pageInk?[page]
-        if !sameSource { image = nil; source = file.data }
+        let pageInk = file.pageInk?[page]
+        let promoted = demanded && waitingForNeighbour
+        guard promoted || !sameSource || tier != next || ink != pageInk else { return }
+        let refinementOnly = sameSource && image != nil && displayedInk == pageInk
+        if !sameSource { image = nil; displayedInk = nil; source = file.data }
         cancel()
         tier = next
-        ink = file.pageInk?[page]
+        ink = pageInk
+        waitingForNeighbour = !demanded
         var leaf = file
         leaf.mode = "single"
         leaf.page = page
@@ -729,21 +762,30 @@ final class PDFPageTile: UIImageView {
         backgroundColor = .white
         isAccessibilityElement = true
         accessibilityLabel = file.title + " · " + String(page + 1)
-        task = Task { [weak self] in
-            // Keep a visible page in place while writing. Yield only higher
-            // resolution replacements; a missing page should appear right away.
-            if self?.image != nil {
-                do {
-                    if resolutionOnly { try await Task.sleep(for: .milliseconds(100)) }
-                    try await LocalWorkScheduler.shared.checkpoint(.thumbnail)
+        task = Task(priority: demanded ? .userInitiated : .utility) { [weak self] in
+            let scheduler = LocalWorkScheduler.shared
+            var hasPermit = false
+            defer { if hasPermit { scheduler.endNeighbourPDF() } }
+            do {
+                if !demanded {
+                    try await scheduler.beginNeighbourPDF()
+                    hasPermit = true
+                    try Task.checkCancellation()
+                    self?.waitingForNeighbour = false
+                } else if refinementOnly {
+                    // Keep the original visible while strokes are active. New
+                    // visible content (including changed ink) must not wait.
+                    try await Task.sleep(for: .milliseconds(100))
+                    try await scheduler.checkpoint(.thumbnail)
                 }
-                catch { return }
-            }
-            guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
+            } catch { return }
             let raster = await DocumentRasterizer.shared.image(leaf, preferredEdge: next)
             guard !Task.isCancelled else { return }
-            if let raster { self?.image = raster }
-            else { self?.tier = 0 }
+            if let raster {
+                self?.image = raster
+                self?.displayedInk = pageInk
+            } else { self?.tier = 0 }
         }
     }
 }

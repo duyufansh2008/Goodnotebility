@@ -401,6 +401,10 @@ private struct NativeSettings: View {
             }
             if showDiagnostics {
                 PerformanceDiagnostics(board: board, limited: lowPower).id(measuring)
+                if NotebookChunkLab.enabled && !account.workspaceLocked && !library.books.isEmpty {
+                    ChunkLabPanel(book: library.current, scope: library.workspace)
+                        .id(library.workspace + ":" + library.current.id.uuidString + ":" + String(account.generation))
+                }
             }
             let report = SettingsSample(board.meter.intervals)
             if report.frames > 0 {
