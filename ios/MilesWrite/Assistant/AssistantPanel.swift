@@ -1228,7 +1228,7 @@ struct AssistantPanel: View {
                 status = "数学作图"
                 let source = searchEnabled ? blocks().first(where:{ $0.id == selectedID })?.mathGraph : nil
                 let seed = source ?? previousGraph ?? MathGraph()
-                let prompt = GraphTutor.instructions + "\nStudent: " + question
+                let prompt = try GraphTutor.editPrompt(question)
                 guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
                 var body: TutorJSON = ["protocol":"chatkit","threadId":thread.id.uuidString.lowercased(),
                     "question":prompt,"language":Tutor.language,"pages":outgoing.pages,"canvasActions":false,
@@ -1310,7 +1310,8 @@ struct AssistantPanel: View {
                 var first: Int?
                 let summarize = collect && (QuestionIntake.problem(question) || selection != nil ||
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
-                var body: TutorJSON = ["question": summarize ? QuestionIntake.formatted(outgoing.prompt) : outgoing.prompt, "language": Tutor.language,
+                let submittedQuestion = try summarize ? QuestionIntake.formatted(outgoing.prompt) : outgoing.prompt
+                var body: TutorJSON = ["question": submittedQuestion, "language": Tutor.language,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if let picture { body["image"] = picture }

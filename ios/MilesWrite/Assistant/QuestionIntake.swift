@@ -75,11 +75,8 @@ enum QuestionIntake {
     }
 
     // Keep the visible answer useful if a provider ignores the requested format.
-    static func formatted(_ question: String) -> String {
-        let extra = """
-
-        For study problems only, group each question separately using labelled lines in the answer language: Original problem (原题), Topic (知识点), Student work (手写提取). Transcribe the actual problem and the student's visible or typed steps faithfully. Omit missing or unreadable fields. Never attribute your solution to the student. Only when checking a definite student error, add Mistake (错因) and Correction (订正). Respect requested formats and hints.
-        """
+    static func formatted(_ question: String) throws -> String {
+        let extra = try "\n" + TutorPrompts.text("intake")
         return question.utf16.count + extra.utf16.count <= 2000 ? question + extra : question
     }
 

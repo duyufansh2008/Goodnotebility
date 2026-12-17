@@ -2,6 +2,33 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {boardContext, tutorTools, interactivePrompt, studyInstructions} from '../../server/canvas-tools.mjs';
 
+import {localizedTutorTools, tutorPrompt} from '../../server/tutor-prompts.mjs';
+import catalog from '../../shared/tutor-prompts.json' with {type:'json'};
+
+// Ignoring human-facing descriptions, the model must see byte-equivalent protocols in every language.
+function withoutDescriptions(value){
+  return JSON.stringify(value,(key,v)=>key==='description'?undefined:v);
+}
+for(const [key, entries] of Object.entries(catalog)){
+  assert.deepEqual(Object.keys(entries).sort(),['en','zh-Hans','zh-Hant'],key);
+  for(const language of Object.keys(entries))assert(tutorPrompt(key,language).trim(),key);
+}
+for(const language of ['en','zh-Hans','zh-Hant']){
+  const localized=localizedTutorTools(tutorTools,language);
+  assert.equal(withoutDescriptions(localized),withoutDescriptions(tutorTools));
+  for(const {function:f} of localized){
+    assert.equal(f.description,tutorPrompt('tool.'+f.name,language));
+    if(f.parameters.properties.place)
+      assert.equal(f.parameters.properties.place.description,tutorPrompt('tool.place',language));
+  }
+  for(const key of ['customRead','customTutor','hostBoard'])assert(tutorPrompt(key,language).includes('[[cite:'));
+  assert(tutorPrompt('study',language).includes('[[row:3]]'));
+  assert(tutorPrompt('publicEvidence',language).includes('[1]'));
+  assert(tutorPrompt('appleSearch',language).includes('lookupPublicSources'));
+}
+assert(tutorPrompt('language','zh-Hant').includes('繁體中文'));
+assert(tutorPrompt('language','zh-Hans').includes('简体中文'));
+assert.throws(()=>tutorPrompt('language','invented'));
 const bundled = JSON.parse(readFileSync(new URL('../../ios/MilesWrite/TutorTools.json',import.meta.url)));
 assert.deepEqual(bundled,{tools:tutorTools,interactivePrompt,studyInstructions});
 assert.equal(new Set(tutorTools.map(t=>t.function.name)).size,8);

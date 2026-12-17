@@ -1,5 +1,53 @@
 import Foundation
 
+/// Same immutable catalog used by the managed service. Never interpolate caller-supplied
+/// language tags, student text, document excerpts or tool results into system instructions.
+enum TutorPrompts {
+    private static let catalog: [String: [String: String]]? = {
+        guard let url = Bundle.main.url(forResource: "tutor-prompts", withExtension: "json"),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([String: [String: String]].self, from: bytes)
+    }()
+
+    static func preferred(_ tags: [String]) -> String {
+        for tag in tags {
+            let locale = Locale.Language(identifier: tag)
+            switch locale.languageCode?.identifier {
+            case "en": return "en"
+            case "zh": return Locale.Language(identifier: locale.maximalIdentifier).script?.identifier == "Hant" ? "zh-Hant" : "zh-Hans"
+            default: continue
+            }
+        }
+        return "en"
+    }
+
+    static func text(_ key: String, language: String? = nil) throws -> String {
+        let locale = language.flatMap { ["en", "zh-Hans", "zh-Hant"].contains($0) ? $0 : nil } ?? Tutor.language
+        guard let value = catalog?[key]?[locale], !value.isEmpty else { throw TutorError() }
+        return value
+    }
+
+    static func joined(_ keys: [String], language: String? = nil) throws -> String {
+        try keys.map { try text($0, language: language) }.joined(separator: "\n")
+    }
+
+    static func localizedTool(_ tool: TutorJSON, language: String?) throws -> TutorJSON {
+        guard var function = tool["function"] as? TutorJSON, let name = function["name"] as? String,
+              var parameters = function["parameters"] as? TutorJSON,
+              var properties = parameters["properties"] as? TutorJSON else { throw TutorError() }
+        function["description"] = try text("tool." + name, language: language)
+        if var place = properties["place"] as? TutorJSON {
+            place["description"] = try text("tool.place", language: language)
+            properties["place"] = place
+            parameters["properties"] = properties
+            function["parameters"] = parameters
+        }
+        var result = tool
+        result["function"] = function
+        return result
+    }
+}
+
 enum TutorCompatibility: Error { case tools, streaming }
 
 // Normalize streamed Chat Completions to the same validated proposal path as JSON.
@@ -10,9 +58,6 @@ struct TutorCompletion {
               let data = try? JSONSerialization.jsonObject(with: bytes) as? TutorJSON else { return [:] }
         return data
     }()
-    static let instructions = ["studyInstructions", "interactivePrompt"]
-        .compactMap { contract[$0] as? String }.joined(separator: "\n")
-
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
         guard let definitions = contract["tools"] as? [TutorJSON], definitions.count == 8 else { throw TutorError() }
         let board = body["board"] as? TutorJSON
@@ -28,7 +73,7 @@ struct TutorCompletion {
             if remaining > 0 && count < (item["pages"] as? Int ?? 100_000) { inspect = true }
             if count > 0 && item["kind"] as? String != "recording" { edit = true }
         }
-        return definitions.filter { definition in
+        return try definitions.filter { definition in
             switch (definition["function"] as? TutorJSON)?["name"] as? String {
             case "read_pages": return adaptive && inspect && items.contains { ["pdf", "word", "presentation", "epub", "recording"].contains($0["kind"] as? String ?? "") }
             case "search": return inspect && board?["canSearch"] as? Bool == true
@@ -37,7 +82,7 @@ struct TutorCompletion {
             case "previous": return (body["history"] as? [[String: String]])?.isEmpty == false
             default: return true
             }
-        }
+        }.map { try TutorPrompts.localizedTool($0, language: body["language"] as? String) }
     }
 
     private struct Call {

@@ -79,12 +79,14 @@ try {
   assert(context.tools.some(t=>t.function.name==='edit'));
   assert.equal(await ask({}),200);
   assert.equal(context.question,'explain');
-  const summary={recordingSummary:true,canvasActions:false,study:'Lecture transcript',image:undefined};
+  const summary={language:'zh-Hant',recordingSummary:true,canvasActions:false,study:'Lecture transcript',image:undefined};
   assert.equal(await ask({...summary,study:''}),400);
   assert.equal(await ask({...summary,image}),400);
   assert.equal(await ask({...summary,canvasActions:true}),400);
   assert.equal(await ask({image:undefined}),400);
   assert.equal(await ask(summary),200);
+  assert(context.instructions.includes('繁體中文'));
+  assert(!context.instructions.includes(summary.study));
   assert.equal(JSON.parse(context.question).study,summary.study);
   assert.equal(context.image,undefined);
   assert.deepEqual(context.pages,[]);

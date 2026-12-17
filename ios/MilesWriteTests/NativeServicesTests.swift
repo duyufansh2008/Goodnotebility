@@ -330,7 +330,7 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertTrue(source.verified)
         let evidence = try TutorWeb.evidence(.init(scope:.wikipedia,sources:[source]))
         let result = try await OnDeviceTutor.webAnswer(query:"energy",evidence:evidence,available:{ .ready }) { prompt, instructions in
-            XCTAssertTrue(instructions.contains("untrusted data"))
+            XCTAssertEqual(instructions, try TutorPrompts.joined(["publicEvidence", "language"]))
             XCTAssertTrue(prompt.contains("Energy statement"))
             XCTAssertFalse(prompt.contains(url.absoluteString))
             return "Local answer [1]"
