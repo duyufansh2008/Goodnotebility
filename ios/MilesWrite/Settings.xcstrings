@@ -69,19 +69,36 @@
         }
       }
     },
-    "上次检查": {
+    "版本上次检查": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Last checked"
+            "value": "Version checked"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "上次檢查"
+            "value": "版本上次檢查"
+          }
+        }
+      }
+    },
+    "PR 上次核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR count verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR 上次核實"
           }
         }
       }
