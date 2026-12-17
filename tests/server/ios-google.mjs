@@ -110,3 +110,75 @@ test('native login binds the browser, one-use ticket, state, verifier and web se
   assert.equal(regular.headers.get('location').startsWith('/write/'),true);
   assert.equal(regular.headers.get('set-cookie').includes('write_session='),true);
 });
+
+test('account deletion requires fresh same-subject Google proof; never deletes Drive files',async t=>{
+  const server=createServer((req,res)=>access.route(req,res).catch(error=>{
+    res.statusCode=error.status || 500;res.end();
+  }));
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  const {credentials}=makeAccounts({user:{username:'user',password:randomUUID()},admin:{username:'admin',password:randomUUID()}});
+  const upstream=[];
+  const access=openAccess({filename:':memory:',origin,credentials,
+    google:{client_id:'ios-fixture',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']},
+    googleRequest:async (url,init)=>{
+      upstream.push(url);
+      if(url.endsWith('/userinfo')) return Response.json({sub:init.headers.Authorization.slice(7),email_verified:false});
+      if(init.body.get('grant_type')==='refresh_token'){
+        const [kind,user]=init.body.get('refresh_token').split(':');
+        return Response.json({access_token:user,scope:'https://www.googleapis.com/auth/'+kind,expires_in:3600});
+      }
+      const [kind,user]=init.body.get('code').split(':');
+      return Response.json({access_token:user,refresh_token:kind+':'+user,scope:'openid https://www.googleapis.com/auth/'+kind,expires_in:3600});
+    }
+  });
+  t.after(()=>{access.close();server.close();});
+  const native=origin+'/write/api/auth/google/ios',deletion=origin+'/write/api/account/delete';
+  const session=origin+'/write/api/session',drive=origin+'/write/api/drive-token';
+  const post=(url,body,cookie='',subject='alpha',source=origin)=>fetch(url,{method:'POST',redirect:'manual',
+    headers:{Origin:source,'X-Write-Subject':subject,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
+  const cookie=response=>response.headers.get('set-cookie').split(';')[0];
+  async function ticket(mode,user){
+    const verifier=randomBytes(32).toString('base64url'),state=randomBytes(32).toString('base64url');
+    const challenge=createHash('sha256').update(verifier).digest('base64url');
+    const start=await fetch(native+'?'+new URLSearchParams({mode,state,challenge}),{redirect:'manual'});
+    assert.equal(start.status,303);
+    const provider=new URL(start.headers.get('location'));
+    if(mode==='delete'){
+      assert.equal(provider.searchParams.get('scope'),'openid');
+      assert.equal(provider.searchParams.get('access_type'),'online');
+    }
+    const callback=new URL(provider.searchParams.get('redirect_uri'));
+    callback.searchParams.set('state',provider.searchParams.get('state'));
+    callback.searchParams.set('code',(mode==='notability'?'drive.readonly':'drive.appdata')+':'+user);
+    const auth=await fetch(callback,{redirect:'manual',headers:{Cookie:cookie(start)}});
+    assert.equal(auth.status,303);
+    assert.equal(auth.headers.get('set-cookie').includes('write_session='),false);
+    const code=new URL(auth.headers.get('location')).searchParams.get('code');
+    assert.ok(code);
+    return {code,state,verifier};
+  }
+  const alpha=cookie(await post(native,await ticket('login','alpha')));
+  const secondAlpha=cookie(await post(native,await ticket('login','alpha')));
+  const beta=cookie(await post(native,await ticket('login','beta')));
+  const notes=origin+'/write/api/notability-token';
+  assert.equal((await post(native,await ticket('notability','alpha'),alpha)).status,200);
+  assert.equal((await post(notes,{},alpha)).status,200);
+  const ordinary=await ticket('login','alpha');
+  assert.equal((await post(deletion,{...ordinary,subject:'alpha'},alpha)).status,403);
+  const proof=await ticket('delete','alpha');
+  assert.equal((await post(native,proof)).status,403);
+  assert.equal((await post(deletion,{...proof,subject:'beta'},beta)).status,403);
+  assert.equal((await post(deletion,{...proof,subject:'alpha',verifier:'x'.repeat(43)},alpha)).status,403);
+  assert.equal((await post(deletion,{...proof,subject:'alpha'},alpha,'alpha','https://example.test')).status,403);
+  assert.equal((await post(drive,{},alpha)).status,200);
+  assert.deepEqual(await (await post(deletion,{...proof,subject:'alpha'})).json(),{deleted:true}); // also works for SDK-only native login (no app cookie)
+  assert.equal((await post(deletion,{...proof,subject:'alpha'})).status,403);
+  assert.equal((await post(native,ordinary)).status,403); // outstanding tickets from other sessions invalidated
+  assert.deepEqual(await (await fetch(session,{headers:{Cookie:alpha}})).json(),{role:null});
+  assert.deepEqual(await (await fetch(session,{headers:{Cookie:secondAlpha}})).json(),{role:null});
+  assert.equal((await post(drive,{},alpha)).status,401);
+  assert.equal((await post(drive,{},beta,'beta')).status,200);
+  assert.ok(upstream.every(url=>/^https:\/\/(oauth2|openidconnect)\.googleapis\.com\//.test(url)));
+});

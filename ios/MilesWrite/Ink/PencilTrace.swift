@@ -1,7 +1,7 @@
 import PencilKit
 import UIKit
 
-/// Coalesced and estimated input. Predicted points are never appended to samples.
+/// Passive real/coalesced input and estimated-property corrections. PencilKit owns live ink and prediction.
 final class PencilTrace: UIGestureRecognizer {
     private(set) var stroke = StrokeTrace()
     private(set) var last = StrokeTrace()
@@ -25,16 +25,6 @@ final class PencilTrace: UIGestureRecognizer {
     var worldOrigin = CGPoint.zero
     private var recognizing: Bool { state == .began || state == .changed }
     var zoom: CGFloat = 1
-    var needsPredictions = true
-    var observePredictions = true {
-        didSet { if !observePredictions { stroke.finish() } }
-    }
-    // Never create or tear down an update link from a Pencil event callback.
-    var estimatedPresentationTime: TimeInterval? {
-        guard #available(iOS 18.0, *), pencilInContact, let view else { return nil }
-        return UIUpdateInfo.current(for: view)?.estimatedPresentationTime
-    }
-
     weak var monitor: FrameMonitor?
     var trackingInput: Bool { tracked != nil }
     var pencilInContact: Bool { tracked?.type == .pencil }
@@ -52,7 +42,6 @@ final class PencilTrace: UIGestureRecognizer {
     override func reset() {
         if tracked != nil {
             tracked = nil
-            stroke.finish()
             onUpdate?(StrokeTrace())
         }
         super.reset()
@@ -82,7 +71,6 @@ final class PencilTrace: UIGestureRecognizer {
         let start = monitor?.enabled == true ? CACurrentMediaTime() : nil
         defer { if let start { monitor?.recordInput(CACurrentMediaTime() - start) } }
         capture(tracked, event, ending: true)
-        stroke.finish()
         last = stroke
         let held = tracked.timestamp - anchorTime >= 0.45
         self.tracked = nil
@@ -108,7 +96,6 @@ final class PencilTrace: UIGestureRecognizer {
     }
 
     private func cancel() {
-        stroke.finish()
         tracked = nil
         onUpdate?(StrokeTrace())
         state = recognizing ? .cancelled : .failed
@@ -141,7 +128,6 @@ final class PencilTrace: UIGestureRecognizer {
             stroke.append(s, estimate: part.estimationUpdateIndex?.intValue)
         }
         if ending { return }
-        stroke.predict(needsPredictions && observePredictions ? (event.predictedTouches(for: touch) ?? []).map(sample) : [])
         onUpdate?(stroke)
         stroke.acknowledged()
     }

@@ -42,7 +42,8 @@ extension InkModel {
 /// or delete a stroke, even when the user writes a loop and holds.
 @MainActor
 final class InkAssist {
-    private var cue: Timer?
+    enum CuePhase { case hold, confirmation }
+    private var cue: (phase: CuePhase, timer: Timer)?
     private var recent: (knot: InkModel.Knot, time: TimeInterval)?
     private var pressed: InkModel.Knot?
     private var anchor: TimeInterval?
@@ -78,14 +79,21 @@ final class InkAssist {
     }
 
     func cancel() {
-        cue?.invalidate()
+        cue?.timer.invalidate()
         cue = nil
-        prompt.isHidden = true
-        orb.isHidden = true
-        orb.layer.removeAllAnimations()
+        hideCueIfVisible()
         pressed = nil
         anchor = nil
         triggered = false
+    }
+
+    private func hideCueIfVisible() {
+        // These two views are always shown and hidden together. Normal writing
+        // never shows them; do not mutate hidden layers at every new anchor.
+        guard !orb.isHidden else { return }
+        prompt.isHidden = true
+        orb.isHidden = true
+        orb.layer.removeAllAnimations()
     }
 
     func observe(_ trace: StrokeTrace, in board: CanvasController) {
@@ -93,13 +101,16 @@ final class InkAssist {
         let next = board.trace.anchorTime
         guard anchor != next else { return }
         let first = anchor == nil
-        cancel()
+        hideCueIfVisible()
+        pressed = nil
         anchor = next
         if first, let recent, sample.time - recent.time < 8,
            hypot(sample.point.x - recent.knot.center.x, sample.point.y - recent.knot.center.y)
                 <= recent.knot.radius + 6 / board.canvas.zoomScale { pressed = recent.knot }
         recent = nil
-        cue = schedule(sample.time + (sample.force >= 0.68 ? 0.5 : 0.72)) { [weak board] live in
+        let deadline = sample.time + (sample.force >= 0.68 ? 0.5 : 0.72)
+        if retimePendingHold(to: deadline) { return }
+        schedule(.hold, at: deadline) { [weak board] live in
             guard let board, board.observesNativeKnot, board.trace.trackingInput,
                   let knot = live.pressed ?? InkModel.inkKnot(in: board.trace.stroke.samples,
                                                                zoom: board.canvas.zoomScale) else { return }
@@ -107,7 +118,7 @@ final class InkAssist {
                 ? NSLocalizedString("继续按住，发送画布截图", comment: "")
                 : NSLocalizedString("继续按住，打开助教", comment: "")
             live.showCue(knot, in: board)
-            live.cue = live.schedule(ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
+            live.schedule(.confirmation, at: ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
                 guard let board, board.observesNativeKnot, board.trace.trackingInput,
                       board.view.window?.windowScene?.activationState == .foregroundActive else { return }
                 current.cancel()
@@ -155,11 +166,31 @@ final class InkAssist {
         orb.layer.add(show, forKey: "appear")
     }
 
-    private func schedule(_ deadline: TimeInterval, _ action: @escaping @MainActor (InkAssist) -> Void) -> Timer {
-        let timer = Timer(timeInterval: max(0, deadline - ProcessInfo.processInfo.systemUptime),
-                          repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { if let self { action(self) } }
+    private func fireDate(for deadline: TimeInterval) -> Date {
+        Date(timeIntervalSinceNow: max(0, deadline - ProcessInfo.processInfo.systemUptime))
+    }
+
+    // Change only the first-stage timer. Movement after the prompt appears
+    // must cancel its confirmation action and start a fresh hold instead.
+    func retimePendingHold(to deadline: TimeInterval) -> Bool {
+        guard let cue, cue.phase == .hold, cue.timer.isValid else { return false }
+        cue.timer.fireDate = fireDate(for: deadline)
+        return true
+    }
+
+    @discardableResult
+    func schedule(_ phase: CuePhase, at deadline: TimeInterval,
+                  _ action: @escaping @MainActor (InkAssist) -> Void) -> Timer {
+        cue?.timer.invalidate()
+        let timer = Timer(fire: fireDate(for: deadline), interval: 0, repeats: false) { [weak self] fired in
+            let identity = ObjectIdentifier(fired)
+            MainActor.assumeIsolated {
+                guard let self, let pending = self.cue, ObjectIdentifier(pending.timer) == identity else { return }
+                self.cue = nil
+                action(self)
+            }
         }
+        cue = (phase, timer)
         RunLoop.main.add(timer, forMode: .common)
         return timer
     }
