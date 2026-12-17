@@ -4,6 +4,8 @@ import Foundation
 /// memory or previous assistant text participates in permission decisions.
 struct TutorIntent {
     enum Route: String { case auto, explain, graph, plan }
+    static let modes = ["自动","仅讲解","只给提示","引导思考","快速回答","深度讲解","数学作图","智能批注",
+                        "逐步板书","批改","课堂学习","整理笔记","考试复习"]
     let route: Route
     let interactive: Bool
     let hintOnly: Bool

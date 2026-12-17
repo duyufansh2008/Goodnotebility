@@ -817,3 +817,37 @@ extension PencilTests {
         XCTAssertNil(GraphTutor.literal("画 y=x² 并右移两格"))
     }
 }
+
+extension PencilTests {
+    @MainActor
+    func testTutorUsesSignedWorldCoordinatesOnlyOnInfiniteBoards() throws {
+        let point = CGPoint(x:-900,y:-760)
+        let original = mark(point,PKInk(.pen,color:.black))
+        let board = Board(drawing:PKDrawing(strokes:[original]),center:point)
+        let focus = try XCTUnwrap(TutorFocus(board.drawing))
+        var planner = TutorPlanner(base:board,focus:focus,catalog:TutorCatalog([]),capture:nil,
+                                   previous:nil,source:nil,alphabet:[:],accent:"#3344DD")
+        let draft = try planner.build(id:UUID(),steps:[
+            TutorStep(action:.circle,target:"selection"),
+            TutorStep(action:.move,target:"selection",value:"[-100,-80]"),
+            TutorStep(action:.text,target:"new",value:"Notes")
+        ],seed:MathGraph(),revise:false)
+        XCTAssertTrue(draft.parts.allSatisfy { $0.bounds.maxX < 0 && $0.bounds.maxY < 0 })
+        let applied = try draft.result(board,count:3)
+        XCTAssertEqual(applied.drawing.strokes[0].renderBounds.midX, original.renderBounds.midX-100,accuracy:0.25)
+        XCTAssertEqual(applied.drawing.strokes[0].renderBounds.midY, original.renderBounds.midY-80,accuracy:0.25)
+        let restored = try TutorReceipt(before:board,after:applied,parts:draft.parts).restoring(applied)
+        XCTAssertTrue(BoardStore.hasPrefix(restored.drawing.strokes,board.drawing))
+        XCTAssertTrue(restored.blocks.isEmpty)
+
+        for (scene,region) in [(Board.notebook(), CGRect(x:-120,y:-50,width:80,height:32)),
+                               (Board(), CGRect(x:-1e8,y:0,width:80,height:32)),
+                               (Board(), CGRect(x:0,y:1e8,width:80,height:32))] {
+            var invalid = TutorPlanner(base:scene,focus:nil,catalog:TutorCatalog([]),capture:region,
+                                       previous:nil,source:nil,alphabet:[:],accent:"#3344DD")
+            XCTAssertThrowsError(try invalid.build(id:UUID(),steps:[
+                TutorStep(action:.text,target:"view",box:[0,0,1000,1000],value:"x")
+            ],seed:MathGraph(),revise:false))
+        }
+    }
+}

@@ -436,8 +436,7 @@ struct AssistantPanel: View {
             HStack(spacing:16) {
                 Menu {
                     Picker("助教模式",selection:$mode) {
-                        ForEach(["自动","仅讲解","只给提示","引导思考","快速回答","深度讲解","数学作图","智能批注",
-                                 "逐步板书","批改","课堂学习","整理笔记","考试复习"],id:\.self) { value in
+                        ForEach(TutorIntent.modes,id:\.self) { value in
                             Text(LocalizedStringKey(value)).tag(value)
                         }
                     }
@@ -458,7 +457,7 @@ struct AssistantPanel: View {
                         openGraph(GraphLaunch(target:target,sketch:textOnly ? nil : focus?.image,
                             captured:textOnly ? nil : GraphSketch.selection(focus?.ink),prompt:message,assistant:true))
                     } label: {
-                        Label(focus == nil ? "数学与经济学作图" : "AI 整理草图",systemImage:"chart.xyaxis.line")
+                        Label(LocalizedStringKey(focus == nil ? "数学与经济学作图" : "AI 整理草图"),systemImage:"chart.xyaxis.line")
                     }.disabled(request != nil)
                 }
                 if let search {
@@ -587,7 +586,7 @@ struct AssistantPanel: View {
                                 openGraph(GraphLaunch(initial:math))
                             }.disabled(request != nil)
                         }
-                        if let report = turn.nativeReport {
+                        if let report = turn.localizedReport {
                             Label(report,systemImage:"hammer").font(.caption).foregroundStyle(.secondary)
                         }
                         if let plan, plan.id == turn.id {
@@ -1251,7 +1250,6 @@ struct AssistantPanel: View {
                 turn.toolName = reply.proposal?["kind"] as? String
                 if let staged {
                     turn.nativeSteps = staged.parts.map(\.step)
-                    turn.nativeReport = staged.parts.map { $0.step.action.title }.joined(separator:" → ")
                     progressCount = mode == "逐步板书" ? 1 : staged.parts.count
                     plan = staged
                     showPreview()

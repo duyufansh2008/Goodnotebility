@@ -76,7 +76,8 @@ final class TutorGhost {
 }
 
 extension TutorStep.Action {
-    var title: String {
+    var title: String { NSLocalizedString(titleKey,comment:"") }
+    var titleKey: String {
         let names: [Self:String] = [
             .highlight:"荧光笔",.circle:"圈注",.underline:"下划线",.double:"双下划线",.wave:"波浪线",.dash:"虚线",
             .line:"直线",.arrow:"箭头",.brace:"大括号",.rectangle:"矩形",.triangle:"三角形",.path:"自由曲线",
@@ -85,7 +86,16 @@ extension TutorStep.Action {
             .copy:"复制",.erase:"擦除",.group:"组合",.ungroup:"取消组合",.align:"行对齐",.spacing:"字间距",
             .table:"表格对齐",.straighten:"图形修正",.snap:"箭头吸附",.newPage:"添加新页",.select:"套索",.recolor:"更改颜色"
         ]
-        return NSLocalizedString(names[self] ?? rawValue,comment:"")
+        return names[self] ?? rawValue
+    }
+}
+
+extension TutorTurn {
+    // Older turns also saved a rendered caption in the language in use at
+    // creation. Regenerate it from the action IDs when opening the history.
+    var localizedReport: String? {
+        guard let steps = nativeSteps, !steps.isEmpty else { return nativeReport }
+        return steps.map { $0.action.title }.joined(separator:" → ")
     }
 }
 

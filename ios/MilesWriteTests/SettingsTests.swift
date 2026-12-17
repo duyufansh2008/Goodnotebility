@@ -236,3 +236,27 @@ extension SettingsTests {
         XCTAssertTrue(monitor.presentationSamples.isEmpty)
     }
 }
+
+extension SettingsTests {
+    func testTutorLocalizedActionsAndConfirmation() throws {
+        let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
+                        "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
+                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "本机语音输入", "数学与经济学作图", "AI 整理草图"]
+        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
+            let locale = try XCTUnwrap(Bundle(path:path))
+            for key in keys {
+                let value = locale.localizedString(forKey:key,value:"NOT_TRANSLATED",table:nil)
+                XCTAssertNotEqual(value,"NOT_TRANSLATED","\(code) missing \(key)")
+                XCTAssertFalse(value.isEmpty)
+            }
+        }
+        var turn = TutorTurn(question:"",answer:"",sources:[],output:nil)
+        turn.nativeReport = "old language"
+        XCTAssertEqual(turn.localizedReport,"old language")
+        turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
+        XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
+    }
+}

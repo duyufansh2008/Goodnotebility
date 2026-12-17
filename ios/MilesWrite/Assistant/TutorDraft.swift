@@ -136,7 +136,9 @@ struct TutorPlanner {
         self.accent = accent
         pages = base.pages
         sheet = base.pages?.index(focus?.ink.bounds.midY ?? base.center.y) ?? 0
-        cursor = CGPoint(x:max(24,base.center.x-250),y:max(24,focus.map { $0.ink.bounds.maxY+24 } ?? base.center.y-140))
+        // Only paged paper has a top-left corner. free(_:) applies the sheet
+        // margins after choosing the page, in that page's world coordinates.
+        cursor = CGPoint(x:base.center.x-250,y:focus.map { $0.ink.bounds.maxY+24 } ?? base.center.y-140)
         occupied = base.blocks.map(\.canvasBounds) + base.drawing.strokes.map(\.renderBounds)
     }
 
@@ -428,8 +430,12 @@ struct TutorPlanner {
             points += part.ink.reduce(0) { $0 + $1.path.count }
             guard points <= 160000 else { throw TutorError("请减少一次板书的内容。") }
             let box = part.bounds
-            guard part.objects.allSatisfy(\.valid), !box.isEmpty, box.minX >= 0, box.minY >= 0, box.maxX < 1e8, box.maxY < 1e8 else { throw TutorError("请先留出一块空白区域。") }
+            guard part.objects.allSatisfy(\.valid), !box.isEmpty,
+                  box.minX > -1e8, box.minY > -1e8, box.maxX < 1e8, box.maxY < 1e8 else {
+                throw TutorError("请先留出一块空白区域。")
+            }
             if let paper = pages {
+                guard box.minX >= 0, box.minY >= 0 else { throw TutorError("请先留出一块空白区域。") }
                 for b in part.objects.map(\.canvasBounds) + part.ink.map(\.renderBounds) {
                     let index = paper.index(b.midY)
                     guard paper.frame(index).contains(b) else { throw TutorError("请先留出一块空白区域。") }
