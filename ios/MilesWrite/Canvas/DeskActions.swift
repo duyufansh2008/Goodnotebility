@@ -172,14 +172,14 @@ extension WritingDesk {
                     .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
             if !item.continuousPDF && item.recording?.locked != true {
-                Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
-                Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+                Button { resize(item.id, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
+                Button { resize(item.id, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
             }
             Menu {
                 if !item.continuousPDF && item.recording?.locked != true {
-                    Button("向左旋转 15°") { rotate(item, -.pi/12) }
-                    Button("向右旋转 15°") { rotate(item, .pi/12) }
-                    Button("转正") { rotate(item, -item.rotation) }
+                    Button("向左旋转 15°") { rotate(item.id, -.pi/12) }
+                    Button("向右旋转 15°") { rotate(item.id, .pi/12) }
+                    Button("转正") { rotate(item.id, nil) }
                 }
                 if item.kind == .image || item.kind == .pdf {
                     Button("实况文本与翻译", systemImage: "text.viewfinder") {
@@ -212,7 +212,7 @@ extension WritingDesk {
                     }
                 }
                 Button("复制") {
-                    var copy = item
+                    guard var copy = board.canvasBlockForAction(item.id) else { return }
                     copy.id = UUID().uuidString
                     copy.frame = copy.frame.offsetBy(dx: 32, dy: 32)
                     board.apply(copy, centerNew: false)
@@ -247,7 +247,8 @@ extension WritingDesk {
         board.apply(item)
     }
 
-    func resize(_ original: BoardBlock, _ ratio: CGFloat) {
+    func resize(_ id: String, _ ratio: CGFloat) {
+        guard let original = board.canvasBlockForAction(id) else { return }
         var item = original
         let width = original.frame.width * ratio, height = original.frame.height * ratio
         guard min(width, height) >= 24, max(width, height) <= 8192 else { return }
@@ -257,9 +258,9 @@ extension WritingDesk {
         board.apply(item)
     }
 
-    func rotate(_ original: BoardBlock, _ radians: CGFloat) {
-        var item = original
-        let angle = item.rotation + radians
+    func rotate(_ id: String, _ radians: CGFloat?) {
+        guard var item = board.canvasBlockForAction(id) else { return }
+        let angle = radians.map { item.rotation + $0 } ?? 0
         item.rotation = atan2(sin(angle), cos(angle))
         board.apply(item)
     }

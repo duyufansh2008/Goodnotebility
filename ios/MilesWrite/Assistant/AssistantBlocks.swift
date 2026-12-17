@@ -470,6 +470,7 @@ struct NativeRichEditor: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var canvasChange: ((UITextView) -> Void)?
         var canvasEnd: (() -> Void)?
+        var canvasSelection: (() -> Void)?
         var source: Binding<String>
         private weak var editor: UITextView?
         private var previous: String?
@@ -554,6 +555,8 @@ struct NativeRichEditor: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) { canvasEnd?() }
+
+        func textViewDidChangeSelection(_ textView: UITextView) { canvasSelection?() }
 
         func textViewDidChange(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }

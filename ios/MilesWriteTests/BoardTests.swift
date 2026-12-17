@@ -213,6 +213,94 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTypingPresentationOnlyUsesReadableInkAndSeparatesDockedKeyboard() {
+        let dark = Paper.dark.background
+        let light = Paper(pattern: .blank, tone: .white).background
+        let savedInk = UIColor(inkHex: "#282828")
+        XCTAssertTrue(CanvasController.canvasTypingInk(savedInk, on: dark).isEqual(UIColor.white))
+        XCTAssertTrue(CanvasController.canvasTypingInk(.white, on: light).isEqual(UIColor.black))
+        XCTAssertTrue(CanvasController.canvasTypingInk(savedInk, on: light).isEqual(savedInk))
+        let dock = CGRect(x: 0, y: 500, width: 800, height: 200)
+        let offscreen = CGRect(x: 98, y: 850, width: 1, height: 24)
+        XCTAssertEqual(CanvasController.canvasCaretLift(offscreen, over: dock, docked: true), 384)
+        let floating = CGRect(x: 180, y: 400, width: 250, height: 160)
+        XCTAssertEqual(CanvasController.canvasCaretLift(offscreen, over: floating, docked: false), 0)
+        XCTAssertEqual(CanvasController.canvasCaretLift(CGRect(x: 20, y: 430, width: 2, height: 24),
+                                                        over: floating, docked: false), 0)
+        XCTAssertEqual(CanvasController.canvasCaretLift(CGRect(x: 210, y: 430, width: 2, height: 24),
+                                                        over: floating, docked: false), 64)
+    }
+
+    @MainActor
+    func testCanvasTypingSettlesBeforeContextActionAndDoesNotReviveClearedText() throws {
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let prior = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        let initial = BoardBlock(kind: .text, title: "Heading", text: "old", color: "#282828")
+        board.apply(initial)
+        func edit(_ value: String) throws {
+            let block = try XCTUnwrap(board.blocks.first)
+            board.beginCanvasText(block, existing: true)
+            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            input.text = value
+            input.delegate?.textViewDidChange?(input)
+        }
+        try edit("new before any checkpoint")
+        let current = try XCTUnwrap(board.canvasBlockForAction(initial.id))
+        XCTAssertEqual(current.text, "new before any checkpoint")
+        XCTAssertEqual(current.color, initial.color)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.color, initial.color)
+        try edit("")
+        XCTAssertNil(board.canvasBlockForAction(initial.id))
+        XCTAssertTrue(board.blocks.isEmpty)
+    }
+
+    @MainActor
+    func testCanvasTypingReservePromotionRollsBackOnlyForItsOwnEmptyPage() throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let prior = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        let original = try XCTUnwrap(board.pages)
+        let virtual = original.frame(original.sheets.count)
+        let p = CGPoint(x: virtual.midX, y: virtual.midY)
+        board.instrument = .text
+        func typeAndCheckpoint() throws {
+            board.beginCanvasText(at: p)
+            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            input.text = "临时文字"
+            input.delegate?.textViewDidChange?(input)
+            board.save()
+            XCTAssertEqual(try store.load().pages?.sheets.count, original.sheets.count + 1)
+        }
+        try typeAndCheckpoint()
+        board.finishCanvasText(cancel: true)
+        board.save()
+        XCTAssertEqual(try store.load().pages, original)
+        XCTAssertTrue(try store.load().blocks.isEmpty)
+
+        try typeAndCheckpoint()
+        let extra = BoardBlock(kind: .text, frame: CGRect(x: virtual.minX + 24, y: virtual.minY + 24,
+                                                          width: 240, height: 40), text: "Different object")
+        board.change(extra.id, to: extra)
+        board.finishCanvasText(cancel: true)
+        board.save()
+        XCTAssertEqual(try store.load().pages?.sheets.count, original.sheets.count + 1)
+        XCTAssertEqual(try store.load().blocks.map(\.id), [extra.id])
+    }
+
+    @MainActor
     func testPencilPanAndFingerOptIn() {
         let controller = openBoard()
         controller.setFingerDrawing(false)
