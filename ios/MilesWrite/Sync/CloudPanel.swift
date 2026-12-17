@@ -160,6 +160,8 @@ struct AccountPanel: View {
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
+                Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 NotabilityButton(account: account, library: library)
                 if account.usesNativeGoogle {

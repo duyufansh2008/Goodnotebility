@@ -98,7 +98,8 @@ struct QuestionBoard: View {
     @ObservedObject var account: CloudAccount
     let scope: String
     let seed: TutorFocus?
-    let locate: (Notebook, Destination) -> Void
+    let resume: UUID?
+    let locate: (Notebook, Destination, UUID) -> Void
     let compose: (String) -> Void
     @StateObject private var board: CanvasController
     @Environment(\.scenePhase) private var phase
@@ -129,12 +130,14 @@ struct QuestionBoard: View {
     private let store = TutorMistakeStore.shared
     private static var sessions = Set<String>()
 
-    init(library: Library, account: CloudAccount, seed: TutorFocus?, locate: @escaping (Notebook, Destination) -> Void,
+    init(library: Library, account: CloudAccount, seed: TutorFocus?, resume: UUID? = nil,
+         locate: @escaping (Notebook, Destination, UUID) -> Void,
          compose: @escaping (String) -> Void) {
         self.library = library
         self.account = account
         self.scope = library.workspace
         self.seed = seed
+        self.resume = resume
         self.locate = locate
         self.compose = compose
         _automatic = State(initialValue: QuestionIntake.enabled(library.workspace))
@@ -202,13 +205,21 @@ struct QuestionBoard: View {
                     if error == nil { ProgressView() }
                 } else if cards.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty {
                     VStack(spacing: 6) {
-                        Text("在这里写下解法").font(.title3.weight(.semibold))
-                        if automatic { Text("新题自动收录，也可以圈选笔迹加入。").font(.subheadline).foregroundStyle(QuestionText.secondary) }
-                    }.multilineTextAlignment(.center).padding().allowsHitTesting(false)
+                        Text("把第一道题放进来").font(.title3.weight(.semibold))
+                        Button("拍照或手动添加", systemImage: "plus") { add(seed: nil) }
+                            .buttonStyle(.bordered).frame(minHeight: 44)
+                        Text("也可以回笔记里圈选原题。这里空白处依然能手写。")
+                            .font(.subheadline).foregroundStyle(QuestionText.secondary)
+                            .allowsHitTesting(false)
+                    }.multilineTextAlignment(.center).padding()
                 } else if loaded && matches.isEmpty && filter == .all && !cards.isEmpty {
                     Text("旧的疑似误收内容在「待筛选」中").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 } else if matches.isEmpty && filter != .all {
-                    Text("暂无符合条件的题目").padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+                    VStack(spacing: 4) {
+                        Text("暂无符合条件的题目")
+                        Button("清除筛选") { filter = .all; update(cards, filter: .all, jump: true) }
+                            .frame(minHeight: 44)
+                    }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
             if board.status == .failed {
@@ -223,6 +234,12 @@ struct QuestionBoard: View {
             if loaded, let seed {
                 initialImage = seed.image
                 add(seed: seed)
+            } else if loaded, let resume {
+                do {
+                    guard let card = try await store.detail(scope, id: resume), !Task.isCancelled,
+                          leased, scope == library.workspace, !account.workspaceLocked else { return }
+                    sheet = .review(card)
+                } catch { self.error = error.localizedDescription }
             }
         }
         .onChange(of: board.issue) { _, issue in
@@ -427,10 +444,11 @@ struct QuestionBoard: View {
                         })
                     case .settings: settings
                     case .review(let card):
-                        TutorCardReview(card: card, workspace: scope, locate: { go(card.origin) }, variation: {
+                        TutorCardReview(card: card, workspace: scope, locate: { go(card.origin, returningTo: card.id) }, variation: {
                             if close() { compose(card.variant) }
                         }, save: { revised in save(previous: card, next: revised) },
-                        remove: { save(previous: card, next: nil) }, sourceAction: { go($0) }, listen: { go(card.origin, listen: true) })
+                        remove: { save(previous: card, next: nil) }, sourceAction: { go($0, returningTo: card.id) }, listen: { go(card.origin, returningTo: card.id, listen: true) },
+                        sourceTitle: titleForSource)
                     default: EmptyView()
                     }
                 }
@@ -631,13 +649,21 @@ struct QuestionBoard: View {
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY), animated: !reduceMotion)
     }
 
-    private func go(_ source: QuestionSource, listen: Bool = false) {
+    private func titleForSource(_ source: QuestionSource) -> String {
+        guard let book = library.books.first(where: { $0.id == source.book && !$0.archived }) else {
+            return String(localized: "原笔记已移走或归档")
+        }
+        if let page = source.page { return String(localized: "\(book.name) · 文档第 \(page + 1) 页") }
+        return book.name
+    }
+
+    private func go(_ source: QuestionSource, returningTo id: UUID, listen: Bool = false) {
         guard let item = library.books.first(where: { $0.id == source.book && !$0.archived }) else {
             error = String(localized: "原画板已移走或已归档。")
             return
         }
         let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, pageCoordinates: source.pageCoordinates == true, reviewInk: listen)) }
+        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, pageCoordinates: source.pageCoordinates == true, reviewInk: listen), id) }
     }
 
     private func close() -> Bool {
