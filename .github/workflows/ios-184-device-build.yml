@@ -20,7 +20,11 @@ jobs:
           ref: refs/tags/ios-v1.8.4
           persist-credentials: false
       - name: Confirm release source
-        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+        run: |
+          checked_out=$(git rev-parse HEAD)
+          test "$checked_out" = "$RELEASE_SHA"
+          git show -s --format='Release source %H %s' HEAD
+          xcodebuild -version
       - name: Build and verify unsigned device IPA
         run: GITHUB_RUN_NUMBER=259 ios/ci/package.sh unsigned
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
