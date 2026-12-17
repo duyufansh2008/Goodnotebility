@@ -263,27 +263,41 @@ actor BoardSearchIndex {
     }
 
     private var warming = Set<String>()
+    private func warmRequest(_ book: Notebook) throws -> String {
+        key(book, ink: true) + ":" + (try revision(book, ink: true)) + ":" + String(preparation) + ":" + String(epoch)
+    }
+
     func warm(_ book: Notebook, intake: (scope: String, since: Date)? = nil) async {
         do {
             try SearchModel.checkPower()
             try await LocalWorkScheduler.shared.checkpoint(.indexing)
-            // Share one immutable decode across text and ink, but never
-            // stamp an older scene with a newer revision after an await.
             guard !book.archived, InkOptions.enabled || InkOptions.images else { return }
-            let initial = try revision(book, ink: false)
-            let request = key(book, ink: true) + ":" + (try revision(book, ink: true)) + ":" + String(preparation) + ":" + String(epoch)
+            let request = try warmRequest(book)
             guard warming.insert(request).inserted else { return }
             defer { warming.remove(request) }
-            if try store.center(key(book, ink: false), revision: initial) != nil {
-                try await update(book, ink: true, background: true, intake: intake)
-                return
+            // Coalesce repeats before entering the common queue; only the
+            // admitted request opens its Board, even across multiple windows.
+            try await LocalWorkScheduler.shared.withAutomaticNotebook {
+                try await self.warmAdmitted(book, request: request, intake: intake)
             }
-            let snapshot = (version: initial, board: try book.store.load())
-            try await update(book, ink: false, background: true, snapshot: snapshot)
-            try await update(book, ink: true, background: true, snapshot: snapshot, intake: intake)
         } catch {
             // A missed prefetch is retried on demand with visible error handling.
         }
+    }
+
+    private func warmAdmitted(_ book: Notebook, request: String, intake: (scope: String, since: Date)?) async throws {
+        try await LocalWorkScheduler.shared.checkpoint(.indexing)
+        guard InkOptions.enabled || InkOptions.images, try warmRequest(book) == request else { return }
+        // Share one immutable decode across text and ink, but never
+        // stamp an older scene with a newer revision after an await.
+        let initial = try revision(book, ink: false)
+        if try store.center(key(book, ink: false), revision: initial) != nil {
+            try await update(book, ink: true, background: true, intake: intake)
+            return
+        }
+        let snapshot = (version: initial, board: try book.store.load())
+        try await update(book, ink: false, background: true, snapshot: snapshot)
+        try await update(book, ink: true, background: true, snapshot: snapshot, intake: intake)
     }
 
     func disable() throws {
@@ -353,7 +367,16 @@ actor BoardSearchIndex {
     func spotlightText(_ book: Notebook) async -> String {
         do {
             // Only text extraction here. Recognition requires its own opt-in.
-            try await update(book, ink: false, background: true)
+            try Task.checkCancellation()
+            guard !book.archived else { return "" }
+            if try !cached(book, ink: false) {
+                let generation = epoch
+                try await LocalWorkScheduler.shared.withAutomaticNotebook {
+                    try await LocalWorkScheduler.shared.checkpoint(.indexing)
+                    try await self.refreshSpotlightText(book, generation: generation)
+                }
+            }
+            try Task.checkCancellation()
             var output = try store.spotlightText(key(book, ink: false))
             if InkOptions.enabled {
                 let id = key(book, ink: true)
@@ -363,6 +386,11 @@ actor BoardSearchIndex {
             }
             return output
         } catch { return "" }
+    }
+
+    private func refreshSpotlightText(_ book: Notebook, generation: Int) async throws {
+        guard epoch == generation else { throw CancellationError() }
+        try await update(book, ink: false, background: true)
     }
 
     // Save-triggered prefetch may race a download. A system-only result must

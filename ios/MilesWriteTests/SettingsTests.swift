@@ -272,6 +272,56 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testAutomaticNotebookBudgetDoesNotReleaseItsOwnerWhenAWaiterCancels() async throws {
+        let scheduler = LocalWorkScheduler()
+        let entered = AsyncStream<Void>.makeStream()
+        let finish = AsyncStream<Void>.makeStream()
+        var order = [String]()
+        let first = Task {
+            try await scheduler.withAutomaticNotebook {
+                order.append("first")
+                entered.continuation.finish()
+                for await _ in finish.stream {}
+                order.append("finished")
+            }
+        }
+        for await _ in entered.stream {}
+        let queued = AsyncStream<Void>.makeStream()
+        let second = Task {
+            queued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("cancelled") }
+        }
+        for await _ in queued.stream {}
+        let lastQueued = AsyncStream<Void>.makeStream()
+        let last = Task {
+            lastQueued.continuation.finish()
+            try await scheduler.withAutomaticNotebook { order.append("last") }
+        }
+        for await _ in lastQueued.stream {}
+        second.cancel()
+        do { try await second.value; XCTFail("Cancelled optional extraction must not run") }
+        catch is CancellationError {}
+        XCTAssertEqual(order, ["first"])
+        finish.continuation.finish()
+        try await first.value
+        try await last.value
+        XCTAssertEqual(order, ["first", "finished", "last"])
+    }
+
+    @MainActor
+    func testFailedAutomaticNotebookReturnsTheBudget() async throws {
+        let scheduler = LocalWorkScheduler()
+        enum Expected: Error { case failure }
+        do {
+            try await scheduler.withAutomaticNotebook { throw Expected.failure }
+            XCTFail("Must preserve the failure")
+        } catch Expected.failure {}
+        var admitted = false
+        try await scheduler.withAutomaticNotebook { admitted = true }
+        XCTAssertTrue(admitted)
+    }
+
+    @MainActor
     func testCooperativeWorkPriorities() async throws {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
