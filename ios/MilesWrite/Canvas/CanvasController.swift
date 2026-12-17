@@ -78,7 +78,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var hosts = [String: UIHostingController<BlockLayer>]()
     private let pdfPages = CanvasPDFPages()
     private var blockIndex: CanvasSpatialIndex?
-    private var strokeIndex: CanvasSpatialIndex? {
+    private var strokeIndex: (source: PKDrawing, tree: CanvasSpatialIndex)? {
         didSet { if strokeIndex == nil { voice.invalidateInk() } }
     }
     let voice = RecordingSession()
@@ -965,6 +965,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             .offsetBy(dx: -inkOrigin.x, dy: -inkOrigin.y)
     }
 
+    /// Both PencilKit's render bounds and image(from:scale:) use the live
+    /// drawing's coordinates. Neither the viewport's zoom nor its offset
+    /// belongs in this conversion: the input is already a world rectangle.
+    private func nativeInkRect(_ world: CGRect) -> CGRect {
+        world.offsetBy(dx: inkOrigin.x, dy: inkOrigin.y)
+    }
+
     func selectInk(_ samples: [InkSample]) {
         guard let first = samples.first, samples.count > 2 else { inkSelection = nil; return }
         let path = CGMutablePath()
@@ -980,15 +987,28 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             else { return nil }
             return item.id
         })
-        let strokes = drawing.strokes
-        if strokeIndex == nil, strokes.count >= 256 {
-            strokeIndex = CanvasSpatialIndex(strokes.map(\.renderBounds))
+        // Keep slots in native draw order. In particular, do not translate
+        // and recolor the entire notebook just to test a small polygon.
+        let native = canvas.drawing
+        let strokes = native.strokes
+        let nativeBounds = nativeInkRect(bounds)
+        let toWorld = CGAffineTransform(translationX: -inkOrigin.x, y: -inkOrigin.y)
+        let candidates: [Int]
+        if strokes.count >= 256 {
+            // A same-count move or erase can arrive before the delegate. A
+            // matching count/revision alone does not identify these bounds.
+            if strokeIndex?.source != native {
+                strokeIndex = (native, CanvasSpatialIndex(strokes.map(\.renderBounds)))
+            }
+            candidates = strokeIndex?.tree.candidates(in: nativeBounds) ?? Array(strokes.indices)
+        } else {
+            candidates = Array(strokes.indices)
         }
-        let candidates = strokeIndex?.candidates(in: bounds) ?? Array(strokes.indices)
         var indices = IndexSet()
-        for i in candidates where strokes.indices.contains(i) {
+        for i in candidates {
             let stroke = strokes[i]
-            guard bounds.intersects(stroke.renderBounds), !stroke.path.isEmpty else { continue }
+            guard nativeBounds.intersects(stroke.renderBounds), !stroke.path.isEmpty else { continue }
+            let worldTransform = stroke.transform.concatenating(toWorld)
             // Only visible pieces count. Sample between sparse controls without
             // bridging the gap left by a bitmap eraser.
             let pieces = stroke.visibleCenterline
@@ -997,7 +1017,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 var t = piece.lowerBound
                 while t <= piece.upperBound {
                     let sample = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: t)
-                    let p = sample.location.applying(stroke.transform)
+                    let p = sample.location.applying(worldTransform)
                     if path.contains(p, using: .evenOdd) { indices.insert(i); break }
                     if t == piece.lowerBound { segment.move(to: p) } else { segment.addLine(to: p) }
                     if t == piece.upperBound { break }
@@ -1020,7 +1040,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
         }
         selectedIndices = indices
-        inkSelection = indices.isEmpty ? nil : PKDrawing(strokes: indices.map { strokes[$0] })
+        inkSelection = indices.isEmpty ? nil : Self.canonicalInk(
+            PKDrawing(strokes: indices.map { strokes[$0] }), origin: inkOrigin, originalInk: originalInk)
     }
 
     // A date is not unique. Before any destructive edit revalidate the
@@ -1905,7 +1926,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             background.drawHierarchy(in: bounds, afterScreenUpdates: true)
             // A remote assistant may receive this snapshot. Never include a recording thumbnail or title.
-            let privateViews = displayedBlocks.filter { $0.kind == .recording }.compactMap { hosts[$0.id]?.viewIfLoaded }.filter { !$0.isHidden }
+            let privateViews = hosts.values.compactMap { host -> UIView? in
+                guard host.rootView.item.kind == .recording, let face = host.viewIfLoaded,
+                      !face.isHidden else { return nil }
+                return face
+            }
             for view in privateViews { view.isHidden = true }
             objects.drawHierarchy(in: bounds, afterScreenUpdates: true)
             for view in privateViews { view.isHidden = false }
@@ -1919,9 +1944,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                                       afterScreenUpdates: true)
                 context.restoreGState()
             }
-            let imageInk = displayDrawing(drawing, remember: false)
+            // Capture the exact display ink (including overlapping markers,
+            // native masks and dark-paper substitutions) without rewriting
+            // the live palette or materializing the offscreen world drawing.
+            let imageInk = canvas.drawing
+            let inkRect = nativeInkRect(visible)
             UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-                imageInk.image(from: visible, scale: format.scale * canvas.zoomScale).draw(in: bounds)
+                imageInk.image(from: inkRect, scale: format.scale * canvas.zoomScale).draw(in: bounds)
             }
         }
     }

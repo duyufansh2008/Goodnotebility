@@ -148,6 +148,47 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    @MainActor
+    func testIndexedLassoTracksWorldOriginNativeMovesAndOriginalColors() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        XCTAssertNotEqual(c.inkOrigin, .zero)
+        c.paper = .dark
+        let ink = PKInk(.pen, color: .black)
+        let source = (0..<260).map { n in
+            mark(CGPoint(x: 1000 + n * 30, y: 200), ink,
+                 date: Date(timeIntervalSinceReferenceDate: Double(n)), seed: UInt32(n))
+        }
+        let selectedSeed: UInt32 = 123
+        let slot = Int(selectedSeed)
+        var initial = source
+        initial[slot].transform = CGAffineTransform(translationX: -1070 - CGFloat(slot * 30), y: -300)
+        c.replaceInk(PKDrawing(strokes: initial))
+        let polygon = [CGPoint(x: -80, y: -110), CGPoint(x: -50, y: -110),
+                       CGPoint(x: -50, y: -90), CGPoint(x: -80, y: -90)].map {
+            InkSample(point: $0, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0)
+        }
+        c.selectInk(polygon)
+        let found = try XCTUnwrap(c.inkSelection?.strokes.first)
+        XCTAssertEqual(found.randomSeed, selectedSeed)
+        XCTAssertEqual(found.ink.color.inkHex, "#000000")
+        XCTAssertLessThan(found.renderBounds.maxX, 0)
+        let original = c.drawing
+        _ = c.snapshot()
+        XCTAssertEqual(c.drawing, original) // screenshot must never mutate the live dark-paper palette
+
+        // The number of strokes and their dates stay unchanged; only the
+        // native placement changes. Don't rely on a save/delegate callback.
+        var live = c.canvas.drawing
+        var moved = live.strokes[slot]
+        moved.transform = moved.transform.concatenating(CGAffineTransform(translationX: 500, y: 0))
+        live.strokes[slot] = moved
+        c.canvas.drawing = live
+        c.selectInk(polygon)
+        XCTAssertNil(c.inkSelection)
+    }
+
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
         var boxes = [CGRect]()
         for n in 0..<10_000 {
