@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device Apple model · May look up public sources through miles.bar using only the text of this question."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機 · 可透過 miles.bar 查詢公開資料，僅傳送這次輸入的文字。"
+          }
+        }
+      }
+    },
     "选区太大，请缩小圈选后再收录。": {
       "extractionState": "manual",
       "localizations": {
@@ -27947,6 +27964,227 @@
           "stringUnit": {
             "state": "translated",
             "value": "伺服器帳戶資料已刪除。本機和 Google 雲端硬碟的筆記已保留。"
+          }
+        }
+      }
+    },
+    "联网查公开资料（仅发送查询）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search public sources (query only)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線搜尋公開資料（只傳送查詢）"
+          }
+        }
+      }
+    },
+    "仅公开查询会联网；Apple 模型在本机整理摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the search query goes online. Apple summarizes the public excerpts on device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有公開查詢會連線；Apple 模型會在本機整理摘錄。"
+          }
+        }
+      }
+    },
+    "仅公开查询会联网；当前模型只收到查询和公开摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the search query goes to search. Your active model receives the query and public excerpts."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有公開查詢會送往搜尋服務；目前模型只會收到查詢及公開摘錄。"
+          }
+        }
+      }
+    },
+    "公开来源：维基百科": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public sources: Wikipedia"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開來源：維基百科"
+          }
+        }
+      }
+    },
+    "公开来源：网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public sources: web search"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開來源：網頁搜尋"
+          }
+        }
+      }
+    },
+    "请输入不超过 240 个字符的单行公开查询。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a single-line public query of up to 240 characters."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請輸入不超過 240 個字元的單行公開查詢。"
+          }
+        }
+      }
+    },
+    "公开资料服务暂不可用，未改用模型猜测。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public search is unavailable. No answer was guessed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開資料服務暫不可用，未改用模型猜測。"
+          }
+        }
+      }
+    },
+    "联网查询不发送附件。请移除附件后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web searches never send attachments. Remove the attachment and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線查詢不會傳送附件。請移除附件後重試。"
+          }
+        }
+      }
+    },
+    "正在查找公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching public sources"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搜尋公開資料"
+          }
+        }
+      }
+    },
+    "正在整理公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarizing public sources"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在整理公開資料"
+          }
+        }
+      }
+    },
+    "没有找到可核对的公开摘录。请换个关键词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No verifiable public excerpts were found. Try different keywords."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到可核對的公開摘錄。請換個關鍵詞。"
+          }
+        }
+      }
+    },
+    "Apple 本机模型未能完成讲解。仅列出公开摘录，未改用云端模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Apple on-device model could not answer. Only the excerpts are shown; no cloud model was used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型未能完成講解。只列出公開摘錄，未改用雲端模型。"
+          }
+        }
+      }
+    },
+    "当前模型未能完成讲解。仅列出公开摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your current model could not answer. Only the public excerpts are shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前模型未能完成講解。只列出公開摘錄。"
           }
         }
       }
