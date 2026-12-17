@@ -744,10 +744,17 @@ extension DocsTests {
         }
     }
 
-    func testUnavailableTutorMathPreservesLiteralSource() {
+    func testUnavailableTutorMathPreservesLiteralSource() throws {
         let raw = #"\[\rule{2pt}{3pt} + x_1 + y_2\]"#
         let value = TutorTextRenderer(source: raw, size: 17, color: .black).attributedText()
         XCTAssertEqual(value.string, raw)
-        XCTAssertNil(TutorTextRenderer.mathFontURL(in: Bundle(for: DocsTests.self)))
+        // Xcode embeds SwiftMath resources in the .xctest bundle too.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = ["CFBundleIdentifier": "bar.miles.tests.empty", "CFBundlePackageType": "BNDL"]
+        try PropertyListEncoder().encode(info).write(to: folder.appendingPathComponent("Info.plist"))
+        let empty = try XCTUnwrap(Bundle(url: folder))
+        XCTAssertNil(TutorTextRenderer.mathFontURL(in: empty))
     }
 }

@@ -49,6 +49,7 @@ final class SettingsNavigationTests: XCTestCase {
         button("tool-settings").tap()
         let close = button("settings-close")
         capture("Paper settings")
+        button("settings-page-info.circle").tap()
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
         tutorial.tap()
