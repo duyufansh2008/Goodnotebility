@@ -1151,7 +1151,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 paper.sheets.append(sheet)
             }
             nextPages = paper
-        } else if pages?.sheets.count != edit.sheetCount { return }
+        } else if (pages == nil) != (edit.sheetCount == nil) { return }
 
         var nextInk = drawing.strokes
         let target = replacement.strokes
@@ -1160,9 +1160,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
               BoardStore.hasPrefix(edit.indices.map { nextInk[$0] }, expected) else { return }
         var nextBlocks = blocks
         for label in edit.labels {
-            guard nextBlocks.indices.contains(label.index),
-                  nextBlocks[label.index] == (reverse ? label.after : label.before) else { return }
-            nextBlocks[label.index] = reverse ? label.before : label.after
+            let expectedLabel = reverse ? label.after : label.before
+            let slot: Int
+            if nextBlocks.indices.contains(label.index), nextBlocks[label.index].id == expectedLabel.id {
+                slot = label.index
+            } else if let moved = nextBlocks.firstIndex(where: { $0.id == expectedLabel.id }) {
+                slot = moved
+            } else { return }
+            guard nextBlocks[slot] == expectedLabel else { return }
+            nextBlocks[slot] = reverse ? label.before : label.after
         }
         for (slot, stroke) in zip(edit.indices, target) { nextInk[slot] = stroke }
         if reverse, edit.promotedSheet != nil, let pages, let index = edit.sheetCount {

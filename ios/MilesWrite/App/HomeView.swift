@@ -167,7 +167,15 @@ private struct PublicHome: View {
     }
 
     @ViewBuilder private var accessButtons: some View {
-        if CloudAccount.cloudAccountsEnabled {
+        if account.offersSignIn {
+            if account.appleAvailable {
+                NativeAppleButton { window in
+                    Task {
+                        await account.perform { try await account.apple(anchor: window) }
+                        if account.usesApple, !account.workspaceLocked { back() }
+                    }
+                }.frame(width: 207, height: 48).disabled(account.working).accessibilityIdentifier("home-apple")
+            }
             Button {
                 Task {
                     await account.perform { try await account.google() }
@@ -180,7 +188,7 @@ private struct PublicHome: View {
             .accessibilityIdentifier("home-google")
             .disabled(account.working)
         }
-        Button(action: start) { pill(copy.tryWriting, primary: !CloudAccount.cloudAccountsEnabled) }
+        Button(action: start) { pill(copy.tryWriting, primary: !account.offersSignIn) }
             .accessibilityIdentifier("home-start")
             .disabled(account.working)
     }
@@ -220,7 +228,7 @@ private struct PublicHome: View {
             .padding(.bottom, pad)
             Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                if CloudAccount.cloudAccountsEnabled {
+                if account.offersSignIn {
                     Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
                     Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
                 }
@@ -571,6 +579,7 @@ private struct PersonalShelf: View {
     @State private var localNotesAvailable = false
     private let copy = HomeCopy.active
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var shelfPhase
     @Environment(\.dynamicTypeSize) private var typeSize
     private let buttonBlue = Color(UIColor(inkHex: "#155fc5"))
     private var accent: Color { adaptive("#155fc5", "#9ec3ff") }
@@ -777,6 +786,7 @@ private struct PersonalShelf: View {
 
     private var workspaceLabel: String {
         if account.subject.isEmpty { return copy.local }
+        if account.usesApple && !account.visitingGuest { return String(localized: "Apple 账户") }
         return account.visitingGuest ? copy.guest : copy.cloud
     }
 
@@ -823,20 +833,33 @@ private struct PersonalShelf: View {
         return assigned
     }
 
+    private struct PreviewScope: Hashable {
+        let workspace: String
+        let directory: URL
+        let generation: UInt64
+        let enabled: Bool
+    }
+
     private func shelf(categories: [String], compact: Bool, singleColumn: Bool) -> some View {
         let numbers = folios
         let columns = singleColumn ? [GridItem(.flexible())] : compact
             ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: 204), spacing: 26)]
         let visible = library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 22 : 32) {
-            ForEach(visible) { item in
-                shelfItem(item, position: numbers[item.id] ?? 0, compact: compact, categories: categories)
+        let scope = PreviewScope(workspace: library.workspace, directory: library.current.directory,
+                                 generation: account.generation, enabled: !account.workspaceLocked && shelfPhase == .active)
+        return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
+            LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 22 : 32) {
+                ForEach(visible) { item in
+                    shelfItem(item, position: numbers[item.id] ?? 0, compact: compact, categories: categories,
+                              worker: worker, revision: revision, scope: scope)
+                }
             }
-        }
+        }.id(scope)
     }
 
-    private func shelfItem(_ item: Notebook, position: Int, compact: Bool, categories: [String]) -> some View {
+    private func shelfItem(_ item: Notebook, position: Int, compact: Bool, categories: [String],
+                           worker: ShelfThumbnailWorker, revision: UInt, scope: PreviewScope) -> some View {
         let current = item.id == library.current.id
         return ZStack(alignment: .bottomTrailing) {
             Button {
@@ -845,6 +868,17 @@ private struct PersonalShelf: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
                         .aspectRatio(1.46, contentMode: .fit)
+                        .overlay {
+                            if scope.enabled {
+                                ShelfThumbnailTile(book: item, dark: scheme == .dark, worker: worker, revision: revision) {
+                                    !account.workspaceLocked && account.generation == scope.generation &&
+                                    library.workspace == scope.workspace && library.current.directory == item.directory &&
+                                    library.books.contains { $0.id == item.id && !$0.archived }
+                                }
+                                .id(scheme == .dark)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                            }
+                        }
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: item.name).font(.body.weight(.medium))

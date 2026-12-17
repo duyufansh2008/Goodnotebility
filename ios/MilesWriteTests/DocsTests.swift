@@ -2,6 +2,7 @@ import CoreText
 import PDFKit
 import PencilKit
 import XCTest
+import UniformTypeIdentifiers
 @testable import MilesWrite
 
 final class DocsTests: XCTestCase {
@@ -976,5 +977,43 @@ extension DocsTests {
         try PropertyListEncoder().encode(info).write(to: folder.appendingPathComponent("Info.plist"))
         let empty = try XCTUnwrap(Bundle(url: folder))
         XCTAssertNil(TutorTextRenderer.mathFontURL(in: empty))
+    }
+}
+
+extension DocsTests {
+    @MainActor
+    func testDroppedHandoutOwnsBytesAndIgnoresProviderExtension() throws {
+        let source = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mwpk")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 60, height: 90))
+            .pdfData { $0.beginPage() }
+        try pdf.write(to: source, options: .withoutOverwriting)
+        let received = try DroppedAttachment.receive(source, as: .pdf)
+        XCTAssertThrowsError(try DroppedAttachment.receive(source, as: .image))
+        try FileManager.default.removeItem(at: source)
+        let block = received.block(named: "../Lesson.mwpk")
+        XCTAssertEqual(block.kind, .pdf)
+        XCTAssertEqual(block.title, "Lesson.pdf")
+        XCTAssertEqual(block.data, pdf)
+        XCTAssertEqual(block.pdfSizes?.count, 1)
+    }
+
+    func testDroppedAttachmentRejectsLinksArchivesAndLargeFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "not-a-pdf.pdf")
+        try Data([0x50, 0x4b, 3, 4]).write(to: file)
+        let link = root.appending(path: "alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertThrowsError(try DroppedAttachment.receive(link, as: .pdf))
+        XCTAssertThrowsError(try DroppedAttachment.receive(file, as: .pdf))
+        XCTAssertThrowsError(try DroppedAttachment.receive(root, as: .image))
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.truncate(atOffset: UInt64(Documents.maxBytes) + 1)
+        try writer.close()
+        XCTAssertThrowsError(try DroppedAttachment.receive(file, as: .image)) { error in
+            XCTAssertEqual(error as? DocumentError, .large)
+        }
     }
 }
