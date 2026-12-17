@@ -109,20 +109,27 @@ struct StudyPage: View {
         var page = source
         page.mode = "single"
         page.pageInk = nil
-        if page.kind == .pdf, let bytes = page.data {
-            let index = page.page
-            let embedded = await Task.detached(priority: .userInitiated) {
-                guard let document = try? Documents.extractionPDF(bytes) else { return nil as String? }
-                return document.page(at: index)?.string ?? ""
-            }.value
-            guard let embedded, !Task.isCancelled else {
-                warning = String(localized: "此文档不允许复制文字")
+        if page.kind == .pdf {
+            let bytes = page.data, index = page.page
+            do {
+                let embedded = try await Task.detached(priority: .userInitiated) {
+                    let document = try Documents.extractionPDF(bytes)
+                    guard (0..<document.pageCount).contains(index), let requested = document.page(at: index)
+                    else { throw DocumentError.invalid }
+                    return requested.string ?? ""
+                }.value
+                guard !Task.isCancelled else { return }
+                if !edited { text = embedded.trimmingCharacters(in: .whitespacesAndNewlines) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                warning = (error as? DocumentError) == .pdfExtraction
+                    ? String(localized: "此文档不允许复制文字") : error.localizedDescription
                 return
             }
-            if !edited { text = embedded.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
-        guard let preview = await DocumentRasterizer.shared.image(page, preferredEdge: 1920),
-              !Task.isCancelled else { warning = DocumentError.invalid.localizedDescription; return }
+        let rendered = await DocumentRasterizer.shared.image(page, preferredEdge: 1920)
+        guard !Task.isCancelled else { return }
+        guard let preview = rendered else { warning = DocumentError.invalid.localizedDescription; return }
         image = preview
         if ImageAnalyzer.isSupported {
             do {
@@ -131,9 +138,27 @@ struct StudyPage: View {
                 interaction.analysis = analysis
                 selectionReady = !analysis.transcript.isEmpty
                 if !edited && text.isEmpty { text = analysis.transcript }
-            } catch { if text.isEmpty { warning = error.localizedDescription } }
+            } catch { if !Task.isCancelled && !edited && text.isEmpty { warning = error.localizedDescription } }
+        } else if !edited, text.isEmpty, let bitmap = preview.cgImage {
+            // Older iPads can use Vision OCR without supporting Live Text selection.
+            // Reuse only this permitted preview; no search index, download or tutor session.
+            do {
+                let transcript = try await withThrowingTaskGroup(of: String.self) { group in
+                    group.addTask(priority: .userInitiated) {
+                        try BoardSearchIndex.tutorText(bitmap, separator: "\n")
+                    }
+                    return try await group.next() ?? ""
+                }
+                guard !Task.isCancelled, !edited, text.isEmpty else { return }
+                text = transcript
+            } catch {
+                guard !Task.isCancelled, !edited, text.isEmpty else { return }
+                warning = error is CancellationError
+                    ? searchText("暂时停止识别，退出省电模式或待设备降温后继续。")
+                    : error.localizedDescription
+            }
         }
-        if text.isEmpty && warning == nil { warning = searchText("没有识别到文字") }
+        if !Task.isCancelled && !edited && text.isEmpty && warning == nil { warning = searchText("没有识别到文字") }
     }
 }
 
