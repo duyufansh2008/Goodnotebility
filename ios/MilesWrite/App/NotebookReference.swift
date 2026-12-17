@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PencilKit
 
 // A reference is stable within this account session (openWindow reuses it).
 // Its restored value has no path, title, account identifier, or authority to
@@ -23,9 +24,96 @@ struct NotebookReferenceRoute: Codable, Hashable {
 
     @MainActor
     func resolve(in library: Library, account: CloudAccount) -> Notebook? {
-        guard !account.workspaceLocked, scope == Self.key(library, account) else { return nil }
+        guard library.workspaceIsReadable, !account.workspaceLocked, scope == Self.key(library, account) else { return nil }
         return library.books.first { !$0.archived && $0.id == notebook }
     }
+}
+
+/// A single writer always opens and validates disk normally. A secondary *reader*
+/// can borrow that exact saved version without constructing another PDF/ink working
+/// set. No UIView, PKCanvasView, PDFDocument, mutable editor, or undo state is shared.
+@MainActor
+final class NotebookWindowWorkset {
+    static let shared = NotebookWindowWorkset()
+
+    struct Key: Equatable {
+        let route: NotebookReferenceRoute
+        let url: URL
+        let files: BoardStore.JournalFiles
+    }
+
+    final class Plan {
+        enum Contents { case pages(NoteRenderer), whiteboard(UIImage) }
+        let key: Key
+        let contents: Contents
+        init(_ key: Key, _ contents: Contents) { self.key = key; self.contents = contents }
+    }
+
+    // Only active reader views own render plans. The process does not retain an
+    // unused grouped index or a rendered bitmap, regardless of notebook size.
+    private(set) weak var lastPlan: Plan?
+    private var seed: (key: Key, board: Board)?
+    private(set) var epoch = UUID()
+
+    func reset() {
+        epoch = UUID()
+        seed = nil
+        lastPlan = nil
+    }
+
+    /// One small, immutable, copy-on-write seed. The serialized limit bounds
+    /// inline content; external PDFs and decoded ink need separate limits.
+    /// No hashing, serialization, image rendering or file I/O on editor restore.
+    static func eligible(_ scene: Board, files: BoardStore.JournalFiles) -> Bool {
+        let maxBase: UInt64 = 8 * 1024 * 1024
+        guard let base = files.base, base.size <= maxBase,
+              (files.suffix?.size ?? 0) <= maxBase - base.size,
+              scene.blocks.count <= 256, scene.inkGroups.count <= 2048,
+              (scene.pages?.sheets.count ?? 0) <= 1024 else { return false }
+        var remaining = 32 * 1024 * 1024
+        for block in scene.blocks {
+            guard block.kind != .video, block.kind != .recording else { return false }
+            if let bytes = block.data {
+                guard bytes.count <= remaining else { return false }
+                remaining -= bytes.count
+            }
+        }
+        let strokes = scene.drawing.strokes
+        guard strokes.count <= 2048 else { return false }
+        var points = 65_536
+        for stroke in strokes {
+            guard stroke.path.count <= points else { return false }
+            points -= stroke.path.count
+        }
+        return true
+    }
+
+    /// Capture this particular authorized session, not whichever account happens
+    /// to be current if UIKit lays out an old controller after an account switch.
+    static func editorPublisher(for book: Notebook, library: Library, account: CloudAccount)
+        -> ((Board, BoardStore.JournalFiles) -> Void)? {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        let route = NotebookReferenceRoute(book.id, library: library, account: account)
+        let url = book.store.url
+        return { [weak library, weak account] board, files in
+            guard let library, let account, UIApplication.shared.isProtectedDataAvailable,
+                  route.resolve(in: library, account: account)?.store.url == url else { return }
+            shared.offer(board, key: Key(route: route, url: url, files: files))
+        }
+    }
+
+    func dropSeed(at url: URL) {
+        if seed?.key.url == url { seed = nil }
+    }
+
+    func offer(_ board: Board, key: Key) {
+        // Drop the old editor's seed even when the next notebook is ineligible.
+        seed = Self.eligible(board, files: key.files) ? (key, board) : nil
+    }
+
+    func saved(_ key: Key) -> Board? { seed?.key == key ? seed?.board : nil }
+    func plan(_ key: Key) -> Plan? { lastPlan?.key == key ? lastPlan : nil }
+    func remember(_ plan: Plan) { lastPlan = plan }
 }
 
 struct NotebookReferenceWindow: View {
@@ -39,7 +127,9 @@ struct NotebookReferenceWindow: View {
         NavigationStack {
             Group {
                 if let route, let book = route.resolve(in: library, account: account) {
-                    NotebookReferenceReader(book: book, phase: phase)
+                    NotebookReferenceReader(book: book, route: route, phase: phase) {
+                        route.resolve(in: library, account: account)?.store.url == book.store.url
+                    }
                         .id(route)
                 } else {
                     ContentUnavailableView("请从书架重新打开笔记对照", systemImage: "book.closed")
@@ -56,11 +146,13 @@ struct NotebookReferenceWindow: View {
 @MainActor
 private struct NotebookReferenceReader: View {
     let book: Notebook
+    let route: NotebookReferenceRoute
     let phase: ScenePhase
+    let authorized: @MainActor () -> Bool
 
-    private enum Contents { case pages(NoteRenderer), whiteboard(UIImage) }
     private struct LoadKey: Equatable { let active: Bool; let revision: Int }
-    @State private var contents: Contents?
+    @State private var snapshot: NotebookWindowWorkset.Plan?
+    private var contents: NotebookWindowWorkset.Plan.Contents? { snapshot?.contents }
     @State private var page = 0
     @State private var image: UIImage?
     @State private var revision = 0
@@ -118,16 +210,25 @@ private struct NotebookReferenceReader: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             paused = true
-            contents = nil
+            revision &+= 1
+            NotebookWindowWorkset.shared.reset()
+            snapshot = nil
             image = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            revision &+= 1
+            snapshot = nil
+            image = nil
+            paused = true
+            NotebookWindowWorkset.shared.reset()
+        }
         .onChange(of: phase) { _, phase in
-            if phase == .background { contents = nil; image = nil; failed = false }
+            if phase == .background { revision &+= 1; snapshot = nil; image = nil; failed = false }
         }
     }
 
     private func refresh() {
-        contents = nil
+        snapshot = nil
         image = nil
         failed = false
         paused = false
@@ -143,57 +244,74 @@ private struct NotebookReferenceReader: View {
     @MainActor
     private func load() async {
         let store = book.store
-        let read = Task.detached(priority: .utility) { () throws -> (Board?, UIImage?) in
-            // A save may atomically replace the base file AND the ink suffix.
-            // Don't display a transient read assembled across two revisions.
-            let version = try ReferenceFileVersion(store)
-            var scene = try store.load()
-            try Task.checkCancellation()
-            guard version == (try ReferenceFileVersion(store)) else { throw CocoaError(.fileReadUnknown) }
-            if scene.pages == nil { return (nil, try BoardStore.thumbnail(scene)) }
-            // No playback or export in the reader. Don't retain recorded audio
-            // or full video clips for the lifetime of this additional window.
-            for i in scene.blocks.indices {
-                if scene.blocks[i].kind == .recording { scene.blocks[i].recording = nil }
-                if scene.blocks[i].kind == .video { scene.blocks[i].data = nil }
+        let repository = NotebookWindowWorkset.shared
+        let epoch = repository.epoch, request = revision
+        func current() -> Bool {
+            guard !Task.isCancelled, !paused, request == revision, authorized() else { return false }
+            guard UIApplication.shared.isProtectedDataAvailable else { paused = true; return false }
+            // Another scene can purge process resources while this view is still
+            // active. Restart once under the new epoch instead of leaving a spinner.
+            guard repository.epoch == epoch else { revision &+= 1; return false }
+            return true
+        }
+        func install(_ plan: NotebookWindowWorkset.Plan) {
+            snapshot = plan
+            switch plan.contents {
+            case .pages(let renderer): turn(min(page, renderer.pages.sheets.count - 1))
+            case .whiteboard(let preview): image = preview
             }
-            return (scene, nil)
         }
         do {
+            // A restored route is not authority. Validate again after *each* await.
+            guard current() else { return }
+            let files = try await Task.detached(priority: .utility) {
+                try Self.savedFiles(store)
+            }.value
+            guard current() else { return }
+            let key = NotebookWindowWorkset.Key(route: route, url: store.url, files: files)
+            if let shared = repository.plan(key) { install(shared); return }
+            // A seed is only ever used to draw a read-only reference, never to
+            // restore, save, export or sync the primary editor.
+            let seed = repository.saved(key)
+            let read = Task.detached(priority: .utility) { () throws -> (Board?, UIImage?) in
+                try Task.checkCancellation()
+                var scene = try seed ?? store.load()
+                try Task.checkCancellation()
+                guard files == (try Self.savedFiles(store)) else { throw CocoaError(.fileReadUnknown) }
+                if scene.pages == nil { return (nil, try BoardStore.thumbnail(scene)) }
+                for i in scene.blocks.indices {
+                    if scene.blocks[i].kind == .recording { scene.blocks[i].recording = nil }
+                    if scene.blocks[i].kind == .video { scene.blocks[i].data = nil }
+                }
+                return (scene, nil)
+            }
             let (scene, whiteboard) = try await withTaskCancellationHandler {
                 try await read.value
             } onCancel: { read.cancel() }
-            try Task.checkCancellation()
+            guard current() else { return }
+            // A peer may have completed this revision while we were on the disk path.
+            if let shared = repository.plan(key) { install(shared); return }
+            let plan: NotebookWindowWorkset.Plan
             if let scene, let pages = scene.pages, !pages.sheets.isEmpty {
-                let renderer = NoteRenderer(scene, pages: pages)
-                contents = .pages(renderer)
-                turn(min(page, pages.sheets.count - 1))
+                plan = .init(key, .pages(NoteRenderer(scene, pages: pages)))
             } else if let whiteboard {
-                contents = .whiteboard(whiteboard)
-                image = whiteboard
-            } else { failed = true }
+                plan = .init(key, .whiteboard(whiteboard))
+            } else { throw CocoaError(.fileReadCorruptFile) }
+            repository.remember(plan)
+            install(plan)
         } catch {
-            if !Task.isCancelled { failed = true }
+            if current() { failed = true }
         }
     }
-}
 
-private struct ReferenceFileVersion: Equatable {
-    let inode: UInt64
-    let size: Int
-    let modified: Date
-    let journal: String
-
-    init(_ store: BoardStore) throws {
-        // No writable paths, no fallback to an unsaved/placeholder notebook.
-        let attrs = try FileManager.default.attributesOfItem(atPath: store.url.path)
-        guard attrs[.type] as? FileAttributeType == .typeRegular,
-              let bytes = attrs[.size] as? NSNumber,
-              let timestamp = attrs[.modificationDate] as? Date else { throw CocoaError(.fileReadUnknown) }
-        inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
-        size = bytes.intValue
-        modified = timestamp
-        journal = store.journalStamp
+    nonisolated private static func savedFiles(_ store: BoardStore) throws -> BoardStore.JournalFiles {
+        // No writable paths or unsaved placeholders. Use the writer's identity
+        // for *both* independently, atomically replaced files (not mtime alone).
+        let values = try store.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadUnknown) }
+        let files = try store.journalFiles()
+        guard files.base != nil else { throw CocoaError(.fileReadUnknown) }
+        return files
     }
 }
 

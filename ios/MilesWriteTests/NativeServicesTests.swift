@@ -5,6 +5,40 @@ import Foundation
 final class NativeServicesTests: XCTestCase {
 
     @MainActor
+    func testNotebookWindowSharingRequiresSameRouteAndExactSavedPair() throws {
+        let id = UUID()
+        func route(_ scope: String) throws -> NotebookReferenceRoute {
+            let data = try JSONEncoder().encode(["notebook": id.uuidString, "scope": scope])
+            return try JSONDecoder().decode(NotebookReferenceRoute.self, from: data)
+        }
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let store = BoardStore(url: location.appendingPathComponent("a.mwpk"), bookID: id)
+        let saved = Board(blocks: [BoardBlock(kind: .text, text: "first")])
+        _ = try store.save(saved)
+        let files = try store.journalFiles()
+        let key = try NotebookWindowWorkset.Key(route: route("session-a"), url: store.url, files: files)
+        let cache = NotebookWindowWorkset()
+        cache.offer(saved, key: key)
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        XCTAssertNil(cache.saved(.init(route: try route("session-b"), url: store.url, files: files)))
+        try Data("different suffix".utf8).write(to: store.url.appendingPathExtension("ink"), options: .atomic)
+        XCTAssertNil(cache.saved(.init(route: key.route, url: store.url, files: try store.journalFiles())))
+        var edited = saved
+        edited.blocks[0].text = "not committed"
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        cache.dropSeed(at: store.url)
+        XCTAssertNil(cache.saved(key))
+        cache.offer(edited, key: key)
+        let epoch = cache.epoch
+        cache.reset()
+        XCTAssertNotEqual(epoch, cache.epoch)
+        XCTAssertNil(cache.saved(key))
+        XCTAssertFalse(NotebookWindowWorkset.eligible(Board(blocks: [BoardBlock(kind: .recording)]), files: files))
+    }
+
+    @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

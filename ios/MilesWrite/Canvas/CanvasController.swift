@@ -453,7 +453,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         updateHistory()
     }
 
-    init(store: BoardStore) {
+    private let offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)?
+    init(store: BoardStore, offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)? = nil) {
+        self.offerSavedWindow = offerSavedWindow
         self.store = store
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
@@ -624,6 +626,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let openedFiles = try store.journalFiles()
             var board = try store.load()
             guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
+            offerSavedWindow?(board, openedFiles)
             writes.sync { saveSequence.bind(openedFiles) }
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
@@ -2108,7 +2111,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             journalGeneration &+= 1
         }
         retryAttempt = 0
-        if status == .saved { status = .pending }
+        if status == .saved {
+            // Drop the editor-only share before evolving its copy-on-write state.
+            // A visible reader can keep displaying the last saved revision.
+            if offerSavedWindow != nil { NotebookWindowWorkset.shared.dropSeed(at: store.url) }
+            status = .pending
+        }
         revision &+= 1
         let now = ContinuousClock.now
         saveDeadline = min(now + .milliseconds(450), (firstDirty ?? now) + .seconds(2))
