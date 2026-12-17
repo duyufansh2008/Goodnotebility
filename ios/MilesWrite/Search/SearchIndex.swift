@@ -374,12 +374,12 @@ actor BoardSearchIndex {
         return "vision-black-\(VNRecognizeTextRequest.defaultRevision)"
     }
 
-    func spotlightText(_ book: Notebook) async -> String {
+    func spotlightText(_ book: Notebook, includeHandwriting: Bool) async -> String {
         do {
             // Only text extraction here. Recognition requires its own opt-in.
             try await update(book, ink: false, background: true)
             var output = try store.spotlightText(key(book, ink: false))
-            if InkOptions.enabled {
+            if includeHandwriting && InkOptions.enabled {
                 let id = key(book, ink: true)
                 if try cached(book, ink: true) {
                     output += try store.spotlightText(id, handwritingOnly: true)
