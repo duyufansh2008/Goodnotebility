@@ -101,6 +101,64 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target.url), damaged)
     }
 
+    func testDryRunPagePartitionRetainsSourceOrderAndRejectsAmbiguousGeometry() throws {
+        var pages = NotePages()
+        pages.sheets = (0..<3).map { _ in .init() }
+        func rect(_ page: Int) -> CGRect {
+            CGRect(x: 15, y: pages.frame(page).midY, width: 44, height: 44)
+        }
+        let ink: [PagedOwnership.InkItem] = [
+            .init(bounds: rect(1), key: "a"),
+            .init(bounds: rect(0), key: "b"),
+            .init(bounds: rect(1), key: "c"),
+        ]
+        let plan = try XCTUnwrap(PagedOwnership.plan(pages, ink: ink, groups: ["a": "inside", "c": "inside"],
+                                                     blocks: [rect(2), rect(0)]))
+        XCTAssertEqual(plan.sheets.map(\.id), pages.sheets.map(\.id))
+        XCTAssertEqual(plan.sheets.map(\.ink), [[1], [0, 2], []])
+        XCTAssertEqual(plan.sheets.map(\.blocks), [[1], [], [0]])
+        let values = ["a", "b", "c"]
+        let reverseReads = plan.sheets.reversed().map {
+            PagedOwnership.Slice(ranks: $0.ink, items: $0.ink.map { values[$0] })
+        }
+        XCTAssertEqual(PagedOwnership.restoreOrder(reverseReads, count: values.count), values)
+        XCTAssertNil(PagedOwnership.restoreOrder([.init(ranks: [0, 0], items: ["a", "b"])], count: 2))
+        XCTAssertNil(PagedOwnership.restoreOrder([.init(ranks: [1], items: ["b"])], count: 2))
+        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: ["a": "cross", "b": "cross"], blocks: []))
+        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: ["missing": "unknown"], blocks: []))
+        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: [:], blocks: [rect(3)])) // reserve
+        let border = CGRect(x: 20, y: pages.frame(0).maxY - 1, width: 120, height: 32)
+        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: [:], blocks: [border]))
+        XCTAssertNil(PagedOwnership.plan(pages, ink: [.init(bounds: border, key: "cross")], groups: [:], blocks: []))
+    }
+
+    func testDryRunPortablePagePartitionDoesNotAdmitLossyOrPrivateData() throws {
+        var pages = NotePages()
+        pages.sheets = (0..<3).map { _ in .init() }
+        let content = Board(blocks: [.init(kind: .text, frame: .init(x: 20, y: 80, width: 150, height: 44),
+                                           text: "keep")], pages: pages)
+        let portable = try BoardStore.encode(content)
+        let model = try XCTUnwrap(BoardStore.inspectPortablePageOwnership(portable))
+        XCTAssertEqual(model.sheets[0].blocks, [0])
+        let raw = try XCTUnwrap(PropertyListSerialization.propertyList(from: portable, options: [], format: nil)
+            as? [String: Any])
+        func encode(_ root: [String: Any]) throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        }
+        var changed = raw
+        changed["futureNotebookField"] = Data([0xff, 0x00])
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
+        changed = raw
+        var blocks = try XCTUnwrap(changed["blocks"] as? [[String: Any]])
+        blocks[0]["futureBlockField"] = "don't strip me"
+        changed["blocks"] = blocks
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
+        changed = raw
+        changed["baseline"] = UUID().uuidString
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(BoardStore.encode(Board())))
+    }
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()

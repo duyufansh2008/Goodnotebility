@@ -219,6 +219,46 @@ struct BoardStore {
         return try decode(data)
     }
 
+    /// Inspect a bounded, self-contained v4 archive before any physical migration.
+    /// This dry run has no writer capability and performs no filesystem access.
+    /// Disk callers must first capture a stable canonical base/suffix and reject
+    /// live journals and private/shared payloads, not generate new portable bytes
+    /// from a decoded Board (which may already have erased unknown keys).
+    static func inspectPortablePageOwnership(_ data: Data) throws -> PagedOwnership? {
+        try Task.checkCancellation()
+        guard data.count <= 24 * 1024 * 1024,
+              var source = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+                as? [String: Any],
+              source["version"] as? Int == 4, source["baseline"] == nil, source["assets"] == nil else { return nil }
+        let board = try readBackup(data)
+        guard let pages = board.pages, (1...1_024).contains(pages.sheets.count),
+              board.blocks.count <= 2_048, board.drawing.strokes.count <= 32_768,
+              board.blocks.allSatisfy({ block in
+                  // A production adapter must first support stable page-local
+                  // attachments, PDF overlay ownership and dependent editors.
+                  switch block.kind {
+                  case .text: return block.exerciseCode == nil
+                  case .image: return block.milesPaper == nil && block.diagram == nil && block.mathArchive == nil
+                  default: return false
+                  }
+              }) else { return nil }
+
+        try Task.checkCancellation()
+        let normalized = try encode(board)
+        guard var canonical = try PropertyListSerialization.propertyList(from: normalized, options: [], format: nil)
+                as? [String: Any],
+              let originalInk = source.removeValue(forKey: "strokes") as? Data,
+              let verifiedInk = canonical.removeValue(forKey: "strokes") as? Data,
+              NSDictionary(dictionary: source).isEqual(NSDictionary(dictionary: canonical)),
+              // A clean PKDrawing round trip is necessary but not sufficient:
+              // byte identity disallows opaque tool/frame fields outside the
+              // current PencilKit adapter's known property comparisons.
+              originalInk == verifiedInk else { return nil }
+        return PagedOwnership.plan(pages,
+            ink: board.drawing.strokes.map { .init(bounds: $0.renderBounds, key: $0.groupKey) },
+            groups: board.inkGroups, blocks: board.blocks.map(\.canvasBounds))
+    }
+
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
