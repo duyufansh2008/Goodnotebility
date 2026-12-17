@@ -25869,6 +25869,23 @@
         }
       }
     },
+    "第 %lld 页的操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions for Page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld 頁的操作"
+          }
+        }
+      }
+    },
     "前往末尾空白页": {
       "extractionState": "manual",
       "localizations": {
