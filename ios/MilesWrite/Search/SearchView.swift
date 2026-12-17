@@ -1,9 +1,23 @@
 import SwiftUI
 import Combine
 
+// Categories are existing shelf labels, selected by the student, never inferred from note content.
+enum BoardSearchScope: Hashable {
+    case all, current, page, category(String)
+
+    func includes(_ book: Notebook, currentID: UUID?) -> Bool {
+        guard !book.archived else { return false }
+        switch self {
+        case .all: return true
+        case .current, .page: return book.id == currentID
+        case .category(let name): return book.category == name
+        }
+    }
+}
+
 struct SearchResume {
     let query: String
-    let area: Int
+    let area: BoardSearchScope
     let source: BoardSearchIndex.Source
     let current: UUID?
     let documentID: String?
@@ -27,7 +41,7 @@ struct BoardSearch: View {
     let books: [Notebook]
     var current: Notebook?
     var document: BoardBlock?
-    @State private var area = 0
+    @State private var area = BoardSearchScope.all
     @State private var source = BoardSearchIndex.Source.all
     @State private var missingInk = [Notebook]()
     private var pendingInk: Bool { !missingInk.isEmpty }
@@ -69,7 +83,7 @@ struct BoardSearch: View {
         let paused: Bool
         let revision: Int
         let ready: Bool
-        let area: Int
+        let area: BoardSearchScope
         let source: BoardSearchIndex.Source
         let images: Bool
     }
@@ -80,16 +94,30 @@ struct BoardSearch: View {
     }
     private var enabled: Bool { (recognize || images) && !scheduler.systemRestricted && !lowPower }
 
+    private var categories: [String] {
+        Set(books.compactMap { $0.archived ? nil : $0.category }).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+    }
+
     var body: some View {
+        let choices = categories
         NavigationStack {
             ScrollViewReader { scroll in
             List {
                 HStack {
                     Picker("范围", selection: $area) {
-                        Text("所有画板").tag(0)
+                        Text("所有画板").tag(BoardSearchScope.all)
                         if let scopeBook, books.contains(where: { $0.id == scopeBook && !$0.archived }) {
-                            Text(LocalizedStringKey(scopeBook == current?.id ? "当前画板" : "搜索开始时的画板")).tag(1)
-                            if scopeDocument != nil { Text("指定文档页").tag(2) }
+                            Text(LocalizedStringKey(scopeBook == current?.id ? "当前画板" : "搜索开始时的画板")).tag(BoardSearchScope.current)
+                            if scopeDocument != nil { Text("指定文档页").tag(BoardSearchScope.page) }
+                        }
+                        if !choices.isEmpty {
+                            Section("画板分类") {
+                                ForEach(choices, id: \.self) { name in
+                                    Text(verbatim: name).tag(BoardSearchScope.category(name))
+                                }
+                            }
                         }
                     }
                     Spacer()
@@ -148,7 +176,15 @@ struct BoardSearch: View {
                 guard query.isEmpty else { return }
                 query = resume?.query ?? initialQuery
                 if let resume {
-                    area = books.contains(where: { $0.id == resume.current && !$0.archived }) ? resume.area : 0
+                    switch resume.area {
+                    case .all: area = .all
+                    case .category(let name):
+                        if choices.contains(name) { area = resume.area } else { query = ""; area = .all }
+                    case .current, .page:
+                        if books.contains(where: { $0.id == resume.current && !$0.archived }),
+                           resume.area != .page || resume.documentID != nil { area = resume.area }
+                        else { query = ""; area = .all }
+                    }
                     source = resume.source
                 }
             }
@@ -156,6 +192,16 @@ struct BoardSearch: View {
                 guard !restoredResult, let resume, query == resume.query, let row = hits.first(where: resume.matches) else { return }
                 restoredResult = true
                 scroll.scrollTo(row.id, anchor: .center)
+            }
+            .onChange(of: choices) { _, available in
+                if case .category(let name) = area, !available.contains(name) {
+                    // Never broaden an in-flight private query after its label disappears.
+                    query = ""
+                    area = .all
+                }
+            }
+            .onChange(of: books) { _, _ in
+                revision += 1
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
             .toolbar {
@@ -276,7 +322,7 @@ struct BoardSearch: View {
         guard !text.isEmpty, key.active else { return }
         progress = searchText("正在搜索")
         do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
-        var active = books.filter { !$0.archived && (key.area == 0 || $0.id == scopeBook) }
+        var active = books.filter { key.area.includes($0, currentID: scopeBook) }
         if let i = active.firstIndex(where: { $0.id == current?.id }) { active.swapAt(0, i) }
         let term = BoardSearchIndex.fold(text)
         let modes = key.recognize || key.images ? [false, true] : [false]
@@ -306,8 +352,8 @@ struct BoardSearch: View {
                         }
                         if !cached { progress = "\(searchText("正在搜索")) · \(index + 1)/\(queue.count)  \(book.name)" }
                         let rows = try await worker.search(book, query: term, recognize: ink, limit: BoardSearchIndex.resultLimit,
-                                                           includeGraphFormulas: true, cachedOnly: cached, source: key.source, block: key.area == 2 ? scopeDocument : nil,
-                                                           page: key.area == 2 ? scopePage : nil)
+                                                           includeGraphFormulas: true, cachedOnly: cached, source: key.source, block: key.area == .page ? scopeDocument : nil,
+                                                           page: key.area == .page ? scopePage : nil)
                         guard !Task.isCancelled && key == request else { return }
                         if !rows.isEmpty { publish(rows, ink: ink) }
                     } catch {
@@ -317,7 +363,7 @@ struct BoardSearch: View {
                 }
             }
         }
-        if key.semantic && key.source == .all && key.area != 2 && !key.paused && text.count >= 2 && hits.count < BoardSearchIndex.resultLimit {
+        if key.semantic && key.source == .all && key.area != .page && !key.paused && text.count >= 2 && hits.count < BoardSearchIndex.resultLimit {
             progress = String(localized: "正在查找相关内容")
             for ink in modes {
                 for book in active {

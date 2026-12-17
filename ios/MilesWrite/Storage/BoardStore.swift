@@ -69,11 +69,11 @@ struct BoardStore {
         return folder.appending(path: key)
     }
 
-    private static func readShared(_ folder: URL, key: String) throws -> Data {
+    static func readShared(_ folder: URL, key: String, limit: Int = Documents.maxBytes) throws -> Data {
         let file = try sharedFile(folder, key: key)
         let props = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
         guard props.isSymbolicLink == false, props.isRegularFile == true,
-              let count = props.fileSize, count <= Documents.maxBytes else { throw CocoaError(.fileReadCorruptFile) }
+              let count = props.fileSize, count <= min(limit, Documents.maxBytes) else { throw CocoaError(.fileReadCorruptFile) }
         let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
         guard bytes.count == count, digest(bytes) == key else { throw CocoaError(.fileReadCorruptFile) }
         return bytes
