@@ -5,39 +5,6 @@ import Foundation
 final class NativeServicesTests: XCTestCase {
 
     @MainActor
-    func testRecordingSubtitleExportHandlesLegacyCueOrderWithoutEditingTranscript() async throws {
-        func exported(_ value: Recording, _ ext: String) async throws -> String {
-            let url = try await VoiceFiles.export(value, ext: ext)
-            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-            return try String(contentsOf: url, encoding: .utf8)
-        }
-        let clip = Recording.Clip(duration: 10, audio: Data([0, 0, 0, 16] + Array("ftypM4A 0000".utf8)))
-        var note = Recording(clips: [clip])
-        note.transcript = [
-            .init(time: 4, text: "late"), .init(time: 1, text: "raw", edited: "edited"),
-            .init(time: 1, text: "same"), .init(time: 1.0004, text: "near"),
-            .init(time: 10, text: "at end")
-        ]
-        let original = note.transcript
-        XCTAssertTrue(note.valid)
-        let srt = try await exported(note, "srt")
-        XCTAssertEqual(srt, "1\n00:00:01,000 --> 00:00:04,000\nedited\nsame\nnear\n\n2\n00:00:04,000 --> 00:00:09,999\nlate\n\n3\n00:00:09,999 --> 00:00:10,000\nat end\n")
-        let txt = try await exported(note, "txt")
-        let md = try await exported(note, "md")
-        XCTAssertTrue(txt.hasPrefix("00:04  late\n00:01  edited"))
-        XCTAssertTrue(md.hasPrefix("**00:04**  late\n\n**00:01**  edited"))
-        XCTAssertEqual(note.transcript, original)
-
-        note.clips = [.init(duration: 0.0005, audio: clip.audio)]
-        note.transcript = [.init(time: 0, text: "start"), .init(time: 0.0005, text: "end")]
-        let short = try await exported(note, "srt")
-        XCTAssertEqual(short, "1\n00:00:00,000 --> 00:00:00,001\nstart\nend\n")
-        note.transcript = []
-        let empty = try await exported(note, "srt")
-        XCTAssertEqual(empty, "")
-    }
-
-    @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -567,5 +534,40 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertThrowsError(try NotebookBackup.read(corrupt))
         XCTAssertThrowsError(try NotebookBackup.read(old.store.url)) // refers to a private audio sidecar
         XCTAssertEqual(library.books.count, 2)
+    }
+}
+
+extension NativeServicesTests {
+    @MainActor
+    func testRecordingSubtitleExportHandlesLegacyCueOrderWithoutEditingTranscript() async throws {
+        func exported(_ value: Recording, _ ext: String) async throws -> String {
+            let url = try await VoiceFiles.export(value, ext: ext)
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        let clip = Recording.Clip(duration: 10, audio: Data([0, 0, 0, 16] + Array("ftypM4A 0000".utf8)))
+        var note = Recording(clips: [clip])
+        note.transcript = [
+            .init(time: 4, text: "late"), .init(time: 1, text: "raw", edited: "edited"),
+            .init(time: 1, text: "same"), .init(time: 1.0004, text: "near"),
+            .init(time: 10, text: "at end")
+        ]
+        let original = note.transcript
+        XCTAssertTrue(note.valid)
+        let srt = try await exported(note, "srt")
+        XCTAssertEqual(srt, "1\n00:00:01,000 --> 00:00:04,000\nedited\nsame\nnear\n\n2\n00:00:04,000 --> 00:00:09,999\nlate\n\n3\n00:00:09,999 --> 00:00:10,000\nat end\n")
+        let txt = try await exported(note, "txt")
+        let md = try await exported(note, "md")
+        XCTAssertTrue(txt.hasPrefix("00:04  late\n00:01  edited"))
+        XCTAssertTrue(md.hasPrefix("**00:04**  late\n\n**00:01**  edited"))
+        XCTAssertEqual(note.transcript, original)
+
+        note.clips = [.init(duration: 0.0005, audio: clip.audio)]
+        note.transcript = [.init(time: 0, text: "start"), .init(time: 0.0005, text: "end")]
+        let short = try await exported(note, "srt")
+        XCTAssertEqual(short, "1\n00:00:00,000 --> 00:00:00,001\nstart\nend\n")
+        note.transcript = []
+        let empty = try await exported(note, "srt")
+        XCTAssertEqual(empty, "")
     }
 }

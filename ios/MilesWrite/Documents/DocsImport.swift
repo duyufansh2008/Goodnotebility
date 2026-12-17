@@ -9,7 +9,7 @@ import QuickLookThumbnailing
 import UIKit
 import UniformTypeIdentifiers
 
-enum DocumentError: String, LocalizedError {
+enum DocumentError: String, CaseIterable, LocalizedError {
     case invalid = "文件损坏、加密或格式不匹配。"
     case large = "文件超过 128 MB 或解压后超过 192 MB，请拆分后导入。"
     case unsupported = "设备无法打开此格式，请转换文件格式后再试。"
@@ -19,7 +19,11 @@ enum DocumentError: String, LocalizedError {
     case pdfExtraction = "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。"
     case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
     case slides = "演示文稿超过 120 页，请拆分后导入。"
-    var errorDescription: String? { rawValue }
+    var errorDescription: String? { message(in: .main) }
+
+    func message(in bundle: Bundle) -> String {
+        bundle.localizedString(forKey: rawValue, value: rawValue, table: nil)
+    }
 }
 
 /// An operation-scoped snapshot, independent of a document provider after the accessor returns.
