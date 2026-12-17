@@ -975,7 +975,9 @@ struct AssistantPanel: View {
         if !textOnly {
             if focus != nil { items.append(String(localized: "圈选笔迹")) }
             else {
-                if preview != nil { items.append(String(localized: "画面")) }
+                // This is a possible-scope disclosure, not a list of already produced images.
+                // A capture is attempted at send time; keep expensive PDF permission checks there.
+                items.append(String(localized: "画面"))
                 if includeBoard { items.append(String(localized: "允许查阅画板资料")) }
             }
         }

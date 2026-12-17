@@ -96,7 +96,12 @@ extension WritingDesk {
         draft.outcome = .unanswered
         draft.confirmedQuestion = true
         draft.created = .now
-        draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        if !board.isFocused, let anchor = Documents.questionPDFAnchor(ink, in: board.blocks) {
+            draft.source = QuestionSource(book: book.id, block: anchor.block, page: anchor.page,
+                                          bounds: anchor.bounds, pageCoordinates: true)
+        } else {
+            draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+        }
         let card = draft
         collectingQuestion = true
         Task {
@@ -142,6 +147,20 @@ extension WritingDesk {
     func navigate(_ target: Destination) {
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
+        }
+        if let formula = target.graphFormula {
+            guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
+                  library.books.contains(where: { $0.id == book.id && !$0.archived }),
+                  let id = target.block, let graph = board.blocks.first(where: { $0.id == id }),
+                  formula.resolves(in: graph) else {
+                board.issue = String(localized: "原公式已更改或移除，请重新搜索。")
+                return
+            }
+            board.instrument = .move
+            board.selected = id
+            board.go(to: CGPoint(x: graph.frame.midX, y: graph.frame.midY), animated: false)
+            graphLaunch = GraphLaunch(target: graph, sourceLayer: formula.layerID)
+            return
         }
         // Switching a document page restores its ink into world coordinates.
         // Always read the actual block again after apply, including flip mode.

@@ -857,6 +857,12 @@ extension DocsTests {
         }
         let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points, creationDate: Date()))
         var world = PKDrawing(strokes: [stroke])
+        let anchor = try XCTUnwrap(Documents.questionPDFAnchor(world, in: [lower, upper]))
+        XCTAssertEqual(anchor.block, upper.id)
+        XCTAssertEqual(anchor.page, 0)
+        let mapped = try XCTUnwrap(Documents.annotationBounds(anchor.bounds, page: anchor.page, in: upper))
+        XCTAssertEqual(mapped.midX, world.bounds.midX, accuracy: 1)
+        XCTAssertEqual(mapped.midY, world.bounds.midY, accuracy: 1)
         let above = Documents.blocksAbove(lower.id, in: [lower, upper])
         XCTAssertTrue(Documents.focusInk(lower, in: world, above: above).isEmpty)
         XCTAssertFalse(try Documents.collectPageInk(&lower, drawing: &world, above: above))
