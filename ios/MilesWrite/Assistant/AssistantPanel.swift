@@ -299,24 +299,30 @@ struct AssistantPanel: View {
         added = []
     }
 
+    private func permittedFocusImage(_ focus: TutorFocus) -> UIImage {
+        guard focus.includesPaper else { return focus.selectionImage }
+        return TutorSources.permitsCanvasCapture(blocks(), in: focus.paperRect) ? focus.image : focus.selectionImage
+    }
+
     private func openCapture() {
         if !pinScreenshot || preview == nil { refreshCapture() }
         showCapture = true
     }
 
     private func refreshCapture() {
-        preview = focus?.image ?? snapshot()
-        guard preview != nil else {
-            capturedArea = nil
-            capturedBoard = nil
-            canvasDescription = ""
-            return
-        }
-        capturedArea = focus == nil ? viewport() : nil
-        capturedBoard = controller?.scene
         if let focus {
+            preview = permittedFocusImage(focus)
             canvasDescription = focus.context
-        } else { canvasDescription = inkContext() }
+        } else if TutorSources.permitsCanvasCapture(blocks(), in: viewport()) {
+            preview = snapshot()
+            canvasDescription = inkContext()
+        } else {
+            preview = nil
+            canvasDescription = ""
+        }
+        if preview == nil { canvasDescription = "" }
+        capturedArea = preview != nil && focus == nil ? viewport() : nil
+        capturedBoard = preview == nil ? nil : controller?.scene
     }
 
     private var captureSheet: some View {
@@ -402,7 +408,9 @@ struct AssistantPanel: View {
     }
 
     private var focusActions: some View {
-        TutorPracticeBar(focus: $focus, snapshot: snapshot, drawing: drawing, viewport: viewport,
+        TutorPracticeBar(focus: $focus, snapshot: {
+            TutorSources.permitsCanvasCapture(blocks(), in: viewport()) ? snapshot() : nil
+        }, drawing: drawing, viewport: viewport,
                          changed: { refreshCapture() }, ask: { send(input: TutorInput(text: $0)) })
             .disabled(!ready || request != nil)
     }
@@ -428,7 +436,7 @@ struct AssistantPanel: View {
                 openCapture()
             } label: {
                 HStack(spacing:6) {
-                    if let preview = preview ?? focus?.image, !textOnly {
+                    if let preview = preview ?? focus?.selectionImage, !textOnly {
                         Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
                             .clipShape(RoundedRectangle(cornerRadius:6))
                     } else if !textOnly {
@@ -480,7 +488,7 @@ struct AssistantPanel: View {
                 if let openGraph {
                     Button {
                         let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
-                        openGraph(GraphLaunch(target:target,sketch:textOnly ? nil : focus?.image,
+                        openGraph(GraphLaunch(target:target,sketch:textOnly ? nil : focus.map(permittedFocusImage),
                             captured:textOnly ? nil : GraphSketch.selection(focus?.ink),prompt:message,assistant:true))
                     } label: {
                         Label(LocalizedStringKey(focus == nil ? "数学与经济学作图" : "AI 整理草图"),systemImage:"chart.xyaxis.line")
@@ -1074,8 +1082,8 @@ struct AssistantPanel: View {
             var picture: String?
             if !textOnly {
                 if !pinScreenshot || preview == nil { refreshCapture() }
-                guard let capture = preview else { throw TutorError() }
-                picture = try await Tutor.encodedCapture(capture)
+                // A capture blocked by PDF permissions leaves a valid text question.
+                if let capture = preview { picture = try await Tutor.encodedCapture(capture) }
             }
             try Task.checkCancellation()
             let original = picture == nil ? controller?.scene : capturedBoard

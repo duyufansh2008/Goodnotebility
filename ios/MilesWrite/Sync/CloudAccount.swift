@@ -663,7 +663,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                 if UIApplication.shared.applicationState == .active, self.task == nil, !self.working, self.remoteBoard == nil {
                     if self.feedIsFresh && self.cleanActiveID != nil && !self.dirty { continue }
                     do { try await LocalWorkScheduler.shared.checkpoint(.shelf) } catch { return }
-                    if UIApplication.shared.applicationState == .active { self.schedule(checkOnly: true) }
+                    if UIApplication.shared.applicationState == .active { self.pollActiveBackup() }
                 }
             }
         }
@@ -762,12 +762,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if shelfCursor == nil || (!incremental.boardIDs.isEmpty && !incremental.boardIDs.isSubset(of: linkedBoards(in: library))) {
             // Read the cursor before listing so writes during discovery are
             // checked by both the next shelf scan and the new board workers.
-            let archive = try await client.archive()
+            let index = try await client.recoveryIndex()
             // The active worker may have assigned a cloud ID during the list.
-            for id in archive.boardIDs.subtracting(linkedBoards(in: library)).sorted() {
+            for id in Set(index.keys).subtracting(linkedBoards(in: library)).sorted() {
                 do {
                     try Task.checkCancellation()
-                    let copy = try archive.copy(id: id)
+                    guard let files = index[id], let copy = try await client.recoveryCopy(id: id, files: files) else { continue }
                     let scene = try await Self.decode(copy.data)
                     let native = try WebBoard.export(scene, visible: .zero)
                     let checkpoint = try await Self.makeLink(copy, native: native, cursor: cursor)
@@ -917,8 +917,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
     }
 
+    @discardableResult
     private func upload(_ packs: [Data], checkpoint original: CloudCheckpoint, client: CloudDrive,
-                        showProgress: Bool = false, persist: (CloudCheckpoint) throws -> Void) async throws {
+                        showProgress: Bool = false, persist: (CloudCheckpoint) throws -> Void) async throws -> CloudCheckpoint {
         var checkpoint = original
         for (index, pack) in packs.enumerated() {
             try Task.checkCancellation()
@@ -936,6 +937,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                 try persist(checkpoint)
             }
         }
+        return checkpoint
     }
 
     private func write(_ checkpoint: CloudCheckpoint, url: URL) throws {
@@ -996,6 +998,20 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         defaults.set(consent(for: item.id), forKey: consentKey(item.id))
         stopActiveBackup()
         message = String(localized: "已另存到“我的画板”。打开新副本即可同步，原画板已保留。")
+    }
+
+    /// Only a deliberate future per-notebook opt-in can send a restored
+    /// legacy file, even if the existing shelf-wide toggle is on.
+    func restoreLegacyBackup(_ scene: Board, title: String, to library: Library) throws {
+        guard self.library === library, !workspaceLocked else { throw CloudFailure.identity }
+        let id = UUID()
+        let key = "Drive.deleted." + library.workspace + "." + id.uuidString
+        UserDefaults.standard.set(true, forKey: key)
+        do { try library.create(scene, title: title, id: id) }
+        catch {
+            UserDefaults.standard.removeObject(forKey: key)
+            throw error
+        }
     }
 
     private func importRemote(_ scene: Board, title: String, checkpoint: CloudCheckpoint, into library: Library) throws -> Notebook {
@@ -1110,6 +1126,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         schedule(checkOnly: false, immediate: true)
     }
 
+    func pollActiveBackup() { schedule(checkOnly: true) }
+
     private func schedule(checkOnly: Bool, immediate: Bool = false) {
         guard backupEnabled, !syncPaused, remoteBoard == nil, let url = checkpointURL, let source else { return }
         if !checkOnly { dirty = true }
@@ -1191,34 +1209,47 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     }
                     checkpoint.cursor = changes.cursor
                     var packs: [Data] = []
-                    if export || !checkpoint.pending.isEmpty {
-                        if let savedView = source.savedView, let book = self.library?.current, book.id == source.id {
-                            // Never export an in-progress PencilKit transaction or a stale generation.
-                            guard let visible = savedView() else {
-                                // The next successful save wakes the exporter.
-                                if self.dirty { delay = 2; continue }
-                                // A pending viewport save need not trigger a content
-                                // notification. Keep this export for the next poll.
-                                self.dirty = true
-                                self.backupMessage = String(localized: "等待同步")
-                                return
-                            }
-                            let version = try BoardFileVersion(book)
-                            if checkpoint.exportedVersion != version || !checkpoint.pending.isEmpty {
-                                guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
-                                    self.dirty = true
-                                    self.syncing = false
-                                    delay = 2
-                                    continue
-                                }
-                                (checkpoint, packs) = try await Self.prepare(checkpoint, source.title, snapshot)
-                                checkpoint.exportedVersion = version
-                            }
-                        } else {
-                            let snapshot = try source.export()
-                            (checkpoint, packs) = try await Self.prepare(checkpoint, source.title, snapshot)
-                            checkpoint.exportedVersion = nil
+                    guard let book = self.library?.current, book.id == source.id else { return }
+                    if let savedView = source.savedView {
+                        // A poll is not proof of an unchanged file. In particular,
+                        // an unsupported previous export leaves no pending packs.
+                        guard let visible = savedView() else {
+                            // The next successful save or poll wakes the exporter.
+                            if self.dirty { delay = 2; continue }
+                            self.dirty = true
+                            self.backupMessage = String(localized: "等待同步")
+                            return
                         }
+                        let version = try BoardFileVersion(book)
+                        if checkpoint.exportedVersion != version || !checkpoint.pending.isEmpty {
+                            guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
+                                self.dirty = true
+                                self.syncing = false
+                                delay = 2
+                                continue
+                            }
+                            (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+                            checkpoint.exportedVersion = version
+                        }
+                    } else {
+                        // With no durable file stamp, validate the source on
+                        // every pass rather than certify a read-only poll.
+                        let snapshot = try source.export()
+                        (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+                        checkpoint.exportedVersion = nil
+                    }
+                    // Preparation can suspend. Don't send a superseded revision.
+                    guard self.checkpointURL == url, let latest = self.library?.current, latest.id == book.id else { return }
+                    let preparedVersion = try source.savedView.map { _ in try BoardFileVersion(latest) }
+                    guard !self.dirty, latest.name == book.name, checkpoint.exportedVersion == preparedVersion else {
+                        self.dirty = true
+                        delay = 2
+                        continue
+                    }
+                    guard source.savedView.map({ $0() != nil }) ?? true else {
+                        self.dirty = true
+                        self.backupMessage = String(localized: "等待同步")
+                        return
                     }
                     try Task.checkCancellation()
                     // Reserve all stamps before uploading. A retry reconciles
@@ -1228,17 +1259,31 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         !changes.acknowledged.isEmpty {
                         try self.persist(checkpoint, url: url)
                     }
-                    try await self.upload(packs, checkpoint: checkpoint, client: client, showProgress: true) { saved in
+                    let receipt = try await self.upload(packs, checkpoint: checkpoint, client: client, showProgress: true) { saved in
                         try self.persist(saved, url: url)
                     }
                     delay = 2
                     self.syncing = false
-                    if stamp == self.feedGeneration { self.cleanActiveID = checkpoint.board }
+                    try Task.checkCancellation()
+                    guard self.checkpointURL == url, let current = self.library?.current, current.id == source.id else { return }
+                    let currentVersion = try source.savedView.map { _ in try BoardFileVersion(current) }
+                    guard receipt.pending.isEmpty, !self.dirty, receipt.exportedVersion == currentVersion,
+                          source.savedView.map({ $0() != nil }) ?? true else {
+                        self.dirty = true
+                        self.backupMessage = String(localized: "等待同步")
+                        continue
+                    }
+                    if stamp == self.feedGeneration { self.cleanActiveID = receipt.board }
                     self.backupMessage = String(localized: "已同步到 Drive")
                 } catch {
                     if Task.isCancelled { return }
                     self.syncing = false
                     self.backupMessage = error.localizedDescription
+                    if error is WebBoardError {
+                        // Unsupported local objects stay local; a later poll
+                        // must prove a new saved version before restoring green.
+                        self.backupMessage = String(localized: "内容未同步到 Drive · ") + error.localizedDescription
+                    }
                     if let failure = error as? CloudFailure {
                         switch failure {
                         case .conflict, .unmappable: self.remoteBoard = checking; return

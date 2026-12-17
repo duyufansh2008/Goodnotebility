@@ -379,9 +379,25 @@ enum OfflineGraph {
             throw GraphError("请补充直线的斜率或另一个点。")
         }
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), case .available = SystemLanguageModel.default.availability,
-           SystemLanguageModel.default.supportsLocale(Locale.current) {
-            let session = LanguageModelSession(instructions: """
+        if #available(iOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            switch model.availability {
+            case .available: break
+            case .unavailable(.modelNotReady):
+                throw GraphError("本机语言模型仍在准备。现在可直接输入公式，每行一条。")
+            case .unavailable(.appleIntelligenceNotEnabled):
+                throw GraphError("请在系统设置中启用 Apple Intelligence，或直接输入公式。")
+            case .unavailable(.deviceNotEligible):
+                throw GraphError("这台设备不支持本机语言模型。可直接输入公式，每行一条。")
+            case .unavailable:
+                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+            @unknown default:
+                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+            }
+            guard model.supportsLocale(Locale.current) else {
+                throw GraphError("本机语言模型不支持当前语言。可直接输入公式，每行一条。")
+            }
+            let session = LanguageModelSession(model: model, instructions: """
               Extract the user's plotting intent into equations only. Use explicit data only.
               If a line or function is underspecified, ask for missing parameters. Never solve for
               roots, derivatives or equilibria. Supported syntax: x,y,+,-,*,/,^,sqrt,sin,cos,tan,abs,ln,exp,pi.
@@ -393,7 +409,7 @@ enum OfflineGraph {
                 throw CancellationError()
             } catch {
                 try Task.checkCancellation()
-                throw GraphError("本机语言模型不可用。可直接输入公式，每行一条。")
+                throw GraphError("本机模型未能理解这次作图要求，请简化文字或直接输入公式。")
             }
             try Task.checkCancellation()
             guard intent.clarification.isEmpty else { throw GraphError(String(intent.clarification.prefix(240))) }

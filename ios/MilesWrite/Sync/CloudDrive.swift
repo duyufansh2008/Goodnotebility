@@ -106,22 +106,31 @@ struct CloudDrive {
         try await archive().copies()
     }
 
-    func archive(only board: String? = nil) async throws -> CloudArchive {
-        struct Page: Decodable {
-            struct File: Decodable {
-                let id: String
-                let name: String
-                let size: String?
-                let sha256Checksum: String?
+    struct BatchFile: Decodable {
+        let id: String
+        let name: String
+        let size: String?
+        let sha256Checksum: String?
+
+        func validatedSize() throws -> Int {
+            guard id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
+                  let size = Int(size ?? ""), size > 0, size <= CloudArchive.limit else {
+                throw CloudFailure.exceeded
             }
-            let files: [File]
+            return size
+        }
+    }
+
+    /// Bounds the metadata index; payloads are fetched one at a time.
+    private func batchFiles() async throws -> [BatchFile] {
+        struct Page: Decodable {
+            let files: [BatchFile]
             let nextPageToken: String?
             let incompleteSearch: Bool?
         }
         var token: String?
         var seen = Set<String>()
-        var archive = CloudArchive()
-        var bytes = 0
+        var files: [BatchFile] = []
         repeat {
             var fields = [
                 URLQueryItem(name: "spaces", value: "appDataFolder"),
@@ -134,22 +143,73 @@ struct CloudDrive {
             let page = try JSONDecoder().decode(Page.self, from: body)
             guard page.incompleteSearch != true else { throw CloudFailure.invalid }
             for file in page.files where file.name.hasPrefix("miles-write-v1-") {
-                guard file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
-                      let size = Int(file.size ?? ""), size > 0,
-                      size <= (board == nil ? CloudArchive.limit - bytes : CloudArchive.limit) else {
-                    throw CloudFailure.exceeded
-                }
-                let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
-                let data = try await media(url, size: size, hash: file.sha256Checksum)
-                if try archive.apply(data, only: board) {
-                    guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
-                    bytes += size
-                }
+                guard files.count < 100_000 else { throw CloudFailure.exceeded }
+                _ = try file.validatedSize()
+                files.append(file)
             }
             token = page.nextPageToken
             if let token, !seen.insert(token).inserted { throw CloudFailure.invalid }
         } while token != nil
-        return archive
+        return files
+    }
+
+    private func read(_ file: BatchFile, size: Int) async throws -> Data {
+        let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
+        return try await media(url, size: size, hash: file.sha256Checksum)
+    }
+
+    func archive(only board: String? = nil) async throws -> CloudArchive {
+        let files = try await batchFiles()
+        return try await archive(only: board, files: files, limit: CloudArchive.limit, indexed: false)
+    }
+
+    /// v1 files do not expose notebook IDs as Drive metadata. Scan the
+    /// immutable packs once, retaining only references, and restore one
+    /// notebook at a time. No change to the uploaded interchange format.
+    func recoveryIndex() async throws -> [String: [BatchFile]] {
+        var result: [String: [BatchFile]] = [:]
+        let files = try await batchFiles()
+        // This is a scan budget, not the much smaller per-board memory limit.
+        var remaining: Int64 = 4 * 1024 * 1024 * 1024
+        for file in files {
+            try Task.checkCancellation()
+            let size = try file.validatedSize()
+            guard Int64(size) <= remaining else { throw CloudFailure.exceeded }
+            remaining -= Int64(size)
+            let bytes = try await read(file, size: size)
+            for id in try CloudArchive.boardIDs(inBatch: bytes) {
+                result[id, default: []].append(file)
+            }
+        }
+        return result
+    }
+
+    func recoveryCopy(id: String, files: [BatchFile], limit: Int = CloudArchive.limit) async throws -> CloudCopy? {
+        let archive = try await archive(only: id, files: files, limit: limit, indexed: true)
+        // A tombstone is authoritative irrespective of listing/order.
+        guard archive.boardIDs.contains(id) else { return nil }
+        return try archive.copy(id: id)
+    }
+
+    private func archive(only board: String?, files: [BatchFile],
+                         limit: Int, indexed: Bool) async throws -> CloudArchive {
+        var result = CloudArchive()
+        var remaining = limit
+        for file in files {
+            try Task.checkCancellation()
+            let size = try file.validatedSize()
+            if board == nil || indexed {
+                guard size <= remaining else { throw CloudFailure.exceeded }
+            }
+            let batch = try await read(file, size: size)
+            if try result.apply(batch, only: board) {
+                guard size <= remaining else { throw CloudFailure.exceeded }
+                remaining -= size
+            } else if indexed {
+                throw CloudFailure.invalid
+            }
+        }
+        return result
     }
 
     func push(title: String, board: Data) async throws {

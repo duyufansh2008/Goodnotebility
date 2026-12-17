@@ -297,7 +297,8 @@ enum Tutor {
         var copy = block
         copy.page = page - 1
         copy.mode = "single"
-        guard let bitmap = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200)) else {
+        let pdf = block.kind == .pdf ? try Documents.extractionPDF(block.data) : nil
+        guard let bitmap = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf) else {
             throw TutorError("这页没有可用预览")
         }
         return try image(bitmap)
