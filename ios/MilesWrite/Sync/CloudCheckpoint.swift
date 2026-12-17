@@ -158,6 +158,7 @@ struct BoardFileVersion: Equatable, Codable {
     let base: File
     let suffix: File?
     let titleDigest: Data
+    var journalFiles: BoardStore.JournalFiles { .init(base: base, suffix: suffix) }
 
     init(_ book: Notebook) throws {
         let file = book.store.url
@@ -196,13 +197,30 @@ struct ShelfInspection {
 /// Serializes the two automatic exporters. No UIKit view or live drawing
 /// crosses the actor boundary, only an immutable saved notebook and its stamp.
 actor DriveSnapshotWorker {
+    // Negative *local export* result only. No upload receipt, cursor, remote
+    // identity, title or exported payload is cached here. Explicit file checks
+    // still surround the export and its caller still processes the remote feed.
+    private var recordingBlocker: (url: URL, files: BoardStore.JournalFiles)?
     func export(_ book: Notebook, visible: CGRect = .zero, version: BoardFileVersion) async throws -> Data? {
         let interval = BoardSignposts.begin("Drive snapshot")
         defer { BoardSignposts.end("Drive snapshot", interval) }
         try Task.checkCancellation()
         guard try BoardFileVersion(book) == version else { return nil }
+        if let prior = recordingBlocker, prior.url == book.store.url,
+           NotebookChangeSet.Ledger.shared.unchanged(.recordingPresence, book: book,
+               from: prior.files, through: version.journalFiles),
+           try BoardFileVersion(book) == version {
+            recordingBlocker = (book.store.url, version.journalFiles)
+            throw WebBoardError.recording
+        }
         let scene = try book.store.load()
         try Task.checkCancellation()
+        if scene.blocks.contains(where: { $0.kind == .recording }) {
+            guard try BoardFileVersion(book) == version else { return nil }
+            recordingBlocker = (book.store.url, version.journalFiles)
+            throw WebBoardError.recording
+        }
+        recordingBlocker = nil
         let result: Data
         if scene.blocks.contains(where: { $0.kind == .sheet && $0.webPages?.first == nil }) {
             result = try await WebBoard.export(scene, visible: visible, preferSegments: true)

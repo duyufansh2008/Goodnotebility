@@ -2143,6 +2143,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 contentRevision: contentRevision, commit: event))
             if durableChanges.count > 32 { durableChanges.removeFirst() }
         } else { durableChanges.removeAll() }
+        NotebookChangeSet.Ledger.shared.publish(durableChanges, at: store.url)
         pendingScope = .viewport
         status = .saved
         if savedContentRevision != contentRevision { savedContentRevision = contentRevision }

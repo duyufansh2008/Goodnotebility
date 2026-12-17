@@ -755,15 +755,26 @@ final class Library: ObservableObject {
 
     func preview(_ entry: History) async throws -> Preview {
         let url = try checkedHistoryURL(entry)
-        let store = current.store
+        let book = current
+        let store = book.store
         let read = Task.detached(priority: .userInitiated) { () throws -> Preview in
             let interval = BoardSignposts.begin("History preview")
             defer { BoardSignposts.end("History preview", interval) }
+            // Only automatic snapshots are hard links to an immutable base.
+            let archived = entry.reason == "auto" ? try? BoardFileVersion.File(url) : nil
             let scene = try store.snapshot(at: url, automatic: entry.reason == "auto")
             try Task.checkCancellation()
             let image = try BoardStore.thumbnail(scene)
             try Task.checkCancellation()
-            let counts = try? store.savedCounts()
+            let counts: (Int, Int)?
+            if let archived, let files = try? store.journalFiles(), files.base == archived,
+               (files.suffix == nil || NotebookChangeSet.Ledger.shared.unchanged(.strokeAndObjectCounts,
+                    book: book, from: .init(base: archived, suffix: nil), through: files)),
+               (try? BoardFileVersion.File(url)) == archived, (try? store.journalFiles()) == files {
+                counts = (scene.drawing.strokes.count, scene.blocks.count)
+            } else {
+                counts = try? store.savedCounts()
+            }
             return Preview(image: image, ink: scene.drawing.strokes.count, objects: scene.blocks.count,
                            savedInk: counts?.0, savedObjects: counts?.1)
         }
