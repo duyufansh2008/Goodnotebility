@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source_revision=$(bash ci/source-revision.sh)
 mode=${1:-unsigned}
 case "$mode" in
   unsigned) ;;
@@ -36,7 +37,7 @@ for sdk in MLKitCommon MLKitDigitalInkRecognition MLKitMDD; do
 done
 build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release
        -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
-       CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}")
+       CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" "GOODNOTEBILITY_SOURCE_SHA=$source_revision")
 if [[ $mode == unsigned ]]; then
   "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
   mkdir "$work/Payload"
