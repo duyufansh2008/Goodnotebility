@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import XCTest
 @testable import MilesWrite
@@ -16,6 +15,50 @@ final class DriveV2ReplayTests: XCTestCase {
             try db.stage(try XCTUnwrap(packet.payloads[id]), chunk: id, for: packet.revision)
         }
         return try db.finish(packet.revision)
+    }
+
+    func testStagingRequiresSupportedScopedImmutableLinkAndUnambiguousIDs() throws {
+        let scope = try Lab.Scope(subject: "fake-owner", book: UUID())
+        let packet = try Lab.Packet(snapshot: Data(repeating: 7, count: Lab.chunkSize * 2), scope: scope)
+        func link(_ version: Int, _ next: String, _ ids: [String]) -> DriveV2Staging.Link {
+            .init(wire: version, owner: scope.owner, book: scope.book, successor: next,
+                  descriptor: packet.descriptor, files: ids)
+        }
+        let oldBytes = try JSONEncoder().encode(link(2, "next", ["one", "one"]))
+        XCTAssertNil((try JSONSerialization.jsonObject(with: oldBytes) as? [String: Any])?["title"])
+        let legacy = try JSONDecoder().decode(DriveV2Staging.Link.self, from: oldBytes)
+        XCTAssertNil(legacy.title)
+        XCTAssertNoThrow(try legacy.validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(3, "next", ["one", "one"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "here", ["one", "one"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "next", ["one", "two"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "next", ["next", "next"]).validate(in: scope, occupied: "here"))
+        XCTAssertThrowsError(try link(2, "../other", ["one", "one"]).validate(in: scope, occupied: "here"))
+        let another = try Lab.Scope(subject: "other-owner", book: scope.book)
+        XCTAssertThrowsError(try link(2, "next", ["one", "one"]).validate(in: another, occupied: "here"))
+    }
+
+    func testDriveNameUsesOnePortableUnicodeRepresentation() {
+        XCTAssertEqual(Array(DriveV2Staging.label("Cafe\u{301}").utf8), Array("Café".utf8))
+        XCTAssertEqual(DriveV2Staging.label(String(repeating: "笔", count: 23) + "📔x"),
+                       String(repeating: "笔", count: 23))
+        XCTAssertEqual(DriveV2Staging.label(String(repeating: "a", count: 72) + "!").utf8.count, 72)
+    }
+
+    func testStagingRetryReusesFirstDurablePlanAndIsNotABackupReceipt() throws {
+        let scope = try Lab.Scope(subject: "fixture", book: UUID())
+        let key = Lab.digest(Data("reserved slot + parent + candidate".utf8))
+        let first = Data("first-generated-ids".utf8)
+        try withRoot { root in
+            do {
+                let store = try DriveV2Replay(scope: scope, privateRoot: root)
+                XCTAssertNil(try store.outbound(key: key, candidate: nil))
+                XCTAssertEqual(try store.outbound(key: key, candidate: first), first)
+            }
+            let reopened = try DriveV2Replay(scope: scope, privateRoot: root)
+            XCTAssertEqual(try reopened.outbound(key: key, candidate: Data("different".utf8)), first)
+            XCTAssertThrowsError(try reopened.finish(key))
+        }
     }
 
     func testGoldenFramingAndUnsupportedInputs() throws {
@@ -102,4 +145,227 @@ final class DriveV2ReplayTests: XCTestCase {
         }
     }
 }
-#endif
+
+extension DriveV2ReplayTests {
+    /// Exercise the real request builder, response reader, DB and reassembly against
+    /// an isolated URLProtocol. No test request can escape to Google.
+    @MainActor
+    func testPortableBackupFixtureResumesRestoresAndPreservesWinningCommit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = Library(root: dir)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DriveV2ProviderFixture.self]
+        let account = CloudAccount(configuration: config, stateDirectory: dir)
+        DriveV2ProviderFixture.reset()
+        defer {
+            account.session.invalidateAndCancel()
+            DriveV2ProviderFixture.reset()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        account.configureSync(id: library.current.id, title: "fixture", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "not-a-password")
+        let local = library.current
+        account.configureSync(id: local.id, title: "fixture", library: library, save: { true }) { Data() }
+        let wire = DriveV2Staging(drive: try await account.driveClient(interactive: false))
+        let book = UUID(), state = dir.appendingPathComponent("state")
+        let bytes = Data(repeating: 3, count: Lab.chunkSize) + Data([1])
+        DriveV2ProviderFixture.interruptSecondPart()
+        do {
+            _ = try await wire.backup(bytes, book: book, title: "Fixture", privateRoot: state)
+            XCTFail("The fixture must interrupt")
+        } catch DriveV2Staging.Failure.unavailable {}
+        let firstList = try await wire.entries()
+        XCTAssertTrue(firstList.entries.isEmpty)
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), 1)
+        let pin = try await wire.backup(bytes, book: book, title: "Fixture", privateRoot: state)
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), 2)
+        let list = try await wire.entries()
+        let entry = try XCTUnwrap(list.entries.first)
+        XCTAssertEqual(entry.pin, pin)
+        let restored = try await wire.restore(entry)
+        XCTAssertEqual(restored, bytes)
+        // A durable unfinished plan for this *same parent and bytes* under
+        // another title must not win the retry. Renaming uploads no new chunks.
+        DriveV2ProviderFixture.interruptNextCommit()
+        do {
+            _ = try await wire.backup(bytes, book: book, title: "Not committed", privateRoot: state)
+            XCTFail("Expected an interrupted rename")
+        } catch DriveV2Staging.Failure.unavailable {}
+        let renamed = try await wire.backup(bytes, book: book, title: "Renamed", privateRoot: state)
+        XCTAssertNotEqual(renamed, pin)
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), 2)
+        let names = try await wire.entries()
+        XCTAssertEqual(names.entries.map(\.title), ["Renamed", "Fixture"])
+        let newEntry = try XCTUnwrap(names.entries.first)
+        let newData = try await wire.restore(newEntry)
+        let oldData = try await wire.restore(entry)
+        XCTAssertEqual(newData, bytes); XCTAssertEqual(oldData, bytes)
+        let same = try await wire.backup(bytes, book: book, title: "Renamed", privateRoot: state)
+        XCTAssertEqual(same, renamed)
+        // Same bytes returned by a metadata-only competing writer must not be
+        // mistaken for the intended title, even on an explicit 409.
+        DriveV2ProviderFixture.wrongTitleOnNextCommit()
+        do {
+            _ = try await wire.backup(bytes, book: book, title: "Third", privateRoot: state)
+            XCTFail("A mislabeled commit was acknowledged")
+        } catch DriveV2Staging.Failure.conflict {}
+        let invalidList = try await wire.entries()
+        let badEntry = try XCTUnwrap(invalidList.entries.first)
+        do {
+            _ = try await wire.restore(badEntry)
+            XCTFail("A misleading title was used for restore")
+        } catch DriveV2Staging.Failure.invalid {}
+        DriveV2ProviderFixture.removeInjectedConflict(badEntry.pin.id)
+        DriveV2ProviderFixture.conflictOnNextCommit()
+        do {
+            _ = try await wire.backup(bytes.dropLast() + Data([2]), book: book, title: "Fixture", privateRoot: state)
+            XCTFail("A conflicting commit was acknowledged")
+        } catch DriveV2Staging.Failure.conflict {}
+        let original = try await wire.restore(entry)
+        XCTAssertEqual(original, bytes)
+        DriveV2ProviderFixture.damagePartDownload()
+        do {
+            _ = try await wire.restore(entry)
+            XCTFail("A corrupt block was restored")
+        } catch DriveV2Staging.Failure.invalid {}
+    }
+}
+
+private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
+    private struct Object { let headers: [String: Any]; let bytes: Data; let created: Int }
+    private static let owner = "drive-v2-fixture"
+    private static let lock = NSLock()
+    private static var objects: [String: Object] = [:]
+    private static var next = 0, parts = 0
+    private static var interrupt = false, conflict = false, damage = false
+    private static var failCommit = false, wrongTitle = false
+
+    private static func withLock<T>(_ f: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }; return f()
+    }
+    static func reset() {
+        withLock { objects = [:]; next = 0; parts = 0; interrupt = false; conflict = false; damage = false; failCommit = false; wrongTitle = false }
+    }
+    static func interruptSecondPart() { withLock { interrupt = true } }
+    static func interruptNextCommit() { withLock { failCommit = true } }
+    static func wrongTitleOnNextCommit() { withLock { wrongTitle = true } }
+    static func removeInjectedConflict(_ id: String) { withLock { objects[id] = nil } }
+    static func conflictOnNextCommit() { withLock { conflict = true } }
+    static func damagePartDownload() { withLock { damage = true } }
+    static func createdParts() -> Int { withLock { parts } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let answer = Self.withLock { Self.reply(request) }
+        guard let url = request.url, let (status, bytes) = answer,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Length": String(bytes.count)])
+        else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: bytes)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func json(_ map: [String: Any], status: Int = 200) -> (Int, Data)? {
+        guard let bytes = try? JSONSerialization.data(withJSONObject: map) else { return nil }
+        return (status, bytes)
+    }
+    private static func reply(_ request: URLRequest) -> (Int, Data)? {
+        guard let url = request.url else { return nil }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func arg(_ key: String) -> String? { query.first(where: { $0.name == key })?.value }
+        switch url.path {
+        case "/write/api/admin-session":
+            return json(["subject": owner, "drive": true, "role": "user", "expires": 4_000_000_000_000])
+        case "/write/api/session": return json([:])
+        case "/write/api/drive-token":
+            return json(["subject": owner, "token": "fixture", "expires": 4_000_000_000_000])
+        default: break
+        }
+        guard url.host == "www.googleapis.com", request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture"
+        else { return nil }
+        switch (request.httpMethod ?? "", url.path) {
+        case ("GET", "/drive/v3/files/generateIds"):
+            guard arg("space") == "appDataFolder", let n = Int(arg("count") ?? ""), (1...65).contains(n) else { return nil }
+            let start = next; next += n
+            return json(["space": "appDataFolder", "ids": (start..<next).map { "test\($0)" }])
+        case ("GET", "/drive/v3/files"):
+            guard arg("spaces") == "appDataFolder", let q = arg("q"), q.contains("mw-v2-commit") else { return nil }
+            let values = objects.values.filter { $0.headers["name"] as? String == "mw-v2-commit" }.sorted {
+                $0.created > $1.created
+            }
+            return json(["files": Array(values.prefix(Int(arg("pageSize") ?? "") ?? 30)).map(\.headers)])
+        case ("POST", "/upload/drive/v3/files"):
+            guard arg("uploadType") == "multipart", let type = request.value(forHTTPHeaderField: "Content-Type"),
+                  let boundary = type.components(separatedBy: "boundary=").last,
+                  let (meta, bytes) = multipart(request, boundary: boundary),
+                  let id = meta["id"] as? String, let name = meta["name"] as? String,
+                  meta["parents"] as? [String] == ["appDataFolder"] else { return nil }
+            if objects[id] != nil { return json([:], status: 409) }
+            if name == "mw-v2-part", interrupt, parts == 1 {
+                interrupt = false; return json([:], status: 503)
+            }
+            var headers = meta
+            headers["sha256Checksum"] = DriveV2Lab.digest(bytes).map { String(format: "%02x", $0) }.joined()
+            headers["spaces"] = ["appDataFolder"]; headers["trashed"] = false
+            headers["size"] = String(bytes.count); headers["createdTime"] = "2026-01-01T00:00:00.000Z"
+            if failCommit && name == "mw-v2-commit" {
+                failCommit = false; return json([:], status: 503)
+            }
+            if wrongTitle && name == "mw-v2-commit" {
+                wrongTitle = false
+                var props = meta["appProperties"] as? [String: String] ?? [:]
+                props["mwV2Title"] = "Different title"
+                headers["appProperties"] = props
+                objects[id] = Object(headers: headers, bytes: bytes, created: objects.count)
+                return json([:], status: 409)
+            }
+            if conflict && name == "mw-v2-commit" {
+                conflict = false
+                // The reserved slot was occupied between the caller's GET and POST.
+                headers["sha256Checksum"] = String(repeating: "0", count: 64)
+                objects[id] = Object(headers: headers, bytes: Data([0]), created: objects.count)
+                return json([:], status: 409)
+            }
+            if name == "mw-v2-part" { parts += 1 }
+            objects[id] = Object(headers: headers, bytes: bytes, created: objects.count)
+            return json(["id": id], status: 201)
+        case ("GET", _) where url.path.hasPrefix("/drive/v3/files/"):
+            guard let object = objects[url.lastPathComponent] else { return json([:], status: 404) }
+            if arg("alt") == "media" {
+                if damage && object.headers["name"] as? String == "mw-v2-part" {
+                    return (200, Data(repeating: 0, count: object.bytes.count))
+                }
+                return (200, object.bytes)
+            }
+            return json(object.headers)
+        default: return nil
+        }
+    }
+
+    private static func multipart(_ request: URLRequest, boundary: String) -> ([String: Any], Data)? {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while body.count < DriveV2Lab.chunkSize + 4096 {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n < 0 { return nil }
+                if n == 0 { break }
+                body.append(contentsOf: buffer.prefix(n))
+            }
+        }
+        let head = Data("\r\n\r\n".utf8)
+        let separator = Data(("\r\n--" + boundary + "\r\n").utf8)
+        let tail = Data(("\r\n--" + boundary + "--\r\n").utf8)
+        guard let a = body.range(of: head), let b = body.range(of: separator),
+              let z = body.range(of: tail, options: .backwards), a.upperBound <= b.lowerBound,
+              let c = body.range(of: head, in: b.upperBound..<body.endIndex), c.upperBound <= z.lowerBound,
+              let meta = (try? JSONSerialization.jsonObject(with: body.subdata(in: a.upperBound..<b.lowerBound))) as? [String: Any]
+        else { return nil }
+        return (meta, body.subdata(in: c.upperBound..<z.lowerBound))
+    }
+}

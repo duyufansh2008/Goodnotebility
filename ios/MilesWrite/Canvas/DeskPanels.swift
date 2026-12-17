@@ -90,6 +90,13 @@ extension WritingDesk {
             BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
                 completeFileBackup(url, restore: restore, pickerID: pickerID)
             }.ignoresSafeArea()
+        case .driveV2Backup:
+            if let ticket = backupTicket {
+                DriveV2BackupPanel(makeBackup: { try await createDriveV2Backup(ticket) },
+                                   list: { try await driveV2Entries(ticket, after: $0) },
+                                   restore: { try await restoreDriveV2Backup($0, ticket: ticket) },
+                                   cancel: cancelFileBackup)
+            }
         case .previewBackup:
             if !account.workspaceLocked, library.current.id == book.id {
                 BackupPreviewPanel { panel = nil }

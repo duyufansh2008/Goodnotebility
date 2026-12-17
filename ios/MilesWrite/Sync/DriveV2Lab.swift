@@ -1,8 +1,7 @@
-#if DEBUG
 import CryptoKit
 import Foundation
 
-/// A local protocol rehearsal, not a Google Drive file type. Release builds have no V2 API.
+/// A local protocol rehearsal, not a Google Drive file type. Canonical wire framing for explicit V2 backups.
 enum DriveV2Lab {
     enum Failure: Error { case invalid, unsupported, wrongScope, missing, damaged, database }
     static let chunkSize = 256 * 1024
@@ -110,4 +109,3 @@ enum DriveV2Lab {
         }
     }
 }
-#endif

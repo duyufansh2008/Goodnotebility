@@ -48,6 +48,8 @@
 		52374A3AD57C39BA3EFAA87C /* SettingsTutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65654F4F929B53F4626A220F /* SettingsTutorial.swift */; };
 		5378F2E1EF01589E64DB968D /* CloudCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C242DB1C873A65C66E76B3E /* CloudCheckpoint.swift */; };
 		8EB23048AABFFCEFE99C6A50 /* DriveV2Lab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 837201EAED73CEDF6188CC9A /* DriveV2Lab.swift */; };
+		C1894827C944492BBD18AD46 /* DriveV2Staging.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0595C3684B45038A6A9D4B /* DriveV2Staging.swift */; };
+		642CC416C058445492E8A6CC /* DriveV2BackupPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B6542DCC48496497B1B9EE /* DriveV2BackupPanel.swift */; };
 		DE1D070840DBE1B87E6BBA34 /* DriveV2Replay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965994597A19827F8CFF496E /* DriveV2Replay.swift */; };
 		542FE1B1946C565199EC087F /* InkTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D58B46DAB14081705D24B2 /* InkTiles.swift */; };
 		58D16406C6B0799C9723F39C /* CanvasSpatialIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2D5CD254FD85163A2BC95A /* CanvasSpatialIndex.swift */; };
@@ -247,6 +249,8 @@
 		1BD029F2269C5DC70CAAA285 /* FilePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FilePanel.swift; sourceTree = "<group>"; };
 		1C242DB1C873A65C66E76B3E /* CloudCheckpoint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudCheckpoint.swift; sourceTree = "<group>"; };
 		837201EAED73CEDF6188CC9A /* DriveV2Lab.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DriveV2Lab.swift; sourceTree = "<group>"; };
+		5B0595C3684B45038A6A9D4B /* DriveV2Staging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DriveV2Staging.swift; sourceTree = "<group>"; };
+		14B6542DCC48496497B1B9EE /* DriveV2BackupPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DriveV2BackupPanel.swift; sourceTree = "<group>"; };
 		965994597A19827F8CFF496E /* DriveV2Replay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DriveV2Replay.swift; sourceTree = "<group>"; };
 		1C6385567F4ED7F10C0DC0FF /* TutorFrame.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TutorFrame.swift; sourceTree = "<group>"; };
 		1CD4D7839FCCD19CE70BED46 /* RecordingSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingSession.swift; sourceTree = "<group>"; };
@@ -577,6 +581,8 @@
 				505D700776B8C5275D74EEB1 /* CloudArchive.swift */,
 				1C242DB1C873A65C66E76B3E /* CloudCheckpoint.swift */,
 				837201EAED73CEDF6188CC9A /* DriveV2Lab.swift */,
+				5B0595C3684B45038A6A9D4B /* DriveV2Staging.swift */,
+				14B6542DCC48496497B1B9EE /* DriveV2BackupPanel.swift */,
 				965994597A19827F8CFF496E /* DriveV2Replay.swift */,
 				76442BB5544F8744017C29C6 /* CloudDrive.swift */,
 				AD559ACDE513B739E9CC1FED /* CloudMerge.swift */,
@@ -1108,6 +1114,8 @@
 				3A578E09242A27D4E83D435B /* CloudArchive.swift in Sources */,
 				5378F2E1EF01589E64DB968D /* CloudCheckpoint.swift in Sources */,
 				8EB23048AABFFCEFE99C6A50 /* DriveV2Lab.swift in Sources */,
+				C1894827C944492BBD18AD46 /* DriveV2Staging.swift in Sources */,
+				642CC416C058445492E8A6CC /* DriveV2BackupPanel.swift in Sources */,
 				DE1D070840DBE1B87E6BBA34 /* DriveV2Replay.swift in Sources */,
 				67990D06E8CA09353FB98EC3 /* CloudMerge.swift in Sources */,
 				9C4E5D25DB125C6D39E6EBC2 /* DrivePreferences.swift in Sources */,
