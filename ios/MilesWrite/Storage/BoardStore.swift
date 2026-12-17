@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import CryptoKit
 import PencilKit
 
@@ -111,34 +112,89 @@ struct BoardStore {
     private var audioFolder: URL { url.appendingPathExtension("audio") }
     var previousURL: URL { url.appendingPathExtension("previous") }
 
-    func load() throws -> Board {
-        let data: Data
-        do { data = try Data(contentsOf: url, options: .mappedIfSafe) }
-        catch CocoaError.fileReadNoSuchFile {
-            if FileManager.default.fileExists(atPath: previousURL.path) { throw CocoaError(.fileReadCorruptFile) }
-            return Board()
-        }
-        return try replay(data, journal: journal)
+    // The pre-transaction .previous/.previous.ink pair remains readable. New backups
+    // publish both immutable file links as one generation by switching a one-byte slot.
+    private var recoveryPointer: URL { previousURL.appendingPathExtension("slot") }
+    var hasPrevious: Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: recoveryPointer.path) || fm.fileExists(atPath: previousURL.path)
     }
 
-    fileprivate func replay(_ data: Data, journal tail: URL) throws -> Board {
-        var board = try decodeLocal(data)
-        if let base = board.baseline {
-            if FileManager.default.fileExists(atPath: tail.path) {
-                let raw = try Data(contentsOf: tail)
-                let header = Data(base.uuidString.utf8)
-                guard raw.count >= header.count,
-                      UUID(uuidString: String(decoding: raw.prefix(header.count), as: UTF8.self)) != nil else {
+    private func recoverySlot() throws -> (slot: UInt8, hasTail: Bool)? {
+        guard let file = try BoardFileVersion.File.optional(recoveryPointer) else { return nil }
+        let attributes = try FileManager.default.attributesOfItem(atPath: recoveryPointer.path)
+        guard file.size == 1, attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let value = try Data(contentsOf: recoveryPointer)
+        guard value.count == 1, let bits = value.first, bits <= 3 else { throw CocoaError(.fileReadCorruptFile) }
+        return (bits & 1, (bits & 2) != 0)
+    }
+
+    private func recoveryBase(_ slot: UInt8) -> URL {
+        previousURL.appendingPathExtension(String(slot))
+    }
+
+    private struct RevisionBytes {
+        let checkpoint: Data
+        // Checkpoint-only legacy/portable files must not depend on an unrelated journal.
+        let tail: Result<Data?, Error>
+    }
+
+    private func capture(_ base: URL, journal: URL, requiredTail: Bool? = nil) throws -> RevisionBytes {
+        let bytes = try Data(contentsOf: base, options: .mappedIfSafe)
+        let tail = Result<Data?, Error> {
+            if requiredTail == false { return nil }
+            do { return try Data(contentsOf: journal, options: .mappedIfSafe) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                if requiredTail == true { throw CocoaError(.fileReadCorruptFile) }
+                return nil
+            }
+        }
+        return RevisionBytes(checkpoint: bytes, tail: tail)
+    }
+
+    fileprivate func loadPrevious() throws -> Board {
+        let bytes = try withWriter {
+            if let published = try recoverySlot() {
+                let base = recoveryBase(published.slot)
+                return try capture(base, journal: base.appendingPathExtension("ink"), requiredTail: published.hasTail)
+            }
+            return try capture(previousURL, journal: previousURL.appendingPathExtension("ink"))
+        }
+        return try replay(bytes)
+    }
+
+    func load() throws -> Board {
+        let bytes: RevisionBytes? = try withWriter {
+            do { return try capture(url, journal: journal) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                // A missing base with surviving data is not a brand new notebook.
+                if hasPrevious || FileManager.default.fileExists(atPath: journal.path) {
                     throw CocoaError(.fileReadCorruptFile)
                 }
-                guard raw.starts(with: header) else { return board }
-                let extra = try Self.decode(Data(raw.dropFirst(header.count)))
-                board.drawing.strokes.append(contentsOf: extra.drawing.strokes)
-                board.zoom = extra.zoom
-                board.center = extra.center
-                // On reopening, consolidate the recovered suffix before starting another one.
-                board.baseline = nil
+                return nil
             }
+        }
+        guard let bytes else { return Board() }
+        return try replay(bytes)
+    }
+
+    private func replay(_ bytes: RevisionBytes) throws -> Board {
+        var board = try decodeLocal(bytes.checkpoint)
+        if let base = board.baseline, let raw = try bytes.tail.get() {
+            let header = Data(base.uuidString.utf8)
+            guard raw.count >= header.count,
+                  UUID(uuidString: String(decoding: raw.prefix(header.count), as: UTF8.self)) != nil else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            guard raw.starts(with: header) else { return board }
+            let extra = try Self.decode(Data(raw.dropFirst(header.count)))
+            board.drawing.strokes.append(contentsOf: extra.drawing.strokes)
+            board.zoom = extra.zoom
+            board.center = extra.center
+            // On reopening, consolidate the recovered suffix before starting another one.
+            board.baseline = nil
         }
         return board
     }
@@ -373,6 +429,19 @@ struct BoardStore {
 
     struct SaveConflict: Error {}
 
+    // All app-owned writers of an existing board use the same gate. Bound the
+    // number of locks independently of library size. Expensive PencilKit/PDF
+    // encoding runs outside the lock; pointer publication and CAS do not.
+    private static let writerGates = (0..<64).map { _ in NSLock() }
+
+    private func withWriter<T>(_ operation: () throws -> T) rethrows -> T {
+        let index = UInt(bitPattern: url.standardizedFileURL.path.hashValue) % UInt(Self.writerGates.count)
+        let lock = Self.writerGates[Int(index)]
+        lock.lock()
+        defer { lock.unlock() }
+        return try operation()
+    }
+
     func journalFiles() throws -> JournalFiles {
         try JournalFiles(base: BoardFileVersion.File.optional(url), suffix: BoardFileVersion.File.optional(journal))
     }
@@ -396,14 +465,19 @@ struct BoardStore {
         return suffix + tail
     }
 
+    @discardableResult
     func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID,
-                    expected: JournalFiles? = nil) throws {
+                    expected: JournalFiles? = nil) throws -> JournalFiles {
         guard strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
         let delta = Board(drawing: PKDrawing(strokes: strokes), zoom: zoom, center: center)
         let data = try Self.encode(delta, audioFolder: nil, validateInk: true)
-        try requireJournalFiles(expected)
-        try (Data(base.uuidString.utf8) + data).write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
+        let bytes = Data(base.uuidString.utf8) + data
+        return try withWriter {
+            try requireJournalFiles(expected)
+            try bytes.write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
+            return try journalFiles()
+        }
     }
 
     var journalStamp: String {
@@ -416,6 +490,11 @@ struct BoardStore {
     @discardableResult
     func save(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF"),
               expected: JournalFiles? = nil) throws -> UUID {
+        try saveRevision(board, sharePDF: sharePDF, expected: expected).checkpoint
+    }
+
+    func saveRevision(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF"),
+                      expected: JournalFiles? = nil) throws -> (checkpoint: UUID, files: JournalFiles) {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
@@ -423,40 +502,98 @@ struct BoardStore {
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
                                    shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
-        try requireJournalFiles(expected)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        // Each commit uses atomic replacement. The previous inode therefore
-        // remains immutable, even if the process stops before the next save.
-        let manager = FileManager.default
-        if manager.fileExists(atPath: url.path) {
-            let staged = previousURL.appendingPathExtension(UUID().uuidString)
-            defer { try? manager.removeItem(at: staged) }
-            try manager.linkItem(at: url, to: staged)
-            if manager.fileExists(atPath: previousURL.path) {
-                _ = try manager.replaceItemAt(previousURL, withItemAt: staged)
-            } else {
-                try manager.moveItem(at: staged, to: previousURL)
-            }
+        return (base, try publishCheckpoint(data, expected: expected))
+    }
+
+    /// One commit point for editor checkpoints and remote merges. The captured
+    /// receipt belongs to these bytes, not to a later, independently installed file.
+    fileprivate func publishCheckpoint(_ bytes: Data, expected: JournalFiles?) throws -> JournalFiles {
+        let fm = FileManager.default
+        let parent = url.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        // Keep large byte writes outside the short reader/writer gate. A killed
+        // process can leave a temporary replacement, never a half-visible board.
+        var stagingDirectory: URL?, largeFile: URL?
+        defer { if let stagingDirectory { try? fm.removeItem(at: stagingDirectory) } }
+        if bytes.count >= 1_048_576 {
+            let directory = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                       appropriateFor: parent, create: true)
+            stagingDirectory = directory
+            let file = directory.appendingPathComponent("checkpoint")
+            try bytes.write(to: file, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            largeFile = file
         }
-        // Keep the previous suffix with the previous base. A stale log can never replay onto a new UUID.
-        let oldLog = previousURL.appendingPathExtension("ink")
-        if manager.fileExists(atPath: journal.path) {
-            let staged = oldLog.appendingPathExtension(UUID().uuidString)
-            defer { try? manager.removeItem(at: staged) }
-            try manager.linkItem(at: journal, to: staged)
-            if manager.fileExists(atPath: oldLog.path) {
-                _ = try manager.replaceItemAt(oldLog, withItemAt: staged)
-            } else { try manager.moveItem(at: staged, to: oldLog) }
-        } else { try? manager.removeItem(at: oldLog) }
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
-        try? manager.removeItem(at: journal)
-        return base
+        return try withWriter {
+            let before = try journalFiles()
+            if let expected, expected != before { throw SaveConflict() }
+            let predecessor = try before.base.map { _ in try stagePredecessor(hasJournal: before.suffix != nil) }
+            defer {
+                if let predecessor { try? fm.removeItem(at: predecessor.pointer) }
+            }
+            if let largeFile {
+                // Both paths are on the same volume. rename(2) replaces the
+                // name atomically, including the first save with no destination.
+                guard Darwin.rename(largeFile.path, url.path) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+            } else {
+                try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+            if let predecessor {
+                // Only advance rollback history after the live checkpoint commits.
+                // If stopped between the two renames, both the new checkpoint and
+                // the older published recovery pair remain whole and readable.
+                if Darwin.rename(predecessor.pointer.path, recoveryPointer.path) == 0 {
+                    try? unlinkRecoveryFile(predecessor.retired.appendingPathExtension("ink"))
+                    try? unlinkRecoveryFile(predecessor.retired)
+                }
+            }
+            // An old journal that survives process termination cannot apply to
+            // the new checkpoint UUID (or to a standalone remote snapshot).
+            if before.suffix != nil { try? FileManager.default.removeItem(at: journal) }
+            return try journalFiles()
+        }
+    }
+
+    private func unlinkRecoveryFile(_ item: URL) throws {
+        let fm = FileManager.default
+        do {
+            let attributes = try fm.attributesOfItem(atPath: item.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try fm.removeItem(at: item)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { }
+    }
+
+    private func stagePredecessor(hasJournal: Bool) throws -> (pointer: URL, retired: URL) {
+        let fm = FileManager.default
+        let old = try recoverySlot()
+        let slot: UInt8 = old?.slot == 0 ? 1 : 0
+        let base = recoveryBase(slot), tail = base.appendingPathExtension("ink")
+        // Before publication only the inactive slot is touched. Even if staging
+        // succeeds and installing the new checkpoint fails, the published pair
+        // remains the recovery version. Use a bounded staging filename.
+        try unlinkRecoveryFile(base)
+        try unlinkRecoveryFile(tail)
+        func linkFile(_ source: URL, _ destination: URL) throws {
+            let attributes = try fm.attributesOfItem(atPath: source.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try fm.linkItem(at: source, to: destination)
+        }
+        try linkFile(url, base)
+        if hasJournal { try linkFile(journal, tail) }
+        let pointer = recoveryPointer.appendingPathExtension("stage")
+        try unlinkRecoveryFile(pointer)
+        try Data([slot | (hasJournal ? 2 : 0)]).write(to: pointer, options: [.atomic, .completeFileProtectionUnlessOpen])
+        return (pointer, old.map { recoveryBase($0.slot) } ?? previousURL)
     }
 
     // Automatic history shares immutable audio blobs with its own notebook.
     // Manual, sync and conflict snapshots keep separate retention policies.
-    func archiveAutosave(now: Date = Date()) throws {
+    func archiveAutosave(now: Date = Date(), expected: JournalFiles? = nil) throws {
         guard let bookID else { return }
         let folder = url.deletingLastPathComponent().appending(path: "History").appending(path: bookID.uuidString)
         let fm = FileManager.default
@@ -468,7 +605,14 @@ struct BoardStore {
         if let last = old.first?.lastPathComponent.split(separator: "_").first, let date = Int64(last),
            time >= date && time - date < 300_000 { return }
         let target = folder.appending(path: "\(time)_auto_\(UUID().uuidString).mwpk")
-        try fm.linkItem(at: url, to: target)
+        // A delayed history callback must not label a newer checkpoint (or
+        // only its base when it now has ink in the journal) as this revision.
+        try withWriter {
+            let current = try journalFiles()
+            guard current.base != nil, current.suffix == nil,
+                  expected == nil || expected == current else { throw SaveConflict() }
+            try fm.linkItem(at: url, to: target)
+        }
         var size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         for (index, item) in old.enumerated() {
             size += try item.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -797,15 +941,17 @@ final class Library: ObservableObject {
 
     func recoverPrevious(_ book: Notebook) throws {
         guard !locked, current == book, book.directory == directory else { throw CocoaError(.fileReadNoPermission) }
-        let data = try Data(contentsOf: book.store.previousURL, options: .mappedIfSafe)
-        let restored = try book.store.replay(data, journal: book.store.previousURL.appendingPathExtension("ink"))
+        let restored = try book.store.loadPrevious()
         try create(restored, title: String(localized: "恢复副本") + " · " + book.name)
         problem = String(localized: "已恢复副本，损坏的原文件仍保留在本机。")
     }
 
-    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String, active: Bool = true) throws {
+    func installSync(_ changed: Board, title: String, expected: Notebook, reason: String, active: Bool = true,
+                     replacing observed: BoardStore.JournalFiles? = nil) throws {
         guard !locked, !workspace.isEmpty, (current.id == expected.id) == active, !title.isEmpty,
               let index = books.firstIndex(of: expected) else { throw CocoaError(.fileWriteNoPermission) }
+        let files = try expected.store.journalFiles()
+        if let observed, observed != files { throw BoardStore.SaveConflict() }
         let encoded = try BoardStore.encode(changed)
         _ = try BoardStore.decode(encoded)
         try snapshotHistory(reason: reason, book: expected)
@@ -817,8 +963,7 @@ final class Library: ObservableObject {
         // If saving fails, put the previous display name back, too.
         if old != updated { try persist(updated) }
         do {
-            try encoded.write(to: expected.store.url, options: [.atomic, .completeFileProtectionUnlessOpen])
-            try? FileManager.default.removeItem(at: expected.store.url.appendingPathExtension("ink"))
+            _ = try expected.store.publishCheckpoint(encoded, expected: files)
         } catch {
             if old != updated { try? persist(old) }
             throw error
