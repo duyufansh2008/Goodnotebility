@@ -433,7 +433,7 @@ struct BoardStore {
     }
 }
 
-struct Notebook: Identifiable, Codable, Hashable {
+struct Notebook: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var filename: String

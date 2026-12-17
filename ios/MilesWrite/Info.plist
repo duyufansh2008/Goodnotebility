@@ -9,6 +9,7 @@
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
+    <key>GoodnotebilityBackupContainer</key><string>$(GOODNOTEBILITY_ICLOUD_BACKUP_CONTAINER)</string>
     <key>GIDClientID</key><string>131512628578-0ev90m385i0otk9nhs2so3rmf6vs7g18.apps.googleusercontent.com</string>
     <key>CFBundleURLTypes</key>
     <array>

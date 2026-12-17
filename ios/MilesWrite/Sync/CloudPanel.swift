@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AccountPanel: View {
+    @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
     @State private var username = ""
@@ -27,7 +28,14 @@ struct AccountPanel: View {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Group { if account.subject.isEmpty { signIn } else { signedIn } }.disabled(account.working)
+            ICloudBackupPanel(backup: iCloudBackup)
             if account.subject.isEmpty {
+                SettingsCard {
+                    Toggle("Google Drive 画板同步", isOn: binding(.boards))
+                        .accessibilityIdentifier("sync-all-boards")
+                    Text("开启时会使用 Google 登录。游客笔记不会自动上传。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.disabled(account.working)
                 SettingsCard("这台设备") {
                     Button("当前画板的历史版本") { detail = .history }
                         .accessibilityIdentifier("board-history")
@@ -127,7 +135,7 @@ struct AccountPanel: View {
             }
             if account.subject != "admin" && account.inAccountWorkspace {
                 Divider()
-                Toggle("同步所有画板", isOn: binding(.boards))
+                Toggle("Google Drive 画板同步", isOn: binding(.boards))
                     .accessibilityIdentifier("sync-all-boards")
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
@@ -182,13 +190,13 @@ struct AccountPanel: View {
             if !enabled || account.drive {
                 account.setSync(kind, enabled: enabled)
             } else {
-                let owner = account.subject
                 Task {
                     await account.perform {
-                        try await account.google()
-                        guard owner == account.subject, account.drive, account.inAccountWorkspace else {
-                            throw CloudFailure.identity
-                        }
+                        if account.subject.isEmpty { try await account.google() }
+                        let owner = account.subject
+                        guard !owner.isEmpty, account.inAccountWorkspace, !account.isAdmin else { throw CloudFailure.identity }
+                        if !account.drive { try await account.google() }
+                        guard owner == account.subject, account.drive, account.inAccountWorkspace else { throw CloudFailure.identity }
                         account.setSync(kind, enabled: true)
                     }
                 }

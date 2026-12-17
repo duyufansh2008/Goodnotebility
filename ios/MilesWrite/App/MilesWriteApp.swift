@@ -1,3 +1,4 @@
+import CloudKit
 import MetricKit
 import TipKit
 import PencilKit
@@ -10,6 +11,8 @@ import VisionKit
 struct MilesWriteApp: App {
     @StateObject private var library = Library()
     @StateObject private var account = CloudAccount()
+    @StateObject private var iCloudBackup = ICloudAutoBackup()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var target: Destination?
     @State private var showLibrary = true
 
@@ -36,8 +39,20 @@ struct MilesWriteApp: App {
         WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
+            .environmentObject(iCloudBackup)
+            .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
+            .onChange(of: library.books, initial: true) { old, next in
+                iCloudBackup.bind(library, account: account)
+                if old != next { iCloudBackup.saved() }
+            }
+            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
+                iCloudBackup.didChangeAppleAccount()
+            }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, _ in
+                iCloudBackup.bind(library, account: account)
                 OfflineMaintenance.cancel()
                 target = nil
                 showLibrary = true
@@ -119,6 +134,7 @@ enum DeskPanel: String, Identifiable {
 }
 
 struct WritingDesk: View {
+    @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) private var phase
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
@@ -319,6 +335,7 @@ struct WritingDesk: View {
                 if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
+                    iCloudBackup.saved()
                     indexRevision += 1
                 }
             }
