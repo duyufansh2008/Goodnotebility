@@ -35,6 +35,8 @@ extension WritingDesk {
     }
 
     func saveCurrent(failureMessage: String) -> Bool {
+        guard !board.committingNotebookEdit else { return false }
+        board.finishCanvasText()
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return canLeaveDesk }
@@ -53,14 +55,16 @@ extension WritingDesk {
         let id = book.id
         account.configureSync(id: id, title: book.name, library: library, save: { [weak board] in
             guard let board else { return false }
-            guard !board.inkBusy else { return false }
+            guard !board.committingNotebookEdit, !board.inkBusy else { return false }
             board.save()
             return board.status == .saved || board.status == .unreadable
         }, mayReload: { [weak board] in board?.mayReload == true }, savedView: { [weak board] in
-            guard let board, board.ready, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
+            guard let board, board.ready, !board.committingNotebookEdit, !board.inkBusy, !board.hasUnreportedInk, board.status == .saved else { return nil }
             return board.visible
         }) { [weak board, weak library] in
-            guard let board, board.ready, let library, library.current.id == id else { throw WebBoardError.invalid }
+            guard let board, board.ready, !board.committingNotebookEdit,
+                  board.lastNotebookEdit == nil || board.lastNotebookEditIsDurable,
+                  let library, library.current.id == id else { throw WebBoardError.invalid }
             // Compare the same PencilKit representation after its on-disk quantization.
             let snapshot = board.status == .saved ? try library.current.store.load() : board.scene
             return try WebBoard.export(snapshot, visible: board.visible)
@@ -153,7 +157,7 @@ extension WritingDesk {
         if item.mathGraph != nil { graphLaunch = GraphLaunch(target:item); return }
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
-        else if item.kind == .text { editingInPlace = item }
+        else if item.kind == .text { board.beginCanvasText(item, existing: true) }
         else { perform { pending = try board.beginReading(item); reading = true } }
     }
 
@@ -171,14 +175,14 @@ extension WritingDesk {
                     .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
             if !item.continuousPDF && item.recording?.locked != true {
-                Button { resize(item, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
-                Button { resize(item, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+                Button { resize(item.id, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
+                Button { resize(item.id, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
             }
             Menu {
                 if !item.continuousPDF && item.recording?.locked != true {
-                    Button("向左旋转 15°") { rotate(item, -.pi/12) }
-                    Button("向右旋转 15°") { rotate(item, .pi/12) }
-                    Button("转正") { rotate(item, -item.rotation) }
+                    Button("向左旋转 15°") { rotate(item.id, -.pi/12) }
+                    Button("向右旋转 15°") { rotate(item.id, .pi/12) }
+                    Button("转正") { rotate(item.id, nil) }
                 }
                 if item.kind == .image || item.kind == .pdf {
                     Button("实况文本与翻译", systemImage: "text.viewfinder") {
@@ -211,7 +215,7 @@ extension WritingDesk {
                     }
                 }
                 Button("复制") {
-                    var copy = item
+                    guard var copy = board.canvasBlockForAction(item.id) else { return }
                     copy.id = UUID().uuidString
                     copy.frame = copy.frame.offsetBy(dx: 32, dy: 32)
                     board.apply(copy, centerNew: false)
@@ -246,7 +250,8 @@ extension WritingDesk {
         board.apply(item)
     }
 
-    func resize(_ original: BoardBlock, _ ratio: CGFloat) {
+    func resize(_ id: String, _ ratio: CGFloat) {
+        guard let original = board.canvasBlockForAction(id) else { return }
         var item = original
         let width = original.frame.width * ratio, height = original.frame.height * ratio
         guard min(width, height) >= 24, max(width, height) <= 8192 else { return }
@@ -256,9 +261,9 @@ extension WritingDesk {
         board.apply(item)
     }
 
-    func rotate(_ original: BoardBlock, _ radians: CGFloat) {
-        var item = original
-        let angle = item.rotation + radians
+    func rotate(_ id: String, _ radians: CGFloat?) {
+        guard var item = board.canvasBlockForAction(id) else { return }
+        let angle = radians.map { item.rotation + $0 } ?? 0
         item.rotation = atan2(sin(angle), cos(angle))
         board.apply(item)
     }
@@ -434,6 +439,59 @@ extension WritingDesk {
             try shareFile(ext) { try data.write(to: $0, options: [.atomic, .completeFileProtectionUnlessOpen]) }
         }
     }
+    private var backupContext: NotebookBackupTicket {
+        NotebookBackupTicket(book: library.current.id, workspace: library.workspace, generation: account.generation)
+    }
+
+    func beginFileBackup(_ picker: DeskPanel) {
+        guard (picker == .backupFolder || picker == .restoreBackup), !busy, board.ready,
+              !board.inkBusy, !board.voice.locked, !account.workspaceLocked, library.current.id == book.id else { return }
+        filesOpen = false
+        backupTicket = backupContext
+        panel = picker
+    }
+
+    func cancelFileBackup() {
+        backupTicket = nil
+        backupJob?.cancel()
+        if panel == .backupFolder || panel == .restoreBackup { panel = nil }
+    }
+
+    func completeFileBackup(_ url: URL?, restore: Bool) {
+        panel = nil
+        guard let expected = backupTicket else { return }
+        backupTicket = nil
+        guard let url, !busy, expected == backupContext, book.id == expected.book, !account.workspaceLocked,
+              board.ready, !board.inkBusy, !board.voice.locked, saveCurrent() else { return }
+        let title = book.name
+        let snapshot = restore ? nil : board.scene
+        busy = true
+        backupJob = Task { @MainActor in
+            defer { busy = false; backupJob = nil }
+            do {
+                if let snapshot {
+                    let destination = try await NotebookBackup.background {
+                        let bytes = try NotebookBackup.archive(snapshot)
+                        return try NotebookBackup.withGrant(url) { try NotebookBackup.write(bytes, to: url, title: title) }
+                    }
+                    try Task.checkCancellation()
+                    guard expected == backupContext, !account.workspaceLocked else { return }
+                    board.issue = String(localized: "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。") + "\n" + destination.lastPathComponent
+                } else {
+                    let copy = try await NotebookBackup.background {
+                        try NotebookBackup.withGrant(url) { try NotebookBackup.read(url) }
+                    }
+                    try Task.checkCancellation()
+                    guard expected == backupContext, !account.workspaceLocked else { return }
+                    try create(copy, url.deletingPathExtension().lastPathComponent)
+                }
+            } catch {
+                guard !Task.isCancelled, expected == backupContext, !account.workspaceLocked else { return }
+                board.issue = error.localizedDescription
+            }
+        }
+    }
+
 
     private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
         let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
@@ -504,10 +562,12 @@ struct ScanCamera: UIViewControllerRepresentable {
 /// Import a provider-owned copy, including cloud files and custom notebook extensions.
 /// Presented through the desk's single sheet so an earlier hidden picker cannot consume the event.
 struct BoardFilePicker: UIViewControllerRepresentable {
+    var types: [UTType] = [.data, .content]
+    var asCopy = true
     let finish: (URL?) -> Void
     func makeCoordinator() -> Delegate { Delegate(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .content], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: asCopy)
         picker.allowsMultipleSelection = false
         picker.delegate = context.coordinator
         return picker

@@ -54,6 +54,29 @@ struct RecordingInkMap {
     }
 }
 
+/// A callback carries only the immutable ticket. The session owns and checks
+/// the corresponding slot on MainActor, even after a framework call suspends.
+struct RecordingWorkSlot: Sendable {
+    private var current: UUID?
+
+    mutating func begin() -> UUID {
+        let id = UUID()
+        current = id
+        return id
+    }
+
+    func owns(_ id: UUID) -> Bool { current == id }
+
+    @discardableResult
+    mutating func finish(_ id: UUID) -> Bool {
+        guard owns(id) else { return false }
+        invalidate()
+        return true
+    }
+
+    mutating func invalidate() { current = nil }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -85,6 +108,7 @@ final class RecordingSession: ObservableObject {
     @Published var skipSilence = false
     @Published var progress: Double?
     @Published var installed = XASR.installed
+    private var speechWork = RecordingWorkSlot()
     private var speech: Task<Void, Never>?
     private var timer: Task<Void, Never>?
     private var download: Task<Void, Never>?
@@ -96,7 +120,7 @@ final class RecordingSession: ObservableObject {
     private var startPoint = CGPoint.zero
     private var placement: CGRect?
     private var angle: CGFloat = 0
-    private var recordingRequest = UUID()
+    private var microphoneRequest = RecordingWorkSlot()
     private var targetID = ""
     private var appendID: String?
     private var durationBefore = 0.0
@@ -154,7 +178,8 @@ final class RecordingSession: ObservableObject {
         guard let board, let block = board.recordingDraft ?? board.blocks.first(where: { isCapturing($0.id) }) else { return }
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
     }
-    var locked: Bool { capturing || preparing || !busy.isEmpty }
+    @Published var dictating = false
+    var locked: Bool { dictating || capturing || preparing || !busy.isEmpty }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
     var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }
@@ -262,15 +287,17 @@ final class RecordingSession: ObservableObject {
         }
         if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
         preparing = true
-        let request = UUID()
-        recordingRequest = request
+        let request = microphoneRequest.begin()
         Task { [weak self, weak board] in
             let granted = await AVAudioApplication.requestRecordPermission()
-            guard let self, let board, request == self.recordingRequest else { return }
-            defer { self.preparing = false }
+            guard let self, self.microphoneRequest.owns(request) else { return }
+            defer {
+                if self.microphoneRequest.finish(request) { self.preparing = false }
+            }
+            guard let board else { return }
             guard granted else { self.error = String(localized: "请在系统设置中允许 Goodnotebility 使用麦克风。"); return }
             if UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(350)) }
-            guard request == self.recordingRequest, board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+            guard self.microphoneRequest.owns(request), board.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
             self.start(append: append, board: board, anchor: anchor)
         }
     }
@@ -327,7 +354,7 @@ final class RecordingSession: ObservableObject {
                 board.showRecordingDraft(BoardBlock(id: targetID, kind: .recording, frame: placement))
             }
         } catch {
-            capture.stop(); audio = nil; speech?.cancel(); speech = nil
+            capture.stop(); audio = nil; stopTask()
             deactivate()
             if (try? AudioCapture.clips(in: anchor).isEmpty) == true {
                 _ = try? Self.retireDraft(anchor, complete: 0)
@@ -337,7 +364,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func cancelPendingStart() {
-        recordingRequest = UUID()
+        microphoneRequest.invalidate()
         preparing = false
     }
 
@@ -481,23 +508,38 @@ final class RecordingSession: ObservableObject {
         let id = itemID
         let take = liveID ?? note?.take
         if liveID == nil { busy = String(localized: "正在本机转写…"); tab = 0 }
+        let job = speechWork.begin()
         speech = Task(priority: liveID == nil ? .utility : .userInitiated) { [weak self] in
+            // Captions are transient previews, not the transcript. Keep only the
+            // newest pending preview instead of enqueuing a MainActor task per callback.
+            let (previews, feed) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let render = Task { @MainActor [weak self] in
+                for await value in previews {
+                    guard !Task.isCancelled, let self, self.speechWork.owns(job) else { return }
+                    self.caption = value
+                }
+            }
+            defer {
+                feed.finish()
+                render.cancel()
+                self?.finishSpeech(job)
+            }
             let scheduler = LocalWorkScheduler.shared
             do {
+                try Task.checkCancellation()
                 try await scheduler.beginSpeech(live: liveID != nil)
                 defer { scheduler.endSpeech() }
                 if liveID == nil { try await scheduler.checkpoint(.recordedSpeech) }
-                let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { [weak self] value in
-                    Task { @MainActor in self?.caption = value }
+                let rows = try await SpeechNotes.recognize(input, engine: engine, locale: locale) { value in
+                    _ = feed.yield(value)
                 }
                 try Task.checkCancellation()
-                guard let self else { return }
+                guard let self, self.speechWork.owns(job) else { return }
                 guard let current = self.note, current.take == take, liveID != nil || self.itemID == id else {
                     self.cancelTask()
                     return
                 }
                 guard !rows.isEmpty else { throw RecordingError("未识别到语音，原录音已保留。") }
-                self.busy = ""; self.speech = nil; self.caption = ""
                 self.clearTranscription()
                 let offset = liveID != nil ? self.durationBefore : appendOffset ?? 0
                 self.update { data in
@@ -508,11 +550,9 @@ final class RecordingSession: ObservableObject {
                 }
                 self.tab = 0
             } catch {
-                if !Task.isCancelled {
-                    self?.busy = ""; self?.speech = nil; self?.caption = ""
-                    self?.clearTranscription()
-                    self?.error = error.localizedDescription
-                }
+                guard !Task.isCancelled, let self, self.speechWork.owns(job) else { return }
+                self.clearTranscription()
+                self.error = error.localizedDescription
             }
         }
     }
@@ -526,21 +566,26 @@ final class RecordingSession: ObservableObject {
         let taskName = local ? String(localized: "正在本机摘录…") : String(localized: "AI 助手正在提取重点…")
         busy = taskName
         let recording = [anchor?.lastPathComponent ?? "", id ?? "", data.take ?? ""].joined(separator: "/")
+        let job = speechWork.begin()
         speech = Task(priority: .background) { [weak self] in
+            defer { self?.finishSpeech(job) }
             do {
+                try Task.checkCancellation()
                 let rows = try await SpeechNotes.summarize(data.transcript, account: account, recording: recording,
                                                            local: local, refresh: refresh) { current, count in
-                    guard let self, self.itemID == id, self.note?.transcript == data.transcript else {
+                    try Task.checkCancellation()
+                    guard let self, self.speechWork.owns(job), self.itemID == id, self.note?.transcript == data.transcript else {
                         throw RecordingError(String(localized: "资料已改变，请重新提问"))
                     }
                     self.busy = "\(taskName) \(current)/\(count)"
                 }
                 try Task.checkCancellation()
-                if let self, self.itemID == id, self.note?.transcript == data.transcript {
+                if let self, self.speechWork.owns(job), self.itemID == id, self.note?.transcript == data.transcript {
                     self.update { $0.summary = rows; $0.generated = !local }
                 }
-            } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
-            if !Task.isCancelled { self?.busy = ""; self?.speech = nil }
+            } catch {
+                if !Task.isCancelled, let self, self.speechWork.owns(job) { self.error = error.localizedDescription }
+            }
         }
     }
     private func clearTranscription() {
@@ -550,7 +595,17 @@ final class RecordingSession: ObservableObject {
         clearTranscription()
         stopTask()
     }
-    private func stopTask() { speech?.cancel(); speech = nil; busy = ""; caption = "" }
+    private func finishSpeech(_ job: UUID) {
+        guard speechWork.finish(job) else { return }
+        speech = nil; busy = ""; caption = ""
+    }
+
+    private func stopTask() {
+        // Revoke UI/file ownership before cooperative cancellation. A late
+        // callback or defer from this job must not clear its successor.
+        speechWork.invalidate()
+        speech?.cancel(); speech = nil; busy = ""; caption = ""
+    }
 
     // Card taps and search must never act on a different recording while busy.
     func selectForReview(_ item: BoardBlock) -> Bool {
@@ -590,7 +645,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func seek(_ time: Double, start: Bool = false) {
-        guard let note else { return }
+        guard !dictating, let note else { return }
         let play = start || playing
         elapsed = min(note.duration, max(0, time))
         if elapsed >= note.duration { pause(); return }

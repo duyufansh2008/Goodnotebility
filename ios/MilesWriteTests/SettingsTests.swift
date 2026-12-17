@@ -127,22 +127,23 @@ final class SettingsTests: XCTestCase {
 }
 
 extension SettingsTests {
-    func testTutorPlacementResetsToCurrentViewportAfterZoom() throws {
-        let screen = CGSize(width: 820, height: 1180)
-        let viewport = CGRect(x: 150, y: 420, width: 410, height: 590)
-        let pose = TutorPose.placed(at: nil, viewport: viewport, zoom: 2, screen: screen)
-        XCTAssertTrue(pose.valid)
-        let first = pose.projected(viewport, zoom: 2)
-        XCTAssertEqual(first.width, 448)
-        XCTAssertEqual(first.minX, 12)
-        let larger = pose.scaled(1.5, anchor: .center, zoom: 2).projected(viewport, zoom: 2)
-        XCTAssertEqual(larger.midX, first.midX)
-        XCTAssertEqual(larger.midY, first.midY)
-        let moved = CGRect(x: 4800, y: 9200, width: screen.width / 8, height: screen.height / 8)
-        let reopened = TutorPose.placed(at: nil, viewport: moved, zoom: 8, screen: screen)
-        let projected = reopened.projected(moved, zoom: 8)
-        XCTAssertTrue(CGRect(origin: .zero, size: screen).contains(projected))
-        XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
+    func testTutorDockUsesOnlyWindowGeometry() {
+        for edge in ToolbarEdge.allCases {
+            for size in [CGSize(width:390,height:750),CGSize(width:1194,height:834),CGSize(width:1024,height:1366)] {
+                let desk = DeskLayout(size:size,insets:EdgeInsets(),edge:edge)
+                let normal = desk.tutorPanel(wide:false)
+                let wide = desk.tutorPanel(wide:true)
+                XCTAssertTrue(desk.work.contains(normal))
+                XCTAssertTrue(desk.work.contains(wide))
+                XCTAssertFalse(desk.dock.intersects(normal))
+                if edge == .right { XCTAssertEqual(desk.dock.minX-normal.maxX,10,accuracy:0.001) }
+                if size.width > 900 {
+                    XCTAssertGreaterThan(normal.width,448)
+                    XCTAssertGreaterThan(normal.height,500)
+                    XCTAssertGreaterThan(wide.width,normal.width)
+                }
+            }
+        }
     }
 }
 
@@ -250,6 +251,27 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testSpeculativeWorkYieldsWithoutDisablingVisibleRefinement() {
+        typealias Load = LocalWorkScheduler.Load
+        let constraints: [WritableKeyPath<Load, Bool>] = [
+            \.writing, \.capturing, \.speech, \.warm, \.hot, \.lowPower, \.recovering
+        ]
+        for pressure in constraints {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertTrue(state.shouldWait(.prefetch))
+            state[keyPath: pressure] = false
+            XCTAssertFalse(state.shouldWait(.prefetch))
+        }
+        for pressure in [\Load.warm, \Load.lowPower, \Load.capturing, \Load.speech] {
+            var state = Load()
+            state[keyPath: pressure] = true
+            XCTAssertFalse(state.shouldWait(.thumbnail))
+        }
+        XCTAssertLessThan(LocalWorkScheduler.delay(for: .indexing), LocalWorkScheduler.delay(for: .prefetch))
+    }
+
+    @MainActor
     func testCooperativeWorkPriorities() async throws {
         var state = LocalWorkScheduler.Load()
         XCTAssertFalse(state.shouldWait(.recognition))
@@ -319,6 +341,41 @@ extension SettingsTests {
 }
 
 extension SettingsTests {
+    func testTutorialDistinguishesNewInstallFromAnUpgradeWithoutReadingNotes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let suite = "TutorialTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? fm.removeItem(at: root) }
+
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        // The first library and launch marker can appear before the sheet is visible.
+        try Data().write(to: root.appending(path: "Library.json"))
+        defaults.set(["launch"], forKey: "deviceEvents.v1")
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .pending)
+        TutorialLaunch.didShow(defaults: defaults)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .seen)
+
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        try fm.removeItem(at: root.appending(path: "Library.json"))
+        XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        for name in ["Notebook.mwpk", "Workspaces"] {
+            defaults.removePersistentDomain(forName: suite)
+            let evidence = root.appending(path: name)
+            try Data().write(to: evidence)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+            try fm.removeItem(at: evidence)
+        }
+        let markers: [(String, Any)] = [("nativePrivacyNoticeSeen", true), ("deviceEvents.v1", ["launch"])]
+        for (key, value) in markers {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(value, forKey: key)
+            XCTAssertEqual(TutorialLaunch.prepare(defaults: defaults, root: root), .established)
+        }
+    }
+
     func testNotebookPDFScopeNeverGuessesFromViewport() throws {
         let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
         let selectedImage = BoardBlock(kind: .image, title: "Photo")
@@ -388,5 +445,36 @@ extension SettingsTests {
         XCTAssertNotEqual(next, request)
         XCTAssertFalse(access.canDispatchRequest(id: next, workspace: "guest", boardSaved: true))
         XCTAssertTrue(access.canDispatchRequest(id: next, workspace: "account", boardSaved: true))
+    }
+
+    @MainActor
+    func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {
+        XCTAssertFalse(CanvasController.canCapture(.zero))
+        XCTAssertFalse(CanvasController.canCapture(.null))
+        XCTAssertFalse(CanvasController.canCapture(.infinite))
+        XCTAssertFalse(CanvasController.canCapture(CGRect(x: CGFloat.nan, y: 0, width: 400, height: 500)))
+        XCTAssertTrue(CanvasController.canCapture(CGRect(x: -1400, y: -800, width: 400, height: 500)))
+    }
+
+    func testTutorLocalizedActionsAndConfirmation() throws {
+        let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
+                        "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
+                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "本机语音输入", "数学与经济学作图", "AI 整理草图"]
+        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
+            let locale = try XCTUnwrap(Bundle(path:path))
+            for key in keys {
+                let value = locale.localizedString(forKey:key,value:"NOT_TRANSLATED",table:nil)
+                XCTAssertNotEqual(value,"NOT_TRANSLATED","\(code) missing \(key)")
+                XCTAssertFalse(value.isEmpty)
+            }
+        }
+        var turn = TutorTurn(question:"",answer:"",sources:[],output:nil)
+        turn.nativeReport = "old language"
+        XCTAssertEqual(turn.localizedReport,"old language")
+        turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
+        XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
     }
 }

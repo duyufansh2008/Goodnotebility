@@ -1037,6 +1037,24 @@ actor BoardSearchIndex {
         return entries
     }
 
+    /// Reuse the local recognizer only on a scanned, already inspected page.
+    /// Positions stay on the device in crop-box display coordinates.
+    static func tutorLines(_ data: Data, page index: Int) async throws -> [String:[CGRect]] {
+        try Task.checkCancellation()
+        let document = try Documents.extractionPDF(data)
+        guard let page = document.page(at:index), page.string?.tutorTrim.isEmpty != false else { return [:] }
+        try SearchModel.checkPower()
+        let size = Documents.pageSize(page)
+        let factor = min(2,1400 / max(1,size.width,size.height))
+        guard let image = page.thumbnail(of:CGSize(width:size.width*factor,height:size.height*factor),for:.cropBox).cgImage else { return [:] }
+        let entries = try recognize(image,frame:CGRect(origin:.zero,size:size))
+        var lines = [String:[CGRect]]()
+        for entry in entries {
+            if let bounds = entry.bounds { lines[entry.text.tutorTrim,default:[]].append(bounds) }
+        }
+        return lines
+    }
+
     static func tutorText(_ image: CGImage, separator: String = " ") throws -> String {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         return try recognize(image, frame: bounds).map(\.text).joined(separator: separator)

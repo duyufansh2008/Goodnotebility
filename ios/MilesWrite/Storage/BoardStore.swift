@@ -2,7 +2,8 @@ import Foundation
 import CryptoKit
 import PencilKit
 
-struct Board {
+// Immutable snapshots cross from the canvas to background save/backup work.
+struct Board: Sendable {
     // Keep the original origin for 0.1 notebooks. Expand to the right and down as needed.
     static let size = CGSize(width: 8192, height: 8192)
     static let magnification: ClosedRange<CGFloat> = 0.125...8
@@ -34,7 +35,7 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
-    private var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
+    var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     private struct File: Codable {
         let version: Int
@@ -472,7 +473,7 @@ struct BoardStore {
     }
 }
 
-struct Notebook: Identifiable, Codable, Hashable {
+struct Notebook: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var filename: String
@@ -492,6 +493,9 @@ final class Library: ObservableObject {
     @Published private(set) var current: Notebook
     @Published var problem: String?
     @Published private(set) var workspace = ""
+    // A failed switch never rebinds the editor's active directory. This separate
+    // key is solely for the recovery sheet, gated by the account's intended owner.
+    @Published private(set) var failedWorkspace: String?
     @Published private var reload = UUID()
     var canvasID: String { current.id.uuidString + "-" + reload.uuidString }
     private let root: URL
@@ -521,7 +525,9 @@ final class Library: ObservableObject {
 
     func activate(subject: String) throws {
         let key = Self.key(subject)
-        if key == workspace, !locked, !books.isEmpty { return }
+        if key == workspace, !locked, !books.isEmpty { failedWorkspace = nil; return }
+        var opened = false
+        defer { failedWorkspace = opened ? nil : key }
         let destination = key.isEmpty ? root :
             root.appending(path: "Workspaces", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
         var next: [Notebook]
@@ -549,6 +555,7 @@ final class Library: ObservableObject {
         books = next
         current = active
         workspace = key
+        opened = true
         Task { await BoardSearchIndex.shared.closeWorkspace() }
     }
 
@@ -863,5 +870,100 @@ final class Library: ObservableObject {
         next[index].name = String(title.prefix(100))
         next[index].waitingForName = false
         try persist(next)
+    }
+}
+
+// Index-less rescue must not derive notebook titles, cloud links or ownership
+// from stray files. Only the history writer's fixed layout is eligible. Keep
+// the broken shelf locked; saving a copy to Files never enrolls it in sync.
+extension Library {
+    struct RecoveryEntry: Identifiable, Hashable {
+        let workspace: String
+        let book: UUID
+        fileprivate let name: String
+        let reason: String
+        let date: Date
+        var id: String { book.uuidString + "/" + name }
+    }
+
+    private func recoveryRoot(_ key: String) throws -> URL {
+        guard failedWorkspace == key else { throw CocoaError(.fileReadNoPermission) }
+        // key comes from an activation, not from a filename or a decoded index.
+        try Self.checkRecoveryDirectory(root)
+        if key.isEmpty { return root }
+        let spaces = root.appending(path: "Workspaces")
+        try Self.checkRecoveryDirectory(spaces)
+        let destination = spaces.appending(path: key)
+        try Self.checkRecoveryDirectory(destination)
+        return destination
+    }
+
+    nonisolated private static func checkRecoveryDirectory(_ url: URL) throws {
+        let meta = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard meta.isSymbolicLink == false, meta.isDirectory == true else { throw CocoaError(.fileReadNoPermission) }
+    }
+
+    nonisolated private static func recoveryEntry(_ url: URL, book: UUID, key: String) throws -> RecoveryEntry? {
+        let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+        guard url.pathExtension == "mwpk", parts.count == 3, let ms = Int64(parts[0]),
+              ms >= 0, String(ms) == parts[0],
+              ["manual", "merge", "conflict", "removed", "cloud", "auto"].contains(parts[1]),
+              UUID(uuidString: parts[2])?.uuidString == parts[2] else { return nil }
+        let meta = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+        guard meta.isSymbolicLink == false, meta.isRegularFile == true, let size = meta.fileSize,
+              (1...Documents.maxBytes).contains(size) else { return nil }
+        return RecoveryEntry(workspace: key, book: book, name: url.lastPathComponent, reason: parts[1],
+                             date: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
+    // Metadata only. Never decode every drawing just to show a list.
+    func recoveryEntries(for key: String) async throws -> [RecoveryEntry] {
+        try Task.checkCancellation()
+        let folder = try recoveryRoot(key).appending(path: "History")
+        let read = Task.detached(priority: .userInitiated) { () throws -> [RecoveryEntry] in
+            do { try Self.checkRecoveryDirectory(folder) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+            let fm = FileManager.default
+            var entries: [RecoveryEntry] = []
+            for directory in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+                try Task.checkCancellation()
+                let name = directory.lastPathComponent
+                guard let id = UUID(uuidString: name), id.uuidString == name,
+                      (try? Self.checkRecoveryDirectory(directory)) != nil else { continue }
+                for file in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) {
+                    try Task.checkCancellation()
+                    if let entry = try? Self.recoveryEntry(file, book: id, key: key) { entries.append(entry) }
+                }
+            }
+            return entries.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        }
+        let result = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+        try Task.checkCancellation()
+        _ = try recoveryRoot(key)
+        return result
+    }
+
+    func recoveryCopy(_ entry: RecoveryEntry, for key: String) async throws -> Data {
+        try Task.checkCancellation()
+        guard entry.workspace == key else { throw CocoaError(.fileReadNoPermission) }
+        let history = try recoveryRoot(key).appending(path: "History")
+        let read = Task.detached(priority: .userInitiated) { () throws -> Data in
+            try Task.checkCancellation()
+            try Self.checkRecoveryDirectory(history)
+            let folder = history.appending(path: entry.book.uuidString)
+            try Self.checkRecoveryDirectory(folder)
+            let url = folder.appending(path: entry.name)
+            guard try Self.recoveryEntry(url, book: entry.book, key: key) == entry else { throw CocoaError(.fileReadNoPermission) }
+            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard !bytes.isEmpty, bytes.count <= Documents.maxBytes else { throw DocumentError.large }
+            // No local decoder, journal or guessed audio/blob directory here.
+            // Only independently readable native backups can leave this route.
+            _ = try BoardStore.readBackup(bytes)
+            return bytes
+        }
+        let bytes = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+        try Task.checkCancellation()
+        _ = try recoveryRoot(key)
+        return bytes
     }
 }

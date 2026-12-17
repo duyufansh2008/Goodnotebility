@@ -5,7 +5,7 @@ import Foundation
 
 /// All times are seconds of captured audio. A pause never adds a gap.
 struct Recording: Codable, Equatable {
-    struct Clip: Codable, Equatable {
+    struct Clip: Codable, Equatable, Sendable {
         let duration: Double
         let audio: Data
         let digest: String
@@ -71,7 +71,7 @@ struct Recording: Codable, Equatable {
             a.duration == b.duration && a.digest == b.digest
         }
     }
-    struct Cue: Codable, Equatable, Identifiable {
+    struct Cue: Codable, Equatable, Identifiable, Sendable {
         var id = UUID()
         var time: Double
         var text: String
@@ -144,14 +144,18 @@ final class AudioCapture: @unchecked Sendable {
         guard existing.isFinite else { return 0 }
         return Int((min(43200, max(0, 86400 - existing)) * rate).rounded(.down))
     }
-    init(directory: URL, existing: Double = 0) {
+    private let saveAudio: Bool
+    init(directory: URL, existing: Double = 0, saveAudio: Bool = true) {
+        self.saveAudio = saveAudio
         self.directory = directory
         frameLimit = Self.frameBudget(existing: existing)
     }
 
     func start() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                               attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        if saveAudio {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        }
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0, !format.isInterleaved, format.commonFormat == .pcmFormatFloat32,
@@ -204,7 +208,7 @@ final class AudioCapture: @unchecked Sendable {
         guard result != .error else { throw RecordingError("音频转换失败") }
         output.frameLength = min(output.frameLength, AVAudioFrameCount(max(0, frameLimit - frames)))
         guard output.frameLength > 0, let floats = output.floatChannelData else { return }
-        if file == nil {
+        if saveAudio && file == nil {
             let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
             file = try AVAudioFile(forWriting: url, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate,
