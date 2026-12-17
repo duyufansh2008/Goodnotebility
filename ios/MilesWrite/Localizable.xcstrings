@@ -1,6 +1,115 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "为节省内存，对照已暂停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Reference paused to free memory" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "為節省記憶體，對照已暫停" } }
+      }
+    },
+    "笔记对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook Reference"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記對照"
+          }
+        }
+      }
+    },
+    "在新窗口只读对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Read-Only Window"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新視窗唯讀對照"
+          }
+        }
+      }
+    },
+    "请从书架重新打开笔记对照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen this reference from your library"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請從書架重新打開筆記對照"
+          }
+        }
+      }
+    },
+    "暂时无法读取已保存的笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved notebook could not be read"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取已儲存的筆記"
+          }
+        }
+      }
+    },
+    "白板对照显示上次保存的视野": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whiteboards show a preview of the last saved view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "白板對照顯示上次儲存的視野"
+          }
+        }
+      }
+    },
+    "重新载入": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新載入"
+          }
+        }
+      }
+    },
     "选区太大，请缩小圈选后再收录。": {
       "extractionState": "manual",
       "localizations": {

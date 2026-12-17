@@ -244,7 +244,20 @@ struct NoteRenderer {
         }
     }
 
-    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat) {
+    /// Keep only the visible page bitmap, not a PDF of the entire notebook.
+    func referencePage(_ i: Int) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let width: CGFloat = 1024
+        let raster = width / NotePages.size.width
+        let size = CGSize(width: width, height: ceil(NotePages.size.height * raster))
+        return UIGraphicsImageRenderer(size: size, format: format).image {
+            draw(i, in: $0.cgContext, width: width, raster: raster, reading: true)
+        }
+    }
+
+    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false) {
         let rect = pages.frame(i)
         g.saveGState()
         defer { g.restoreGState() }
@@ -266,6 +279,17 @@ struct NoteRenderer {
             if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
                 for leaf in PDFPageStrip(item).visible(in: box) {
                     guard let page = pdf.page(at: leaf.index) else { continue }
+                    if reading, item.pageInk?[leaf.index] != nil {
+                        var single = item
+                        single.page = leaf.index
+                        single.mode = "single"
+                        let size = CGSize(width: min(1536, leaf.rect.width * raster),
+                                          height: min(1536, leaf.rect.height * raster))
+                        if let marked = Documents.preview(single, maxSize: size, cachedPDF: pdf) {
+                            marked.draw(in: leaf.rect)
+                            continue
+                        }
+                    }
                     let natural = Documents.pageSize(page)
                     g.saveGState()
                     g.clip(to: leaf.rect)
@@ -278,7 +302,7 @@ struct NoteRenderer {
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
                 let renderer = ImageRenderer(content: view)
-                renderer.scale = raster
+                renderer.scale = reading ? min(raster, 1536 / max(box.width, box.height)) : raster
                 renderer.uiImage?.draw(in: box)
             } else if let image = Documents.preview(item, maxSize: CGSize(width: box.width * raster, height: box.height * raster)) {
                 image.draw(in: box)
