@@ -1,6 +1,295 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "助教提供方": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant provider"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教供應方"
+          }
+        }
+      }
+    },
+    "Apple 本机模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple on-device model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型"
+          }
+        }
+      }
+    },
+    "自定义模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂模型"
+          }
+        }
+      }
+    },
+    "输入文字问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a text question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入文字問題"
+          }
+        }
+      }
+    },
+    "正在本机回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answering on this device"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在本機回答"
+          }
+        }
+      }
+    },
+    "移除圈选": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove selection"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除圈選"
+          }
+        }
+      }
+    },
+    "本机问答需要 iOS 或 iPadOS 26 或更高版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device answers require iOS or iPadOS 26 or later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機問答需要 iOS 或 iPadOS 26 或更新版本。"
+          }
+        }
+      }
+    },
+    "此设备不支持 Apple Intelligence。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn’t support Apple Intelligence."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置不支援 Apple Intelligence。"
+          }
+        }
+      }
+    },
+    "请在系统设置中启用 Apple Intelligence。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Apple Intelligence in system settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在系統設定中啟用 Apple Intelligence。"
+          }
+        }
+      }
+    },
+    "系统的本机模型尚未就绪，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The system model isn’t ready yet. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統的本機模型尚未就緒，請稍後再試。"
+          }
+        }
+      }
+    },
+    "本机模型不支持当前语言。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model doesn’t support the current language."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型不支援目前語言。"
+          }
+        }
+      }
+    },
+    "本机模型暂不可用。未改用在线服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model is unavailable. No online service was used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型暫時無法使用。未改用線上服務。"
+          }
+        }
+      }
+    },
+    "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the text in this question is used. The canvas, attachments and history aren’t included. Once ready, the model works offline and never falls back to the cloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只處理本次輸入的文字，不讀取畫布、附件或歷史。模型就緒後可離線使用，不會改用雲端。"
+          }
+        }
+      }
+    },
+    "Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Apple on-device model supports text only. Remove attachments or selections and type a question, or switch to the custom provider yourself."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 本機模型僅支援文字。請移除附件或圈選，輸入問題，或自行切換到自訂模型。"
+          }
+        }
+      }
+    },
+    "本机模型未能完成回答，请修改或缩短问题。未发送到云端。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The on-device model couldn’t finish. Rephrase or shorten the question. Nothing was sent to the cloud."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模型未能完成回答，請修改或縮短問題。未傳送到雲端。"
+          }
+        }
+      }
+    },
+    "请缩短问题后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shorten your question and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請縮短問題後再試。"
+          }
+        }
+      }
+    },
+    "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup written to the selected location. If you chose iCloud Drive, check its upload status in Files."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份已寫入所選位置。若選擇了 iCloud Drive，請在「檔案」中查看上載狀態。"
+          }
+        }
+      }
+    },
     "无法定位原批注，请检查原文档和页码。": {
       "extractionState": "manual",
       "localizations": {

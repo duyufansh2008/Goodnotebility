@@ -454,6 +454,11 @@ struct TutorRoute {
         generation = account.generation
         subject = account.subject
         scope = TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
+        // This legacy route is exclusively online (naming, graph tools and managed/admin included).
+        // Refuse BEFORE reading credentials or creating any network request.
+        guard TutorModelChoice.read(scope) == .custom else {
+            throw TutorError("Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。")
+        }
         if account.isAdmin && account.inAccountWorkspace {
             personal = nil
         } else {
@@ -463,7 +468,8 @@ struct TutorRoute {
     }
 
     @MainActor func isCurrent(_ account: CloudAccount) -> Bool {
-        !account.workspaceLocked && generation == account.generation && subject == account.subject &&
+        !account.workspaceLocked && TutorModelChoice.read(scope) == .custom &&
+        generation == account.generation && subject == account.subject &&
         (account.inAccountWorkspace && account.isAdmin) == (personal == nil) &&
         scope == TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
     }

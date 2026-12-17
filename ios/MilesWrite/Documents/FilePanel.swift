@@ -180,6 +180,12 @@ extension WritingDesk {
                 filesOpen = false
                 share("mwpk") { try BoardStore.encode(board.scene) }
             }
+            Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
+                beginFileBackup(.backupFolder)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
+                beginFileBackup(.restoreBackup)
+            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
             Button(fileLabel("导出可见区域 PNG"), systemImage: "photo") {
                 filesOpen = false
                 share("png") {

@@ -114,7 +114,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case pages, importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
+    case pages, importFile, backupFolder, restoreBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
@@ -159,6 +159,8 @@ struct WritingDesk: View {
     let book: Notebook
     @Binding var destination: Destination?
     @StateObject var board: CanvasController
+    @State var backupTicket: NotebookBackupTicket?
+    @State var backupJob: Task<Void, Never>?
     @State var panel: DeskPanel?
     @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
     @State var searchSelection: (book: Notebook, destination: Destination)?
@@ -232,8 +234,10 @@ struct WritingDesk: View {
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
+            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    cancelFileBackup()
                     OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
@@ -391,7 +395,7 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.voice.leave() }
+        .onDisappear { board.voice.leave(); cancelFileBackup() }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }
