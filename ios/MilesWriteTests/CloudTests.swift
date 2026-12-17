@@ -4,6 +4,59 @@ import XCTest
 @testable import MilesWrite
 
 final class CloudTests: XCTestCase {
+    @MainActor
+    func testCancelledBrowserWaitClosesOnlyThatSessionAndIgnoresItsLateReply() async throws {
+        let first = CloudBrowserAuthorization()
+        let obsolete = URL(fileURLWithPath: "/obsolete")
+        var stops = 0
+        let waiting = expectation(description: "browser started")
+        let cancelled = expectation(description: "caller resumed on cancellation")
+        let worker = Task { @MainActor in
+            defer { cancelled.fulfill() }
+            do {
+                _ = try await first.response { reply in
+                    waiting.fulfill()
+                    return { stops += 1; reply(obsolete) }
+                }
+                XCTFail("Cancelled authorization must not return a URL")
+            } catch is CancellationError {} catch { XCTFail("Unexpected failure: \(error)") }
+        }
+        await fulfillment(of: [waiting], timeout: 2)
+        worker.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertEqual(stops, 1)
+        first.cancel()
+        XCTAssertEqual(stops, 1)
+
+        let next = CloudBrowserAuthorization()
+        let current = URL(fileURLWithPath: "/current")
+        let url = try await next.response { reply in
+            reply(current)
+            return { XCTFail("Completed sheet must not be cancelled") }
+        }
+        XCTAssertEqual(url, current)
+        next.cancel()
+    }
+
+    @MainActor
+    func testBrowserUnavailableAndRetiredAttemptNeverExchangeAURL() async {
+        let failed = CloudBrowserAuthorization()
+        do {
+            _ = try await failed.response { reply in
+                reply(URL(fileURLWithPath: "/late"))
+                throw URLError(.cannotLoadFromNetwork)
+            }
+            XCTFail("Start failure must win over a late system callback")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .cannotLoadFromNetwork) }
+
+        let retired = CloudBrowserAuthorization()
+        retired.cancel()
+        do {
+            _ = try await retired.response { _ in XCTFail("Retired attempt presented a sheet"); return {} }
+            XCTFail("Retired authorization returned a URL")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     func testCallbackIsBoundToLoginAndDoesNotExposeProof() throws {
         let login = try CloudLogin()
         XCTAssertFalse(login.start.absoluteString.contains(login.verifier))

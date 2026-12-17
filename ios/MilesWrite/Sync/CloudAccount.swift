@@ -46,7 +46,7 @@ final class CloudTransport: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct CloudLogin {
+struct CloudLogin: Sendable {
     let state: String
     let verifier: String
     static let endpoint = URL(string: "https://miles.bar/write/api/auth/google/ios")!
@@ -117,7 +117,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
     private var operation: Task<Void, Error>?
-    private var browser: ASWebAuthenticationSession?
+    private var browser: CloudBrowserAuthorization?
     private var sessionExpiry: Int64 = 0
     private var nativeLogin: NativeGoogle?
     private var nativeApple: NativeApple.Account?
@@ -197,7 +197,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // keeps the public release feed and never starts cookie-based journal polling.
     var journalSubject: String { (usesNativeGoogle || usesApple) ? "" : subject }
     private(set) var generation: UInt64 = 0 {
-        didSet { driveBatchRoutes = DriveBatchRoutes() }
+        didSet {
+            driveBatchRoutes = DriveBatchRoutes()
+            browser?.cancel()
+        }
     }
     // Metadata only, main-actor isolated; cleared on every identity transition.
     var driveBatchRoutes = DriveBatchRoutes()
@@ -442,26 +445,39 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         return grant
     }
 
+    private func beginBrowserAuthorization() throws -> CloudBrowserAuthorization {
+        try Task.checkCancellation()
+        guard browser == nil else { throw CloudFailure.identity }
+        let attempt = CloudBrowserAuthorization()
+        browser = attempt
+        return attempt
+    }
+
+    private func browserResponse(to start: URL, attempt: CloudBrowserAuthorization) async throws -> URL {
+        try await attempt.response { reply in
+            let auth = ASWebAuthenticationSession(url: start, callbackURLScheme: "mileswrite") { url, _ in reply(url) }
+            auth.presentationContextProvider = self
+            auth.prefersEphemeralWebBrowserSession = true
+            guard auth.start() else { throw CloudFailure.service(String(localized: "无法打开登录窗口")) }
+            return { auth.cancel() }
+        }
+    }
+
     func webGoogle(notes: Bool = false) async throws {
         guard !usesApple else { throw CloudFailure.identity }
         guard Self.cloudAccountsEnabled else { return }
         let owner = subject, started = generation
         if notes && !inAccountWorkspace { throw CloudFailure.identity }
         let login = try CloudLogin()
+        let attempt = try beginBrowserAuthorization()
         defer { browser = nil }
         let start = notes ? login.start.appending(queryItems: [URLQueryItem(name: "mode", value: "notability")]) : login.start
-        let response: URL = try await withCheckedThrowingContinuation { continuation in
-            let auth = ASWebAuthenticationSession(url: start, callbackURLScheme: "mileswrite") { url, _ in
-                if let url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: CancellationError()) }
-            }
-            auth.presentationContextProvider = self
-            auth.prefersEphemeralWebBrowserSession = true
-            browser = auth
-            if !auth.start() { continuation.resume(throwing: CloudFailure.service(String(localized: "无法打开登录窗口"))) }
-        }
-        if notes && (subject != owner || generation != started || !inAccountWorkspace) { throw CloudFailure.identity }
+        let response = try await browserResponse(to: start, attempt: attempt)
+        try Task.checkCancellation()
+        guard owner == subject, started == generation, !notes || inAccountWorkspace else { throw CloudFailure.identity }
         let data = try await request("auth/google/ios", method: "POST", body: login.exchange(response))
+        try Task.checkCancellation()
+        guard owner == subject, started == generation, !notes || inAccountWorkspace else { throw CloudFailure.identity }
         if NativeGoogle.saved != nil { NativeGoogle.clear(); nativeLogin = nil }
         try accept(data)
     }
@@ -502,26 +518,19 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let started = generation
         let login = try CloudLogin()
         let url = login.start.appending(queryItems: [URLQueryItem(name: "mode", value: "delete")])
+        let attempt = try beginBrowserAuthorization()
         stopBackup()
         defer {
             browser = nil
             if generation == started { startAutomaticSync() }
         }
-        let response: URL = try await withCheckedThrowingContinuation { continuation in
-            let auth = ASWebAuthenticationSession(url: url, callbackURLScheme: "mileswrite") { url, _ in
-                if let url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: CancellationError()) }
-            }
-            auth.presentationContextProvider = self
-            auth.prefersEphemeralWebBrowserSession = true
-            browser = auth
-            if !auth.start() { continuation.resume(throwing: CloudFailure.service(String(localized: "无法打开登录窗口"))) }
-        }
+        let response = try await browserResponse(to: url, attempt: attempt)
         try Task.checkCancellation()
         guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         var proof = try login.exchange(response)
         proof["subject"] = owner
         let data = try await request("account/delete", method: "POST", body: proof)
+        guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         guard (try? JSONDecoder().decode([String: Bool].self, from: data)["deleted"]) == true else {
             throw CloudFailure.invalid
         }
