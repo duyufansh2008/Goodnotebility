@@ -238,8 +238,7 @@ final class SearchStore {
     /// Cap each term's contribution and stop before inflating the model/FTS memory budget.
     func relatedCandidates(_ key: String, query: String, recordings: Bool, graphFormulas: Bool = false) throws -> [Entry] {
         let exact = BoardSearchIndex.fold(query)
-        var seen = Set<String>()
-        let terms = SemanticSearch.terms(query).filter { $0 != exact && seen.insert($0).inserted }.prefix(6)
+        let terms = SemanticSearch.LexicalQuery(query).terms.filter { $0 != exact }.prefix(6)
         var result = [Entry]()
         for term in terms {
             var matches = 0
