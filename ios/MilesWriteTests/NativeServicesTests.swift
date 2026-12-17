@@ -4,6 +4,81 @@ import Foundation
 
 final class NativeServicesTests: XCTestCase {
 
+    @MainActor
+    func testExplicitPublicLookupStaysQueryOnlyThroughFailureAndReopen() throws {
+        let board = "public-retry:" + UUID().uuidString
+        let routes: [TutorLookupIntent.Destination] = [.managed, .apple(consent: "approved")]
+        for destination in routes {
+            let selected = TutorLookupIntent(query: "今天的最新公告", forced: true, destination: destination,
+                                             scope: "workspace", generation: 4, providerRevision: "p1")
+            let sent = TutorInput(text: "今天的最新公告").forPublicLookup(selected) // Menu, with no slash command.
+            var delivery = TutorDelivery()
+            XCTAssertTrue(delivery.begin(sent))
+            XCTAssertEqual(delivery.pending?.publicLookup, selected)
+            delivery.fail()
+            let otherDraft = TutorInput(text: "Separate private draft", pages: ["private image"])
+            TutorDraftCache.put(otherDraft, boardID: board, publicRetry: delivery.retry)
+            let cached = try XCTUnwrap(TutorDraftCache.takeState(board))
+            XCTAssertEqual(cached.draft, otherDraft)
+            let restored = try XCTUnwrap(cached.publicRetry)
+            XCTAssertEqual(restored.id, sent.id)
+            XCTAssertTrue(restored.pages.isEmpty)
+            let authorized = try restored.checkedLookup { query, forced in
+                XCTAssertEqual(query, "今天的最新公告")
+                XCTAssertTrue(forced)
+                return selected
+            }
+            XCTAssertEqual(authorized?.destination, destination)
+            XCTAssertTrue(delivery.begin(restored))
+            XCTAssertNil(delivery.cancel(hasDraft: false), "A canceled public query must not become ordinary composer text.")
+            XCTAssertEqual(delivery.retry?.publicLookup, selected)
+        }
+    }
+
+    func testPublicLookupRetryRejectsUnavailableOrChangedAuthorizationAndProvider() throws {
+        let profile = UUID(), consent = UUID()
+        let destination = TutorLookupIntent.Destination.relay(profile: profile, protocolVersion: .responses, consent: consent)
+        let expected = TutorLookupIntent(query: "latest news", forced: true, destination: destination,
+                                         scope: "workspace", generation: 8, providerRevision: "p2")
+        let retry = TutorInput(text: "latest news").forPublicLookup(expected)
+        XCTAssertThrowsError(try retry.checkedLookup { _, _ in nil })
+        for next in [
+            TutorLookupIntent(query: "latest news", forced: true, destination: .managed, scope: "workspace", generation: 8, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "another", generation: 8, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "workspace", generation: 9, providerRevision: "p2"),
+            .init(query: "latest news", forced: true, destination: destination, scope: "workspace", generation: 8, providerRevision: "p3"),
+            .init(query: "latest news", forced: true,
+                  destination: .relay(profile: profile, protocolVersion: .responses, consent: UUID()),
+                  scope: "workspace", generation: 8, providerRevision: "p2")
+        ] {
+            XCTAssertThrowsError(try retry.checkedLookup { _, _ in next })
+        }
+        let apple = TutorLookupIntent(query: "latest news", forced: true, destination: .apple(consent: "opted-in"),
+                                      scope: "workspace", generation: 8, providerRevision: "p2")
+        let revoked = TutorLookupIntent(query: "latest news", forced: true, destination: .apple(consent: "revoked"),
+                                        scope: "workspace", generation: 8, providerRevision: "p2")
+        XCTAssertThrowsError(try retry.forPublicLookup(apple).checkedLookup { _, _ in revoked })
+        XCTAssertNil(try TutorInput(text: "ordinary text").checkedLookup { _, _ in XCTFail("No lookup intent"); return nil })
+    }
+
+    func testTranscriptIncludesVerifiedLinkOnlySourcesAndNonemptyExcerpts() throws {
+        let link = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/link"))
+        let excerptLink = try XCTUnwrap(URL(string: "https://www.hko.gov.hk/source"))
+        let invalidLink = try XCTUnwrap(URL(string: "https://127.0.0.1/never-export"))
+        let evidence = TutorWeb.Result(scope: .web, sources: [
+            .init(title: "Link-only relay citation", url: link, excerpt: ""),
+            .init(title: "Invalid source", url: invalidLink, excerpt: "secret excerpt"),
+            .init(title: "Public extract", url: excerptLink, excerpt: "Reference paragraph")
+        ])
+        let turn = TutorTurn(question: "What's new?", answer: "One answer", sources: [], output: nil, publicEvidence: evidence)
+        let transcript = TutorThread(turns: [turn]).transcript()
+        XCTAssertTrue(transcript.contains("[1] Link-only relay citation https://www.hko.gov.hk/link\n\n[3]"))
+        XCTAssertTrue(transcript.contains("[3] Public extract https://www.hko.gov.hk/source\nReference paragraph"))
+        XCTAssertFalse(transcript.contains("never-export"))
+        XCTAssertFalse(transcript.contains("secret excerpt"))
+    }
+
+
     func testRelayRequiresActualHostedSearchAndVerifiedCitations() throws {
         let citedOnly = relayFixture(search: false, annotations: true)
         let searchOnly = relayFixture(search: true, annotations: false)

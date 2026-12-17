@@ -334,6 +334,7 @@ struct TutorModelSettings: View {
             do {
                 if var profile = try TutorVault.read(scope), profile.searchAccess?.enabled == true {
                     profile.searchAccess?.enabled = false
+                    profile.searchAccess?.revision = UUID()
                     try TutorVault.save(profile, scope: scope)
                     NotificationCenter.default.post(name: TutorRelayWeb.changed, object: scope)
                 }
@@ -392,7 +393,9 @@ struct TutorModelSettings: View {
                                            naming: selectedNaming, id: id ?? UUID())
             if !brief.isEmpty && models.contains(brief) { profile.briefModel = brief }
             let cached: TutorRelayWeb.Verification = id != nil ? (previous?.searchAccess?.verification ?? .unverified) : .unverified
-            profile.searchAccess = .init(enabled: relayWebEnabled, verification: cached)
+            let previousAccess = previous?.searchAccess
+            let revision = id != nil && previousAccess?.enabled == relayWebEnabled ? previousAccess?.revision : UUID()
+            profile.searchAccess = .init(enabled: relayWebEnabled, verification: cached, revision: revision)
             try TutorVault.save(profile, scope: scope)
             // The normalized endpoint is the same saved origin and does not invalidate its own probe.
             endpoint = base.absoluteString

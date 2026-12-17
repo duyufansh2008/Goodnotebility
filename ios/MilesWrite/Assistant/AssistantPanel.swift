@@ -223,10 +223,13 @@ struct AssistantPanel: View {
                 history = try TutorThread.load(boardID)
                 thread = history.first ?? TutorThread()
                 draftID = boardID
-                if focus == nil, let draft = TutorDraftCache.take(boardID) {
-                    message = draft.text
-                    fileName = draft.name
-                    pages = draft.pages
+                if focus == nil, let cached = TutorDraftCache.takeState(boardID) {
+                    if let draft = cached.draft {
+                        message = draft.text
+                        fileName = draft.name
+                        pages = draft.pages
+                    }
+                    delivery.retry = cached.publicRetry
                 }
                 ready = true
                 refreshCapture()
@@ -287,7 +290,20 @@ struct AssistantPanel: View {
             if !wasFocused, ready, draftID == boardID, activeWorkspace == library.workspace,
                activeBook == library.current.id {
                 let draft = TutorInput(text: message, name: fileName, pages: pages)
-                TutorDraftCache.put(draft.isEmpty ? delivery.retry : draft, boardID: draftID)
+                let publicRetry = delivery.retry?.publicLookup != nil ? delivery.retry : nil
+                let notYetSent = (explicitWeb || TutorWeb.command(draft.text) != nil) &&
+                    !draft.isEmpty ? lookupIntent(query: TutorWeb.command(draft.text) ?? draft.question, forced: true) : nil
+                if let notYetSent {
+                    TutorDraftCache.put(nil, boardID: draftID, publicRetry: publicRetry ?? draft.forPublicLookup(notYetSent))
+                } else if explicitWeb && !draft.isEmpty {
+                    // Preserve the typed text, but never restore it as a normal canvas question.
+                    let blocked = TutorLookupIntent(query: draft.question, forced: true, destination: .unavailable,
+                                                    scope: providerScope, generation: account.generation,
+                                                    providerRevision: TutorModelChoice.revision(providerScope))
+                    TutorDraftCache.put(nil, boardID: draftID, publicRetry: publicRetry ?? draft.forPublicLookup(blocked))
+                } else {
+                    TutorDraftCache.put(draft.isEmpty ? delivery.retry : draft, boardID: draftID, publicRetry: publicRetry)
+                }
             }
         }
     }
@@ -885,34 +901,75 @@ struct AssistantPanel: View {
         }
     }
 
+    private func lookupIntent(query: String, forced: Bool) -> TutorLookupIntent? {
+        guard !account.workspaceLocked else { return nil }
+        let scope = providerScope, destination: TutorLookupIntent.Destination
+        if provider == .apple {
+            guard forced || TutorRelayWeb.appleEnabled(scope) else { return nil }
+            destination = .apple(consent: TutorRelayWeb.appleRevision(scope))
+        } else if account.inAccountWorkspace && account.isAdmin {
+            guard forced else { return nil }
+            destination = .managed
+        } else {
+            guard let route = try? TutorRoute(account: account), let profile = route.personal,
+                  let access = profile.searchAccess, access.enabled, let method = access.verification.method else { return nil }
+            destination = .relay(profile: profile.id, protocolVersion: method, consent: access.revision)
+        }
+        return TutorLookupIntent(query: query, forced: forced, destination: destination, scope: scope,
+                                 generation: account.generation, providerRevision: TutorModelChoice.revision(scope))
+    }
+
     private func send(input: TutorInput? = nil, canvasRequest: Bool = false) {
         guard !account.workspaceLocked else { return }
         let outgoing = input ?? TutorInput(text: message, name: fileName, pages: pages)
+        // A failed lookup always takes precedence over the composer's current mode; stale authorization
+        // must never make a lookup fall through to a prompt with canvas, memory, or chat history.
+        if outgoing.publicLookup != nil {
+            guard !canvasRequest else { return }
+            do {
+                guard let intent = try outgoing.checkedLookup(lookupIntent) else { return }
+                sendLookup(outgoing, intent: intent, fromComposer: input == nil)
+            } catch { errorText = error.localizedDescription }
+            return
+        }
         let explicit = !canvasRequest ? (TutorWeb.command(outgoing.text) ?? (explicitWeb ? outgoing.question : nil)) : nil
         if let explicit {
-            if provider == .custom && !(account.inAccountWorkspace && account.isAdmin) {
-                sendRelay(outgoing, query: explicit, explicit: true, fromComposer: input == nil)
-            } else {
-                sendWeb(query: explicit, input: input)
-            }
-            return
-        }
-        if outgoing.relayWeb && provider != .custom {
-            errorText = String(localized: "原联网请求的模型已变更。请重新输入问题。")
-            return
-        }
-        if provider == .custom {
-            if outgoing.relayWeb || (relayEnabled && !contextRequested && edit == nil &&
-                TutorRelayWeb.acceptsPlainTurn(outgoing, canvas: canvasRequest, selection: focus != nil,
-                                               attached: attachment != nil || pinScreenshot || (selectedID != nil && !textOnly))) {
-                sendRelay(outgoing, query: outgoing.text, explicit: outgoing.relayWebForced, fromComposer: input == nil)
+            guard let intent = lookupIntent(query: explicit, forced: true) else {
+                errorText = String(localized: "尚未验证网页搜索。请在 AI 模型设置中开启并验证；这次未发送。")
                 return
             }
+            sendLookup(outgoing, intent: intent, fromComposer: input == nil)
+            return
+        }
+        if provider == .custom && relayEnabled && !contextRequested && edit == nil &&
+            TutorRelayWeb.acceptsPlainTurn(outgoing, canvas: canvasRequest, selection: focus != nil,
+                                           attached: attachment != nil || pinScreenshot || (selectedID != nil && !textOnly)) {
+            guard let intent = lookupIntent(query: outgoing.text, forced: false) else {
+                errorText = String(localized: "尚未验证网页搜索。请在 AI 模型设置中验证，或关闭按需联网后再试；这次未发送。")
+                return
+            }
+            sendLookup(outgoing, intent: intent, fromComposer: input == nil)
+            return
         }
         provider.route(apple: { sendApple(input, canvas: canvasRequest) }, custom: { sendCustom(input: input) })
     }
 
-    private func sendRelay(_ draft: TutorInput, query: String, explicit: Bool, fromComposer: Bool) {
+    private func sendLookup(_ outgoing: TutorInput, intent: TutorLookupIntent, fromComposer: Bool) {
+        switch intent.destination {
+        case .relay:
+            sendRelay(outgoing, intent: intent, fromComposer: fromComposer)
+        case .apple where !intent.forced:
+            // An automatic Apple retry retains its opt-in and does not become an ungrounded offline reply.
+            sendApple(outgoing.forPublicLookup(intent), canvas: false)
+        case .apple, .managed:
+            sendWeb(outgoing, intent: intent, fromComposer: fromComposer)
+        case .unavailable:
+            return
+        }
+    }
+
+    private func sendRelay(_ draft: TutorInput, intent: TutorLookupIntent, fromComposer: Bool) {
+        let query = intent.query, explicit = intent.forced
         guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
               draftID == boardID, !account.workspaceLocked else { return }
         guard edit == nil, TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: focus != nil,
@@ -926,10 +983,7 @@ struct AssistantPanel: View {
             errorText = String(localized: "尚未验证网页搜索。请在 AI 模型设置中验证，或关闭按需联网后再试；这次未发送。")
             return
         }
-        var outgoing = draft
-        outgoing.relayWeb = true
-        outgoing.relayWebForced = explicit
-        let sent = outgoing
+        let sent = draft.forPublicLookup(intent)
         guard delivery.begin(sent) else { return }
         let book = library.current.id, tid = thread.id
         if fromComposer { message = "" }
@@ -939,8 +993,10 @@ struct AssistantPanel: View {
         edit = nil
         start("正在回答，必要时查找公开资料") {
             try route.check(account)
+            _ = try sent.checkedLookup(lookupIntent)
             let response = try await TutorRelayWeb.answer(profile, question: query, forced: explicit)
             try route.check(account)
+            _ = try sent.checkedLookup(lookupIntent)
             guard book == library.current.id, tid == thread.id, draftID == boardID,
                   activeWorkspace == library.workspace, delivery.pending?.id == sent.id else { throw CloudFailure.identity }
             let turn = TutorTurn(id: sent.id, question: sent.question, answer: response.answer, sources: [], output: nil,
@@ -954,23 +1010,23 @@ struct AssistantPanel: View {
         }
     }
 
-    private func sendWeb(query: String, input: TutorInput?) {
+    private func sendWeb(_ draft: TutorInput, intent: TutorLookupIntent, fromComposer: Bool) {
         guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
               draftID == boardID, !account.workspaceLocked else { return }
-        guard (input?.pages ?? pages).isEmpty else {
-            errorText = String(localized: "联网查询不发送附件。请移除附件后重试。"); return
+        guard draft.pages.isEmpty, draft.previousAnswer.isEmpty else {
+            errorText = String(localized: "联网查询不发送附件或历史。请移除资料后重试。"); return
         }
-        let outgoing = input ?? TutorInput(text: message)
+        let query = intent.query, outgoing = draft.forPublicLookup(intent)
         let req: URLRequest
         do { req = try TutorWeb.request(query: query, language: Tutor.language, authenticated: account.inAccountWorkspace) }
         catch { errorText = error.localizedDescription; return }
         guard delivery.begin(outgoing) else { return }
-        let choice = provider, scope = providerScope, generation = account.generation, book = library.current.id, tid = thread.id
+        let choice = provider, book = library.current.id, tid = thread.id
         let unchanged = {
-            !account.workspaceLocked && generation == account.generation && scope == providerScope && choice == provider &&
-            book == library.current.id && tid == thread.id && draftID == boardID && delivery.pending?.id == outgoing.id
+            lookupIntent(query: query, forced: true) == intent && book == library.current.id &&
+            activeWorkspace == library.workspace && tid == thread.id && draftID == boardID && delivery.pending?.id == outgoing.id
         }
-        if input == nil { message = "" }
+        if fromComposer { message = "" }
         explicitWeb = false
         partial = ""; interrupted = ""; edit = nil
         start("正在查找公开资料") {
@@ -1006,9 +1062,24 @@ struct AssistantPanel: View {
     private func sendApple(_ input: TutorInput?, canvas: Bool) {
         guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
               draftID == boardID, !account.workspaceLocked else { return }
-        let outgoing = input ?? TutorInput(text: message, name: fileName, pages: pages)
-        do { try OnDeviceTutor.checkInput(outgoing, canvas: canvas, selection: focus != nil) }
-        catch { errorText = error.localizedDescription; return }
+        let draft = input ?? TutorInput(text: message, name: fileName, pages: pages)
+        let proposal: TutorLookupIntent?, lookupRequest: URLRequest?
+        do {
+            try OnDeviceTutor.checkInput(draft, canvas: canvas, selection: focus != nil)
+            if let saved = try draft.checkedLookup(lookupIntent) {
+                guard case .apple = saved.destination, !saved.forced else { throw CloudFailure.identity }
+                proposal = saved
+                lookupRequest = try TutorWeb.request(query: saved.query, language: Tutor.language, authenticated: account.inAccountWorkspace)
+            } else if let allowed = lookupIntent(query: draft.question, forced: false),
+                      let req = try? TutorWeb.request(query: allowed.query, language: Tutor.language, authenticated: account.inAccountWorkspace) {
+                proposal = allowed
+                lookupRequest = req
+            } else {
+                proposal = nil
+                lookupRequest = nil
+            }
+        } catch { errorText = error.localizedDescription; return }
+        let outgoing = proposal.map { draft.forPublicLookup($0) } ?? draft
         guard delivery.begin(outgoing) else { return }
         let scope = providerScope, book = library.current.id, generation = account.generation, threadID = thread.id
         if input == nil { message = "" }
@@ -1018,14 +1089,14 @@ struct AssistantPanel: View {
         start("正在本机回答") {
             let answer: String
             let evidence: TutorWeb.Result?
-            if TutorRelayWeb.appleEnabled(scope),
-               let req = try? TutorWeb.request(query: outgoing.question, language: Tutor.language, authenticated: account.inAccountWorkspace) {
-                (answer, evidence) = try await OnDeviceTutor.withPublicSearch(outgoing.question, request: req, session: account.session) {
+            if let proposal, let req = lookupRequest {
+                (answer, evidence) = try await OnDeviceTutor.withPublicSearch(proposal.query, request: req, session: account.session) {
                     try await MainActor.run {
                         try Task.checkCancellation()
-                        guard !account.workspaceLocked, generation == account.generation, scope == providerScope,
-                              provider == .apple, book == library.current.id, thread.id == threadID, draftID == boardID,
-                              TutorRelayWeb.appleEnabled(scope), delivery.pending?.id == outgoing.id else { throw CloudFailure.identity }
+                        _ = try outgoing.checkedLookup(lookupIntent)
+                        guard generation == account.generation, scope == providerScope, provider == .apple,
+                              book == library.current.id, thread.id == threadID, draftID == boardID,
+                              delivery.pending?.id == outgoing.id else { throw CloudFailure.identity }
                     }
                 }
             } else {
@@ -1033,6 +1104,7 @@ struct AssistantPanel: View {
                 evidence = nil
             }
             try Task.checkCancellation()
+            _ = try outgoing.checkedLookup(lookupIntent)
             guard !account.workspaceLocked, generation == account.generation, scope == providerScope,
                   provider == .apple, book == library.current.id, thread.id == threadID, draftID == boardID,
                   delivery.pending?.id == outgoing.id else {

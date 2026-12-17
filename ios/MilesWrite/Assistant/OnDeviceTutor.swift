@@ -12,7 +12,13 @@ enum TutorModelChoice: String {
         guard let saved = defaults.string(forKey: key(scope)) else { return .custom }
         return Self(rawValue: saved) ?? .apple // unknown future choices must not silently send a question online
     }
+    static func revision(_ scope: String, defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: key(scope) + ".revision")
+    }
     func save(_ scope: String, defaults: UserDefaults = .standard) {
+        if Self.read(scope, defaults: defaults) != self {
+            defaults.set(UUID().uuidString, forKey: Self.key(scope) + ".revision")
+        }
         defaults.set(rawValue, forKey: Self.key(scope))
         NotificationCenter.default.post(name: Self.changed, object: scope)
     }

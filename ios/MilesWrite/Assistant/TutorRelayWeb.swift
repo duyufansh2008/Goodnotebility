@@ -10,6 +10,7 @@ enum TutorRelayWeb {
     struct Access: Codable, Equatable {
         var enabled = false
         var verification: Verification = .unverified
+        var revision: UUID? = nil
     }
     struct Reply {
         let answer: String
@@ -34,7 +35,13 @@ enum TutorRelayWeb {
     static func appleEnabled(_ scope: String, defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: "tutor.appleWeb.v1." + scope)
     }
+    static func appleRevision(_ scope: String, defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: "tutor.appleWeb.v1." + scope + ".revision")
+    }
     static func setAppleEnabled(_ enabled: Bool, scope: String, defaults: UserDefaults = .standard) {
+        if appleEnabled(scope, defaults: defaults) != enabled {
+            defaults.set(UUID().uuidString, forKey: "tutor.appleWeb.v1." + scope + ".revision")
+        }
         defaults.set(enabled, forKey: "tutor.appleWeb.v1." + scope)
         NotificationCenter.default.post(name: appleChanged, object: scope)
     }

@@ -145,7 +145,11 @@ struct TutorThread: Identifiable, Codable {
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
             lines.append(String(localized: "回答") + "\n" + turn.answer)
             if let web = turn.publicEvidence {
-                for (i,s) in web.sources.enumerated() where s.verified { lines.append("[\(i+1)] " + s.title + " " + s.url.absoluteString + "\n" + s.excerpt) }
+                for (i, source) in web.sources.enumerated() where source.verifiedLink {
+                    var entry = "[\(i + 1)] " + source.title + " " + source.url.absoluteString
+                    if source.verified { entry += "\n" + source.excerpt }
+                    lines.append(entry)
+                }
             }
             if let graph = turn.output?.mathGraph {
                 lines.append(graph.layers.filter { !$0.hidden }.map { $0.label + " " + $0.equation }.joined(separator:"\n"))
