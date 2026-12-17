@@ -2,6 +2,7 @@ import {nativeTools,nativePrompts,nativeModes} from './native-tutor.mjs';
 import {requestLanguage} from '../shared/language.ts';
 import {translate} from '../src/locales/i18n.ts';
 import {confirmedNativeRecipient,streamChatKit} from './chatkit-proxy.mjs';
+import {appleConfiguration} from './apple-identity.mjs';
 import { openAccess } from './access.mjs';
 import {tools,boardContext,boardInstructions,interactivePrompt,studyInstructions} from './canvas-tools.mjs';
 import {randomUUID} from 'node:crypto';
@@ -10,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 const nameKey=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/name-key','utf8').trim();
 const origin=process.env.WRITE_ORIGIN || 'https://miles.bar';
-const access=openAccess({filename:process.env.STATE_DIRECTORY+'/journal.sqlite',origin,
+const access=openAccess({filename:process.env.STATE_DIRECTORY+'/journal.sqlite',origin,apple:appleConfiguration(),
   google:JSON.parse(readFileSync(process.env.CREDENTIALS_DIRECTORY+'/google-oauth','utf8')).web,
   credentials:JSON.parse(readFileSync(process.env.CREDENTIALS_DIRECTORY+'/accounts','utf8'))});
 const limit=5*1024*1024;

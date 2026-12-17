@@ -26420,6 +26420,118 @@
           }
         }
       }
+    },
+    "Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in opens a separate notebook space on this device. It does not turn on iCloud backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入只會開啟獨立的本機筆記空間，不會開啟 iCloud 備份。"
+          }
+        }
+      }
+    },
+    "Apple 登录暂不可用，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in is unavailable. Please try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入暫不可用，請重試。"
+          }
+        }
+      }
+    },
+    "Apple 登录账户已删除，Apple 授权已提交撤销。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your sign-in account was deleted. Apple authorization has been queued for revocation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入帳戶已刪除，Apple 授權已提交撤銷。"
+          }
+        }
+      }
+    },
+    "Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 帳戶"
+          }
+        }
+      }
+    },
+    "删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After deletion, Apple sign-in cannot recover this workspace. Export notes you want to keep first. Files in iCloud and Google Drive are not deleted."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除後無法透過 Apple 登入取回此空間。請先輸出要保留的筆記。此操作不會刪除 iCloud 或 Google 雲端硬碟中的檔案。"
+          }
+        }
+      }
+    },
+    "确认并验证 Apple 账户": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm and verify Apple Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認並驗證 Apple 帳戶"
+          }
+        }
+      }
+    },
+    "账户已删除，但这台设备未能移除关联的本机模型密钥。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account deleted, but the linked model API key could not be removed from this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶已刪除，但這部裝置未能移除相關的本機模型密鑰。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

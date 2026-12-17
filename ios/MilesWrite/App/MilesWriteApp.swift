@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CloudKit
 import MetricKit
 import TipKit
@@ -41,6 +42,10 @@ struct MilesWriteApp: App {
     private var mainDesk: some View {
         WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
             .id(library.canvasID)
+            .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+                Task { await account.validateAppleCredential() }
+            }
+            .task { await account.checkAppleAvailability() }
             .modifier(StudyIndexing(library: library, account: account))
             .environmentObject(iCloudBackup)
             .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
@@ -358,8 +363,12 @@ struct WritingDesk: View {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
-                if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
-                else { board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity() }
+                if next == .active {
+                    OfflineMaintenance.cancel(); board.synchronizeAppearance()
+                    if account.usesApple { Task { await account.validateAppleCredential() } }
+                } else {
+                    board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
+                }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,

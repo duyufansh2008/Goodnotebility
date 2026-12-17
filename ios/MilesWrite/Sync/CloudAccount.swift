@@ -118,6 +118,57 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var browser: ASWebAuthenticationSession?
     private var sessionExpiry: Int64 = 0
     private var nativeLogin: NativeGoogle?
+    private var nativeApple: NativeApple.Account?
+    @Published private(set) var appleAvailable = false
+    var usesApple: Bool { nativeApple != nil }
+    var offersSignIn: Bool { Self.cloudAccountsEnabled && (!NativeApple.enabledInBuild || appleAvailable) }
+
+    func checkAppleAvailability() async {
+        guard Self.cloudAccountsEnabled, NativeApple.enabledInBuild else { return }
+        // No Apple lookups/credentials or notebook data needed for capability discovery.
+        let capability: NativeApple.Capability? = try? await NativeApple.call(.capability)
+        if !Task.isCancelled { appleAvailable = capability?.available == true }
+    }
+
+    func apple(anchor: UIWindow) async throws {
+        guard appleAvailable, Self.cloudAccountsEnabled, subject.isEmpty,
+              nativeApple == nil, nativeLogin == nil, NativeGoogle.saved == nil else { throw CloudFailure.identity }
+        let started = generation
+        let proof = try await NativeApple.authorize(purpose: "login", expected: nil, anchor: anchor)
+        guard generation == started, subject.isEmpty, let user = proof["user"] else { throw CloudFailure.identity }
+        let result: NativeApple.Result = try await NativeApple.call(.complete, proof)
+        try Task.checkCancellation()
+        guard generation == started, subject.isEmpty, NativeApple.validOpaque(result.workspace), NativeApple.validOpaque(result.receipt) else { throw CloudFailure.identity }
+        let owner = NativeApple.Account(user: user, workspace: result.workspace, receipt: result.receipt)
+        nativeApple = owner
+        try accept(Identity(subject: owner.subject, role: "user", drive: false, notability: false, expires: 0))
+    }
+
+    func validateAppleCredential() async {
+        guard let owner = nativeApple else { return }
+        let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: owner.user)
+        var check: NativeApple.Status?
+        if state == .authorized { check = try? await NativeApple.call(.status, owner.body) }
+        guard !Task.isCancelled, nativeApple?.receipt == owner.receipt else { return }
+        if state != .authorized || check?.valid != true { clear() }
+    }
+
+    func deleteAppleAccount(expected subjectToDelete: String, anchor: UIWindow?) async throws {
+        guard let owner = nativeApple, owner.subject == subjectToDelete, inAccountWorkspace,
+              let anchor, anchor.windowScene?.activationState == .foregroundActive
+        else { throw CloudFailure.identity }
+        let started = generation
+        let proof = try await NativeApple.authorize(purpose: "delete", expected: owner, anchor: anchor)
+        guard subject == owner.subject, generation == started, inAccountWorkspace else { throw CloudFailure.identity }
+        let result: NativeApple.Deletion = try await NativeApple.call(.complete, proof)
+        guard result.deleted else { throw CloudFailure.invalid }
+        let scope = TutorVault.scope(subject: owner.subject, personal: true)
+        TutorPermissions.shared.revoke(scope)
+        if nativeApple?.workspace == owner.workspace { clear() }
+        do { try TutorVault.remove(scope) }
+        catch { throw CloudFailure.service(String(localized: "账户已删除，但这台设备未能移除关联的本机模型密钥。")) }
+        message = String(localized: "Apple 登录账户已删除，Apple 授权已提交撤销。")
+    }
     static var cloudAccountsEnabled: Bool {
         #if STORE_LOCAL_FIRST
         false
@@ -128,7 +179,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     var usesNativeGoogle: Bool { nativeLogin != nil }
     // Only a website session can load or edit the shared journal. Native sign-in
     // keeps the public release feed and never starts cookie-based journal polling.
-    var journalSubject: String { usesNativeGoogle ? "" : subject }
+    var journalSubject: String { (usesNativeGoogle || usesApple) ? "" : subject }
     private(set) var generation: UInt64 = 0
 
     func acceptsDrive(subject owner: String, generation requestGeneration: UInt64, notes: Bool = false) -> Bool {
@@ -156,6 +207,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func request(_ path: String, method: String = "GET", body: [String: String]? = nil, payload: Data? = nil) async throws -> Data {
+        guard !usesApple else { throw CloudFailure.identity }
         guard let url = URL(string: "https://miles.bar/write/api/" + path),
               url.host == "miles.bar", url.path.hasPrefix("/write/api/") else { throw CloudFailure.invalid }
         let started = generation
@@ -210,6 +262,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         generation &+= 1
         sessionExpiry = 0
         stopBackup()
+        nativeApple = nil
         subject = ""
         drive = false
         isAdmin = false
@@ -223,7 +276,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     private func accept(_ identity: Identity) throws {
         let next = identity.subject ?? ""
-        guard next.isEmpty || next.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
+        let appleOwner = nativeApple.map { $0.subject == next } ?? false
+        guard appleOwner || next.isEmpty || next.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
             throw CloudFailure.invalid
         }
         let changedUser = next != subject
@@ -286,6 +340,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     func refresh() async throws {
         guard Self.cloudAccountsEnabled else { return }
+        if usesApple { await validateAppleCredential(); return }
         if let receipt = nativeLogin ?? NativeGoogle.saved {
             let started = generation
             do {
@@ -307,6 +362,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func admin(_ username: String, _ password: String) async throws {
+        guard !usesApple else { throw CloudFailure.identity }
         guard Self.cloudAccountsEnabled else { return }
         let data = try await request("admin-session", method: "POST",
                                      body: ["username": username, "password": password])
@@ -326,6 +382,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func google(notes: Bool = false) async throws {
+        guard !usesApple else { throw CloudFailure.identity }
         guard Self.cloudAccountsEnabled else { return }
         if !subject.isEmpty && nativeLogin == nil { try await webGoogle(notes: notes); return }
         let owner = subject, started = generation
@@ -366,6 +423,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func webGoogle(notes: Bool = false) async throws {
+        guard !usesApple else { throw CloudFailure.identity }
         guard Self.cloudAccountsEnabled else { return }
         let owner = subject, started = generation
         if notes && !inAccountWorkspace { throw CloudFailure.identity }
@@ -417,6 +475,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // Only after a destructive confirmation, then re-verify the same Google
     // identity using a single-purpose browser flow. The app never asks for a password.
     func deleteGoogleAccount(expected owner: String) async throws {
+        guard !usesApple else { throw CloudFailure.identity }
         guard !owner.isEmpty, owner != "admin", owner == subject, inAccountWorkspace, browser == nil else {
             throw CloudFailure.identity
         }
@@ -462,6 +521,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     func logout() async throws {
+        if let owner = nativeApple {
+            clear()  // Leave the local workspace even when offline.
+            let _: NativeApple.Status? = try? await NativeApple.call(.logout, owner.body)
+            return
+        }
         stopBackup()
         defer {
             let cookies = session.configuration.httpCookieStorage

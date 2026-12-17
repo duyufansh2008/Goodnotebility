@@ -164,7 +164,15 @@ private struct PublicHome: View {
     }
 
     @ViewBuilder private var accessButtons: some View {
-        if CloudAccount.cloudAccountsEnabled {
+        if account.offersSignIn {
+            if account.appleAvailable {
+                NativeAppleButton { window in
+                    Task {
+                        await account.perform { try await account.apple(anchor: window) }
+                        if account.usesApple, !account.workspaceLocked { back() }
+                    }
+                }.frame(width: 207, height: 48).disabled(account.working).accessibilityIdentifier("home-apple")
+            }
             Button {
                 Task {
                     await account.perform { try await account.google() }
@@ -177,7 +185,7 @@ private struct PublicHome: View {
             .accessibilityIdentifier("home-google")
             .disabled(account.working)
         }
-        Button(action: start) { pill(copy.tryWriting, primary: !CloudAccount.cloudAccountsEnabled) }
+        Button(action: start) { pill(copy.tryWriting, primary: !account.offersSignIn) }
             .accessibilityIdentifier("home-start")
             .disabled(account.working)
     }
@@ -217,7 +225,7 @@ private struct PublicHome: View {
             .padding(.bottom, pad)
             Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                if CloudAccount.cloudAccountsEnabled {
+                if account.offersSignIn {
                     Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
                     Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
                 }
@@ -749,6 +757,7 @@ private struct PersonalShelf: View {
 
     private var workspaceLabel: String {
         if account.subject.isEmpty { return copy.local }
+        if account.usesApple && !account.visitingGuest { return String(localized: "Apple 账户") }
         return account.visitingGuest ? copy.guest : copy.cloud
     }
 
