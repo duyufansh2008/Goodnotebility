@@ -228,6 +228,64 @@ extension PencilTests {
         XCTAssertFalse(index.advance(from: unrelated, to: next, edit: .replace(IndexSet(integer: 0)), groups: groups))
     }
 
+    func testRejectedInkOverlayBudgetLeavesCurrentSnapshotUsable() {
+        let ink = PKInk(.pen, color: .black)
+        let source = (0..<300).map { mark(CGPoint(x: $0 * 20, y: 0), ink) }
+        let live = PKDrawing(strokes: source)
+        let index = CanvasInkSpatialIndex(live, groups: [:])
+        var copy = source
+        let warm = IndexSet(integersIn: 0..<127)
+        for slot in warm { copy[slot].transform = CGAffineTransform(translationX: 0, y: 700) }
+        let patch = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: patch, edit: .replace(warm), groups: [:]))
+        for slot in 127..<129 { copy[slot].transform = CGAffineTransform(translationX: 0, y: 700) }
+        XCTAssertFalse(index.advance(from: patch, to: PKDrawing(strokes: copy),
+                                     edit: .replace(IndexSet(integersIn: 127..<129)), groups: [:]))
+        XCTAssertEqual(index.source, patch)
+        for rect in [CGRect(x: 0, y: 690, width: 5000, height: 30),
+                     CGRect(x: 2500, y: -10, width: 150, height: 30)] {
+            XCTAssertEqual(index.candidates(in: rect), patch.strokes.indices.filter {
+                patch.strokes[$0].renderBounds.intersects(rect)
+            })
+        }
+    }
+
+    @MainActor
+    func testWarmLassoGroupFollowsMoveUndoRedoAndKeepsDrawOrder() {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        let ink = PKInk(.pen, color: .black)
+        let original = (0..<300).map { slot in
+            let point = slot == 4 ? CGPoint(x: 90, y: 160) :
+                slot == 271 ? CGPoint(x: 890, y: 160) :
+                CGPoint(x: 100 + slot * 13, y: 850)
+            return mark(point, ink, date: Date(timeIntervalSinceReferenceDate: Double(slot + 1)),
+                        seed: UInt32(slot))
+        }
+        c.replaceInk(PKDrawing(strokes: original))
+        lassoRectangle(c, CGRect(x: 70, y: 145, width: 860, height: 30))
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.groupInk(true)
+        c.undoManager?.removeAllActions()
+        let old = CGRect(x: 75, y: 145, width: 35, height: 30)
+        let moved = old.offsetBy(dx: 25, dy: 170)
+        lassoRectangle(c, old)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.transformSelection(by: CGAffineTransform(translationX: 25, y: 170))
+        XCTAssertEqual(c.drawing.strokes.map(\.randomSeed), original.map(\.randomSeed))
+        lassoRectangle(c, old)
+        XCTAssertNil(c.inkSelection)
+        lassoRectangle(c, moved)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.undo()
+        lassoRectangle(c, old)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.redo()
+        lassoRectangle(c, moved)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+    }
+
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
         var boxes = [CGRect]()
         for n in 0..<10_000 {

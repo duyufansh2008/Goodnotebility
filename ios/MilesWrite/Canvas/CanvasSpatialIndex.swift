@@ -107,8 +107,10 @@ final class CanvasInkSpatialIndex {
     }
 
     func candidates(in box: CGRect) -> [Int] {
+        let base = packed.candidates(in: box)
+        if removed.isEmpty && overlay.isEmpty { return base }
         var result = [Int]()
-        for id in packed.candidates(in: box) where !removed.contains(id) && overlay[id] == nil {
+        for id in base where !removed.contains(id) && overlay[id] == nil {
             result.append(slot(of: id))
         }
         for (id, bounds) in overlay where bounds.intersects(box) { result.append(slot(of: id)) }
@@ -141,31 +143,37 @@ final class CanvasInkSpatialIndex {
             }
             if let b { groupMembers[b, default: []].insert(id) }
         }
+        // Compute the budget against the final overlay before touching it.
+        // A rejected or oversized edit must never mutate the current snapshot.
         switch edit {
         case .replace(let slots):
             guard slots.count <= Self.budget else { return false }
-            for slot in slots {
-                let id = self.id(at: slot)
+            let ids = slots.map { id(at: $0) }
+            let newEntries = ids.reduce(0) { $0 + (overlay[$1] == nil ? 1 : 0) }
+            guard removed.count + overlay.count + newEntries <= Self.budget else { return false }
+            for (slot, id) in zip(slots, ids) {
                 overlay[id] = after[slot].renderBounds
                 updateGroup(id, removing: before[slot], adding: after[slot])
             }
         case .remove(let slots):
-            guard removed.count + slots.count <= Self.budget else { return false }
-            for slot in slots.reversed() {
-                let id = self.id(at: slot)
+            guard slots.count <= Self.budget - removed.count else { return false }
+            let ids = slots.map { id(at: $0) }
+            let removedEntries = ids.reduce(0) { $0 + (overlay[$1] == nil ? 0 : 1) }
+            guard removed.count + overlay.count + slots.count - removedEntries <= Self.budget else { return false }
+            for (slot, id) in zip(slots, ids) {
                 removed.insert(id)
                 overlay.removeValue(forKey: id)
                 updateGroup(id, removing: before[slot], adding: nil)
             }
         case .append(let count):
-            guard count <= Self.budget else { return false }
+            guard count <= Self.budget - removed.count - overlay.count,
+                  count <= Int.max - nextID else { return false }
             for stroke in after.suffix(count) {
                 overlay[nextID] = stroke.renderBounds
                 updateGroup(nextID, removing: nil, adding: stroke)
                 nextID += 1
             }
         }
-        guard removed.count + overlay.count <= Self.budget else { return false }
         source = new
         return true
     }

@@ -1274,14 +1274,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func install(_ drawing: PKDrawing, slotEdit edit: InkSlotEdit? = nil) {
         shapeProposal = nil
-        if let edit, !darkPaper, originalInk.isEmpty, let native = patchedNative(drawing, edit: edit) {
+        if let edit, let index = strokeIndex, !darkPaper, originalInk.isEmpty,
+           let native = patchedNative(drawing, edit: edit) {
             let old = canvas.drawing
             nativeContact = nil
             publishNative(native)
             // PencilKit may replace the assigned drawing. Never carry the
             // receipt through a normalization that cannot be proved identical.
             if observedDrawing != native ||
-                strokeIndex?.advance(from: old, to: observedDrawing, edit: edit, groups: inkGroups) != true {
+                !index.advance(from: old, to: observedDrawing, edit: edit, groups: inkGroups) {
                 strokeIndex = nil
             } else { voice.invalidateInk() }
         } else {
