@@ -48,7 +48,7 @@ enum TutorRelayWeb {
 
     static func acceptsPlainTurn(_ input: TutorInput, canvas: Bool, selection: Bool, attached: Bool) -> Bool {
         let text = input.text.tutorTrim
-        return !canvas && !selection && !attached && input.pages.isEmpty && input.previousAnswer.isEmpty &&
+        return !input.forbidsWebSearch && !canvas && !selection && !attached && input.pages.isEmpty && input.previousAnswer.isEmpty &&
             !text.isEmpty && text.utf16.count <= 2000 && !GraphTutor.requestsGraph(text, continuing: false)
     }
 

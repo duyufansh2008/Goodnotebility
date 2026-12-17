@@ -17,10 +17,10 @@ final class NativeServicesTests: XCTestCase {
             XCTAssertEqual(delivery.pending?.publicLookup, selected)
             delivery.fail()
             let otherDraft = TutorInput(text: "Separate private draft", pages: ["private image"])
-            TutorDraftCache.put(otherDraft, boardID: board, publicRetry: delivery.retry)
+            TutorDraftCache.put(otherDraft, boardID: board, routedRetry: delivery.retry)
             let cached = try XCTUnwrap(TutorDraftCache.takeState(board))
             XCTAssertEqual(cached.draft, otherDraft)
-            let restored = try XCTUnwrap(cached.publicRetry)
+            let restored = try XCTUnwrap(cached.routedRetry)
             XCTAssertEqual(restored.id, sent.id)
             XCTAssertTrue(restored.pages.isEmpty)
             let authorized = try restored.checkedLookup { query, forced in
@@ -33,6 +33,41 @@ final class NativeServicesTests: XCTestCase {
             XCTAssertNil(delivery.cancel(hasDraft: false), "A canceled public query must not become ordinary composer text.")
             XCTAssertEqual(delivery.retry?.publicLookup, selected)
         }
+    }
+
+    @MainActor
+    func testPrivateContextOptOutSurvivesEmptyFailureCancelAndReopen() throws {
+        let board = "private-retry:" + UUID().uuidString
+        let cleanQuestion = TutorInput(text: "What is the latest status?")
+        XCTAssertTrue(cleanQuestion.canStartWebLookup(privateContextRequested: false))
+        XCTAssertFalse(cleanQuestion.canStartWebLookup(privateContextRequested: true))
+        XCTAssertTrue(TutorRelayWeb.acceptsPlainTurn(cleanQuestion, canvas: false, selection: false, attached: false))
+
+        // With no attachments or other context gates, a lost flag would let this become a public search.
+        let requestedPrivate = cleanQuestion.withoutWebSearch()
+        var delivery = TutorDelivery()
+        XCTAssertTrue(delivery.begin(requestedPrivate))
+        delivery.fail() // Failed before a partial answer, so the ordinary Retry path is used.
+        let retry = try XCTUnwrap(delivery.retry)
+        XCTAssertEqual(retry.id, cleanQuestion.id)
+        XCTAssertFalse(retry.canStartWebLookup(privateContextRequested: false))
+        XCTAssertFalse(TutorRelayWeb.acceptsPlainTurn(retry, canvas: false, selection: false, attached: false))
+        XCTAssertFalse(retry.continuing("Partial reply").canStartWebLookup(privateContextRequested: false))
+
+        XCTAssertTrue(delivery.begin(retry))
+        XCTAssertNil(delivery.cancel(hasDraft: false), "Do not recover private text as a fresh composer question.")
+        let untouchedDraft = TutorInput(text: "A separate new question")
+        TutorDraftCache.put(untouchedDraft, boardID: board, routedRetry: delivery.retry)
+        let reopened = try XCTUnwrap(TutorDraftCache.takeState(board))
+        XCTAssertEqual(reopened.draft, untouchedDraft)
+        let restored = try XCTUnwrap(reopened.routedRetry)
+        XCTAssertEqual(restored, requestedPrivate)
+        XCTAssertFalse(restored.canStartWebLookup(privateContextRequested: false))
+        XCTAssertNil(try restored.checkedLookup { _, _ in XCTFail("Not a public lookup"); return nil })
+
+        TutorDraftCache.put(requestedPrivate, boardID: board)
+        let stagedDraft = try XCTUnwrap(TutorDraftCache.takeState(board)?.draft)
+        XCTAssertFalse(stagedDraft.canStartWebLookup(privateContextRequested: false))
     }
 
     func testPublicLookupRetryRejectsUnavailableOrChangedAuthorizationAndProvider() throws {

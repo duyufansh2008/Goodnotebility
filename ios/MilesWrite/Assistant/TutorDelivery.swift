@@ -23,6 +23,8 @@ struct TutorInput: Identifiable, Equatable {
     var pages: [String] = []
     var previousAnswer = ""
     var publicLookup: TutorLookupIntent? = nil
+    var forbidsWebSearch = false
+    var keepsRetryMode: Bool { publicLookup != nil || forbidsWebSearch }
     var isEmpty: Bool { text.tutorTrim.isEmpty && pages.isEmpty }
     var question: String { text.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : text.tutorTrim }
 
@@ -33,6 +35,16 @@ struct TutorInput: Identifiable, Equatable {
         return question.tutorLimit(2000 - suffix.utf16.count) + suffix
     }
 
+    func withoutWebSearch() -> Self {
+        var input = self
+        input.forbidsWebSearch = true
+        return input
+    }
+
+    func canStartWebLookup(privateContextRequested: Bool) -> Bool {
+        !forbidsWebSearch && publicLookup == nil && !privateContextRequested
+    }
+
     func forPublicLookup(_ intent: TutorLookupIntent) -> Self {
         var input = self
         input.publicLookup = intent
@@ -41,7 +53,7 @@ struct TutorInput: Identifiable, Equatable {
 
     func checkedLookup(_ current: (String, Bool) -> TutorLookupIntent?) throws -> TutorLookupIntent? {
         guard let intent = publicLookup else { return nil }
-        guard current(intent.query, intent.forced) == intent else {
+        guard !forbidsWebSearch, current(intent.query, intent.forced) == intent else {
             throw TutorError("原联网请求的账号、模型或授权已变更，未发送。请重新选择联网后提问。")
         }
         return intent
@@ -80,7 +92,7 @@ struct TutorDelivery {
     }
 
     mutating func cancel(hasDraft: Bool) -> TutorInput? {
-        if hasDraft || pending?.publicLookup != nil { fail(); return nil }
+        if hasDraft || pending?.keepsRetryMode == true { fail(); return nil }
         defer { pending = nil }
         return pending
     }
@@ -90,7 +102,7 @@ struct TutorDelivery {
 enum TutorDraftCache {
     struct Entry {
         let draft: TutorInput?
-        let publicRetry: TutorInput?
+        let routedRetry: TutorInput?
     }
 
     private static var drafts: [(String, Entry)] = []
@@ -99,13 +111,13 @@ enum TutorDraftCache {
         return drafts.remove(at: index).1
     }
     static func take(_ boardID: String) -> TutorInput? { takeState(boardID)?.draft }
-    static func put(_ draft: TutorInput?, boardID: String, publicRetry: TutorInput? = nil) {
+    static func put(_ draft: TutorInput?, boardID: String, routedRetry: TutorInput? = nil) {
         drafts.removeAll { $0.0 == boardID }
         let draft = draft.flatMap { $0.isEmpty ? nil : $0 }
-        let lookup = [publicRetry, draft].compactMap { $0 }.first { $0.publicLookup != nil }
         let composer = draft?.publicLookup == nil ? draft : nil
-        guard composer != nil || lookup != nil else { return }
-        drafts.insert((boardID, Entry(draft: composer, publicRetry: lookup)), at: 0)
+        let retry = routedRetry ?? (draft?.publicLookup != nil ? draft : nil)
+        guard composer != nil || retry != nil else { return }
+        drafts.insert((boardID, Entry(draft: composer, routedRetry: retry)), at: 0)
         if drafts.count > 4 { drafts.removeLast() }
     }
     static func clear() { drafts.removeAll() }

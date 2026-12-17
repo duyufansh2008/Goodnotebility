@@ -228,8 +228,9 @@ struct AssistantPanel: View {
                         message = draft.text
                         fileName = draft.name
                         pages = draft.pages
+                        contextRequested = draft.forbidsWebSearch
                     }
-                    delivery.retry = cached.publicRetry
+                    delivery.retry = cached.routedRetry
                 }
                 ready = true
                 refreshCapture()
@@ -289,20 +290,23 @@ struct AssistantPanel: View {
             speech.stop()
             if !wasFocused, ready, draftID == boardID, activeWorkspace == library.workspace,
                activeBook == library.current.id {
-                let draft = TutorInput(text: message, name: fileName, pages: pages)
-                let publicRetry = delivery.retry?.publicLookup != nil ? delivery.retry : nil
-                let notYetSent = (explicitWeb || TutorWeb.command(draft.text) != nil) &&
+                let composer = TutorInput(text: message, name: fileName, pages: pages)
+                let draft = contextRequested ? composer.withoutWebSearch() : composer
+                let routedRetry = delivery.retry?.keepsRetryMode == true ? delivery.retry : nil
+                let canSearch = draft.canStartWebLookup(privateContextRequested: contextRequested)
+                let notYetSent = canSearch && (explicitWeb || TutorWeb.command(draft.text) != nil) &&
                     !draft.isEmpty ? lookupIntent(query: TutorWeb.command(draft.text) ?? draft.question, forced: true) : nil
                 if let notYetSent {
-                    TutorDraftCache.put(nil, boardID: draftID, publicRetry: publicRetry ?? draft.forPublicLookup(notYetSent))
-                } else if explicitWeb && !draft.isEmpty {
+                    TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(notYetSent))
+                } else if canSearch && explicitWeb && !draft.isEmpty {
                     // Preserve the typed text, but never restore it as a normal canvas question.
                     let blocked = TutorLookupIntent(query: draft.question, forced: true, destination: .unavailable,
                                                     scope: providerScope, generation: account.generation,
                                                     providerRevision: TutorModelChoice.revision(providerScope))
-                    TutorDraftCache.put(nil, boardID: draftID, publicRetry: publicRetry ?? draft.forPublicLookup(blocked))
+                    TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(blocked))
                 } else {
-                    TutorDraftCache.put(draft.isEmpty ? delivery.retry : draft, boardID: draftID, publicRetry: publicRetry)
+                    let composer = draft.isEmpty && routedRetry == nil ? delivery.retry : draft
+                    TutorDraftCache.put(composer, boardID: draftID, routedRetry: routedRetry)
                 }
             }
         }
@@ -352,7 +356,10 @@ struct AssistantPanel: View {
                     Section {
                         if focus == nil {
                             if relayEnabled {
-                                Toggle("这次使用私人资料（不做网页搜索）", isOn: $contextRequested)
+                                Toggle("这次使用私人资料（不做网页搜索）", isOn: Binding(get: { contextRequested }, set: {
+                                    contextRequested = $0
+                                    if $0 { explicitWeb = false }
+                                }))
                             }
                             Toggle("仅文字", isOn: $textOnly).disabled(!pages.isEmpty)
                             if !textOnly {
@@ -465,7 +472,10 @@ struct AssistantPanel: View {
                 do { memoryKey = try TutorRoute(account: account).memoryKey }
                 catch { errorText = error.localizedDescription; modelSettings = true }
             }
-            Button("联网查公开资料（仅发送查询）", systemImage: "globe") { explicitWeb = true }
+            Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
+                contextRequested = false
+                explicitWeb = true
+            }
                 .disabled(!pages.isEmpty)
             Button("本机学习", systemImage: "iphone") { offline = true }
             Button("学习笔记", systemImage: "bookmark") { openNotes("") }
@@ -767,7 +777,7 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
-            if explicitWeb || TutorWeb.command(message) != nil {
+            if !contextRequested && (explicitWeb || TutorWeb.command(message) != nil) {
                 HStack {
                     Text(LocalizedStringKey(appleSelected ? "仅本次问题会用于公开搜索；Apple 模型在本机整理。" : "公开搜索仅发送本次问题，不附带资料。"))
                     if explicitWeb { Button("取消") { explicitWeb = false } }
@@ -932,7 +942,9 @@ struct AssistantPanel: View {
             } catch { errorText = error.localizedDescription }
             return
         }
-        let explicit = !canvasRequest ? (TutorWeb.command(outgoing.text) ?? (explicitWeb ? outgoing.question : nil)) : nil
+        let canSearch = outgoing.canStartWebLookup(privateContextRequested: contextRequested)
+        let explicit = canSearch && !canvasRequest
+            ? (TutorWeb.command(outgoing.text) ?? (explicitWeb ? outgoing.question : nil)) : nil
         if let explicit {
             guard let intent = lookupIntent(query: explicit, forced: true) else {
                 errorText = String(localized: "尚未验证网页搜索。请在 AI 模型设置中开启并验证；这次未发送。")
@@ -941,7 +953,7 @@ struct AssistantPanel: View {
             sendLookup(outgoing, intent: intent, fromComposer: input == nil)
             return
         }
-        if provider == .custom && relayEnabled && !contextRequested && edit == nil &&
+        if provider == .custom && relayEnabled && canSearch && edit == nil &&
             TutorRelayWeb.acceptsPlainTurn(outgoing, canvas: canvasRequest, selection: focus != nil,
                                            attached: attachment != nil || pinScreenshot || (selectedID != nil && !textOnly)) {
             guard let intent = lookupIntent(query: outgoing.text, forced: false) else {
@@ -955,6 +967,7 @@ struct AssistantPanel: View {
     }
 
     private func sendLookup(_ outgoing: TutorInput, intent: TutorLookupIntent, fromComposer: Bool) {
+        guard !outgoing.forbidsWebSearch else { return }
         switch intent.destination {
         case .relay:
             sendRelay(outgoing, intent: intent, fromComposer: fromComposer)
@@ -1070,7 +1083,8 @@ struct AssistantPanel: View {
                 guard case .apple = saved.destination, !saved.forced else { throw CloudFailure.identity }
                 proposal = saved
                 lookupRequest = try TutorWeb.request(query: saved.query, language: Tutor.language, authenticated: account.inAccountWorkspace)
-            } else if let allowed = lookupIntent(query: draft.question, forced: false),
+            } else if draft.canStartWebLookup(privateContextRequested: contextRequested),
+                      let allowed = lookupIntent(query: draft.question, forced: false),
                       let req = try? TutorWeb.request(query: allowed.query, language: Tutor.language, authenticated: account.inAccountWorkspace) {
                 proposal = allowed
                 lookupRequest = req
@@ -1144,7 +1158,8 @@ struct AssistantPanel: View {
         }
         let pageList = attachmentNumbers.map { String($0) }.joined(separator: ", ")
         let label = attachmentNumbers.isEmpty ? fileName : fileName + " · " + pageList
-        let outgoing = input ?? TutorInput(text: message, name: label, pages: pages)
+        // Once sent through the regular/private route, a retry is still a non-search question.
+        let outgoing = (input ?? TutorInput(text: message, name: label, pages: pages)).withoutWebSearch()
         if textOnly && !outgoing.pages.isEmpty {
             errorText = String(localized: "请关闭仅文字模式后再发送附件")
             return
@@ -1152,6 +1167,7 @@ struct AssistantPanel: View {
         guard delivery.begin(outgoing) else { return }
         let question = outgoing.question
         contextRequested = false
+        if input == nil { explicitWeb = false }
         let selection = focus
         let reviewed = includeReading && selection?.id == reviewedSelection && !textOnly && localOCR
             ? selectionText.tutorTrim.tutorLimit(1600) : ""
