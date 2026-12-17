@@ -13,11 +13,11 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      RELEASE_SHA: f610e4154833069284304280f398999fd5403f53
+      RELEASE_SHA: ecd10627fd38ed7f426c2f0499817b97dfc9a9df
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: f610e4154833069284304280f398999fd5403f53
+          ref: ecd10627fd38ed7f426c2f0499817b97dfc9a9df
           persist-credentials: false
       - name: Confirm release source
         run: |
