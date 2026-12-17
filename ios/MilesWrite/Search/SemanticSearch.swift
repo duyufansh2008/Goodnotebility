@@ -117,22 +117,36 @@ actor SemanticSearch {
         return result
     }
 
-    func ranked(_ passages: [Entry], query: String, scope: String = "session") async throws -> [(Entry, Double)] {
-        guard !passages.isEmpty else { return [] }
+    func ranked(_ passages: [Entry], query: String, scope: String = "session",
+                extra: [Entry] = [], excluding exact: String? = nil) async throws -> [(Entry, Double)] {
+        guard !passages.isEmpty || !extra.isEmpty else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
-        let words = try keywordOrder(Self.terms(query), passages: passages, scope: scope)
+        let additions = extra.filter { !passages.contains($0) }
+        let corpus = passages + additions
+        func includes(_ passage: Entry) -> Bool {
+            guard let exact, !exact.isEmpty else { return true }
+            return !BoardSearchIndex.fold(passage.text).contains(exact)
+        }
+        let terms = Self.terms(query)
+        let known = try keywordOrder(terms, passages: passages, scope: scope).filter { includes(passages[$0]) }
+        let added = additions.enumerated().map { offset, passage in
+            let text = BoardSearchIndex.fold(passage.text)
+            return (id: passages.count + offset, score: terms.filter { text.contains($0) }.count)
+        }.filter { $0.score > 0 && includes(corpus[$0.id]) }
+            .sorted { $0.score == $1.score ? $0.id < $1.id : $0.score > $1.score }.prefix(16).map(\.id)
+        let words = added.isEmpty ? known : Self.fusion(lexical: known, semantic: added).map(\.0)
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
         if let model = NLEmbedding.sentenceEmbedding(for: language),
            let target = vector(query, model: model, language: language) {
-            for (index, passage) in passages.enumerated() {
+            for (index, passage) in corpus.enumerated() {
                 if index.isMultiple(of: 8) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
-                guard let v = vector(passage.text, model: model, language: language) else { continue }
+                guard includes(passage), let v = vector(passage.text, model: model, language: language) else { continue }
                 let score = Self.dot(v, target)
                 if score >= 0.52 { scores.append((index, score)) }
             }
         }
         let semantic = scores.sorted { $0.1 > $1.1 }.prefix(24).map { $0.0 }
-        return Self.fusion(lexical: words, semantic: semantic).prefix(12).map { (passages[$0.0], $0.1) }
+        return Self.fusion(lexical: words, semantic: semantic).prefix(12).map { (corpus[$0.0], $0.1) }
     }
 }

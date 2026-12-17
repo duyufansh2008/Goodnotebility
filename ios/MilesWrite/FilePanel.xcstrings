@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "备份到文件夹（含 iCloud Drive）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up to a folder (including iCloud Drive)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份到資料夾（含 iCloud Drive）"
+          }
+        }
+      }
+    },
+    "从备份恢复为副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore a backup as a copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從備份還原為副本"
+          }
+        }
+      }
+    },
     "PDF 显示方式": {
       "extractionState": "manual",
       "localizations": {

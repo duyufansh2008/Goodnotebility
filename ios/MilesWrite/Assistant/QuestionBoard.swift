@@ -241,6 +241,21 @@ struct QuestionBoard: View {
         }
     }
 
+    private func questionAccessibilityLabel(_ card: TutorMistake) -> Text {
+        let prompt = QuestionIntake.display(card.prompt)
+        return prompt.isEmpty ? Text("题目") : Text(verbatim: prompt)
+    }
+
+    private func questionAccessibilityValue(_ card: TutorMistake) -> Text {
+        var details = [String(localized: String.LocalizationValue(card.state.rawValue))]
+        let topic = QuestionIntake.display(card.topic)
+        if !topic.isEmpty { details.append(topic) }
+        if let subject = card.subject, !subject.isEmpty { details.append(subject) }
+        if let page = card.origin.page { details.append(String(localized: "第 \(page + 1) 页")) }
+        if card.hasPicture == true { details.append(String(localized: "圈选笔迹")) }
+        return Text(verbatim: details.joined(separator: "，"))
+    }
+
     private var questionGrid: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 280, maximum: 480), spacing: 16)], spacing: 16) {
@@ -259,6 +274,9 @@ struct QuestionBoard: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(questionAccessibilityLabel(card))
+                    .accessibilityValue(questionAccessibilityValue(card))
+                    .accessibilityHint("打开题目详情")
                     .contextMenu {
                         if filter == .screened { Button("保留题目") { confirm(card) } }
                         Button("编辑") { board.selected = card.faceID; presentCard(card, edit: true) }

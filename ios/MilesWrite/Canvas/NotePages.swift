@@ -130,6 +130,9 @@ struct NotePages: Codable, Equatable {
     /// the existing tile renderer, reader, search and document tools still work.
     static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {
         let pdf = try Documents.document(item.data)
+        // Preserve author permissions and original bytes rather than copying
+        // protected content into a new, unrestricted PDF. It remains readable.
+        if !Documents.permitsPDFExtraction(pdf) || !pdf.allowsDocumentAssembly { return [item] }
         var total = 0
         return try (0..<pdf.pageCount).map { index -> BoardBlock in
             try Task.checkCancellation()
@@ -199,14 +202,27 @@ struct NoteRenderer {
         objects = Dictionary(grouping: scene.blocks) { pages.index($0.frame.midY) }
     }
 
+    private static let pdfBounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
+
     func pdf() -> Data {
-        let bounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
-        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { output in
-            for i in pages.sheets.indices {
-                autoreleasepool {
-                    output.beginPage()
-                    draw(i, in: output.cgContext, width: bounds.width, raster: 2)
-                }
+        UIGraphicsPDFRenderer(bounds: Self.pdfBounds).pdfData { drawPDF($0) }
+    }
+
+    // The share path can write directly to a staging URL instead of keeping
+    // the complete encoded PDF in RAM in addition to its page render buffers.
+    // Both paths intentionally use the same UIKit renderer for visual fidelity.
+    func writePDF(to url: URL) throws {
+        try Task.checkCancellation()
+        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { drawPDF($0, cancellable: true) }
+        try Task.checkCancellation()
+    }
+
+    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false) {
+        for i in pages.sheets.indices {
+            if cancellable && Task.isCancelled { break }
+            autoreleasepool {
+                output.beginPage()
+                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2)
             }
         }
     }

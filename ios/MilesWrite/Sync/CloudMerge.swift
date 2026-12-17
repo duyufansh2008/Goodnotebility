@@ -36,6 +36,25 @@ struct CloudMerge {
             }
             if staged.hashes[key] != remote { divergent.insert(key) }
         }
+        // Page layout and coordinates travel in separate v1 records. When
+        // either peer is laying out pages, edits made on top of the other
+        // layout cannot safely be mixed, even if every item key is distinct.
+        // The existing unmappable recovery path keeps both versions intact.
+        let pageKey = "gn-pages"
+        if let change = pull.received[pageKey] {
+            let remoteLayout = try change.value.map { item in
+                let encoded = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys, .withoutEscapingSlashes])
+                return Data(SHA256.hash(data: encoded))
+            }
+            if remoteLayout != staged.hashes[pageKey],
+               staged.pending.contains(where: { !$0.isEmpty && $0 != pageKey }) ||
+               (staged.pending.contains(pageKey) && pull.received.keys.contains { !$0.isEmpty && $0 != pageKey }) {
+                throw CloudFailure.unmappable
+            }
+        } else if staged.pending.contains(pageKey),
+                  pull.received.keys.contains(where: { !$0.isEmpty && $0 != pageKey }) {
+            throw CloudFailure.unmappable
+        }
         conflicts = divergent
         try CloudArchive.enumerate(snapshot) { items in
             for var item in items {

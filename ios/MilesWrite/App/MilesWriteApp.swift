@@ -1,3 +1,4 @@
+import CloudKit
 import MetricKit
 import TipKit
 import PencilKit
@@ -10,7 +11,9 @@ import VisionKit
 struct MilesWriteApp: App {
     @StateObject private var library = Library()
     @StateObject private var account = CloudAccount()
-    @State private var target: Destination?
+    @StateObject private var iCloudBackup = ICloudAutoBackup()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var target: NotebookDestination?
     @State private var showLibrary = true
     @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
 
@@ -39,8 +42,21 @@ struct MilesWriteApp: App {
         WritingDesk(library: library, account: account, book: library.current, destination: $target, showLibrary: $showLibrary)
             .id(library.canvasID)
             .modifier(StudyIndexing(library: library, account: account))
+            .environmentObject(iCloudBackup)
+            .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
+            .onChange(of: library.books, initial: true) { old, next in
+                iCloudBackup.bind(library, account: account)
+                if old != next { iCloudBackup.saved() }
+            }
+            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
+                iCloudBackup.didChangeAppleAccount()
+            }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
-            .onChange(of: library.workspace) { _, _ in
+            .onChange(of: library.workspace) { _, workspace in
+                if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
+                iCloudBackup.bind(library, account: account)
                 OfflineMaintenance.cancel()
                 target = nil
                 showLibrary = true
@@ -59,7 +75,7 @@ struct MilesWriteApp: App {
             }
             .task {
                 try? await account.refresh()
-                if !Task.isCancelled { StudyAccess.shared.ready = true }
+                if !Task.isCancelled { StudyAccess.shared.activateRequests(in: library.workspace) }
             }
     }
 }
@@ -105,6 +121,11 @@ struct Destination {
     var reviewInk = false
 }
 
+struct NotebookDestination {
+    let notebook: Notebook
+    let value: Destination
+}
+
 struct DeskCanvas: UIViewControllerRepresentable {
     let controller: CanvasController
     @AppStorage("pencilTap") private var tapChoice = PencilChoice.system
@@ -126,11 +147,12 @@ struct DeskCanvas: UIViewControllerRepresentable {
 }
 
 enum DeskPanel: String, Identifiable {
-    case pages, importFile, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
+    case pages, importFile, backupFolder, restoreBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
     var id: String { rawValue }
 }
 
 struct WritingDesk: View {
+    @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) private var phase
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
@@ -152,7 +174,7 @@ struct WritingDesk: View {
     @GestureState var toolbarDrag: DragGesture.Value?
     @State var showSettings = false
     @State var accountSettings = false
-    @State var tutorPlacement = 0
+    @State var tutorCollapsed = false
     @State var filesOpen = false
     @State var editingInPlace: BoardBlock?
     @AppStorage("fingerDrawing") var fingerDrawing = false
@@ -169,8 +191,12 @@ struct WritingDesk: View {
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let book: Notebook
-    @Binding var destination: Destination?
+    @Binding var destination: NotebookDestination?
+    @State private var mountedDesk = false
+    @State private var openingFile: URL?
     @StateObject var board: CanvasController
+    @State var backupTicket: NotebookBackupTicket?
+    @State var backupJob: Task<Void, Never>?
     @State var panel: DeskPanel?
     @State var searchOrigin: (point: CGPoint, zoom: CGFloat, block: String?, page: Int?)?
     @State var searchSelection: (book: Notebook, destination: Destination)?
@@ -189,7 +215,7 @@ struct WritingDesk: View {
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
     @State var placementPoint: CGPoint?
-    @State var tutorAnchor: CGPoint?
+    @AppStorage("wideTutorPanel") var tutorWide = false
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
@@ -201,7 +227,7 @@ struct WritingDesk: View {
 
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
-    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<Destination?>, showLibrary: Binding<Bool>) {
+    init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<NotebookDestination?>, showLibrary: Binding<Bool>) {
         self.library = library
         self.account = account
         self.book = book
@@ -210,14 +236,27 @@ struct WritingDesk: View {
         _board = StateObject(wrappedValue: CanvasController(store: book.store))
     }
 
-    private var editorBusy: Bool {
+    var editorBusy: Bool {
         showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || sheetInPlace != nil || editingInPlace != nil || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
+    // Launch and browse the shelf without asking UIKit to load the current
+    // notebook. Once used, retain the desk to preserve scroll/undo/search state.
+    private var wantsDesk: Bool { !account.workspaceLocked && (!showLibrary || showSettings) }
+    var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
+
+    @ViewBuilder private var mountedContent: some View {
+        if mountedDesk || wantsDesk { desk }
+        else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
+    }
+
     var body: some View {
-        systemActions(desk, busy: editorBusy)
+        systemActions(mountedContent, busy: editorBusy)
+            .onChange(of: wantsDesk, initial: true) { _, wantsDesk in
+                if wantsDesk { mountedDesk = true }
+            }
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
@@ -244,12 +283,15 @@ struct WritingDesk: View {
             .overlay { if showLibrary { webHome } }
             .overlay { if account.workspaceLocked { WorkspaceRecovery(account: account) } }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
+            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
+                    cancelFileBackup()
                     OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
                     searchSelection = nil
+                    openingFile = nil
                     board.voice.leave()
                     panel = nil
                     reading = false
@@ -294,7 +336,8 @@ struct WritingDesk: View {
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
-                    load(url)
+                    if board.canLeaveAfterLoad { load(url) }
+                    else { openingFile = url }
                 }
             }
             .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
@@ -316,7 +359,7 @@ struct WritingDesk: View {
             } message: { Text(board.issue ?? "") }
             .onChange(of: phase) { _, next in
                 if next == .active { OfflineMaintenance.cancel(); board.synchronizeAppearance() }
-                else { board.voice.interrupt(); board.inkAssist.cancel(); board.save() }
+                else { board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity() }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }
             .onChange(of: phase == .active && !showQuestions && !showLibrary && !showSettings && !reading && !account.workspaceLocked,
@@ -327,6 +370,7 @@ struct WritingDesk: View {
                 if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()
+                    iCloudBackup.saved()
                     indexRevision += 1
                 }
             }
@@ -357,12 +401,24 @@ struct WritingDesk: View {
             .task {
                 observeLocalEdits()
                 bindSync()
-                if let destination {
-                    self.destination = nil
-                    await Task.yield()
-                    navigate(destination)
-                }
             }
+            .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
+                if opened { finishOpen() }
+            }
+    }
+
+    private func finishOpen() {
+        guard library.current.id == book.id, library.current.directory == book.directory else { return }
+        if let destination {
+            self.destination = nil
+            if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
+                navigate(destination.value)
+            }
+        }
+        if let openingFile {
+            self.openingFile = nil
+            load(openingFile)
+        }
     }
 
     private func observeLocalEdits() {
@@ -403,7 +459,7 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.voice.leave() }
+        .onDisappear { board.voice.leave(); cancelFileBackup() }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }

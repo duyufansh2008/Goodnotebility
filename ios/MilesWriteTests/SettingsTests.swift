@@ -76,22 +76,23 @@ final class SettingsTests: XCTestCase {
 }
 
 extension SettingsTests {
-    func testTutorPlacementResetsToCurrentViewportAfterZoom() throws {
-        let screen = CGSize(width: 820, height: 1180)
-        let viewport = CGRect(x: 150, y: 420, width: 410, height: 590)
-        let pose = TutorPose.placed(at: nil, viewport: viewport, zoom: 2, screen: screen)
-        XCTAssertTrue(pose.valid)
-        let first = pose.projected(viewport, zoom: 2)
-        XCTAssertEqual(first.width, 448)
-        XCTAssertEqual(first.minX, 12)
-        let larger = pose.scaled(1.5, anchor: .center, zoom: 2).projected(viewport, zoom: 2)
-        XCTAssertEqual(larger.midX, first.midX)
-        XCTAssertEqual(larger.midY, first.midY)
-        let moved = CGRect(x: 4800, y: 9200, width: screen.width / 8, height: screen.height / 8)
-        let reopened = TutorPose.placed(at: nil, viewport: moved, zoom: 8, screen: screen)
-        let projected = reopened.projected(moved, zoom: 8)
-        XCTAssertTrue(CGRect(origin: .zero, size: screen).contains(projected))
-        XCTAssertEqual(try JSONDecoder().decode(TutorPose.self, from: JSONEncoder().encode(pose)), pose)
+    func testTutorDockUsesOnlyWindowGeometry() {
+        for edge in ToolbarEdge.allCases {
+            for size in [CGSize(width:390,height:750),CGSize(width:1194,height:834),CGSize(width:1024,height:1366)] {
+                let desk = DeskLayout(size:size,insets:EdgeInsets(),edge:edge)
+                let normal = desk.tutorPanel(wide:false)
+                let wide = desk.tutorPanel(wide:true)
+                XCTAssertTrue(desk.work.contains(normal))
+                XCTAssertTrue(desk.work.contains(wide))
+                XCTAssertFalse(desk.dock.intersects(normal))
+                if edge == .right { XCTAssertEqual(desk.dock.minX-normal.maxX,10,accuracy:0.001) }
+                if size.width > 900 {
+                    XCTAssertGreaterThan(normal.width,448)
+                    XCTAssertGreaterThan(normal.height,500)
+                    XCTAssertGreaterThan(wide.width,normal.width)
+                }
+            }
+        }
     }
 }
 
@@ -111,15 +112,46 @@ extension SettingsTests {
             XCTAssertLessThanOrEqual(layout.step, 48)
             XCTAssertEqual(layout.scrolls, layout.safe.height < 624)
             XCTAssertGreaterThanOrEqual(layout.dock.minX - 10 - layout.panelWidth, layout.safe.minX)
-            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: false) + 52, layout.workWidth)
-            let focusExtra: CGFloat = layout.workWidth >= 470 ? 150 : 52
-            XCTAssertLessThanOrEqual(layout.pickerWidth(focused: true) + 52 + focusExtra, layout.workWidth)
+            XCTAssertLessThanOrEqual(layout.boardPickerWidth + 52, layout.workWidth)
+            let focused = DeskLayout(size: size, insets: insets, focused: true)
+            XCTAssertLessThanOrEqual(focused.navigation.width, layout.workWidth)
             XCTAssertGreaterThanOrEqual(layout.footerWidth, 44)
         }
     }
 }
 
 extension SettingsTests {
+    func testNavigationRemainsInSafeCornerWithEveryToolbarEdge() {
+        // Split view, portrait phone, notched landscape phone, and full-screen iPad.
+        let windows: [(CGSize, EdgeInsets)] = [
+            (.init(width: 320, height: 380), .init(top: 24, leading: 0, bottom: 20, trailing: 0)),
+            (.init(width: 390, height: 844), .init(top: 47, leading: 0, bottom: 34, trailing: 0)),
+            (.init(width: 844, height: 390), .init(top: 0, leading: 47, bottom: 21, trailing: 47)),
+            (.init(width: 1024, height: 1366), .init(top: 24, leading: 0, bottom: 20, trailing: 0))
+        ]
+        for (size, insets) in windows {
+            for (paged, focused) in [(true, false), (false, false), (true, true)] {
+                let initial = DeskLayout(size: size, insets: insets, paged: paged, focused: focused)
+                XCTAssertEqual(initial.navigation.origin, CGPoint(x: max(14, insets.leading), y: max(12, insets.top)))
+                for edge in ToolbarEdge.allCases {
+                    let moved = DeskLayout(size: size, insets: insets, edge: edge, paged: paged, focused: focused)
+                    XCTAssertEqual(moved.navigation, initial.navigation)
+                    XCTAssertEqual(moved.boardPickerWidth, initial.boardPickerWidth)
+                    XCTAssertFalse(moved.dock.intersects(moved.navigation))
+                    XCTAssertTrue(moved.safe.contains(moved.navigation))
+                    XCTAssertTrue(moved.safe.contains(moved.dock))
+                    XCTAssertFalse(moved.dock.intersects(moved.work))
+                    if !edge.horizontal {
+                        let width = min(228, moved.panelWidth)
+                        let origin = moved.panelOrigin(width: width, slot: 0)
+                        let palette = CGRect(origin: origin, size: .init(width: width, height: moved.work.maxY - origin.y))
+                        XCTAssertFalse(palette.intersects(moved.navigation))
+                    }
+                }
+            }
+        }
+    }
+
     func testToolbarEdgesPreserveSpaceForControlsAndFlyouts() {
         let windows: [(CGSize, EdgeInsets)] = [
             (CGSize(width: 320, height: 568), EdgeInsets()),
@@ -233,5 +265,109 @@ extension SettingsTests {
         monitor.reset()
         monitor.presentedMetalFrame(after: 0.020, epoch: epoch)
         XCTAssertTrue(monitor.presentationSamples.isEmpty)
+    }
+}
+
+extension SettingsTests {
+    func testNotebookPDFScopeNeverGuessesFromViewport() throws {
+        let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
+        let selectedImage = BoardBlock(kind: .image, title: "Photo")
+        let pages = NotePages(sheets: [.init(), .init()])
+        if case .notebook(let scope) = try NotebookPDFExport.scope(pages: pages, selected: selectedPDF) {
+            XCTAssertEqual(scope, pages)
+        } else {
+            XCTFail("A paged notebook must export the whole notebook even when an attachment is selected")
+        }
+        if case .attachment(let scope) = try NotebookPDFExport.scope(pages: nil, selected: selectedPDF) {
+            XCTAssertEqual(scope.id, selectedPDF.id)
+        } else {
+            XCTFail("Only the explicitly selected document may be exported from an infinite board")
+        }
+        XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: nil))
+        XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: selectedImage))
+    }
+
+    @MainActor
+    func testStudyRequestsWaitForSaveAndDispatchInOrderExactlyOnce() throws {
+        let access = StudyAccess()
+        access.send(.create("Revision"))
+        access.send(.search("quadratic"))
+        let first = try XCTUnwrap(access.request?.id)
+        XCTAssertFalse(access.canDispatchRequest(id: first, workspace: "account", boardSaved: false))
+        access.activateRequests(in: "account")
+
+        var events: [String] = []
+        let route: (StudyAccess.Action) -> Void = { action in
+            switch action {
+            case .create(let title): events.append("create:" + title)
+            case .search(let term): events.append("search:" + term)
+            default: XCTFail("Unexpected request")
+            }
+        }
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: false, save: {
+            events.append("save failed")
+            return false
+        }, route: route)
+        XCTAssertEqual(events, ["save failed"])
+        XCTAssertEqual(access.request?.id, first)
+        XCTAssertFalse(access.canDispatchRequest(id: first, workspace: "account", boardSaved: false))
+        XCTAssertTrue(access.canDispatchRequest(id: first, workspace: "account", boardSaved: true))
+
+        let save = { events.append("saved"); return true }
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: true, save: save, route: route)
+        access.dispatchRequest(id: first, workspace: "account", boardSaved: true, save: save, route: route)
+        let next = try XCTUnwrap(access.request?.id)
+        XCTAssertNotEqual(first, next)
+        access.dispatchRequest(id: next, workspace: "account", boardSaved: true, save: save, route: route)
+        XCTAssertEqual(events, ["save failed", "saved", "create:Revision", "saved", "search:quadratic"])
+        XCTAssertNil(access.request)
+    }
+
+    @MainActor
+    func testStudyRequestCannotRouteAcrossWorkspaces() throws {
+        let access = StudyAccess()
+        access.activateRequests(in: "guest")
+        access.send(.search("private query"))
+        let request = try XCTUnwrap(access.request?.id)
+        access.dispatchRequest(id: request, workspace: "guest", boardSaved: false, save: {
+            access.updateRequestWorkspace("account")
+            access.send(.questions)
+            return true
+        }, route: { _ in XCTFail("Old request crossed a workspace boundary") })
+        let next = try XCTUnwrap(access.request?.id)
+        XCTAssertNotEqual(next, request)
+        XCTAssertFalse(access.canDispatchRequest(id: next, workspace: "guest", boardSaved: true))
+        XCTAssertTrue(access.canDispatchRequest(id: next, workspace: "account", boardSaved: true))
+    }
+
+    @MainActor
+    func testTutorCaptureRejectsTransientViewportAndAllowsSignedCoordinates() {
+        XCTAssertFalse(CanvasController.canCapture(.zero))
+        XCTAssertFalse(CanvasController.canCapture(.null))
+        XCTAssertFalse(CanvasController.canCapture(.infinite))
+        XCTAssertFalse(CanvasController.canCapture(CGRect(x: CGFloat.nan, y: 0, width: 400, height: 500)))
+        XCTAssertTrue(CanvasController.canCapture(CGRect(x: -1400, y: -800, width: 400, height: 500)))
+    }
+
+    func testTutorLocalizedActionsAndConfirmation() throws {
+        let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
+                        "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
+                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "本机语音输入", "数学与经济学作图", "AI 整理草图"]
+        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
+            let locale = try XCTUnwrap(Bundle(path:path))
+            for key in keys {
+                let value = locale.localizedString(forKey:key,value:"NOT_TRANSLATED",table:nil)
+                XCTAssertNotEqual(value,"NOT_TRANSLATED","\(code) missing \(key)")
+                XCTAssertFalse(value.isEmpty)
+            }
+        }
+        var turn = TutorTurn(question:"",answer:"",sources:[],output:nil)
+        turn.nativeReport = "old language"
+        XCTAssertEqual(turn.localizedReport,"old language")
+        turn.nativeSteps = [TutorStep(action:.highlight,target:"selection")]
+        XCTAssertEqual(turn.localizedReport,TutorStep.Action.highlight.title)
     }
 }

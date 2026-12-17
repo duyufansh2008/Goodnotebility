@@ -4,6 +4,8 @@ struct TutorModelSettings: View {
     @ObservedObject var account: CloudAccount
     @Environment(\.dismiss) private var dismiss
     @State private var scope = ""
+    @State private var provider = TutorModelChoice.custom
+    @State private var loadedCustom = false
     @State private var endpoint = ""
     @State private var secret = ""
     @State private var selectedAssistant = ""
@@ -33,12 +35,30 @@ struct TutorModelSettings: View {
                 } footer: {
                     Text("撤回后停止新的发送。已发送的数据应按服务商政策处理；本机笔记不受影响。")
                 }
-                if admin {
+                Section {
+                    Picker("助教提供方", selection: Binding(get: { provider }, set: { next in
+                        guard !account.workspaceLocked, currentScope == scope else { return }
+                        discovery?.cancel()
+                        provider = next
+                        next.save(scope)
+                        if next == .custom { loadCustomProfile() }
+                    })) {
+                        Text("Apple 本机模型").tag(TutorModelChoice.apple)
+                        Text("自定义模型").tag(TutorModelChoice.custom)
+                    }.disabled(discovery != nil || currentScope != scope || account.workspaceLocked)
+                        .accessibilityIdentifier("tutor-provider")
+                } footer: {
+                    if provider == .apple {
+                        Text("仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。")
+                        if let reason = OnDeviceTutor.status().errorDescription { Text(verbatim: reason) }
+                    }
+                }
+                if provider == .custom && admin {
                     Section {
                         Label("管理员默认模型", systemImage: "checkmark.shield")
                         Text("管理员登录后，助教和画板命名自动使用服务器现有模型。密钥不会发送到设备。")
                     }
-                } else {
+                } else if provider == .custom {
                     connection
                     if !models.isEmpty {
                         Section("选择模型") {
@@ -92,23 +112,31 @@ struct TutorModelSettings: View {
             }
         }
         .task {
-            guard !admin, !account.workspaceLocked else { return }
+            guard !account.workspaceLocked else { return }
             scope = currentScope
-            do {
-                if let profile = try TutorVault.read(scope) {
-                    endpoint = profile.base.absoluteString
-                    originalAddress = endpoint
-                    saved = true
-                    brief = profile.briefModel ?? ""
-                    models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
-                    selectedAssistant = profile.assistant
-                    selectedNaming = profile.naming
-                }
-            } catch { errorText = error.localizedDescription }
+            provider = TutorModelChoice.read(scope)
+            loadCustomProfile()
         }
         .onDisappear { discovery?.cancel(); secret = "" }
+        .onChange(of: account.workspaceLocked) { _, locked in if locked { discovery?.cancel(); dismiss() } }
         .onChange(of: account.generation) { _, _ in discovery?.cancel(); secret = ""; dismiss() }
         .onChange(of: currentScope) { _, _ in discovery?.cancel(); secret = ""; dismiss() }
+    }
+
+    private func loadCustomProfile() {
+        guard provider == .custom, !loadedCustom, !admin, !account.workspaceLocked, scope == currentScope else { return }
+        loadedCustom = true
+        do {
+            if let profile = try TutorVault.read(scope) {
+                endpoint = profile.base.absoluteString
+                originalAddress = endpoint
+                saved = true
+                brief = profile.briefModel ?? ""
+                models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
+                selectedAssistant = profile.assistant
+                selectedNaming = profile.naming
+            }
+        } catch { errorText = error.localizedDescription }
     }
 
     private var connection: some View {

@@ -188,26 +188,74 @@ final class SearchStore {
         return text
     }
 
-    func passages(_ key: String, excluding query: String, recordings: Bool = true) throws -> [Entry] {
-        let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY id DESC", [key])
+    private func isPassage(_ row: Entry, recordings: Bool) -> Bool {
+        row.boundary == nil && (recordings || (row.localRecording != true && row.recording == nil))
+    }
+
+    private func visitPassages(_ row: Entry, visit: (Entry) -> Bool) throws -> Bool {
+        var rest = row.text[...]
+        while !rest.isEmpty {
+            try Task.checkCancellation()
+            let next = rest.prefix(180)
+            rest = rest.dropFirst(next.count)
+            if next.count < 3 { continue }
+            let piece = Entry(text: String(next), label: row.label, point: row.point, block: row.block,
+                              page: row.page, localRecording: row.localRecording,
+                              recording: row.recording, bounds: row.bounds)
+            if !visit(piece) { return false }
+        }
+        return true
+    }
+
+    /// A deterministic bounded sample from the full notebook, independent of the current search.
+    /// This runs once per content revision, not once per keystroke.
+    func passages(_ key: String, recordings: Bool) throws -> [Entry] {
+        let stmt = try statement("SELECT payload FROM parts WHERE book=? ORDER BY fingerprint", [key])
         var result = [Entry]()
+        var seen = UInt64(0)
         try visitRows(stmt) { rows in
-            for row in rows {
-                try Task.checkCancellation()
-                if !recordings && (row.localRecording == true || row.recording != nil) { continue }
-                if BoardSearchIndex.fold(row.text).contains(query) { continue }
-                var rest = row.text[...]
-                while !rest.isEmpty {
-                    let next = rest.prefix(180)
-                    rest = rest.dropFirst(next.count)
-                    if next.count < 3 { continue }
-                    result.append(Entry(text: String(next), label: row.label, point: row.point, block: row.block,
-                                        page: row.page, localRecording: row.localRecording,
-                                        recording: row.recording, bounds: row.bounds))
-                    if result.count == 1024 { return false }
+            for row in rows where isPassage(row, recordings: recordings) {
+                _ = try visitPassages(row) { passage in
+                    seen += 1
+                    if result.count < 1024 { result.append(passage) }
+                    else {
+                        // SplitMix64 supplies a stable pseudo-random draw; retain no corpus beyond the cap.
+                        var value = seen &* 0x9e3779b97f4a7c15
+                        value = (value ^ (value >> 30)) &* 0xbf58476d1ce4e5b9
+                        value = (value ^ (value >> 27)) &* 0x94d049bb133111eb
+                        let index = Int((value ^ (value >> 31)) % seen)
+                        if index < result.count { result[index] = passage }
+                    }
+                    return true
                 }
             }
             return true
+        }
+        return result
+    }
+
+    /// The existing persistent gram index discovers lexical candidates even outside the sample.
+    /// Cap each term's contribution and stop before inflating the model/FTS memory budget.
+    func relatedCandidates(_ key: String, query: String, recordings: Bool) throws -> [Entry] {
+        let exact = BoardSearchIndex.fold(query)
+        var seen = Set<String>()
+        let terms = SemanticSearch.terms(query).filter { $0 != exact && seen.insert($0).inserted }.prefix(6)
+        var result = [Entry]()
+        for term in terms {
+            var matches = 0
+            try candidates(key, query: term, fuzzy: false) { rows in
+                for row in rows where isPassage(row, recordings: recordings) {
+                    if try !visitPassages(row, visit: { passage in
+                        let body = BoardSearchIndex.fold(passage.text)
+                        if body.contains(term), !body.contains(exact), !result.contains(passage) {
+                            result.append(passage)
+                            matches += 1
+                        }
+                        return matches < 16
+                    }) { return false }
+                }
+                return true
+            }
         }
         return result
     }
