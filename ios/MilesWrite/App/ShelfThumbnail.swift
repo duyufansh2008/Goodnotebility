@@ -126,7 +126,32 @@ enum ShelfCheckpoint {
         let pages: NotePages?
     }
 
+    /// The normal shelf accepts large trusted notebooks. For an external file
+    /// check the serialized page count *before* synthesised array decoding.
+    private struct PortableHeader: Decodable {
+        let value: Header
+        enum Keys: String, CodingKey { case version, strokes, zoom, center, baseline, assets, pages }
+        enum PageKeys: String, CodingKey { case sheets }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            let version = try c.decode(Int.self, forKey: .version)
+            guard [2, 4].contains(version), !c.contains(.baseline), !c.contains(.assets),
+                  c.contains(.pages) == (version == 4) else { throw DocumentError.unsupported }
+            if version == 4 {
+                let p = try c.nestedContainer(keyedBy: PageKeys.self, forKey: .pages)
+                let sheets = try p.nestedUnkeyedContainer(forKey: .sheets)
+                guard let count = sheets.count, (1...512).contains(count) else { throw DocumentError.unsupported }
+            }
+            value = Header(version: version, strokes: try c.decode(Data.self, forKey: .strokes),
+                           zoom: try c.decode(CGFloat.self, forKey: .zoom),
+                           center: try c.decode(CGPoint.self, forKey: .center), baseline: nil,
+                           pages: try c.decodeIfPresent(NotePages.self, forKey: .pages))
+        }
+    }
+
     private static let viewportKey = CodingUserInfoKey(rawValue: "shelf.viewport")!
+
+    private static let portableKey = CodingUserInfoKey(rawValue: "preview.portable")!
 
     private struct Content: Decodable {
         let paper: Paper?
@@ -137,21 +162,40 @@ enum ShelfCheckpoint {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Fields.self)
             paper = try c.decodeIfPresent(Paper.self, forKey: .paper)
+            let portable = decoder.userInfo[ShelfCheckpoint.portableKey] as? Bool == true
+            guard !portable || !c.contains(.assets) else { throw DocumentError.unsupported }
             assets = try c.decodeIfPresent([String: String].self, forKey: .assets)
             guard let viewport = decoder.userInfo[ShelfCheckpoint.viewportKey] as? CGRect,
                   c.contains(.blocks) else { return }
             var list = try c.nestedUnkeyedContainer(forKey: .blocks)
-            guard let count = list.count, count <= 10_000 else { throw CocoaError(.fileReadCorruptFile) }
-            while !list.isAtEnd && objects.count < 12 {
+            guard let count = list.count, count <= (portable ? 512 : 10_000) else { throw CocoaError(.fileReadCorruptFile) }
+            while !list.isAtEnd && (portable || objects.count < 12) {
                 try Task.checkCancellation()
-                if let b = try Self.object(list.superDecoder(), in: viewport) { objects.append(b) }
+                if let b = try Self.object(list.superDecoder(), in: viewport, portable: portable) {
+                    guard !portable || objects.count < 12 else { throw DocumentError.unsupported }
+                    objects.append(b)
+                }
             }
         }
 
         enum Keys: String, CodingKey { case kind, id, frame, rotation, text, color, size, rows, data, page, mode, pageInk, pdfSizes, thumbnail, recording }
-        private static func object(_ decoder: Decoder, in world: CGRect) throws -> BoardBlock? {
+        private static func object(_ decoder: Decoder, in world: CGRect, portable: Bool) throws -> BoardBlock? {
             let c = try decoder.container(keyedBy: Keys.self)
             let kind = try c.decode(BlockKind.self, forKey: .kind)
+            if portable && (c.contains(.recording) || (kind != .text && kind != .sheet)) {
+                // Do not read attachment data or recording metadata. Don't reveal writing
+                // beneath a skipped object: refuse the preview if it could cover the excerpt.
+                // Multi-page PDF strips can extend beyond the stored frame.
+                guard kind != .pdf || !c.contains(.pdfSizes) else { throw DocumentError.unsupported }
+                let box = try c.decode(CGRect.self, forKey: .frame)
+                let angle = try c.decode(CGFloat.self, forKey: .rotation)
+                guard !box.isNull, !box.isInfinite, box.midX.isFinite, box.midY.isFinite,
+                      box.width > 0, box.height > 0, angle.isFinite else { throw DocumentError.invalid }
+                let centered = CGRect(x: -box.width / 2, y: -box.height / 2, width: box.width, height: box.height)
+                let bounds = centered.applying(.init(rotationAngle: angle)).offsetBy(dx: box.midX, dy: box.midY)
+                guard !world.intersects(bounds) else { throw DocumentError.unsupported }
+                return nil
+            }
             guard [.image, .text, .sheet, .pdf, .video, .word, .presentation].contains(kind),
                   !c.contains(.recording) else { return nil }
             var b = BoardBlock(id: try c.decode(String.self, forKey: .id), kind: kind,
@@ -175,10 +219,16 @@ enum ShelfCheckpoint {
                 // Use the normal table geometry for small sheets. Never flatten a
                 // large table into a handful of misleadingly enlarged cells.
                 var rows = try c.nestedUnkeyedContainer(forKey: .rows)
-                guard let lineCount = rows.count, lineCount <= 12 else { return nil }
+                guard let lineCount = rows.count, lineCount <= 12 else {
+                    if portable { throw DocumentError.unsupported }
+                    return nil
+                }
                 while !rows.isAtEnd {
                     var cells = try rows.nestedUnkeyedContainer()
-                    guard let columnCount = cells.count, columnCount <= 8 else { return nil }
+                    guard let columnCount = cells.count, columnCount <= 8 else {
+                        if portable { throw DocumentError.unsupported }
+                        return nil
+                    }
                     var row: [String] = []
                     while !cells.isAtEnd {
                         row.append(String(try cells.decode(String.self).prefix(48)))
@@ -202,7 +252,7 @@ enum ShelfCheckpoint {
 
     // Open a specific, non-symlink inode and enforce the byte budget even if
     // a concurrent writer swaps the file between the stat and the read.
-    private static func read(_ url: URL, bytes: UInt64, limit: Int) throws -> Data {
+    private static func read(_ url: URL, bytes: UInt64, limit: Int, localOnly: Bool = false) throws -> Data {
         guard bytes > 0, bytes <= UInt64(limit) else { throw CocoaError(.fileReadTooLarge) }
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
@@ -210,6 +260,7 @@ enum ShelfCheckpoint {
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              (!localOnly || (info.st_flags & UInt32(SF_DATALESS)) == 0),
               info.st_size == Int64(bytes),
               let data = try handle.read(upToCount: Int(bytes) + 1), data.count == Int(bytes) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -240,6 +291,62 @@ enum ShelfCheckpoint {
                 zoom = delta.zoom
             }
         }
+        return try render(base, drawings: drawings, zoom: zoom, center: center, data: data,
+                          dark: dark, localAssetFolder: store.assetFolder)
+    }
+
+    /// Portable archive only. No BoardStore.load, journal replay, asset folder,
+    /// model calls, or full backup decode. This branch never runs on shelf scroll.
+    static func portableCover(_ url: URL) throws -> Data {
+        guard url.isFileURL, url.pathExtension.lowercased() == "mwpk" else { throw DocumentError.unsupported }
+        let limit = 8 * 1024 * 1024
+        func localSize(_ source: URL) throws -> UInt64 {
+            var info = stat()
+            guard lstat(source.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                  (info.st_flags & UInt32(SF_DATALESS)) == 0 else { throw DocumentError.unsupported }
+            guard info.st_size > 0, info.st_size <= Int64(limit) else { throw CocoaError(.fileReadTooLarge) }
+            return UInt64(info.st_size)
+        }
+        _ = try localSize(url) // Do not request materialization of an offline file.
+        var coordination: NSError?
+        var outcome: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordination) { source in
+            outcome = Result { try read(source, bytes: localSize(source), limit: limit, localOnly: true) }
+        }
+        if let coordination { throw coordination }
+        guard let outcome else { throw DocumentError.invalid }
+        let bytes = try outcome.get()
+        try Task.checkCancellation()
+        // Only the app's native binary plist. Bound the serialized object count as
+        // well as the bytes before invoking the Foundation/PencilKit decoders.
+        guard bytes.count >= 40, bytes.starts(with: Data("bplist00".utf8)) else { throw DocumentError.invalid }
+        let trailer = bytes.suffix(32)
+        let count = trailer.dropFirst(8).prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        guard (1...65_536).contains(count) else { throw DocumentError.unsupported }
+        let base = try PropertyListDecoder().decode(PortableHeader.self, from: bytes).value
+        guard base.strokes.count <= 1_048_576 else {
+            throw DocumentError.unsupported
+        }
+        let drawing = try PKDrawing(data: base.strokes)
+        let strokes = drawing.strokes
+        guard strokes.count <= 2_048 else { throw DocumentError.unsupported }
+        var remaining = 64_000
+        for stroke in strokes {
+            try Task.checkCancellation()
+            guard stroke.path.count <= remaining else { throw DocumentError.unsupported }
+            remaining -= stroke.path.count
+        }
+        guard let image = try render(base, drawings: [drawing], zoom: base.zoom, center: base.center,
+                                     data: bytes, dark: false, localAssetFolder: nil),
+              let png = image.pngData() else { throw DocumentError.unsupported }
+        return png
+    }
+
+    private static func render(_ base: Header, drawings: [PKDrawing], zoom: CGFloat, center: CGPoint,
+                               data: Data, dark: Bool, localAssetFolder: URL?) throws -> UIImage? {
+        let decoder = PropertyListDecoder()
+        let portable = localAssetFolder == nil
+        decoder.userInfo[portableKey] = portable
         try Task.checkCancellation()
         guard base.pages?.valid != false, (base.pages != nil) == (base.version >= 4),
               Board.magnification.contains(zoom),
@@ -248,7 +355,7 @@ enum ShelfCheckpoint {
                                                       width: 960 / zoom, height: 640 / zoom)
         decoder.userInfo[viewportKey] = world
         let content = try decoder.decode(Content.self, from: data)
-        let pixels = Documents.fit(world.size, in: CGSize(width: 432, height: 336))
+        let pixels = Documents.fit(world.size, in: portable ? CGSize(width: 768, height: 1086) : CGSize(width: 432, height: 336))
         let scale = pixels.width / world.width
         let paper = content.paper ?? .plain
         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
@@ -329,7 +436,9 @@ enum ShelfCheckpoint {
                 case .pdf where pdfsLeft > 0:
                     pdfsLeft -= 1
                     let shared = content.assets?[b.id]
-                    let bytes = b.data ?? shared.flatMap { try? BoardStore.readShared(store.assetFolder, key: $0, limit: mediaLimit) }
+                    let bytes = b.data ?? localAssetFolder.flatMap { folder in
+                        shared.flatMap { try? BoardStore.readShared(folder, key: $0, limit: mediaLimit) }
+                    }
                     guard let bytes, bytes.count <= mediaLimit, let pdf = try? Documents.extractionPDF(bytes) else { continue }
                     let leaves: [PDFPageStrip.Page] = b.pdfSizes == nil ? [(b.page, b.frame)] :
                         PDFPageStrip(b).visible(in: world.applying(b.worldToPDF))

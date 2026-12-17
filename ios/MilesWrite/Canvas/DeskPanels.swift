@@ -90,6 +90,11 @@ extension WritingDesk {
             BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
                 completeFileBackup(url, restore: restore, pickerID: pickerID)
             }.ignoresSafeArea()
+        case .previewBackup:
+            if !account.workspaceLocked, library.current.id == book.id {
+                BackupPreviewPanel { panel = nil }
+                    .onChange(of: account.generation) { _, _ in panel = nil }
+            }
         case .restoreLegacyBackup:
             let pickerID = backupPickerID
             BoardFilePicker(types: [UTType(filenameExtension: "mileswrite") ?? .data], asCopy: true) { url in
