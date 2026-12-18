@@ -520,6 +520,7 @@ struct NativeRichEditor: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var canvasChange: ((UITextView) -> Void)?
         var canvasEnd: (() -> Void)?
+        var canvasDismiss: (() -> Void)?
         var canvasSelection: (() -> Void)?
         var source: Binding<String>
         private weak var editor: UITextView?
@@ -593,7 +594,11 @@ struct NativeRichEditor: UIViewRepresentable {
             guard let view = editor, view.markedTextRange == nil else { return }
             if button.tag == 0 { view.undoManager?.undo(); return }
             if button.tag == 1 { view.undoManager?.redo(); return }
-            guard let command = RichSelection(rawValue: button.tag - 2) else { view.resignFirstResponder(); return }
+            guard let command = RichSelection(rawValue: button.tag - 2) else {
+                if let canvasDismiss { canvasDismiss() }
+                else { view.resignFirstResponder() }
+                return
+            }
             guard let change = command.edit(in: view.text, selected: view.selectedRange),
                   view.text.utf16.count - change.range.length + change.text.utf16.count <= 16_000,
                   let start = view.position(from: view.beginningOfDocument, offset: change.range.location),

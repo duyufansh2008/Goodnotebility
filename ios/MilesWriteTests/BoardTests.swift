@@ -1028,6 +1028,9 @@ final class BoardTests: XCTestCase {
         board.beginCanvasText(at: p)
         let input = try editor()
         XCTAssertTrue(input.isFirstResponder)
+        XCTAssertFalse(board.canvas.canBecomeFirstResponder)
+        board.viewDidAppear(false)
+        XCTAssertTrue(input.isFirstResponder)
         type("第一行", into: input)
         board.save() // a synchronous navigation/save checkpoint need not dismiss the keyboard
         let first = try XCTUnwrap(store.load().blocks.first)

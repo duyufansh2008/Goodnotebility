@@ -53,6 +53,15 @@ final class CanvasInkControlState {
     }
 }
 
+// PencilKit can request first responder after a tap has already installed
+// its sibling text editor. Give the current editor exclusive keyboard focus.
+@MainActor private final class DeskInkCanvas: PKCanvasView {
+    weak var textEditor: UITextView?
+    override var canBecomeFirstResponder: Bool {
+        textEditor == nil && super.canBecomeFirstResponder
+    }
+}
+
 @MainActor
 final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     enum Status: String {
@@ -74,7 +83,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var backgroundSave = UIBackgroundTaskIdentifier.invalid
     private var history = CanvasController.makeHistory()
     override var undoManager: UndoManager? { history }
-    let canvas = PKCanvasView()
+    private let nativeCanvas = DeskInkCanvas()
+    var canvas: PKCanvasView { nativeCanvas }
     let trace = PencilTrace()
     let cursor = PencilCursor()
     let meter = FrameMonitor()
@@ -3084,6 +3094,7 @@ private struct CanvasTextPromotion {
     var editorInk = UIColor.black
     var keyboardPadding: CGFloat = 0
     var revealPending = false
+    var mayRestoreInitialFocus = false
     var lastSelection: NSRange?
     var seedSourceOverflows = false
     var usesSeedEditor = true
@@ -3162,8 +3173,14 @@ extension CanvasController {
             s.seedMinimumHeight = ceil(UIFont.systemFont(ofSize: block.size).lineHeight) + 12
         }
         s.rich.mount(input)
+        s.mayRestoreInitialFocus = !existing && instrument == .text
+        s.rich.canvasDismiss = { [weak self, weak s] in
+            guard let self, let s, self.inlineText === s else { return }
+            self.finishCanvasText()
+        }
         s.rich.canvasChange = { [weak self, weak s] _ in
             guard let self, let s, self.inlineText === s else { return }
+            s.mayRestoreInitialFocus = false
             self.updateCanvasText(s)
         }
         s.rich.canvasSelection = { [weak self, weak s] in
@@ -3173,10 +3190,30 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
-            self.finishCanvasText()
+            // An opening tap may end editing before the first key event.
+            // Reclaim once, after the original responder change has settled.
+            // Explicit dismissal, tool changes and navigation close the
+            // session synchronously and invalidate this callback.
+            guard s.mayRestoreInitialFocus, !s.editor.hasText, s.editor.markedTextRange == nil else {
+                self.finishCanvasText()
+                return
+            }
+            s.mayRestoreInitialFocus = false
+            DispatchQueue.main.async { [weak self, weak s] in
+                guard let self, let s, self.inlineText === s else { return }
+                guard self.ready, self.instrument == .text, let window = self.viewIfLoaded?.window,
+                      window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
+                      self.presentedViewController == nil, s.editor.window === window,
+                      s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
+                    self.finishCanvasText()
+                    return
+                }
+                self.revealCanvasCaret()
+            }
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
         inlineText = s
+        nativeCanvas.textEditor = input
         typingOnCanvas = true
         view.addSubview(input)
         positionObjects()
@@ -3189,6 +3226,8 @@ extension CanvasController {
         }
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
         view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardShown),
+            name: UIResponder.keyboardDidShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
             name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         revealCanvasCaret()
@@ -3323,11 +3362,13 @@ extension CanvasController {
         let after: BoardBlock? = cancel || !s.hasChanges ? s.original : (s.draft.text.isEmpty ? nil : s.draft)
         inlineText = nil // clear before resignFirstResponder calls its delegate
         s.checkpoint?.cancel()
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         view.keyboardLayoutGuide.followsUndockedKeyboard = false
         s.editor.delegate = nil
         s.editor.resignFirstResponder()
         s.editor.removeFromSuperview()
+        nativeCanvas.textEditor = nil
         typingOnCanvas = false
         if blocks.first(where: { $0.id == s.seed.id }) != after {
             applyCanvasTypingBlock(after, session: s)
@@ -3446,6 +3487,10 @@ extension CanvasController {
         let below = offset(top: max(viewport.minY, keyboard.maxY), bottom: viewport.maxY)
         if let above, let below { return abs(above) <= abs(below) ? above : below }
         return above ?? below ?? ordinary
+    }
+
+    @objc private func typingKeyboardShown() {
+        if let s = inlineText, s.editor.isFirstResponder { s.mayRestoreInitialFocus = false }
     }
 
     @objc private func typingKeyboardChanged(_ note: Notification) {
