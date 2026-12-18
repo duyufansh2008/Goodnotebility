@@ -1,0 +1,167 @@
+"""Run with python3 ios/ci/test_sim_products.py. Fake tools, no Apple SDK or simulator."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+import sim_products as products
+
+SHA = "1" * 40
+UDID = "12345678-1234-1234-1234-123456789abc"
+FAKE = r'''
+import json, os, plistlib, sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+def val(flag):
+    return args[args.index(flag)+1]
+with open(os.environ["RECORD"], "a") as f:
+    print(json.dumps([name] + args), file=f)
+if name == "git" and args == ["rev-parse", "HEAD"]:
+    print("1"*40)
+elif name == "git":
+    assert args[:3] == ["diff", "--quiet", "HEAD"]
+elif name == "xcrun" and args[0] == "--sdk":
+    print("24A123")
+elif name == "xcrun":
+    print(json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0":
+        [{"udid":"12345678-1234-1234-1234-123456789abc","name":"private-shard",
+          "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"}]}}))
+elif args == ["-version"]:
+    print("Xcode 27.1\nBuild version " + os.environ.get("XCB", "18B1"))
+elif "-resolvePackageDependencies" in args:
+    lock = Path(val("-project")) / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    if not lock.exists():
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps({"version":3,"pins":[{"identity":"fixture","state":{"revision":"2"*40}}]}))
+elif "build-for-testing" in args:
+    assert "-onlyUsePackageVersionsFromResolvedFile" in args and "-jobs" not in args
+    assert val("-destination") == "generic/platform=iOS Simulator"
+    products = Path(val("-derivedDataPath")) / "Build/Products"
+    base = products / "Debug-iphonesimulator"
+    testables = []
+    for name, app in [("MilesWriteTests","MilesWrite.app"),("MilesWriteUITests","MilesWriteUITests-Runner.app")]:
+        bundle = base / app / "PlugIns" / (name+".xctest")
+        bundle.mkdir(parents=True)
+        binary = bundle/name
+        binary.write_bytes(b"fixture")
+        binary.chmod(0o755)
+        (bundle/"Alias").symlink_to(name)
+        testables.append({"BlueprintName":name, "TestHostPath":"__TESTROOT__/Debug-iphonesimulator/"+app,
+                    "TestBundlePath":"__TESTHOST__/PlugIns/"+name+".xctest",
+                    "DependentProductPaths":["__TESTROOT__/Debug-iphonesimulator/"+app]})
+    (products/"fixture.xctestrun").write_bytes(plistlib.dumps({"TestConfigurations":[{"TestTargets":testables}]}))
+    (base/"unrelated.txt").write_text("not a product")
+elif args[0] == "test-without-building":
+    plan = Path(val("-xctestrun"))
+    assert plan.is_file() and "-project" not in args and "-scheme" not in args
+    assert val("-parallel-testing-enabled") == "NO"
+    for name, app in [("MilesWriteTests","MilesWrite.app"),("MilesWriteUITests","MilesWriteUITests-Runner.app")]:
+        binary = plan.parent/"Debug-iphonesimulator"/app/"PlugIns"/(name+".xctest")/"Alias"
+        assert binary.is_symlink() and os.access(binary, os.X_OK)
+    assert os.environ["TEST_RUNNER_MILESWRITE_PREVIEWS"] == "0"
+    Path(val("-resultBundlePath")).mkdir()
+else:
+    raise AssertionError(args)
+'''
+
+
+class ProductsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.script = self.root / "ios/ci/sim_products.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(products.__file__, self.script)
+        self.record = self.root / "commands"
+        self.art = self.root / "producer"
+        self.env = {"HOME": str(self.root), "PATH": str(self.bin) + ":" + os.defpath,
+                    "RECORD": str(self.record), "MILES_PACKAGE_CACHE_PATH": str(self.root / "package cache")}
+        for command in ("git", "xcodebuild", "xcrun"):
+            tool = self.bin / command
+            tool.write_text("#!" + sys.executable + "\n" + FAKE)
+            tool.chmod(0o755)
+
+    def invoke(self, mode, *args, sha=SHA, ok=True):
+        proc = subprocess.run([sys.executable, str(self.script), mode, "--sha", sha, "--artifact",
+                               str(self.art), *map(str, args)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
+
+    def consume(self, *args, **kwargs):
+        checksum = kwargs.pop("digest", products.digest(self.art / "products.tar"))
+        result = kwargs.pop("result", self.root / "fresh" / "run.xcresult")
+        self.invoke("test", "--device", UDID, "--digest", checksum, "--result", result, *args, **kwargs)
+
+    def commands(self):
+        return [json.loads(line) for line in self.record.read_text().splitlines()] if self.record.exists() else []
+
+    def test_build_and_relocated_runs_without_build(self):
+        self.invoke("build")
+        with tarfile.open(self.art / "products.tar") as archive:
+            self.assertFalse(any("unrelated" in n or "DerivedData" in n for n in archive.getnames()))
+        # Different checkout path, no producer DerivedData, cache or package lock.
+        new = self.root / "consumer"
+        self.art.rename(new)
+        self.art = new
+        self.script = self.root / "other checkout/ios/ci/sim_products.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(products.__file__, self.script)
+        self.consume("--only", "MilesWriteTests", "--skip", "MilesWriteTests/SearchTests/testLive")
+        self.consume("--only", "MilesWriteUITests", result=self.root / "ui" / "run.xcresult")
+        commands = self.commands()
+        self.assertEqual(sum("build-for-testing" in c for c in commands), 1)
+        self.assertEqual(sum("test-without-building" in c for c in commands), 2)
+        self.assertEqual(sum("-packageCachePath" in c for c in commands), 2)
+        runs = [c for c in commands if "test-without-building" in c]
+        self.assertIn("-only-testing:MilesWriteTests", runs[0])
+        self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLive", runs[0])
+        self.assertIn("-only-testing:MilesWriteUITests", runs[1])
+
+    def test_reject_mismatched_xcode_sha_and_lock(self):
+        self.invoke("build")
+        self.consume(digest="0" * 64, ok=False)
+        self.consume(sha="3" * 40, ok=False)
+        self.env["XCB"] = "Different"
+        self.consume(ok=False)
+        del self.env["XCB"]
+        lock = self.root/"ios/MilesWrite.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        lock.write_text(lock.read_text().replace("2" * 40, "3" * 40))
+        self.consume(ok=False)
+        self.assertFalse(any("test-without-building" in c for c in self.commands()))
+
+    def test_invalid_jobs_and_selector(self):
+        self.invoke("build", "--jobs", "9999", ok=False)
+        self.invoke("build")
+        self.consume("--only", "OtherTarget/OtherTest", ok=False)
+        self.assertFalse(any("test-without-building" in c for c in self.commands()))
+
+    def test_archive_rejects_paths_types_and_unexpected_products(self):
+        for name, kind, link in [("../outside", tarfile.REGTYPE, ""),
+              ("Debug-iphonesimulator/MilesWrite.app/secret.p12", tarfile.REGTYPE, ""),
+              ("Debug-iphonesimulator/MilesWrite.app/bad", tarfile.SYMTYPE, "../../../outside"),
+              ("MilesWrite.xctestrun", tarfile.LNKTYPE, "/tmp/file"),
+              ("derived/Logs/log.txt", tarfile.REGTYPE, "")]:
+            with self.subTest(name=name):
+                archive = self.root / "bad.tar"
+                dest = self.root / "unpacked"
+                dest.mkdir(exist_ok=True)
+                with tarfile.open(archive, "w:") as tar:
+                    member = tarfile.TarInfo(name)
+                    member.type, member.linkname = kind, link
+                    tar.addfile(member, io.BytesIO(b""))
+                with self.assertRaises(ValueError):
+                    products.unpack(archive, dest)
+                self.assertFalse((self.root / "outside").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
