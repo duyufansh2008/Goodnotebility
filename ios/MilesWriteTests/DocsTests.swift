@@ -204,6 +204,31 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try Documents.delimited(Data(String(repeating: ",", count: 12).utf8), separator: ","))
     }
 
+    func testDeskFilePickerKeepsOnlyFirstCallbackFromCurrentPicker() {
+        let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 8)
+        var current = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let expired = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let file = URL(fileURLWithPath: "/tmp/lesson.pdf")
+        let id = current.id
+        XCTAssertFalse(current.receive(file, id: expired.id))
+        XCTAssertNil(current.url)
+        XCTAssertTrue(current.receive(file, id: id))
+        XCTAssertFalse(current.receive(nil, id: id))
+        XCTAssertEqual(current.url, file)
+        XCTAssertTrue(current.ownsDestination(context, canvas: "editor-1"))
+        XCTAssertFalse(current.ownsDestination(context, canvas: "reloaded-editor"))
+        XCTAssertFalse(current.ownsDestination(NotebookBackupTicket(book: context.book, workspace: "other", generation: 8),
+                                               canvas: "editor-1"))
+        XCTAssertFalse(current.ownsDestination(NotebookBackupTicket(book: UUID(), workspace: context.workspace, generation: 8),
+                                               canvas: "editor-1"))
+
+        var cancelled = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let cancelledID = cancelled.id
+        XCTAssertTrue(cancelled.receive(nil, id: cancelledID))
+        XCTAssertFalse(cancelled.receive(file, id: cancelledID))
+        XCTAssertNil(cancelled.url)
+    }
+
     func testCoordinatedSnapshotIsIndependentAndCleanupCannotRemoveSource() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

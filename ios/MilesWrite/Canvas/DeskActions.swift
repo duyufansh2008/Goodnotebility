@@ -482,16 +482,73 @@ extension WritingDesk {
         }
     }
 
-    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false) {
+    func beginDeskFileImport() {
+        guard panel == nil, fileImportSelection == nil, !busy, !showLibrary,
+              library.current.id == book.id, library.current.directory == book.directory,
+              !account.workspaceLocked else { return }
+        filesOpen = false
+        fileImportSelection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID)
+        panel = .importFile
+    }
+
+    func cancelDeskFileImport() {
+        if let url = fileImportSelection?.url { discardPickedCopy(url) }
+        fileImportSelection = nil
+    }
+
+    func finishDeskFileImport() {
+        guard let selection = fileImportSelection else { return }
+        fileImportSelection = nil
+        guard let url = selection.url else { return } // Cancellation is not an import error.
+        guard isCurrentImportDestination(selection) else {
+            discardPickedCopy(url)
+            return
+        }
+        guard !busy, selection.context == backupContext, url.isFileURL else {
+            discardPickedCopy(url)
+            showFileImportRetry()
+            return
+        }
+        load(url, importedCopy: true, picker: selection)
+    }
+
+    private func isCurrentImportDestination(_ picker: DeskFileImportSelection) -> Bool {
+        !showLibrary && !account.workspaceLocked && library.current.directory == book.directory &&
+            picker.ownsDestination(backupContext, canvas: library.canvasID)
+    }
+
+    private func canFinishFileImport(_ picker: DeskFileImportSelection?, context: NotebookBackupTicket) -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let picker {
+            guard isCurrentImportDestination(picker) else { return false }
+            guard context == backupContext else {
+                showFileImportRetry()
+                return false
+            }
+            return true
+        }
+        return context == backupContext && !account.workspaceLocked
+    }
+
+    private func showFileImportRetry() {
+        board.issue = String(localized: "这次导入未完成。请在当前笔记重新选择文件。")
+    }
+
+    private func discardPickedCopy(_ url: URL) {
+        guard url.isFileURL,
+              url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
+              picker: DeskFileImportSelection? = nil) {
         guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         busy = true
         let context = backupContext
         Task {
             defer {
                 busy = false
-                if importedCopy && url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") {
-                    try? FileManager.default.removeItem(at: url)
-                }
+                if importedCopy { discardPickedCopy(url) }
             }
             do {
                 let ext = url.pathExtension.lowercased()
@@ -513,7 +570,7 @@ extension WritingDesk {
                         try Task.checkCancellation()
                         return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
                     }
-                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    guard canFinishFileImport(picker, context: context) else { return }
                     if legacyBackupOnly && (!board.ready || board.inkBusy || board.voice.locked) { return }
                     let name = url.deletingPathExtension().lastPathComponent
                     if legacy {
@@ -524,11 +581,12 @@ extension WritingDesk {
                     }
                 } else {
                     let file = try await Documents.load(url, ownedTemporaryCopy: importedCopy)
-                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    guard canFinishFileImport(picker, context: context) else { return }
+                    if picker != nil && !board.ready { showFileImportRetry(); return }
                     try stageDocument(file)
                 }
             } catch {
-                if context == backupContext, !account.workspaceLocked {
+                if canFinishFileImport(picker, context: context) {
                     board.issue = error.localizedDescription
                 }
             }

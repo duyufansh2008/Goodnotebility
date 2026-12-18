@@ -533,7 +533,18 @@ extension WritingDesk {
                         copy.center(at: CGPoint(x: board.visible.minX + p.x / board.canvas.zoomScale,
                                                 y: board.visible.minY + p.y / board.canvas.zoomScale))
                     }
+                    if copy.kind == .pdf {
+                        guard !account.workspaceLocked, library.current.id == book.id,
+                              library.current.directory == book.directory else { return }
+                    }
                     board.apply(copy, centerNew: placementPoint == nil)
+                    if copy.kind == .pdf && !board.blocks.contains(where: { $0.id == copy.id }) {
+                        // apply can decline while PencilKit is settling. Keep the ready-to-place PDF.
+                        if board.issue == nil {
+                            board.issue = String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
+                        }
+                        return
+                    }
                     self.staged = nil
                 }.frame(minHeight: 44)
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()

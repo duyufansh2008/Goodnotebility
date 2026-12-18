@@ -210,6 +210,32 @@ enum DeskPanel: String, Identifiable {
     var id: String { rawValue }
 }
 
+// A Files picker may complete while its sheet is still animating away.
+// Remember a single result for the exact editor that opened that picker.
+struct DeskFileImportSelection {
+    let id = UUID()
+    let context: NotebookBackupTicket
+    let canvas: String
+    private(set) var url: URL?
+    private var completed = false
+
+    init(context: NotebookBackupTicket, canvas: String) {
+        self.context = context
+        self.canvas = canvas
+    }
+
+    func ownsDestination(_ current: NotebookBackupTicket, canvas: String) -> Bool {
+        self.canvas == canvas && context.workspace == current.workspace && context.book == current.book
+    }
+
+    mutating func receive(_ url: URL?, id: UUID) -> Bool {
+        guard id == self.id, !completed else { return false }
+        completed = true
+        self.url = url
+        return true
+    }
+}
+
 struct WritingDesk: View {
     @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) private var phase
@@ -280,6 +306,7 @@ struct WritingDesk: View {
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
     @State var importedPDFChoice: BoardBlock?
+    @State var fileImportSelection: DeskFileImportSelection?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -313,7 +340,7 @@ struct WritingDesk: View {
     }
 
     var editorBusy: Bool {
-        showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
+        showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
@@ -396,6 +423,8 @@ struct WritingDesk: View {
                     studyReturn = nil
                     collectedQuestion = nil
                     importedPDFChoice = nil
+                    if staged?.kind == .pdf { staged = nil }
+                    cancelDeskFileImport()
                     importPickerDismissing = false
                     openingFile = nil
                     board.voice.leave()
