@@ -22,6 +22,7 @@ class Github:
         self.run = dict(RUN, id=17, run_attempt=2)
         self.listing = {"total_count": 0, "workflow_runs": []}
         self.jobs = {"total_count": 1, "jobs": copy.deepcopy(JOBS)}
+        self.jobs["jobs"][0].update(run_id=17, run_attempt=2, head_branch=REF, head_sha=C, status="completed")
         self.ref = C
         self.final = self.run
         self.on_info = None
@@ -120,6 +121,50 @@ class LookaheadTests(unittest.TestCase):
             change(self.gh)
             with self.assertRaises(ValueError):
                 self.inspect()
+
+    def test_job_identity_and_status_must_match_the_exact_successful_attempt(self):
+        wrong = dict(run_id=99, head_branch="main", head_sha=A, status="queued")
+        for field, value in wrong.items():
+            for missing in (False, True):
+                with self.subTest(field=field, missing=missing):
+                    self.gh = Github().with_run()
+                    job = self.gh.jobs["jobs"][0]
+                    if missing:
+                        del job[field]
+                    else:
+                        job[field] = value
+                    with self.assertRaises(ValueError):
+                        self.inspect()
+
+    def test_exact_attempt_endpoint_allows_the_documented_job_without_attempt_field(self):
+        self.gh.with_run()
+        job = self.gh.jobs["jobs"][0]
+        del job["run_attempt"]
+        plan = self.inspect()
+        self.assertEqual(plan["preview"], {"state": "review-exact-proof", "run": 17, "attempt": 2})
+        self.assertIn("actions/runs/17/attempts/2/jobs?per_page=100", self.gh.calls)
+        self.assertNotIn("actions/runs/17/jobs?per_page=100", self.gh.calls)
+        # The optional job field cannot compensate for an inconsistent run attempt.
+        self.gh.final = dict(self.gh.run, run_attempt=3)
+        with self.assertRaises(ValueError):
+            self.inspect()
+        self.gh.final = self.gh.run
+        for bad in (1, 3, None, True, "2", 0):
+            with self.subTest(bad=bad):
+                job["run_attempt"] = bad
+                with self.assertRaises(ValueError):
+                    self.inspect()
+
+    def test_last_run_read_cannot_change_repository_workflow_or_head(self):
+        wrong = dict(event="workflow_dispatch", path=".github/workflows/ios.yml",
+                     head_branch="main", head_sha=A,
+                     head_repository={"full_name": "unrelated/repository"})
+        for field, value in wrong.items():
+            with self.subTest(field=field):
+                self.gh = Github().with_run()
+                self.gh.final = dict(self.gh.run, **{field: value})
+                with self.assertRaises(ValueError):
+                    self.inspect()
 
     def test_live_refresh_between_reads_is_not_a_usable_plan(self):
         self.gh.on_info = lambda: self.gh.git.update(tree={"sha": A})
