@@ -502,6 +502,7 @@ struct VoiceShare: UIViewControllerRepresentable {
 }
 
 struct RecordButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var voice: RecordingSession
     let step: CGFloat
     let horizontal: Bool
@@ -516,12 +517,18 @@ struct RecordButton: View {
             Group {
                 if voice.capturing {
                     Image(systemName: "stop.circle.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(.red)
+                } else if voice.preparing {
+                    if reduceMotion {
+                        Image(systemName: "hourglass")
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
                 } else { ToolbarGlyph(name: "mic") }
             }.frame(width: horizontal ? step : 48, height: horizontal ? 48 : step).contentShape(Rectangle())
         }
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio")
-        .accessibilityLabel(voice.capturing ? Text("结束录音") : Text("开始录音"))
+        .accessibilityLabel(buttonLabel)
         .contextMenu {
             if voice.capturing {
                 Button("定位录音卡片") { voice.locateRecording() }
@@ -530,6 +537,11 @@ struct RecordButton: View {
             }
             Button("录音设置") { voice.settings = true }
         }
+    }
+    private var buttonLabel: Text {
+        if voice.capturing { return Text("结束录音") }
+        if voice.preparing { return Text("正在准备录音") }
+        return Text("开始录音")
     }
 }
 

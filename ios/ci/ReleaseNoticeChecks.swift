@@ -27,11 +27,12 @@ func tag(_ name: String, _ draft: Bool = false, _ pre: Bool = false, ipa: Bool =
             "body": body as Any? ?? NSNull(), "author": author, "published_at": published ? "2026-01-01T00:00:00Z" as Any : NSNull()]
 }
 func comparison(_ hashes: [String], count: Int = 3, status: String = "diverged") -> [String: Any] {
-    ["status": status, "ahead_by": count, "total_commits": count, "base_commit": ["sha": initial],
+    ["status": status, "ahead_by": count, "behind_by": status == "ahead" ? 0 : 2, "total_commits": count,
+     "base_commit": ["sha": initial], "merge_base_commit": ["sha": status == "behind" ? target : status == "ahead" ? initial : String(repeating: "e", count: 40)],
      "commits": hashes.map { ["sha": $0] }]
 }
-func pull(_ n: Int, _ sha: String, _ merged: Bool = true) -> [String: Any] {
-    ["number": n, "merge_commit_sha": sha, "merged_at": merged ? "2026-01-01T00:00:00Z" as Any : NSNull()]
+func pull(_ n: Int, _ sha: String, _ merged: Bool = true, base: String = "main", repository: String = ReleaseNoticeFeed.repository) -> [String: Any] {
+    ["number": n, "title": "PR \(n)", "base": ["ref": base, "repo": ["full_name": repository]], "merge_commit_sha": sha, "merged_at": merged ? "2026-01-01T00:00:00Z" as Any : NSNull()]
 }
 func feed(_ pages: [String: Page]) -> ReleaseNoticeFeed {
     ReleaseNoticeFeed { path, accept in
@@ -126,3 +127,83 @@ let none = try await feed([compare+"1": page(comparison([], count: 0, status: "b
     .missingPRs(from: initial, to: provenance)
 precondition(none == 0)
 print("PASS: stable iOS release filtering, publication source proof, cache freshness, paginated exact merge-result accounting, and unknown/limit fallbacks")
+
+let refPath = "/git/ref/heads/main"
+func branch(_ sha: String, name: String = "refs/heads/main") throws -> Page {
+    try page(["ref": name, "object": ["type": "commit", "sha": sha]])
+}
+let installedProof = ReleaseNoticeFeed.Provenance(releaseID: 261, revision: initial, packageDigest: digest)
+let formalDifference = try await feed([:]).missingPRs(from: initial, to: installedProof)
+precondition(formalDifference == 0)
+var mainPages = pages
+mainPages[refPath] = try branch(target)
+mainPages[pulls+"1"] = try page([pull(1, rebased), pull(2, direct, false), pull(3, initial),
+                                 pull(5, target, base: "release-branch")], more: true)
+let sameRelease = feed(mainPages)
+let head = try await sameRelease.mainHead()
+let gap = try await sameRelease.mainGap(from: initial, version: "1.8.4", to: head, knownRelease: installedProof)
+precondition(gap.relation == .diverged && gap.rows.map(\.number) == [4, 1])
+precondition(gap.valid(for: initial) && !gap.valid(for: direct))
+let exact = try await feed([:]).mainGap(from: target, version: "1.8.4", to: head, knownRelease: nil)
+precondition(exact.rows.isEmpty && exact.relation == .identical)
+let encodedGap = try JSONEncoder().encode(gap)
+let previous = try JSONDecoder().decode(ReleaseNoticeFeed.MainGap.self, from: encodedGap)
+precondition(previous.verifiedAt == gap.verifiedAt && previous.rows.map(\.number) == [4, 1])
+
+// A clean manual build needn't have an official release if its SHA is proven on main.
+let forwardPages = try [compare+"1": page(comparison([target], count: 1, status: "ahead")),
+                         pulls+"1": page([pull(11, target), pull(12, direct, false), pull(13, initial)])]
+let forward = try await feed(forwardPages).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: nil)
+precondition(forward.relation == .ahead && forward.rows.map(\.number) == [11])
+await mustFail { try await feed([:]).mainGap(from: "", version: "1.8.4", to: target, knownRelease: installedProof).rows.count }
+await mustFail { try await feed(mainPages).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: nil).rows.count }
+let notThisInstall = ReleaseNoticeFeed.Provenance(releaseID: 1, revision: rebased, packageDigest: digest)
+await mustFail { try await feed(mainPages).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: notThisInstall).rows.count }
+
+var recovered = mainPages
+recovered["/releases/tags/ios-v1.8.4"] = try page(tag("ios-v1.8.4", body: footer(initial)))
+recovered["/commits/ios-v1.8.4"] = Page(data: Data(initial.utf8), more: false)
+let proved = try await feed(recovered).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: nil)
+precondition(proved.rows.map(\.number) == [4, 1])
+let mismatch = try [refPath: branch(target, name: "refs/heads/feature")]
+await mustFail { _ = try await feed(mismatch).mainHead(); return 0 }
+
+var foreign = forwardPages
+foreign[pulls+"1"] = try page([pull(11, target, repository: "other/Goodnotebility")])
+let wrongRepo = foreign
+await mustFail { try await feed(wrongRepo).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: nil).rows.count }
+await mustFail { try await feed(truncatedCommits).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: installedProof).rows.count }
+await mustFail { try await feed(truncatedPulls).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: installedProof).rows.count }
+let limited = ReleaseNoticeFeed { _, _ in throw ReleaseNoticeFeed.Failure.rateLimited(later) }
+await mustFail { try await limited.mainGap(from: initial, version: "1.8.4", to: target, knownRelease: installedProof).rows.count }
+precondition(previous.valid(for: initial) && previous.verifiedAt == gap.verifiedAt)
+print("PASS: independent release/main comparisons, detached official release, clean manual build, pinned head, PR links and preserved cache identity")
+
+precondition(ReleaseNoticeFeed.retryDate(status: 429, retryAfter: "120", remaining: nil, reset: nil, now: verifiedAt) == verifiedAt.addingTimeInterval(120))
+precondition(ReleaseNoticeFeed.retryDate(status: 403, retryAfter: nil, remaining: "0", reset: nil, now: verifiedAt) != nil)
+precondition(ReleaseNoticeFeed.retryDate(status: 403, retryAfter: nil, remaining: "59", reset: nil, now: verifiedAt) == nil)
+precondition(ReleaseNoticeFeed.retryDate(status: 404, retryAfter: nil, remaining: nil, reset: nil, now: verifiedAt) == nil)
+
+let withdrawn = ReleaseNoticeFeed { _, _ in throw ReleaseNoticeFeed.Failure.notFound }
+do {
+    try await withdrawn.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("withdrawn detached publication reused")
+} catch ReleaseNoticeFeed.Failure.untrustedInstallation {}
+do {
+    try await limited.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("rate-limited publication treated as verified")
+} catch ReleaseNoticeFeed.Failure.rateLimited {}
+
+let releaseRecord = try page(tag("ios-v1.8.4", body: footer(initial)))
+let retagged = feed(["/releases/tags/ios-v1.8.4": releaseRecord,
+                     "/commits/ios-v1.8.4": Page(data: Data(direct.utf8), more: false)])
+do {
+    try await retagged.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("the tag points to a different valid SHA; cached history must be cleared")
+} catch ReleaseNoticeFeed.Failure.untrustedInstallation {}
+let damaged = feed(["/releases/tags/ios-v1.8.4": releaseRecord,
+                    "/commits/ios-v1.8.4": Page(data: Data("short/incomplete response".utf8), more: false)])
+do {
+    try await damaged.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("malformed response was accepted as authoritative")
+} catch ReleaseNoticeFeed.Failure.incomplete {}

@@ -7,7 +7,7 @@ import subprocess
 import sys
 from urllib.parse import urlencode
 
-from merge_candidate import WF, api, evidence, identity, oid, preview_ref, require
+from merge_candidate import JOB, WF, api, evidence, identity, oid, preview_ref, require
 
 
 def snapshot(get, repo, number):
@@ -27,6 +27,15 @@ def positive(value):
     return type(value) is int and value > 0
 
 
+def check_run_identity(run, repo, ref, sha):
+    require(run.get("repository", {}).get("full_name") == repo
+            and run.get("head_repository", {}).get("full_name") == repo
+            and run.get("event") == "push" and run.get("path") == ".github/workflows/" + WF
+            and run.get("head_branch") == ref and run.get("head_sha") == sha
+            and positive(run.get("id")) and positive(run.get("run_attempt")),
+            "unexpected preview run identity")
+
+
 def existing(get, candidate):
     repo, number, sha = (candidate[k] for k in ("repository", "pr", "merge"))
     ref = preview_ref(number, sha)
@@ -40,10 +49,7 @@ def existing(get, candidate):
     if count != 1:
         return {"state": "ambiguous-runs"}
     run = rows[0]
-    require(run["repository"]["full_name"] == repo and run["head_repository"]["full_name"] == repo
-            and run["event"] == "push" and run["path"] == ".github/workflows/" + WF
-            and run["head_branch"] == ref and run["head_sha"] == sha
-            and positive(run["id"]) and positive(run["run_attempt"]), "unexpected preview run identity")
+    check_run_identity(run, repo, ref, sha)
     run_id, attempt = run["id"], run["run_attempt"]
     result = {"run": run_id, "attempt": attempt}
     if run["status"] in {"queued", "requested", "pending", "waiting", "in_progress"}:
@@ -53,9 +59,22 @@ def existing(get, candidate):
     require(get(repo, "git/ref/heads/" + ref)["object"]["sha"] == sha,
             "preview ref absent or moved; do not reuse")
     jobs = get(repo, f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
-    require(len(jobs["jobs"]) == jobs["total_count"], "incomplete jobs for preview attempt")
-    evidence(run, ref, sha, jobs["jobs"], repo)
+    rows = jobs.get("jobs")
+    require(isinstance(rows, list) and type(jobs.get("total_count")) is int
+            and len(rows) == jobs["total_count"], "incomplete jobs for preview attempt")
+    matching = [j for j in rows if j.get("name") == JOB]
+    require(len(matching) == 1, "no unique combined simulator job")
+    job = matching[0]
+    # This exact-attempt endpoint binds the attempt even when its job record
+    # omits the optional run_attempt field. An explicitly different value fails.
+    job_attempt = job.get("run_attempt", attempt)
+    require(positive(job.get("run_id")) and job["run_id"] == run_id
+            and positive(job_attempt) and job_attempt == attempt
+            and job.get("head_sha") == sha and job.get("head_branch") == ref
+            and job.get("status") == "completed", "combined job identity or status differs")
+    evidence(run, ref, sha, rows, repo)
     latest = get(repo, f"actions/runs/{run_id}")
+    check_run_identity(latest, repo, ref, sha)
     require(latest["id"] == run_id and latest["run_attempt"] == attempt
             and latest["status"] == "completed" and latest["conclusion"] == "success",
             "preview changed during inspection")
@@ -97,5 +116,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

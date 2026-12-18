@@ -1,14 +1,17 @@
 import Foundation
 
 /// Only GitHub's public release/merge metadata. Never include user identity or notebook contents.
-struct ReleaseNoticeFeed {
+struct ReleaseNoticeFeed: Sendable {
     static let root = "https://api.github.com/repos/duyufansh2008/Goodnotebility"
     static let site = "https://github.com/duyufansh2008/Goodnotebility"
     struct Page { let data: Data; let more: Bool }
-    typealias Fetch = (_ path: String, _ accept: String) async throws -> Page
+    typealias Fetch = @Sendable (_ path: String, _ accept: String) async throws -> Page
+    static let repository = "duyufansh2008/Goodnotebility"
     let get: Fetch
+    private let ledger = Ledger()
+    init(get: @escaping Fetch) { self.get = get }
     static let json = "application/vnd.github+json"
-    enum Failure: Error { case incomplete, rateLimited(Date) }
+    enum Failure: Error { case incomplete, notFound, untrustedInstallation, rateLimited(Date) }
     struct Provenance: Codable, Equatable {
         let releaseID: Int, revision: String, packageDigest: String
         var isValid: Bool { releaseID > 0 && ReleaseNoticeFeed.isSHA(revision) && ReleaseNoticeFeed.isPackageDigest(packageDigest) }
@@ -73,9 +76,37 @@ struct ReleaseNoticeFeed {
     }
     struct Comparison: Decodable {
         struct Commit: Decodable { let sha: String }
-        let status: String, ahead_by: Int, total_commits: Int, commits: [Commit], base_commit: Commit
+        let status: String, ahead_by: Int, behind_by: Int, total_commits: Int, commits: [Commit], base_commit: Commit, merge_base_commit: Commit
     }
-    struct Pull: Decodable { let number: Int, merged_at: String?, merge_commit_sha: String? }
+    struct Pull: Decodable, Sendable {
+        struct Base: Decodable, Sendable {
+            struct Repo: Decodable, Sendable { let full_name: String }
+            let ref: String, repo: Repo
+        }
+        let number: Int, title: String, merged_at: String?, merge_commit_sha: String?, base: Base
+    }
+    // Share the compact decoded inventory between the release and main comparators for one
+    // refresh. Never persist API response bodies, user accounts or PR descriptions.
+    private actor Ledger {
+        var pulls: [Pull]?
+        func save(_ value: [Pull]) { pulls = value }
+    }
+    struct Row: Codable, Identifiable, Sendable {
+        let number: Int, title: String
+        var id: Int { number }
+    }
+    enum Relation: String, Codable { case identical, ahead, behind, diverged }
+    struct MainGap: Codable {
+        let source: String, head: String, relation: Relation, rows: [Row], verifiedAt: Date
+        func valid(for installed: String) -> Bool {
+            source == installed && ReleaseNoticeFeed.isSHA(source) && ReleaseNoticeFeed.isSHA(head)
+                && (source == head) == (relation == .identical)
+                && rows.count <= 800 && Set(rows.map(\.number)).count == rows.count
+                && rows.allSatisfy { $0.number > 0 && !$0.title.isEmpty && $0.title.count <= 200 }
+                && ((relation != .identical && relation != .behind) || rows.isEmpty)
+        }
+    }
+    struct Delta { let relation: Relation, commits: Set<String> }
 
     static func version(_ text: String) -> [Int]? {
         let pieces = text.split(separator: ".", omittingEmptySubsequences: false)
@@ -85,6 +116,13 @@ struct ReleaseNoticeFeed {
     }
     static func isSHA(_ s: String) -> Bool {
         s.utf8.count == 40 && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    static func retryDate(status: Int, retryAfter: String?, remaining: String?, reset: String?, now: Date) -> Date? {
+        guard status == 429 || (status == 403 && (remaining == "0" || retryAfter != nil)) else { return nil }
+        let delay = retryAfter.flatMap(TimeInterval.init)
+        let epoch = reset.flatMap(TimeInterval.init)
+        let seconds = max(60, min(86_400, delay ?? epoch.map { $0 - now.timeIntervalSince1970 } ?? 900))
+        return now.addingTimeInterval(seconds)
     }
     static func isPackageDigest(_ s: String) -> Bool {
         s.hasPrefix("sha256:") && s.utf8.count == 71 &&
@@ -113,49 +151,112 @@ struct ReleaseNoticeFeed {
         guard let published = release.workflowProvenance else { throw Failure.incomplete }
         let targetPage = try await get("/commits/\(release.tag_name)", "application/vnd.github.sha")
         let target = String(decoding: targetPage.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard target == published.revision else { throw Failure.incomplete }
+        guard Self.isSHA(target) else { throw Failure.incomplete }
+        guard target == published.revision else { throw Failure.untrustedInstallation }
         return published
     }
     func missingPRs(from installed: String, to published: Provenance) async throws -> Int {
         guard Self.isSHA(installed), published.isValid else { throw Failure.incomplete }
         let target = published.revision
-        if installed == target { return 0 }
-
+        let delta = try await difference(from: installed, to: target)
+        return try await rows(in: delta.commits, mainOnly: false).count
+    }
+    func mainHead() async throws -> String {
+        struct Ref: Decodable {
+            struct Object: Decodable { let type: String, sha: String }
+            let ref: String, object: Object
+        }
+        let page = try await get("/git/ref/heads/main", Self.json)
+        let ref = try JSONDecoder().decode(Ref.self, from: page.data)
+        guard ref.ref == "refs/heads/main", ref.object.type == "commit", Self.isSHA(ref.object.sha) else { throw Failure.incomplete }
+        return ref.object.sha
+    }
+    func mainGap(from installed: String, version: String, to head: String, knownRelease: Provenance?) async throws -> MainGap {
+        let delta = try await difference(from: installed, to: head)
+        if delta.relation == .diverged || delta.relation == .behind {
+            try await verifyDetached(installed, version: version, knownRelease: knownRelease)
+        }
+        let records = try await rows(in: delta.commits, mainOnly: true)
+        return MainGap(source: installed, head: head, relation: delta.relation, rows: records, verifiedAt: Date())
+    }
+    // Fork SHAs may resolve under the upstream repository. A split history is allowed only
+    // for the exact official publication, including when an immutable PR list is reused.
+    func verifyDetached(_ installed: String, version: String, knownRelease: Provenance?) async throws {
+        if let knownRelease {
+            guard knownRelease.isValid, knownRelease.revision == installed else { throw Failure.untrustedInstallation }
+            return
+        }
+        guard Self.version(version) != nil else { throw Failure.untrustedInstallation }
+        let tag = "ios-v\(version)"
+        do {
+            let page = try await get("/releases/tags/\(tag)", Self.json)
+            let release = try JSONDecoder().decode(Release.self, from: page.data)
+            guard release.tag_name == tag, let published = release.workflowProvenance,
+                  published.revision == installed else { throw Failure.untrustedInstallation }
+            _ = try await verifiedProvenance(for: release)
+        } catch Failure.notFound { throw Failure.untrustedInstallation }
+    }
+    private func difference(from installed: String, to target: String) async throws -> Delta {
+        guard Self.isSHA(installed), Self.isSHA(target) else { throw Failure.incomplete }
+        if installed == target { return Delta(relation: .identical, commits: []) }
         var targets = Set<String>()
-        var expected: Int?
+        var expected: Int?, relation: Relation?, ancestor: String?, behind: Int?
         for i in 1...4 {
             let page = try await get("/compare/\(installed)...\(target)?per_page=100&page=\(i)", Self.json)
             let delta = try JSONDecoder().decode(Comparison.self, from: page.data)
-            guard delta.base_commit.sha == installed, ["identical", "ahead", "behind", "diverged"].contains(delta.status),
-                  delta.ahead_by == delta.total_commits, (0...400).contains(delta.ahead_by),
-                  expected == nil || expected == delta.ahead_by else { throw Failure.incomplete }
-            expected = delta.ahead_by
+            let mergeBase = delta.merge_base_commit.sha
+            guard delta.base_commit.sha == installed, Self.isSHA(mergeBase),
+                  let status = Relation(rawValue: delta.status), delta.ahead_by == delta.total_commits,
+                  (0...400).contains(delta.ahead_by), delta.behind_by >= 0,
+                  expected == nil || (expected == delta.ahead_by && relation == status && ancestor == mergeBase && behind == delta.behind_by)
+            else { throw Failure.incomplete }
+            switch status {
+            case .ahead: guard delta.ahead_by > 0, delta.behind_by == 0, mergeBase == installed else { throw Failure.incomplete }
+            case .behind: guard delta.ahead_by == 0, delta.behind_by > 0, mergeBase == target else { throw Failure.incomplete }
+            case .diverged: guard delta.ahead_by > 0, delta.behind_by > 0, mergeBase != installed, mergeBase != target else { throw Failure.incomplete }
+            case .identical: throw Failure.incomplete // Two different full SHAs cannot be identical.
+            }
+            expected = delta.ahead_by; relation = status; ancestor = mergeBase; behind = delta.behind_by
             for commit in delta.commits {
-                guard Self.isSHA(commit.sha), targets.insert(commit.sha).inserted else { throw Failure.incomplete }
+                guard Self.isSHA(commit.sha), commit.sha != installed, commit.sha != mergeBase,
+                      targets.insert(commit.sha).inserted else { throw Failure.incomplete }
             }
             if !page.more { break }
             if i == 4 { throw Failure.incomplete }
         }
-        guard let expected, targets.count == expected else { throw Failure.incomplete }
-        if expected == 0 { return 0 }
-        guard targets.contains(target) else { throw Failure.incomplete }
-
-        // Enumerate in stable creation order, including open/closed PRs so a state transition
-        // can't shift page offsets. Only merged records whose *actual* merge-result SHA is in
-        // the target-only commit set count. GitHub uses the squash/rebase result SHA as well.
-        var matches = Set<Int>()
-        var seen = Set<Int>()
+        guard let expected, let relation, targets.count == expected,
+              expected == 0 || targets.contains(target) else { throw Failure.incomplete }
+        return Delta(relation: relation, commits: targets)
+    }
+    private func rows(in targets: Set<String>, mainOnly: Bool) async throws -> [Row] {
+        if targets.isEmpty { return [] }
+        let pulls = try await mergedPulls()
+        return pulls.compactMap { (pr: Pull) -> Row? in
+            guard let sha = pr.merge_commit_sha, targets.contains(sha), !mainOnly || pr.base.ref == "main" else { return nil }
+            return Row(number: pr.number, title: String(pr.title.prefix(200)))
+        }.sorted { $0.number > $1.number }
+    }
+    private func mergedPulls() async throws -> [Pull] {
+        let retained = await ledger.pulls
+        if let retained { return retained }
+        // Stable creation order across ALL states. A close/merge cannot shift page offsets.
+        // Only actual merge-result SHAs count, not a PR number found in a commit message.
+        var merged: [Pull] = [], seen = Set<Int>()
         for i in 1...8 {
             let page = try await get("/pulls?state=all&sort=created&direction=asc&per_page=100&page=\(i)", Self.json)
-            for pr in try JSONDecoder().decode([Pull].self, from: page.data) {
-                guard pr.number > 0, seen.insert(pr.number).inserted else { throw Failure.incomplete }
-                guard pr.merged_at != nil else { continue }
-                guard let sha = pr.merge_commit_sha, Self.isSHA(sha) else { throw Failure.incomplete }
-                if targets.contains(sha) { matches.insert(pr.number) }
+            let records = try JSONDecoder().decode([Pull].self, from: page.data)
+            guard records.count <= 100, !page.more || !records.isEmpty else { throw Failure.incomplete }
+            for pr in records {
+                guard pr.number > 0, seen.insert(pr.number).inserted,
+                      pr.base.repo.full_name.lowercased() == Self.repository.lowercased() else { throw Failure.incomplete }
+                if pr.merged_at != nil {
+                    guard let sha = pr.merge_commit_sha, Self.isSHA(sha), !pr.title.isEmpty else { throw Failure.incomplete }
+                    merged.append(pr)
+                }
             }
-            if !page.more { return matches.count }
+            if !page.more && records.count < 100 { await ledger.save(merged); return merged }
         }
-        throw Failure.incomplete // A partial count is never displayed as the answer.
+        throw Failure.incomplete // Never expose a truncated list as a verified count.
     }
 }
 
@@ -183,14 +284,13 @@ extension ReleaseNoticeFeed {
             request.setValue(accept, forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { throw Failure.incomplete }
-            if http.statusCode == 429 || http.statusCode == 403 {
-                let now = Date()
-                let delay = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-                let epoch = http.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(TimeInterval.init)
-                let seconds = max(60, min(86_400, delay ?? epoch.map { $0 - now.timeIntervalSince1970 } ?? 900))
-                throw Failure.rateLimited(now.addingTimeInterval(seconds))
+            guard let http = response as? HTTPURLResponse, http.url == url else { throw Failure.incomplete }
+            if let retry = Self.retryDate(status: http.statusCode, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+                                     remaining: http.value(forHTTPHeaderField: "X-RateLimit-Remaining"),
+                                     reset: http.value(forHTTPHeaderField: "X-RateLimit-Reset"), now: Date()) {
+                throw Failure.rateLimited(retry)
             }
+            if http.statusCode == 404 { throw Failure.notFound }
             guard http.statusCode == 200, http.expectedContentLength <= Int64(allowance) else { throw Failure.incomplete }
             var data = Data()
             for try await byte in bytes {
