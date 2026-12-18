@@ -284,9 +284,11 @@ struct TutorPlanner {
 
     private func pdf(_ step: TutorStep) throws -> ([CGRect],CGAffineTransform) {
         let file = try reference(step)
-        guard file.kind == .pdf, let number = Int(step.target.split(separator:":").last ?? ""),
-              let pdf = try? Documents.document(file.data), let page = pdf.page(at:number-1),
-              let map = Documents.tutorTransform(page:number-1,in:file) else { throw TutorError("请先打开要标注的原页。") }
+        guard file.kind == .pdf, let number = Int(step.target.split(separator:":").last ?? ""), number > 0,
+              let layout = Documents.tutorPDFLayout(page: number - 1, in: file),
+              let page = layout.document.page(at: number - 1) else { throw TutorError("请先打开要标注的原页。") }
+        defer { withExtendedLifetime(layout.document) {} }
+        let map = layout.toWorld
         let rect = CGRect(origin:.zero,size:Documents.pageSize(page))
         guard rect.width > 0, rect.height > 0, rect.width <= 32768, rect.height <= 32768 else { throw TutorError() }
         let quoteActions: Set<TutorStep.Action> = [.highlight,.circle,.underline,.double,.dash,.wave,.rectangle]
