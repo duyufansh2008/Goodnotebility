@@ -558,6 +558,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         background.isUserInteractionEnabled = false
         objects.isUserInteractionEnabled = false
         objects.clipsToBounds = true
+        canvas.isUserInteractionEnabled = false
         canvas.accessibilityIdentifier = "writing-surface"
         canvas.isAccessibilityElement = true
         canvas.accessibilityLabel = "书写画板"
@@ -716,14 +717,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         restoring = true
         var budget = PagedOpening.CompleteReadBudget()
         do {
-            if PagedOpening.enabled {
-                let files = try store.journalFiles()
-                if let ticket = PagedOpening.ticket(store: store, files: files) {
-                    beginOpening(projection: (ticket, files), owner: owner, budget: budget)
-                    return
-                }
+            let files = try store.journalFiles()
+            let ticket = PagedOpening.ticket(store: store, files: files)
+            // Large local archives also benefit without any preview metadata.
+            // A new notebook (no base) still opens immediately.
+            if ticket != nil || (store.bookID != nil && !store.practiceLayout && files.base != nil && !files.fitsInlineBudget) {
+                beginOpening(projection: ticket.map { ($0, files) }, owner: owner, budget: budget)
+                return
             }
-            let (loaded, revision) = try PagedOpening.complete(store)
+            let (loaded, revision) = try PagedOpening.complete(store, initial: files)
             try installOpenedBoard(loaded, files: revision)
             restoring = false
         } catch {
@@ -829,6 +831,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         view.addSubview(surface)
         openingSurface = surface
         openingTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+            guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
             if let (ticket, files) = projection {
                 let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
                 guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
@@ -837,12 +841,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     surface.show(preview)
                 }
             }
-            // Keep the authorized read-only surface while retrying. There is
-            // still just one authoritative install and one original owner.
+            // A preview belongs to one revision. Hide it before retrying
+            // a replacement or if the loader captured a different revision.
             var budget = initial
             while !Task.isCancelled, self?.openingEpoch == epoch {
                 guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
                 do {
+                    if let files = projection?.1, (try? source.journalFiles()) != files {
+                        self?.openingSurface?.clearPreview()
+                    }
                     let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
                     guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
                     guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
@@ -853,7 +860,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 } catch {
                     guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
                     guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
-                    if budget.retry(after: error) { continue }
+                    if budget.retry(after: error) {
+                        self.openingSurface?.clearPreview()
+                        continue
+                    }
                     self.finishOpening()
                     self.showOpeningFailure(error)
                     return
@@ -870,6 +880,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func finishOpening() {
         openingSurface?.removeFromSuperview()
+        openingSurface = nil
         openingReadOnly = false
         restoring = false
         openingTask = nil

@@ -247,74 +247,6 @@ struct NotePages: Codable, Equatable {
     }
 }
 
-/// Dry-run splitting of a complete native snapshot. Slots are absolute ranks
-/// in the source drawing/object array, not editable stroke IDs. Never persist a
-/// window, or reuse its ranks after the source revision changes.
-struct PagedOwnership: Equatable {
-    struct InkItem {
-        let bounds: CGRect
-        let key: String
-    }
-
-    struct Sheet: Equatable {
-        let id: UUID
-        var ink = [Int]()
-        var blocks = [Int]()
-    }
-
-    let sheets: [Sheet]
-
-    static func plan(_ pages: NotePages, ink: [InkItem], groups: [String: String],
-                     blocks: [CGRect]) -> PagedOwnership? {
-        guard (1...1_024).contains(pages.sheets.count), pages.valid, ink.count <= 32_768,
-              blocks.count <= 2_048, groups.count <= ink.count else { return nil }
-        var shards = pages.sheets.map { Sheet(id: $0.id) }
-        // Do not split an existing lasso group, guess ownership from its
-        // centroid, or quietly discard stale or ambiguous group mappings.
-        var groupOwners = [String: UUID]()
-        var seenGroupKeys = Set<String>()
-        for (slot, item) in ink.enumerated() {
-            guard let page = pages.ownedSheetIndex(for: item.bounds) else { return nil }
-            if let group = groups[item.key] {
-                guard seenGroupKeys.insert(item.key).inserted,
-                      groupOwners[group].map({ $0 == shards[page].id }) != false else { return nil }
-                groupOwners[group] = shards[page].id
-            }
-            shards[page].ink.append(slot)
-        }
-        guard seenGroupKeys.count == groups.count else { return nil }
-        for (slot, bounds) in blocks.enumerated() {
-            guard let page = pages.ownedSheetIndex(for: bounds) else { return nil }
-            shards[page].blocks.append(slot)
-        }
-        return PagedOwnership(sheets: shards)
-    }
-
-    struct Slice<Item> {
-        let ranks: [Int]
-        let items: [Item]
-    }
-
-    /// Assemble worker results arriving in any page order. Duplicate and
-    /// missing ranks fail closed: grouping by page does not define draw order.
-    static func restoreOrder<Item>(_ slices: [Slice<Item>], count: Int) -> [Item]? {
-        guard (0...32_768).contains(count) else { return nil }
-        var slots = [Item?](repeating: nil, count: count)
-        var received = 0
-        for slice in slices {
-            guard slice.ranks.count == slice.items.count,
-                  slice.items.count <= count - received else { return nil }
-            for (rank, item) in zip(slice.ranks, slice.items) {
-                guard slots.indices.contains(rank), slots[rank] == nil else { return nil }
-                slots[rank] = item
-                received += 1
-            }
-        }
-        guard received == count else { return nil }
-        return slots.compactMap { $0 }
-    }
-}
-
 /// Page previews and PDF export share the same coordinate transform. Only a
 /// single page image and its visible objects need to be resident at a time.
 @MainActor
@@ -468,7 +400,7 @@ final class OpeningPaperView: UIView {
         backgroundColor = .systemGroupedBackground
         contentMode = .redraw
         isAccessibilityElement = true
-        accessibilityLabel = String(localized: "只读快照")
+        accessibilityLabel = String(localized: "正在读取当前画面")
         addSubview(indicator)
         indicator.startAnimating()
     }
@@ -479,7 +411,15 @@ final class OpeningPaperView: UIView {
         indicator.center = CGPoint(x: bounds.midX, y: max(24, bounds.maxY - 42))
     }
 
+    func clearPreview() {
+        renderer = nil
+        resident = nil
+        accessibilityLabel = String(localized: "正在读取当前画面")
+        setNeedsDisplay()
+    }
+
     func show(_ window: PagedOpening.ProjectedPages) {
+        accessibilityLabel = String(localized: "只读快照")
         renderer = window.renderer()
         resident = window.range
         savedCenter = window.center

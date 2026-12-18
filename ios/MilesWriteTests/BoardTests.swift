@@ -106,584 +106,77 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target.url), damaged)
     }
 
-    func testDryRunPagePartitionRetainsSourceOrderAndRejectsAmbiguousGeometry() throws {
+    @MainActor
+    func testLargeOpeningWaitsForWholeRevisionAndDiscardsCancelledOrLockedReads() async throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
         var pages = NotePages()
-        pages.sheets = (0..<3).map { _ in .init() }
-        func rect(_ page: Int) -> CGRect {
-            CGRect(x: 15, y: pages.frame(page).midY, width: 44, height: 44)
-        }
-        let ink: [PagedOwnership.InkItem] = [
-            .init(bounds: rect(1), key: "a"),
-            .init(bounds: rect(0), key: "b"),
-            .init(bounds: rect(1), key: "c"),
-        ]
-        let plan = try XCTUnwrap(PagedOwnership.plan(pages, ink: ink, groups: ["a": "inside", "c": "inside"],
-                                                     blocks: [rect(2), rect(0)]))
-        XCTAssertEqual(plan.sheets.map(\.id), pages.sheets.map(\.id))
-        XCTAssertEqual(plan.sheets.map(\.ink), [[1], [0, 2], []])
-        XCTAssertEqual(plan.sheets.map(\.blocks), [[1], [], [0]])
-        let values = ["a", "b", "c"]
-        let reverseReads = plan.sheets.reversed().map {
-            PagedOwnership.Slice(ranks: $0.ink, items: $0.ink.map { values[$0] })
-        }
-        XCTAssertEqual(PagedOwnership.restoreOrder(reverseReads, count: values.count), values)
-        XCTAssertNil(PagedOwnership.restoreOrder([.init(ranks: [0, 0], items: ["a", "b"])], count: 2))
-        XCTAssertNil(PagedOwnership.restoreOrder([.init(ranks: [1], items: ["b"])], count: 2))
-        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: ["a": "cross", "b": "cross"], blocks: []))
-        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: ["missing": "unknown"], blocks: []))
-        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: [:], blocks: [rect(3)])) // reserve
-        let border = CGRect(x: 20, y: pages.frame(0).maxY - 1, width: 120, height: 32)
-        XCTAssertNil(PagedOwnership.plan(pages, ink: ink, groups: [:], blocks: [border]))
-        XCTAssertNil(PagedOwnership.plan(pages, ink: [.init(bounds: border, key: "cross")], groups: [:], blocks: []))
-    }
+        pages.sheets = (0..<30).map { _ in .init() }
+        let last = BoardBlock(kind: .text, frame: pages.frame(29).insetBy(dx: 100, dy: 400), text: "last")
+        let base = try target.save(Board(center: pages.frame(0).origin, blocks: [last], pages: pages))
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: target.url), options: [], format: nil) as? [String: Any])
+        XCTAssertNil(root["openingPageWindow"])
+        // Unknown archival content keeps this over budget without requiring a
+        // huge native drawing or a media fixture. Opening must not rewrite it.
+        root["opaque"] = Data(repeating: 0xad, count: 8 * 1024 * 1024)
+        let original = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try original.write(to: target.url, options: .atomic)
+        let files = try target.saveSuffix(sample().strokes, zoom: 1, center: CGPoint(x: 384, y: 4100), base: base)
+        XCTAssertFalse(files.fitsInlineBudget)
+        XCTAssertNil(PagedOpening.ticket(store: target, files: files))
 
-    #if DEBUG
-    @MainActor
-    func testPagedHandoffRejectsSameNoteFromAnotherScratchAndStaleHead() async throws {
-        let fm = FileManager.default
-        let roots = (0..<2).map { _ in fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) }
-        for root in roots { try fm.createDirectory(at: root, withIntermediateDirectories: false) }
-        defer { for root in roots { try? fm.removeItem(at: root) } }
-        let book = UUID(), pages = NotePages()
-        let seed = try BoardStore.encode(Board(pages: pages))
-        let first = try PagedRevisionStage(scratch: roots[0], book: book, workspace: "local")
-        let separate = try PagedRevisionStage(scratch: roots[1], book: book, workspace: "local")
-        let one = try await first.stage(complete: seed, over: nil).receipt
-        let two = try await separate.stage(complete: seed, over: nil).receipt
-        XCTAssertNotEqual(one, two)
-        let newerCopy = try await separate.restore(two, over: two)
-        XCTAssertFalse(newerCopy.isLaterInSameStage(than: one))
-        do {
-            _ = try await first.completeHandoff(expecting: two, page: pages.sheets[0].id)
-            XCTFail("Equal bytes and revision numbers do not grant stage authority")
-        } catch NotebookChunkLab.Failure.changed { }
-        let updated = try await first.restore(one, over: one)
-        XCTAssertTrue(updated.isLaterInSameStage(than: one))
-        do {
-            _ = try await first.completeHandoff(expecting: one, page: pages.sheets[0].id)
-            XCTFail("Do not return a historical revision as a current editor handoff")
-        } catch NotebookChunkLab.Failure.changed { }
-        let verified = try await first.completeHandoff(expecting: updated, page: pages.sheets[0].id)
-        XCTAssertEqual(verified.archive.revision, updated)
-        XCTAssertEqual(verified.active.id, pages.sheets[0].id)
-    }
-
-    @MainActor
-    func testPagedRecoveryUsesIndependentAnchorAndCurrentWholeArchive() async throws {
-        let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: scratch) }
-        let book = UUID(), scope = "synthetic"
-        var pages = NotePages()
-        pages.sheets = (0..<8).map { _ in .init() }
-        var board = Board(blocks: [1, 6].map { index in
-            .init(kind: .text, frame: CGRect(x: 16, y: pages.frame(index).minY + 36, width: 96, height: 28),
-                  text: "sheet-\(index)")
-        }, pages: pages)
-        let seed = try BoardStore.encode(board)
-        let writer = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
-        let first = try await writer.stage(complete: seed, over: nil)
-        board.blocks[0].text = "later"
-        let next = try await writer.stage(complete: BoardStore.encode(board), over: first.receipt)
-        let reopened = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
-        let window = try await reopened.window(revision: next.receipt, active: pages.sheets[5].id)
-        XCTAssertEqual(window.sheets.map(\.index), [4,5,6])
-        let recovered = try await reopened.recover(anchoredTo: seed)
-        XCTAssertEqual(recovered.revision, next.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(recovered.bytes).blocks, board.blocks)
-        let historical = try await reopened.completeArchive(at: first.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(historical.bytes).blocks[0].text, "sheet-1")
-        let current = try await reopened.currentArchive(expecting: next.receipt)
-        XCTAssertEqual(current.revision, next.receipt)
-        do { _ = try await reopened.currentArchive(expecting: first.receipt); XCTFail("stale head") }
-        catch NotebookChunkLab.Failure.changed { }
-        do { _ = try await reopened.recover(anchoredTo: Data([0])); XCTFail("wrong independent anchor") }
-        catch NotebookChunkLab.Failure.changed { }
-        let other = try PagedRevisionStage(scratch: scratch, book: book, workspace: "other")
-        let before = try fm.contentsOfDirectory(atPath: scratch.path).sorted()
-        do { _ = try await other.recover(anchoredTo: seed); XCTFail("cannot recover another scope") }
-        catch { }
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: scratch.path).sorted(), before)
-    }
-
-    @MainActor
-    func testPagedStageColdWindowPinnedExportsAndMonotonicUndo() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let bookID = UUID()
-        let a = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "local")
-        let b = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "local")
-        var pages = NotePages()
-        pages.sheets = (0..<8).map { _ in .init() }
-        var board = Board(blocks: [6, 1, 3, 1].enumerated().map { slot, i in
-            .init(kind: .text, frame: CGRect(x: 20, y: pages.frame(i).minY + 50, width: 100, height: 40),
-                  text: "slot-\(slot)")
-        }, pages: pages)
-        let first = try await a.stage(complete: BoardStore.encode(board), over: nil)
-        let region = try await b.window(revision: first.receipt, active: pages.sheets[1].id)
-        XCTAssertEqual(region.sheets.map(\.id), Array(pages.sheets.prefix(3)).map(\.id))
-        XCTAssertEqual(region.sheets[1].blocks.map(\.text), ["slot-1", "slot-3"])
-        XCTAssertFalse(region.sheets.flatMap(\.blocks).contains(where: { $0.text == "slot-0" }))
-
-        board.blocks[1].text = "edited"
-        board.blocks[2].text = "joint edit on another sheet"
-        let next = try await b.stage(complete: BoardStore.encode(board), over: first.receipt)
-        let edited = try await a.portable(next.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(edited).blocks, board.blocks)
-        let prior = try await a.portable(first.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(prior).blocks.map(\.text), (0..<4).map { "slot-\($0)" })
-
-        let undone = try await b.restore(first.receipt, over: next.receipt)
-        XCTAssertNotEqual(undone, first.receipt)
-        do {
-            _ = try await a.restore(next.receipt, over: first.receipt)
-            XCTFail("An old writer must fail even when undo restored the identical root")
-        } catch NotebookChunkLab.Failure.changed { }
-        let redone = try await a.restore(next.receipt, over: undone)
-        let finalExport = try await b.portable(redone)
-        XCTAssertEqual(try BoardStore.readBackup(finalExport).blocks, board.blocks)
-        let other = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "different")
-        _ = try await other.stage(complete: BoardStore.encode(board), over: nil)
-        do {
-            _ = try await other.portable(first.receipt)
-            XCTFail("A stage for another workspace must not admit this receipt")
-        } catch NotebookChunkLab.Failure.changed { }
-    }
-
-    @MainActor
-    func testPagedStageAtomicInkAppendKeepsInterleavedRanksAndRejectsWrongSheet() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "local")
-        var pages = NotePages()
-        pages.sheets = (0..<5).map { _ in .init() }
-        let initial = try await stage.stage(complete: BoardStore.encode(Board(pages: pages)), over: nil)
-        func stroke(_ x: Int, _ sheet: Int) -> PKStroke {
-            let points = (0..<5).map { j in
-                PKStrokePoint(location: CGPoint(x: CGFloat(x+j), y: pages.frame(sheet).minY + 80),
-                              timeOffset: Double(j)/120, size: .init(width: 3, height: 3),
-                              opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
-            }
-            return PKStroke(ink: PKInk(.pen, color: .blue),
-                            path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(x))),
-                            transform: .identity, mask: nil, randomSeed: UInt32(x))
-        }
-        let values = [stroke(20, 4), stroke(30, 1), stroke(40, 4)]
-        let edits = zip([4, 1, 4], values).map { i, item in
-            PagedRevisionStage.InkAppend(sheet: pages.sheets[i].id, stroke: item)
-        }
-        let committed = try await stage.appendInk(edits, over: initial.receipt)
-        XCTAssertEqual(committed.newPageBlobs, 2)
-        let bytes = try await stage.portable(committed.receipt)
-        let full = try BoardStore.readBackup(bytes)
-        XCTAssertEqual(full.drawing.strokes.map { Int($0.path[0].location.x) }, [20, 30, 40])
-        do {
-            _ = try await stage.appendInk([.init(sheet: pages.sheets[1].id, stroke: values[0])], over: committed.receipt)
-            XCTFail("A stroke from another sheet must not be committed")
-        } catch NotebookChunkLab.Failure.unsupported { }
-        let reverted = try await stage.restore(initial.receipt, over: committed.receipt)
-        let empty = try await stage.portable(reverted)
-        XCTAssertTrue(try BoardStore.readBackup(empty).drawing.strokes.isEmpty)
-    }
-
-    @MainActor
-    func testPagedNativeSurfaceRejectsEraseAndLateEventsWithoutDiscardingInk() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "local")
-        var pages = NotePages()
-        pages.sheets = (0..<3).map { _ in .init() }
-        func ink(_ x: Int) -> PKStroke {
-            let points = (0..<8).map { i in
-                PKStrokePoint(location: CGPoint(x: CGFloat(x+i), y: 120), timeOffset: Double(i)/120,
-                              size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
-            }
-            return PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points,
-                            creationDate: Date(timeIntervalSince1970: Double(x))), mask: nil, randomSeed: UInt32(x))
-        }
-        let id = pages.sheets[0].id
-        let first = try await stage.stage(complete: BoardStore.encode(Board(pages: pages)), over: nil)
-        let initial = try await stage.window(revision: first.receipt, active: id)
-        let native = PKCanvasView(frame: CGRect(x: 0, y: 0, width: 768, height: 1086))
-        native.drawing = try XCTUnwrap(initial.sheets.first(where: { $0.id == id })).drawing
-        let gate = try XCTUnwrap(PagedNativeInkGate.bind(native, to: initial))
-        let a = ink(30), b = ink(50)
-        native.drawing = PKDrawing(strokes: [a, b])
-        guard case .append(let edits) = gate.classify(native, current: first.receipt, active: id) else {
-            return XCTFail("A verified append from the bound sheet should be staged")
-        }
-        let committed = try await stage.appendInk(edits, over: first.receipt)
-        let saved = try await stage.window(revision: committed.receipt, active: id)
-        native.drawing = try XCTUnwrap(saved.sheets.first(where: { $0.id == id })).drawing
-        let now = try XCTUnwrap(PagedNativeInkGate.bind(native, to: saved))
-        // Synthesize post-eraser native output. This is not a hardware gesture test.
-        native.drawing = PKDrawing(strokes: [b])
-        guard case .needsCompleteEditor = now.classify(native, current: committed.receipt, active: id),
-              case .needsCompleteEditor = gate.classify(native, current: committed.receipt, active: id),
-              case .needsCompleteEditor = now.classify(native, current: committed.receipt, active: pages.sheets[2].id),
-              case .needsCompleteEditor = now.classify(PKCanvasView(), current: committed.receipt, active: id)
-        else { return XCTFail("Reject destructive, wrong-surface, wrong-page and obsolete changes") }
-        XCTAssertEqual(native.drawing.strokes.count, 1) // never silently reverse the student's edit
-        let bytes = try await stage.portable(committed.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(bytes).drawing.strokes.count, 2) // never overwrite the saved version
-    }
-
-    private func requireSupportedPagedFixture(_ bytes: Data, file: StaticString = #filePath, line: UInt = #line) throws {
-        switch try BoardStore.portablePagePreflight(bytes) {
-        case .success: return
-        case .failure(let rejection):
-            // These two tests create their archives above; never record raw
-            // archive data, text, UUIDs, or PKDrawing payloads in XCTest logs.
-            let read = try BoardStore.readBackup(bytes)
-            let normalized = try BoardStore.encode(read)
-            func plist(_ value: Data) throws -> [String: Any] {
-                try XCTUnwrap(PropertyListSerialization.propertyList(from: value, options: [], format: nil)
-                    as? [String: Any])
-            }
-            let raw = try plist(bytes), roundTrip = try plist(normalized)
-            let before = raw["strokes"] as? Data, after = roundTrip["strokes"] as? Data
-            let updated = Set(raw.keys).union(roundTrip.keys).sorted().filter { key in
-                guard key != "strokes" else { return false }
-                return !NSDictionary(dictionary: ["d": raw[key] ?? NSNull()])
-                    .isEqual(NSDictionary(dictionary: ["d": roundTrip[key] ?? NSNull()]))
-            }
-            let again = read.drawing.dataRepresentation()
-            let firstDiff = zip(before ?? Data(), after ?? Data()).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset
-            let possible = read.pages.map { pages in
-                read.drawing.strokes.enumerated().compactMap { offset, stroke in
-                    pages.ownedSheetIndex(for: stroke.renderBounds) == nil ? offset : nil
-                }
-            } ?? []
-            XCTFail("Synthetic v4 paging refused: \(rejection.rawValue); version \(raw["version"] as? Int ?? -1); "
-                + "sheets \(read.pages?.sheets.count ?? 0); "
-                + "strokes \(read.drawing.strokes.count); unowned strokes \(possible); "
-                + "metadata keys changed \(updated); native bytes \(before?.count ?? -1) / \(after?.count ?? -1); "
-                + "first difference \(firstDiff ?? -1); repeat encoder same bytes \(after == again)",
-                file: file, line: line)
-            throw rejection
-        }
-    }
-
-    private struct SyntheticStagedHandoff {
-        let receipt: PagedRevisionStage.Receipt
-        // Non-nil only after the strict path independently rejected the original
-        // and the stable test artifact after full reconstruction.
-        let rejectedWritableFixture: Data?
-    }
-
-    @MainActor
-    private func stageSyntheticHandoff(_ original: Data, in stage: PagedRevisionStage,
-                                       file: StaticString = #filePath, line: UInt = #line)
-        async throws -> SyntheticStagedHandoff {
-        var fixture = original, originalWasOpaque = false
-        switch try BoardStore.portablePagePreflight(original) {
-        case .success: break
-        case .failure(.opaqueInkRoundTrip):
-            originalWasOpaque = true
-            // This is a separate test artifact. A customer's opaque archive
-            // cannot be silently normalized, and strict admission must reject it.
-            do {
-                _ = try await stage.stage(complete: original, over: nil)
-                XCTFail("Strict stage accepted the nonstable original native bytes", file: file, line: line)
-                throw NotebookChunkLab.Failure.invalid
-            } catch NotebookChunkLab.Failure.unsupported { }
-            let sourceBoard = try BoardStore.readBackup(original)
-            func metadata(_ value: Data) throws -> NSDictionary {
-                var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: value, options: [], format: nil)
-                    as? [String: Any])
-                root.removeValue(forKey: "strokes")
-                return NSDictionary(dictionary: root)
-            }
-            let sourceMetadata = try metadata(original)
-            for _ in 0..<3 {
-                fixture = try BoardStore.encode(BoardStore.readBackup(fixture))
-                let normalizedBoard = try BoardStore.readBackup(fixture)
-                let normalizedInk = normalizedBoard.drawing.strokes
-                guard try sourceMetadata.isEqual(metadata(fixture)),
-                      normalizedInk.count == sourceBoard.drawing.strokes.count,
-                      BoardStore.hasPrefix(normalizedInk, sourceBoard.drawing)
-                else {
-                    XCTFail("Synthetic normalization changed recognized drawing fields or metadata", file: file, line: line)
-                    throw NotebookChunkLab.Failure.invalid
-                }
-                if case .success = try BoardStore.portablePagePreflight(fixture) { break }
-            }
-        case .failure(let rejection): throw rejection
-        }
-        try requireSupportedPagedFixture(fixture, file: file, line: line)
-        do {
-            let writable = try await stage.stage(complete: fixture, over: nil)
-            return SyntheticStagedHandoff(receipt: writable.receipt, rejectedWritableFixture: nil)
-        } catch NotebookChunkLab.Failure.invalid where originalWasOpaque {
-            print("PR119-COMPAT: strict writable assembly rejected; checking only exact read-only fallback and complete-editor handoff")
-            let retained = try await stage.retainReadOnlyArchive(complete: original)
-            return SyntheticStagedHandoff(receipt: retained.receipt, rejectedWritableFixture: fixture)
-        } catch {
-            XCTFail("Unexpected strict staging error on a synthetic fixture: \(error)", file: file, line: line)
-            throw error
-        }
-    }
-
-    @MainActor
-    func testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt() async throws {
-        let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: scratch) }
-        var pages = NotePages()
-        pages.sheets = (0..<7).map { _ in .init() }
-        let active = pages.sheets[0].id
-        let cold = BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(6).minY + 36, width: 180, height: 48),
-                              text: "still required when not visible")
-        let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
-        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await stageSyntheticHandoff(seed, in: stage)
-        let initialHandoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
-        if staged.rejectedWritableFixture != nil { XCTAssertEqual(initialHandoff.archive.bytes, seed) }
-        let initialWindow = try await stage.window(revision: staged.receipt, active: active)
-        XCTAssertEqual(initialWindow.sheets.map(\.index), [0, 1])
-        XCTAssertEqual(initialWindow.allowsStagedWrites, staged.rejectedWritableFixture == nil)
-        let folders = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
-        let file = try XCTUnwrap(folders.first).appendingPathComponent("chunks.sqlite")
-        func corruptOnlyCold() throws {
-            var handle: OpaquePointer?
-            XCTAssertEqual(sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil), SQLITE_OK)
-            let db = try XCTUnwrap(handle)
-            defer { sqlite3_close(db) }
-            let raw: Data = try {
-                var stmt: OpaquePointer?
-                XCTAssertEqual(sqlite3_prepare_v2(db, """
-                    SELECT payload FROM chunk WHERE key=(SELECT manifest FROM revision ORDER BY serial DESC LIMIT 1)
-                    """, -1, &stmt, nil), SQLITE_OK)
-                let query = try XCTUnwrap(stmt)
-                defer { sqlite3_finalize(query) }
-                XCTAssertEqual(sqlite3_step(query), SQLITE_ROW)
-                let bytes = try XCTUnwrap(sqlite3_column_blob(query, 0))
-                return Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
-            }()
-            let root = try XCTUnwrap(PropertyListSerialization.propertyList(from: raw, options: [], format: nil)
-                as? [String: Any])
-            let rows = try XCTUnwrap(root["pages"] as? [[String: Any]])
-            let coldRow = try XCTUnwrap(rows.last)
-            let id = try XCTUnwrap(coldRow["content"] as? String)
-            var stmt: OpaquePointer?
-            XCTAssertEqual(sqlite3_prepare_v2(db, "UPDATE chunk SET payload = zeroblob(length(payload)) WHERE key=?",
-                                             -1, &stmt, nil), SQLITE_OK)
-            let update = try XCTUnwrap(stmt)
-            defer { sqlite3_finalize(update) }
-            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            XCTAssertEqual(sqlite3_bind_text(update, 1, id, -1, transient), SQLITE_OK)
-            XCTAssertEqual(sqlite3_step(update), SQLITE_DONE)
-            XCTAssertEqual(sqlite3_changes(db), 1)
-        }
-        try corruptOnlyCold()
-        if staged.rejectedWritableFixture != nil {
-            do {
-                _ = try await stage.window(revision: staged.receipt, active: active)
-                XCTFail("Read-only fallback must authenticate the cold content even on a new window request")
-            } catch NotebookChunkLab.Failure.database { }
-        }
-        do {
-            _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
-            XCTFail("A healthy active window or an earlier successful read cannot stand in for a cold hash")
-        } catch NotebookChunkLab.Failure.database { }
-    }
-
-    @MainActor
-    func testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy() async throws {
-        let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: scratch) }
-        var pages = NotePages()
-        pages.sheets = (0..<7).map { _ in .init() }
-        let active = pages.sheets[1].id
-        let cold = BoardBlock(kind: .text,
-                              frame: CGRect(x: 24, y: pages.frame(6).minY + 84, width: 150, height: 64),
-                              text: "keep the cold sheet")
-        func stroke(x: Int, page: Int) -> PKStroke {
-            let y = pages.frame(page).minY + 80
-            let inputs = (0..<8).map { i in
-                PKStrokePoint(location: CGPoint(x: CGFloat(x+i), y: y), timeOffset: Double(i)/120,
-                              size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
-            }
-            return PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: inputs,
-                            creationDate: Date(timeIntervalSince1970: Double(x))), mask: nil, randomSeed: UInt32(x))
-        }
-        let initial = Board(drawing: PKDrawing(strokes: [stroke(x: 30, page: 6), stroke(x: 60, page: 1)]),
-                            center: CGPoint(x: 384, y: pages.frame(1).midY), blocks: [cold], pages: pages)
-        let original = try BoardStore.encode(initial)
-        let canonical = scratch.appendingPathComponent("Original.mwpk")
-        try original.write(to: canonical, options: .atomic)
-        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await stageSyntheticHandoff(original, in: stage)
-        let handoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
-        XCTAssertEqual(handoff.active.drawing.strokes.count, 1)
-        XCTAssertTrue(handoff.active.blocks.isEmpty)
-        if let rejected = staged.rejectedWritableFixture {
-            XCTAssertEqual(handoff.archive.bytes, original)
-            let window = try await stage.window(revision: staged.receipt, active: active)
-            XCTAssertFalse(window.allowsStagedWrites)
-            let native = PKCanvasView()
-            native.drawing = handoff.active.drawing
-            XCTAssertNil(PagedNativeInkGate.bind(native, to: window))
-            let history = PagedUndoCoordinator(stage: stage, revision: staged.receipt)
-            let ticket = try history.prepare(page: active)
-            XCTAssertThrowsError(try history.activate(ticket, window: window))
-            let existingStroke = try XCTUnwrap(handoff.active.drawing.strokes.first)
-            do {
-                _ = try await stage.appendInk([.init(sheet: active, stroke: existingStroke)], over: staged.receipt)
-                XCTFail("A read-only receipt cannot authorize append even on a valid page")
-            } catch NotebookChunkLab.Failure.unsupported { }
-            do {
-                _ = try await stage.restore(staged.receipt, over: staged.receipt)
-                XCTFail("Read-only receipt cannot authorize staged undo or redo")
-            } catch NotebookChunkLab.Failure.unsupported { }
-            do {
-                _ = try await stage.stage(complete: rejected, over: staged.receipt)
-                XCTFail("Valid preflight must not promote an existing read-only root")
-            } catch NotebookChunkLab.Failure.unsupported { }
-        }
-        // A closed, test-only boundary: the normal CanvasController receives
-        // the proven COMPLETE bytes on an isolated copy, not the active sheet.
-        let copy = BoardStore(url: scratch.appendingPathComponent("NativeEditorCopy.mwpk"))
-        try handoff.archive.bytes.write(to: copy.url, options: .atomic)
-        let locked = CanvasController(store: copy, openingOwnerGeneration: { nil })
-        locked.view.frame = CGRect(x: 0, y: 0, width: 800, height: 640)
-        locked.view.setNeedsLayout()
-        locked.view.layoutIfNeeded()
-        locked.restore()
-        XCTAssertFalse(locked.ready)
-        locked.save()
-        XCTAssertEqual(try Data(contentsOf: copy.url), handoff.archive.bytes)
-
-        let editor = CanvasController(store: copy, openingOwnerGeneration: { 1 })
-        editor.view.frame = CGRect(x: 0, y: 0, width: 800, height: 640)
-        editor.view.setNeedsLayout()
-        editor.view.layoutIfNeeded()
-        if !editor.ready { editor.restore() }
-        XCTAssertTrue(editor.ready)
-        XCTAssertEqual(editor.blocks, [cold])
-        let history = try XCTUnwrap(editor.undoManager)
-        history.groupsByEvent = false
-        let lastSheet = try XCTUnwrap(pages.sheets.last)
-        let reordered = [lastSheet] + Array(pages.sheets.dropLast())
-        history.beginUndoGrouping()
-        // The exact app command used by page controls, not the staging undo model.
-        editor.editPages(reordered, focus: 0)
-        history.endUndoGrouping()
-        XCTAssertTrue(history.canUndo)
-        XCTAssertEqual(editor.pages?.sheets.map(\.id), reordered.map(\.id))
-        XCTAssertEqual(editor.blocks.first?.frame.minY, 84)
-        editor.undo()
-        XCTAssertEqual(editor.pages, pages)
-        XCTAssertEqual(editor.blocks, [cold])
-        XCTAssertTrue(history.canRedo)
-        editor.redo()
+        @MainActor final class Session { var generation: UInt64? = 1 }
+        let session = Session()
+        var offers = 0
+        let editor = CanvasController(store: target, offerSavedWindow: { board, seen in
+            XCTAssertEqual(seen, files)
+            XCTAssertEqual(board.blocks.map(\.id), [last.id])
+            XCTAssertEqual(board.drawing.strokes.count, 1)
+            offers += 1
+        }, openingOwnerGeneration: { session.generation })
+        editor.view.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
+        editor.restore()
+        XCTAssertTrue(editor.openingReadOnly)
+        XCTAssertFalse(editor.canvas.isUserInteractionEnabled)
+        XCTAssertFalse(editor.ready)
+        XCTAssertFalse(editor.canHandleQueuedOpen)
         editor.save()
-        XCTAssertEqual(editor.status, .saved)
-        let persisted = try copy.load()
-        XCTAssertEqual(persisted.pages?.sheets.map(\.id), reordered.map(\.id))
-        XCTAssertEqual(persisted.blocks.first?.frame.minY, 84)
-        let ranks = persisted.drawing.strokes.compactMap { s in s.path.first.map { $0.location.applying(s.transform) } }
-        XCTAssertEqual(ranks.map { Int($0.x) }, [30, 60])
-        let savedPages = try XCTUnwrap(persisted.pages)
-        XCTAssertEqual(ranks.map { savedPages.index($0.y) }, [0, 2])
-        XCTAssertEqual(try Data(contentsOf: canonical), original)
-        let stageOriginal = try await stage.currentArchive(expecting: staged.receipt)
-        XCTAssertEqual(try BoardStore.readBackup(stageOriginal.bytes).pages, pages)
+        editor.cancelOpeningWindow()
+        XCTAssertFalse(editor.openingReadOnly)
+        editor.restore()
+        session.generation = nil
+        for _ in 0..<200 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(editor.openingReadOnly)
+        XCTAssertFalse(editor.ready)
+        XCTAssertEqual(offers, 0)
+
+        session.generation = 2
+        editor.restore()
+        for _ in 0..<500 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(editor.ready)
+        XCTAssertTrue(editor.canvas.isUserInteractionEnabled)
+        XCTAssertTrue(editor.canHandleQueuedOpen)
+        XCTAssertEqual(offers, 1)
+        XCTAssertEqual(editor.blocks.map(\.id), [last.id])
+        XCTAssertEqual(editor.drawing.strokes.count, 1)
+        XCTAssertEqual(try target.journalFiles(), files)
+        XCTAssertEqual(try Data(contentsOf: target.url), original)
     }
 
-    @MainActor
-    func testPagedTrialCanvasHandoffKeepsColdContentAcrossCommitUndoAndReopen() async throws {
-        let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: scratch) }
-        let book = UUID(), scope = "probe"
-        var pages = NotePages()
-        pages.sheets = (0..<9).map { _ in .init() }
-        let active = pages.sheets[2].id
-        let cold = BoardBlock(kind: .text,
-                              frame: CGRect(x: 24, y: pages.frame(8).minY + 10, width: 180, height: 40),
-                              text: "cold anchor")
-        let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
-        let authority = scratch.appendingPathComponent("Original.mwpk")
-        try seed.write(to: authority, options: .atomic)
-        let stage = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
-        let first = try await stage.stage(complete: seed, over: nil)
-        let history = PagedUndoCoordinator(stage: stage, revision: first.receipt)
-        let requested = try history.prepare(page: active)
-        let prepared = try await stage.window(revision: requested.revision, active: active)
-        let lease = try history.activate(requested, window: prepared)
-        XCTAssertFalse(prepared.sheets.flatMap(\.blocks).contains { $0.id == cold.id })
-
-        let probe = PagedCanvasGestureGate(frame: CGRect(x: 0, y: 0, width: 768, height: 1086))
-        probe.tool = PKInkingTool(.pen, color: .blue, width: 3)
-        probe.drawing = try XCTUnwrap(prepared.sheets.first { $0.id == active }).drawing
-        let pinned = PagedCanvasGestureGate.Scope(revision: prepared.revision, page: active)
-        let admitted = probe.arm(prepared, current: { pinned })
-        if probe.drawingGestureRecognizer.view !== probe {
-            XCTAssertFalse(admitted, "Do not attach to an SDK-managed child recognizer")
-            throw XCTSkip("This OS did not put the native recognizer on the trial canvas")
+    func testNewRevisionBetweenOpeningDecisionAndDecodeRejectsStaleReceipt() throws {
+        try store.save(Board())
+        let first = try store.journalFiles()
+        XCTAssertTrue(first.fitsInlineBudget)
+        let replacement = try store.save(Board(zoom: 2))
+        XCTAssertThrowsError(try PagedOpening.complete(store, initial: first)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
         }
-        XCTAssertTrue(admitted)
-        let y = pages.frame(2).minY + 80
-        XCTAssertTrue(probe.admitContact(at: CGPoint(x: 30 * probe.zoomScale, y: y * probe.zoomScale)))
-        probe.requestCompleteEditor()
-        probe.nativeContactEnded(probe)
-        guard case .waitingForNativeInk = probe.pending() else { return XCTFail("End alone is not saved ink") }
-        let points = (0..<8).map { i in
-            PKStrokePoint(location: CGPoint(x: CGFloat(30+i), y: y), timeOffset: Double(i)/120,
-                          size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
-        }
-        let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points,
-                             creationDate: Date(timeIntervalSince1970: 25)), mask: nil, randomSeed: 73)
-        probe.drawing = PKDrawing(strokes: [stroke])
-        guard case .inspect(let seal, let changes) = probe.prepareHandoff() else {
-            return XCTFail("Settled ink must be a candidate")
-        }
-        let justBeforeCommit = probe.drawing.dataRepresentation()
-        let committed = try await history.append(changes, using: lease)
-        let verified = try await stage.completeHandoff(expecting: committed, page: active)
-        // A valid receipt plus an exact cold-aware readback is necessary, not just didEnd.
-        XCTAssertTrue(probe.confirmsHandoff(seal, committed: committed, verified: verified))
-        XCTAssertFalse(probe.confirmsHandoff(seal, committed: first.receipt, verified: verified))
-        XCTAssertEqual(probe.drawing.dataRepresentation(), justBeforeCommit)
-        // Simulate a late native mutation at the handoff boundary. It must be
-        // retained by the probe; the earlier commit cannot authorize unload.
-        probe.drawing = PKDrawing(strokes: [stroke, stroke])
-        let changedOnScreen = probe.drawing.dataRepresentation()
-        XCTAssertFalse(probe.confirmsHandoff(seal, committed: committed, verified: verified))
-        XCTAssertEqual(probe.drawing.dataRepresentation(), changedOnScreen)
-
-        let otherTicket = try history.prepare(page: pages.sheets[7].id)
-        let otherWindow = try await stage.window(revision: otherTicket.revision, active: pages.sheets[7].id)
-        let elsewhere = try history.activate(otherTicket, window: otherWindow)
-        let previous = try await history.undo(using: elsewhere)
-        let undone = try await stage.currentArchive(expecting: previous)
-        XCTAssertEqual(try BoardStore.readBackup(undone.bytes).blocks, [cold])
-        XCTAssertTrue(try BoardStore.readBackup(undone.bytes).drawing.strokes.isEmpty)
-
-        let again = try history.prepare(page: pages.sheets[7].id)
-        let refreshed = try await stage.window(revision: again.revision, active: pages.sheets[7].id)
-        let redoLease = try history.activate(again, window: refreshed)
-        let redone = try await history.redo(using: redoLease)
-        XCTAssertNotEqual(redone, committed) // same content, new revision identity
-        let reopened = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
-        let recovered = try await reopened.recover(anchoredTo: Data(contentsOf: authority))
-        XCTAssertEqual(recovered.revision, redone)
-        let output = try BoardStore.readBackup(recovered.bytes)
-        XCTAssertEqual(output.blocks, [cold])
-        XCTAssertEqual(output.drawing.strokes.count, 1)
-        XCTAssertEqual(try Data(contentsOf: authority), seed)
+        let (loaded, files) = try PagedOpening.complete(store)
+        XCTAssertEqual(loaded.baseline, replacement)
+        XCTAssertEqual(loaded.zoom, 2)
+        XCTAssertEqual(files, try store.journalFiles())
     }
-
-    #endif
 
     func testOpeningSnapshotSeparatesRevisionChangeFromStableCorruptOrMissingData() throws {
         var revision = 1
@@ -765,8 +258,6 @@ final class BoardTests: XCTestCase {
         let root = try PropertyListSerialization.data(fromPropertyList: v5, format: .binary, options: 0)
         try root.write(to: target.url, options: .atomic)
 
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(root))
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(v4))
         let loaded = try target.load()
         XCTAssertTrue(loaded.hasSharedAssets)
         XCTAssertEqual(loaded.pages, pages)
@@ -775,33 +266,6 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try BoardStore.readBackup(BoardStore.encode(loaded)).blocks.first?.data, data)
         XCTAssertEqual(try Data(contentsOf: target.url), root)
         XCTAssertEqual(try Data(contentsOf: asset), data)
-    }
-
-    func testDryRunPortablePagePartitionDoesNotAdmitLossyOrPrivateData() throws {
-        var pages = NotePages()
-        pages.sheets = (0..<3).map { _ in .init() }
-        let content = Board(blocks: [.init(kind: .text, frame: .init(x: 20, y: 80, width: 150, height: 44),
-                                           text: "keep")], pages: pages)
-        let portable = try BoardStore.encode(content)
-        let model = try XCTUnwrap(BoardStore.inspectPortablePageOwnership(portable))
-        XCTAssertEqual(model.sheets[0].blocks, [0])
-        let raw = try XCTUnwrap(PropertyListSerialization.propertyList(from: portable, options: [], format: nil)
-            as? [String: Any])
-        func encode(_ root: [String: Any]) throws -> Data {
-            try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
-        }
-        var changed = raw
-        changed["futureNotebookField"] = Data([0xff, 0x00])
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
-        changed = raw
-        var blocks = try XCTUnwrap(changed["blocks"] as? [[String: Any]])
-        blocks[0]["futureBlockField"] = "don't strip me"
-        changed["blocks"] = blocks
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
-        changed = raw
-        changed["baseline"] = UUID().uuidString
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(encode(changed)))
-        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(BoardStore.encode(Board())))
     }
 
     func testInstalledSpeechPackChecksAllBytesAndRechecksTheNamedFile() throws {

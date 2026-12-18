@@ -278,79 +278,6 @@ struct BoardStore {
         return try decode(data)
     }
 
-    enum PagedPreflightRejection: String, Error {
-        case format, unsupportedContent, metadataRoundTrip, opaqueInkRoundTrip, pageOwnership
-    }
-
-    /// Inspect a bounded, self-contained v4 archive before any physical migration.
-    /// This dry run has no writer capability and performs no filesystem access.
-    /// Disk callers must first capture a stable canonical base/suffix and reject
-    /// live journals and private/shared payloads, not generate new portable bytes
-    /// from a decoded Board (which may already have erased unknown keys).
-    static func inspectPortablePageOwnership(_ data: Data) throws -> PagedOwnership? {
-        switch try portablePagePreflight(data) {
-        case .success(let plan): return plan
-        case .failure: return nil
-        }
-    }
-
-    /// Strict writable preflight. Never accept an opaque archive whose bytes
-    /// change, even if the OS can still render all public stroke fields.
-    static func portablePagePreflight(_ data: Data) throws -> Result<PagedOwnership, PagedPreflightRejection> {
-        switch try portablePageLayout(data) {
-        case .success(let layout):
-            return layout.stableNativeBytes ? .success(layout.plan) : .failure(.opaqueInkRoundTrip)
-        case .failure(let reason): return .failure(reason)
-        }
-    }
-
-    struct PortablePageLayout {
-        let plan: PagedOwnership
-        let stableNativeBytes: Bool
-    }
-
-    /// Partitioning proof for the isolated read-only copy. This is not authority
-    /// to re-encode, rewrite, or omit any original native data.
-    static func portablePageLayout(_ data: Data) throws -> Result<PortablePageLayout, PagedPreflightRejection> {
-        try Task.checkCancellation()
-        guard data.count <= 24 * 1024 * 1024,
-              var source = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
-                as? [String: Any],
-              source["version"] as? Int == 4, source["baseline"] == nil, source["assets"] == nil else {
-            return .failure(.format)
-        }
-        let board = try readBackup(data)
-        guard let pages = board.pages, (1...1_024).contains(pages.sheets.count),
-              board.blocks.count <= 2_048, board.drawing.strokes.count <= 32_768,
-              board.blocks.allSatisfy({ block in
-                  // A production adapter must first support stable page-local
-                  // attachments, PDF overlay ownership and dependent editors.
-                  switch block.kind {
-                  case .text: return block.exerciseCode == nil
-                  case .image: return block.milesPaper == nil && block.diagram == nil && block.mathArchive == nil
-                  default: return false
-                  }
-              }) else { return .failure(.unsupportedContent) }
-
-        try Task.checkCancellation()
-        let normalized = try encode(board)
-        guard var canonical = try PropertyListSerialization.propertyList(from: normalized, options: [], format: nil)
-                as? [String: Any],
-              let originalInk = source.removeValue(forKey: "strokes") as? Data,
-              let verifiedInk = canonical.removeValue(forKey: "strokes") as? Data,
-              NSDictionary(dictionary: source).isEqual(NSDictionary(dictionary: canonical))
-        else { return .failure(.metadataRoundTrip) }
-        // A clean PKDrawing round trip is necessary but not sufficient:
-        // byte identity disallows opaque tool/frame fields outside the
-        // current PencilKit adapter's known property comparisons.
-        guard let plan = PagedOwnership.plan(pages,
-              ink: board.drawing.strokes.map { .init(bounds: $0.renderBounds, key: $0.groupKey) },
-              groups: board.inkGroups, blocks: board.blocks.map(\.canvasBounds)) else {
-            return .failure(.pageOwnership)
-        }
-        return .success(PortablePageLayout(plan: plan, stableNativeBytes: originalInk == verifiedInk))
-    }
-
     static func decode(_ data: Data) throws -> Board {
         try decode(data, decoder: PropertyListDecoder())
     }
@@ -522,6 +449,14 @@ struct BoardStore {
     struct JournalFiles: Equatable, Sendable {
         let base: BoardFileVersion.File?
         let suffix: BoardFileVersion.File?
+
+        // Use the same inline budget for synchronous opening and the iPad
+        // reader seed. Compare the parts without overflowing a combined size.
+        var fitsInlineBudget: Bool {
+            let limit: UInt64 = 8 * 1024 * 1024
+            guard let base, base.size <= limit else { return false }
+            return (suffix?.size ?? 0) <= limit - base.size
+        }
     }
 
     struct SaveConflict: Error {}
@@ -1307,7 +1242,7 @@ enum PagedOpening {
         var ink = [PKStroke](), points = 0
         for stroke in strokes where stroke.renderBounds.intersects(area) {
             let box = stroke.renderBounds
-            guard pages.frame(pages.index(box.midY)).contains(box),
+            guard let sheet = pages.ownedSheetIndex(for: box), range.contains(sheet),
                   ink.count < 384, stroke.path.count <= 8192 - points else { return nil }
             ink.append(stroke)
             points += stroke.path.count
@@ -1319,7 +1254,8 @@ enum PagedOpening {
             guard (b.pdfSizes?.count ?? 0) <= 1 else { return nil }
             guard b.canvasBounds.intersects(area) else { continue }
             let cost = (b.data?.count ?? 0) + (b.thumbnail?.count ?? 0)
-            guard pages.frame(pages.index(b.frame.midY)).contains(b.canvasBounds),
+            guard let sheet = pages.ownedSheetIndex(for: b.canvasBounds), range.contains(sheet),
+                  pages.index(b.frame.midY) == sheet,
                   supported(b), slots.count < 16, cost <= budget - bytes else { return nil }
             slots.append(Slot(i: i, id: b.id))
             bytes += cost
@@ -1434,18 +1370,18 @@ enum PagedOpening {
     /// any error from a stable revision, including missing/corrupt content, is
     /// returned unchanged. The caller still rechecks the receipt at admission.
     static func stableSnapshot<Revision: Equatable, Snapshot>(
-        observe: () throws -> Revision, read: () throws -> Snapshot
+        initial: Revision? = nil, observe: () throws -> Revision, read: () throws -> Snapshot
     ) throws -> (Snapshot, Revision) {
         try Task.checkCancellation()
-        let revision = try observe()
+        let revision = try initial ?? observe()
         let candidate = Result(catching: read)
         try Task.checkCancellation()
         guard try observe() == revision else { throw BoardStore.SaveConflict() }
         return (try candidate.get(), revision)
     }
 
-    static func complete(_ store: BoardStore) throws -> (Board, BoardStore.JournalFiles) {
-        try stableSnapshot(observe: store.journalFiles, read: store.load)
+    static func complete(_ store: BoardStore, initial: BoardStore.JournalFiles? = nil) throws -> (Board, BoardStore.JournalFiles) {
+        try stableSnapshot(initial: initial, observe: store.journalFiles, read: store.load)
     }
 
     // Actor work executes off the editor's actor. Fast A→B navigation cannot
@@ -1492,12 +1428,22 @@ enum PagedOpening {
                 blocks[i].data = try BoardStore.readShared(store.assetFolder, key: key, limit: remaining)
             }
             let cost = (blocks[i].data?.count ?? 0) + (blocks[i].thumbnail?.count ?? 0)
-            guard cost <= remaining, blocks[i].valid else { throw DocumentError.invalid }
+            guard cost <= remaining, blocks[i].valid,
+                  let sheet = head.pages.ownedSheetIndex(for: blocks[i].canvasBounds),
+                  selected.range.contains(sheet), head.pages.index(blocks[i].frame.midY) == sheet else { throw DocumentError.invalid }
             remaining -= cost
         }
         let ink = try BoardStore.readBackup(window.ink)
-        guard ink.pages == nil, ink.blocks.isEmpty, ink.drawing.strokes.count <= 384,
-              try store.journalFiles() == files else { throw DocumentError.invalid }
+        let strokes = ink.drawing.strokes
+        guard ink.pages == nil, ink.blocks.isEmpty, strokes.count <= 384,
+              !strokes.isEmpty || !blocks.isEmpty else { throw DocumentError.invalid }
+        var points = 8192
+        for stroke in strokes {
+            guard let sheet = head.pages.ownedSheetIndex(for: stroke.renderBounds),
+                  selected.range.contains(sheet), stroke.path.count <= points else { throw DocumentError.invalid }
+            points -= stroke.path.count
+        }
+        guard try store.journalFiles() == files else { throw DocumentError.invalid }
         return ProjectedPages(content: Board(drawing: ink.drawing, zoom: head.zoom, center: head.center,
                                              blocks: blocks, paper: head.paper, pages: head.pages), range: selected.range)
     }

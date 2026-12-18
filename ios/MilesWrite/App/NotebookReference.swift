@@ -117,9 +117,7 @@ final class NotebookWindowWorkset {
     /// inline content; external PDFs and decoded ink need separate limits.
     /// No hashing, serialization, image rendering or file I/O on editor restore.
     static func eligible(_ scene: Board, files: BoardStore.JournalFiles) -> Bool {
-        let maxBase: UInt64 = 8 * 1024 * 1024
-        guard let base = files.base, base.size <= maxBase,
-              (files.suffix?.size ?? 0) <= maxBase - base.size,
+        guard files.fitsInlineBudget,
               scene.blocks.count <= 256, scene.inkGroups.count <= 2048,
               (scene.pages?.sheets.count ?? 0) <= 1024 else { return false }
         // Preserve app performance on busy/low-memory devices, and never

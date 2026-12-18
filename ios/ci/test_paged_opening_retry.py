@@ -62,7 +62,7 @@ class OpeningRetry(unittest.TestCase):
         before_install = awaited.split("try self.installOpenedBoard", 1)[0]
         self.assertIn("!Task.isCancelled, self.openingEpoch == epoch", before_install)
         self.assertIn("self.openingOwnerGeneration() == owner", before_install)
-        self.assertIn("if budget.retry(after: error) { continue }", load)
+        self.assertRegex(load, r"if budget.retry\(after: error\) \{\s+self.openingSurface\?\.clearPreview\(\)\s+continue")
         self.assertIn("!requiresReadRetry, !canvas.bounds.isEmpty", CANVAS)
         self.assertIn("error is BoardStore.SaveConflict ? .openingChanged : .unreadable", CANVAS)
         self.assertIn("if board.status == .unreadable, book.store.hasPrevious", CONTROLS)
