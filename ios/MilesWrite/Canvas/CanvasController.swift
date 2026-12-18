@@ -1828,6 +1828,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return CGPoint(x: location.x / canvas.zoomScale - inkOrigin.x, y: location.y / canvas.zoomScale - inkOrigin.y)
     }
     func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
+        resolveHit(p, reading: reading) { item, _ in item }
+    }
+
+    /// The dwell offer needs the row of the page under the viewport centre,
+    /// not necessarily the stored reading page. Use the same strip that hit it.
+    func readingHit(_ p: CGPoint) -> (file: BoardBlock, focusFrame: CGRect)? {
+        resolveHit(p, reading: true) { item, strip in
+            (item, strip?.row(at: item.page) ?? item.frame)
+        }
+    }
+
+    private func resolveHit<Result>(_ p: CGPoint, reading: Bool,
+                                    result: (BoardBlock, PDFPageStrip?) -> Result) -> Result? {
         let contact = CGRect(origin: p, size: .zero).insetBy(dx: -0.001, dy: -0.001)
         for (_, candidate) in candidates(in: contact).reversed() {
             var item = candidate
@@ -1836,11 +1849,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let local = p.applying(item.worldToPDF)
                 guard let page = reading ? layout.readingPage(at: local) : layout.hit(local) else { continue }
                 item.page = page
-                return item
+                return result(item, layout)
             }
             let delta = CGPoint(x: p.x - item.frame.midX, y: p.y - item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
-            if abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2 { return item }
+            if abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2 { return result(item, nil) }
         }
         return nil
     }

@@ -89,17 +89,50 @@ def expected_receipt(plan, shard):
 
 
 def receipt(plan, shard, lines, summary):
+    observed = Counter()
+    for line in lines:
+        match = CASE.fullmatch(line.rstrip("\r\n"))
+        if match:
+            observed["/".join(match.groups())] += 1
+    return attest(plan, shard, observed, summary)
+
+
+def core_receipt(plan, shard, tree, summary):
+    # Check bundle ownership independently of the leaf selector. Reject retries,
+    # empty groups, and new/unknown shapes instead of claiming coverage.
+    require(shard == "core" and plan["mode"] == "full", "unexpected parallel evidence scope")
+    observed = Counter()
+
+    def visit(nodes, parent):
+        require(isinstance(nodes, list) and nodes, "missing Core result records")
+        for node in nodes:
+            kind, name = node["nodeType"], node["name"]
+            children = node.get("children", [])
+            require(node.get("result") == "Passed", "non-passing Core result node")
+            if kind == "Test Plan" and parent is None:
+                visit(children, kind)
+            elif kind == "Unit test bundle" and name == "MilesWriteTests" and parent == "Test Plan":
+                visit(children, kind)
+            elif kind == "Test Suite" and parent in ("Unit test bundle", "Test Suite"):
+                visit(children, kind)
+            elif kind == "Test Case" and parent == "Test Suite" and children == []:
+                selector = node["nodeIdentifier"]
+                require(re.fullmatch(r"[A-Za-z_]\w*/test\w+\(\)", selector), "bad Core test identifier")
+                observed["MilesWriteTests/" + selector[:-2]] += 1
+            else:
+                raise ValueError(f"unexpected Core result node: {kind}")
+
+    visit(tree["testNodes"], None)
+    return attest(plan, shard, observed, summary)
+
+
+def attest(plan, shard, observed, summary):
     expected = set(plan["shards"][shard]["expected"])
     require(summary.get("result") == "Passed" and type(summary.get("passedTests")) is int
             and summary["passedTests"] == len(expected)
             and type(summary.get("failedTests")) is int and summary["failedTests"] == 0
             and type(summary.get("skippedTests")) is int and summary["skippedTests"] == 0,
             f"{shard}: xcresult missing, failed, skipped or incorrect total")
-    observed = Counter()
-    for line in lines:
-        match = CASE.fullmatch(line.rstrip("\r\n"))
-        if match:
-            observed["/".join(match.groups())] += 1
     missing = expected - observed.keys()
     extra = observed.keys() - expected
     repeated = {k for k, n in observed.items() if n != 1}
@@ -128,7 +161,9 @@ def main():
     one = sub.add_parser("receipt")
     one.add_argument("--plan", type=Path, required=True)
     one.add_argument("--shard", required=True)
-    one.add_argument("--log", type=Path, required=True)
+    evidence = one.add_mutually_exclusive_group(required=True)
+    evidence.add_argument("--log", type=Path)
+    evidence.add_argument("--core-tree", type=Path)
     one.add_argument("--summary", type=Path, required=True)
     all_shards = sub.add_parser("verify")
     all_shards.add_argument("--plan", type=Path, required=True)
@@ -139,8 +174,12 @@ def main():
     else:
         plan = checked_plan(args.plan)
         if args.command == "receipt":
-            with args.log.open(errors="replace") as log:
-                result = receipt(plan, args.shard, log, read_json(args.summary))
+            summary = read_json(args.summary)
+            if args.core_tree:
+                result = core_receipt(plan, args.shard, read_json(args.core_tree), summary)
+            else:
+                with args.log.open(errors="replace") as log:
+                    result = receipt(plan, args.shard, log, summary)
         else:
             result = verify(plan, args.receipts)
     print(canonical(result))
