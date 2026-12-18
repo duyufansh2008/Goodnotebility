@@ -3,6 +3,46 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testBackgroundInkWaitsForLastManualRequestAndRechecksNewRequests() async throws {
+        // Fail rather than hanging the suite if a release stops delivering events.
+        func didFinish(_ signal: AsyncStream<Void>) async -> Bool {
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask { for await _ in signal {}; return true }
+                group.addTask { try? await Task.sleep(for: .seconds(2)); return false }
+                let finished = await group.next() ?? false
+                group.cancelAll()
+                return finished
+            }
+        }
+
+        var gate = SearchManualInkActivity()
+        XCTAssertNil(gate.registerIfBusy())
+        gate.begin()
+        gate.begin()
+        let first = try XCTUnwrap(gate.registerIfBusy())
+        gate.end()
+        let second = try XCTUnwrap(gate.registerIfBusy())
+        // The task's own stream terminates on cancellation without a foreground release.
+        let cancelled = Task {
+            for await _ in first.signal {}
+            return Task.isCancelled
+        }
+        cancelled.cancel()
+        let stopped = await cancelled.value
+        XCTAssertTrue(stopped)
+        gate.remove(first.id)
+        gate.end()
+        gate.begin() // Re-enter before the previously signalled task gets a turn.
+        let secondEnded = await didFinish(second.signal)
+        XCTAssertTrue(secondEnded)
+        let renewed = try XCTUnwrap(gate.registerIfBusy())
+        gate.remove(second.id) // Stale cleanup must not remove the renewed registration.
+        gate.end()
+        let renewedEnded = await didFinish(renewed.signal)
+        XCTAssertTrue(renewedEnded)
+        XCTAssertNil(gate.registerIfBusy())
+    }
+
     func testNotebookDirtyRegionsUseSheetIdentityAndRefuseMixedEdits() throws {
         var pages = NotePages()
         pages.sheets.append(.init())
