@@ -28,6 +28,7 @@ private final class UpdateNotice: ObservableObject {
     var mainUnconfirmed: Bool { mainProblem != nil || (mainGap != nil && currentCount == nil) }
     private var details: [ReleaseNoticeFeed.DetailTicket: (Date, ReleaseNoticeFeed.Detail)] = [:]
     @Published private(set) var checking = false
+    @Published private(set) var checkingMain = false
     @Published private(set) var issue: String?
     private var nextAttempt = Date.distantPast
     private var lastAttempt = -Double.infinity, lastManualAttempt = -Double.infinity
@@ -70,11 +71,13 @@ private final class UpdateNotice: ObservableObject {
         }
         if mainDue { liveMain = nil; mainProblem = nil }
         checking = true
+        checkingMain = mainDue
         issue = nil
         lastAttempt = uptime
         if manual { lastManualAttempt = uptime }
         defer {
             checking = false
+            checkingMain = false
             if Task.isCancelled {
                 lastAttempt = -.infinity
                 if manual { lastManualAttempt = -.infinity }
@@ -271,6 +274,7 @@ struct VersionSettings: View {
 private struct MainPRBrowser: View {
     @ObservedObject var model: UpdateNotice
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: Int?
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
 
@@ -284,6 +288,9 @@ private struct MainPRBrowser: View {
                         LabeledContent(settingText("主分支上次核实"), value: gap.verifiedAt.formatted(date: .abbreviated, time: .shortened))
                     }
                     if let notice { Text(settingText(notice)).font(.subheadline).foregroundStyle(.secondary) }
+                    if model.checkingMain, model.mainGap != nil {
+                        Label { Text(settingText("正在核实主分支差异")) } icon: { ProgressView() }
+                    }
                     if model.mainUnconfirmed, model.mainGap != nil {
                         Label(settingText("显示上次核实的清单"), systemImage: "clock")
                             .font(.subheadline)
@@ -348,6 +355,10 @@ private struct MainPRBrowser: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await model.check(manual: false, includeRelease: false)
+        }
         .onChange(of: model.mainGap?.head) { _, _ in
             if let selection, model.mainGap?.rows.contains(where: { $0.number == selection }) != true {
                 self.selection = nil
@@ -394,8 +405,8 @@ private struct MainPRDetails: View {
                     if let files = detail.files { LabeledContent(settingText("更改的文件数"), value: files.formatted()) }
                 }
                 Section {
-                    if detail.summary.isEmpty { Text(settingText("此 PR 没有填写说明。")).foregroundStyle(.secondary) }
-                    else { Text(verbatim: detail.summary).textSelection(.enabled) }
+                    if detail.summary.isEmpty && !detail.shortened { Text(settingText("此 PR 没有填写说明。")).foregroundStyle(.secondary) }
+                    else if !detail.summary.isEmpty { Text(verbatim: detail.summary).textSelection(.enabled) }
                     if detail.shortened { Text(settingText("说明较长，可在 GitHub 阅读全文。")).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text(settingText("改动说明")) }
             case .loading:
