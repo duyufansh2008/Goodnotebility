@@ -671,7 +671,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        if ready { canvas.becomeFirstResponder() }
+        // An inline editor can already be active when this appearance finishes.
+        // Leave its native text session in charge instead of stealing its responder.
+        if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2048,6 +2050,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    /// For a new placement, membership (not the selected ID) acknowledges that the canvas accepted it.
+    /// A rejected edit must never consume the caller's ready-to-place preview.
+    func placeStagedBlock(_ block: BoardBlock, centerNew: Bool) -> Bool {
+        apply(block, centerNew: centerNew)
+        // New objects are normally appended. Keep the general membership check for other layouts.
+        guard blocks.last?.id == block.id || blocks.contains(where: { $0.id == block.id }) else {
+            if issue == nil {
+                issue = block.kind == .pdf
+                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
+                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。")
+            }
+            return false
+        }
+        return true
+    }
+
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
         if let focus, incoming.id != focus.id,
            focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
@@ -2759,12 +2777,13 @@ extension CanvasController {
                     canvas.contentSize.width - canvas.bounds.width + inset.right)
         let y = max(-inset.top, min(canvas.contentOffset.y,
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
-        let offset = CGPoint(x: x, y: y)
-        if canvas.contentOffset != offset { canvas.contentOffset = offset }
+        let requestedOffset = CGPoint(x: x, y: y)
+        if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
-        let z = canvas.zoomScale
-        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // UIScrollView may align the requested offset to display pixels. Keep
+        // the cache and both masks in the same viewport as the visible paper.
+        let clip = PageClip(rows: pages.visible(visible), zoom: canvas.zoomScale, offset: canvas.contentOffset)
         // Layout, selection and scroll callbacks can repeat the exact same viewport.
         // Always constrain scrolling and publish the current page before considering reuse.
         if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
@@ -2772,7 +2791,8 @@ extension CanvasController {
            paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
         for i in clip.rows {
-            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: clip.zoom, y: clip.zoom))
+                .offsetBy(dx: -clip.offset.x, dy: -clip.offset.y))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

@@ -17,6 +17,7 @@ enum DocumentError: String, CaseIterable, LocalizedError {
     case residualInk = "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。"
     case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
     case pdfExtraction = "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。"
+    case pdfPageInsertion = "此 PDF 不能拆页，但可以保留整份讲义。"
     case text = "请使用 UTF-8 或 UTF-16 编码的文本，每个文件最多 1.2 MB。"
     case slides = "演示文稿超过 120 页，请拆分后导入。"
     var errorDescription: String? { message(in: .main) }
@@ -138,7 +139,23 @@ enum Documents {
         return try CoordinatedImportSnapshot.make(url, limit: limit, oversized: oversized, textLimit: textLimit)
     }
 
+    /// Presentation-only permissions, read from the same bytes as the block.
+    /// The extra information is not part of the notebook's stored format.
+    struct ImportCandidate: Sendable {
+        let block: BoardBlock
+        let allowsPDFPageInsertion: Bool
+
+        fileprivate init(block: BoardBlock, allowsPDFPageInsertion: Bool = false) {
+            self.block = block
+            self.allowsPDFPageInsertion = allowsPDFPageInsertion
+        }
+    }
+
     static func load(_ original: URL, ownedTemporaryCopy: Bool = false) async throws -> BoardBlock {
+        try await loadForPlacement(original, ownedTemporaryCopy: ownedTemporaryCopy).block
+    }
+
+    static func loadForPlacement(_ original: URL, ownedTemporaryCopy: Bool = false) async throws -> ImportCandidate {
         let ext = original.pathExtension.lowercased()
         let textLimit = ["txt", "md", "csv", "tsv"].contains(ext) ? maxTextBytes : nil
         let copy = try await NotebookBackup.background {
@@ -160,7 +177,7 @@ enum Documents {
               try handle.read(upToCount: 1)?.isEmpty != false else { throw DocumentError.invalid }
         try Task.checkCancellation()
         let title = String(url.lastPathComponent.prefix(255))
-        if let pdf = try importedPDF(named: title, ext: ext, providerDeclaresPDF: copy?.providerDeclaresPDF == true, data: data) {
+        if let pdf = try importedPDFCandidate(named: title, ext: ext, providerDeclaresPDF: copy?.providerDeclaresPDF == true, data: data) {
             return pdf
         }
         var block = BoardBlock(kind: .image, title: title, data: data)
@@ -237,16 +254,25 @@ enum Documents {
         try Task.checkCancellation()
         let scale = min(1, 900 / dimensions.width, 1280 / dimensions.height)
         block.frame.size = CGSize(width: max(1, dimensions.width * scale), height: max(1, dimensions.height * scale))
-        return block
+        return ImportCandidate(block: block)
+    }
+
+    static func importedPDF(named title: String, ext: String, providerDeclaresPDF: Bool, data: Data) throws -> BoardBlock? {
+        try importedPDFCandidate(named: title, ext: ext, providerDeclaresPDF: providerDeclaresPDF, data: data)?.block
     }
 
     /// Do not reinterpret mismatched extensions, generic data or a type claim without PDF bytes.
-    static func importedPDF(named title: String, ext: String, providerDeclaresPDF: Bool, data: Data) throws -> BoardBlock? {
+    private static func importedPDFCandidate(named title: String, ext: String, providerDeclaresPDF: Bool, data: Data) throws -> ImportCandidate? {
         guard ext == "pdf" || (ext.isEmpty && providerDeclaresPDF) else { return nil }
         if ext.isEmpty && !DroppedAttachment.hasPDFHeader(data) { throw DocumentError.pdf }
-        var pdf = BoardBlock(kind: .pdf, title: title, data: data, pdfSizes: try pageSizes(document(data)))
-        pdf.updatePDFFrame()
-        return pdf
+        return try pdfForPlacement(named: title, data: data)
+    }
+
+    static func pdfForPlacement(named title: String, data: Data) throws -> ImportCandidate {
+        let pdf = try document(data)
+        var block = BoardBlock(kind: .pdf, title: title, data: data, pdfSizes: try pageSizes(pdf))
+        block.updatePDFFrame()
+        return ImportCandidate(block: block, allowsPDFPageInsertion: permitsPDFPageInsertion(pdf))
     }
 
     /// Quoted fields may contain line breaks, doubled quotes or the delimiter itself.
@@ -339,6 +365,10 @@ enum Documents {
         !pdf.isLocked && pdf.allowsCopying
     }
 
+    static func permitsPDFPageInsertion(_ pdf: PDFDocument) -> Bool {
+        permitsPDFExtraction(pdf) && pdf.allowsDocumentAssembly
+    }
+
     static func extractionPDF(_ data: Data?) throws -> PDFDocument {
         let pdf = try document(data)
         guard permitsPDFExtraction(pdf) else { throw DocumentError.pdfExtraction }
@@ -393,7 +423,7 @@ enum Documents {
 // Core Transferable's received URL can disappear when the importing closure returns.
 struct DroppedAttachment: Transferable {
     enum Contents: Sendable {
-        case pdf([CGSize])
+        case pdf([CGSize], allowsPageInsertion: Bool)
         case image(CGSize, String)
     }
     let data: Data
@@ -436,7 +466,9 @@ struct DroppedAttachment: Transferable {
         try Task.checkCancellation()
         if type == .pdf {
             guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
-            return Self(data: bytes, contents: .pdf(try Documents.pageSizes(Documents.document(bytes))))
+            let pdf = try Documents.document(bytes)
+            return Self(data: bytes, contents: .pdf(try Documents.pageSizes(pdf),
+                                                    allowsPageInsertion: Documents.permitsPDFPageInsertion(pdf)))
         }
         // Inspect dimensions without caching a decoded full-size image.
         let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -467,15 +499,20 @@ struct DroppedAttachment: Transferable {
     }
 
     func block(named suggestion: String?) -> BoardBlock {
+        importCandidate(named: suggestion).block
+    }
+
+    func importCandidate(named suggestion: String?) -> Documents.ImportCandidate {
         switch contents {
-        case let .pdf(sizes):
+        case let .pdf(sizes, allowsPageInsertion):
             var item = BoardBlock(kind: .pdf, title: Self.filename(suggestion, ext: "pdf"), data: data, pdfSizes: sizes)
             item.updatePDFFrame()
-            return item
+            return Documents.ImportCandidate(block: item, allowsPDFPageInsertion: allowsPageInsertion)
         case let .image(size, ext):
             let fit = Documents.fit(size, in: CGSize(width: 520, height: 620))
-            return BoardBlock(kind: .image, title: Self.filename(suggestion, ext: ext),
-                              frame: CGRect(origin: .zero, size: fit), data: data)
+            let item = BoardBlock(kind: .image, title: Self.filename(suggestion, ext: ext),
+                                  frame: CGRect(origin: .zero, size: fit), data: data)
+            return Documents.ImportCandidate(block: item)
         }
     }
 }
