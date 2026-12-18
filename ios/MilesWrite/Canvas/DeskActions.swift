@@ -31,6 +31,49 @@ private struct BackupSelectionError: LocalizedError {
     }
 }
 
+/// One in-memory PDF, retained only after the user explicitly asks to insert its pages.
+struct DeskPDFPageInsertion {
+    enum Status: Equatable { case ready, inserting, retry, inserted }
+
+    let candidate: Documents.ImportCandidate
+    let selection: DeskFileImportSelection
+    let destinationPage: UUID
+    let expiresAt: ContinuousClock.Instant
+    private(set) var status: Status = .ready
+
+    init?(candidate: Documents.ImportCandidate, selection: DeskFileImportSelection, destinationPage: UUID,
+          now: ContinuousClock.Instant = ContinuousClock().now) {
+        guard candidate.allowsPDFPageInsertion, candidate.block.kind == .pdf,
+              let size = candidate.block.data?.count, (1...Documents.maxBytes).contains(size) else { return nil }
+        self.candidate = candidate
+        self.selection = selection
+        self.destinationPage = destinationPage
+        expiresAt = now.advanced(by: .seconds(300))
+    }
+
+    func isCurrent(in context: NotebookBackupTicket, canvas: String, offerID: String?, nonce: UUID?,
+                   now: ContinuousClock.Instant = ContinuousClock().now) -> Bool {
+        now < expiresAt && offerID == candidate.block.id && nonce == selection.id &&
+            selection.ownsDestination(context, canvas: canvas) && selection.context == context
+    }
+
+    mutating func begin(canInsert: Bool) -> Bool {
+        guard status == .ready || status == .retry else { return false }
+        status = canInsert ? .inserting : .retry
+        return canInsert
+    }
+
+    mutating func commit(canInsert: Bool, insert: () throws -> Bool) rethrows -> Bool {
+        guard status == .inserting else { return false }
+        guard canInsert, try insert() else {
+            status = .retry
+            return false
+        }
+        status = .inserted
+        return true
+    }
+}
+
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
         do { try action() } catch { board.issue = error.localizedDescription }
@@ -360,6 +403,7 @@ extension WritingDesk {
                return ["pdf", "xlsx", "pptx", "docx", "epub", "mov", "mp4", "csv", "png", "jpeg", "jpg", "heic"].contains(ext)
            }), let ext = type.preferredFilenameExtension {
             let name = provider.suggestedName ?? "文档"
+            discardPendingPDFPages()
             busy = true
             provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
                 let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -395,6 +439,7 @@ extension WritingDesk {
             placePDF(data)
         } else if let image = clipboard.image, let data = image.pngData(), data.count <= Documents.maxBytes {
             let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
+            discardPendingPDFPages()
             staged = BoardBlock(kind: .image, title: "粘贴的图片", frame: CGRect(origin: .zero, size: size), data: data)
         } else if let text = clipboard.string {
             guard text.utf16.count <= 16000 else { board.issue = WebBoardError.large.localizedDescription; return }
@@ -409,6 +454,7 @@ extension WritingDesk {
     func placePDF(_ data: Data) {
         let generation = account.generation
         guard !busy, importStillCurrent(generation) else { return }
+        discardPendingPDFPages()
         busy = true
         Task {
             defer { busy = false }
@@ -426,10 +472,14 @@ extension WritingDesk {
     }
 
     func stageDocument(_ candidate: Documents.ImportCandidate) throws {
+        discardPendingPDFPages()
         let item = candidate.block
         guard item.kind == .pdf else { staged = item; return }
         if board.pages != nil && Documents.pageCount(item) <= 1 {
-            try board.insertPages([NotePages.singleImportPage(item)])
+            guard try board.insertPages([NotePages.singleImportPage(item)]) else {
+                showFileImportRetry()
+                return
+            }
             return
         }
         pdfImportOffer = (item.id, DeskFileImportSelection(context: backupContext, canvas: library.canvasID))
@@ -440,6 +490,7 @@ extension WritingDesk {
     func clearPDFImportOffer(_ id: String) {
         guard pdfImportOffer?.id == id else { return }
         pdfImportOffer = nil
+        if pendingPDFPages?.candidate.block.id == id { pendingPDFPages = nil }
         if importedPDFChoice?.block.id == id { importedPDFChoice = nil }
         if staged?.id == id { staged = nil; placementPoint = nil }
     }
@@ -466,27 +517,91 @@ extension WritingDesk {
     }
 
     func insertHandoutPages(_ candidate: Documents.ImportCandidate) {
-        let item = candidate.block
-        guard !busy, fileImportJob == nil, let selection = currentPDFImportOffer(item.id) else { return }
-        guard candidate.allowsPDFPageInsertion else { return }
-        clearPDFImportOffer(item.id)
+        guard pendingPDFPages == nil, let selection = currentPDFImportOffer(candidate.block.id),
+              let page = board.pdfInsertionPage,
+              let pending = DeskPDFPageInsertion(candidate: candidate, selection: selection, destinationPage: page)
+        else { return }
+        importedPDFChoice = nil
+        staged = nil
+        pendingPDFPages = pending
+        retryPDFPageInsertion(selection.id)
+    }
+
+    private func currentPDFPageInsertion(_ nonce: UUID) -> DeskPDFPageInsertion? {
+        guard let pending = pendingPDFPages, pending.selection.id == nonce,
+              isCurrentImportDestination(pending.selection),
+              pending.isCurrent(in: backupContext, canvas: library.canvasID,
+                                offerID: pdfImportOffer?.id, nonce: pdfImportOffer?.selection.id)
+        else { return nil }
+        return pending
+    }
+
+    func retryPDFPageInsertion(_ nonce: UUID) {
+        guard var pending = currentPDFPageInsertion(nonce) else {
+            cancelPDFPageInsertion(nonce)
+            return
+        }
+        guard pending.status != .inserting else { return }
+        guard board.containsPDFInsertionPage(pending.destinationPage) else {
+            cancelPDFPageInsertion(nonce)
+            showFileImportRetry()
+            return
+        }
+        let accepted = pending.begin(canInsert: !busy && fileImportJob == nil &&
+                                     acceptsPDFPageInsertion && board.canInsertPendingPDFPages)
+        pendingPDFPages = pending
+        guard accepted else { return }
+
+        let selection = pending.selection
+        let item = pending.candidate.block
         busy = true
         let task = Task {
             defer { endFileImportJob(selection) }
             do {
                 let files = try await NotebookBackup.background { try NotePages.splitPDF(item) }
-                guard canFinishFileImport(selection, context: selection.context) else { return }
-                guard board.canEditPages else { showFileImportRetry(); return }
-                try board.insertPages(files)
+                guard !Task.isCancelled, fileImportJob?.selection.id == nonce,
+                      var current = currentPDFPageInsertion(nonce), current.status == .inserting else { return }
+                let page = current.destinationPage
+                guard board.containsPDFInsertionPage(page) else {
+                    clearPDFImportOffer(item.id)
+                    showFileImportRetry()
+                    return
+                }
+                let accepted = try current.commit(canInsert: acceptsPDFPageInsertion && board.canInsertPendingPDFPages) {
+                    try board.insertPages(files, after: page)
+                }
+                guard accepted else { pendingPDFPages = current; return }
+                clearPDFImportOffer(item.id)
             } catch {
-                if canFinishFileImport(selection, context: selection.context) { board.issue = error.localizedDescription }
+                guard !Task.isCancelled, currentPDFPageInsertion(nonce) != nil else { return }
+                clearPDFImportOffer(item.id)
+                board.issue = error.localizedDescription
             }
         }
         fileImportJob = (selection, task)
     }
 
+    func expirePDFPageInsertion(_ nonce: UUID) {
+        guard let pending = pendingPDFPages, pending.selection.id == nonce else { return }
+        let sameDestination = isCurrentImportDestination(pending.selection) && pending.selection.context == backupContext
+        cancelPDFPageInsertion(nonce)
+        if sameDestination && acceptsPDFPageInsertion { showFileImportRetry() }
+    }
+
+    func cancelPDFPageInsertion(_ nonce: UUID) {
+        guard let pending = pendingPDFPages, pending.selection.id == nonce,
+              pdfImportOffer?.selection.id == nonce else { return }
+        if fileImportJob?.selection.id == nonce { fileImportJob?.task.cancel() }
+        clearPDFImportOffer(pending.candidate.block.id)
+    }
+
+    func discardPendingPDFPages() {
+        if let pendingPDFPages { cancelPDFPageInsertion(pendingPDFPages.selection.id) }
+    }
+
     func importPhoto(_ item: PhotosPickerItem) {
         guard !busy else { return }
+        discardPendingPDFPages()
         busy = true
         Task {
             defer { busy = false }
@@ -524,8 +639,8 @@ extension WritingDesk {
             if let url = selection.url { discardPickedCopy(url) }
         }
         if let job = fileImportJob, Optional(job.selection.context.workspace) != keepingWorkspace {
-            fileImportJob = nil
-            job.task.cancel() // The reader, not this observer, removes its temporary file.
+            // Keep this slot until the worker drops its buffers and removes its own temporary file.
+            job.task.cancel()
         }
         if let offer = pdfImportOffer, Optional(offer.selection.context.workspace) != keepingWorkspace {
             clearPDFImportOffer(offer.id)
@@ -533,7 +648,10 @@ extension WritingDesk {
     }
 
     private func endFileImportJob(_ selection: DeskFileImportSelection?) {
-        if let selection, fileImportJob?.selection.id == selection.id { fileImportJob = nil }
+        if let selection {
+            guard fileImportJob?.selection.id == selection.id else { return }
+            fileImportJob = nil
+        }
         busy = false
     }
 
@@ -584,6 +702,7 @@ extension WritingDesk {
     func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
               picker: DeskFileImportSelection? = nil) {
         guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
+        discardPendingPDFPages()
         busy = true
         let context = backupContext
         let task = Task {
