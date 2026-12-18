@@ -212,6 +212,28 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(state.canRetire(latest))
     }
 
+    func testOCRDownloadSessionsAreAnonymousAndBoundToOneInstallAndOrigin() {
+        var first = SearchAsset.DownloadSessions()
+        var next = SearchAsset.DownloadSessions()
+        defer { first.invalidate(); next.invalidate() }
+        let upstream = first.session(upstream: true)
+        let mirror = first.session(upstream: false)
+        XCTAssertTrue(upstream === first.session(upstream: true))
+        XCTAssertTrue(mirror === first.session(upstream: false))
+        XCTAssertFalse(upstream === mirror)
+        XCTAssertFalse(upstream === next.session(upstream: true))
+        XCTAssertFalse(mirror === next.session(upstream: false))
+        for (session, timeout) in [(upstream, 15.0), (mirror, 45.0)] {
+            let config = session.configuration
+            XCTAssertNil(config.httpCookieStorage)
+            XCTAssertFalse(config.httpShouldSetCookies)
+            XCTAssertNil(config.urlCredentialStorage)
+            XCTAssertNil(config.urlCache)
+            XCTAssertEqual(config.timeoutIntervalForRequest, timeout)
+            XCTAssertEqual(config.timeoutIntervalForResource, 300)
+        }
+    }
+
     func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
         for model in [SearchModel.small, .medium, .quality] {
             for file in SearchAsset.suite(model) {
