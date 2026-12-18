@@ -162,7 +162,7 @@ struct NotePages: Codable, Equatable {
         }
     }
 
-    // All notebook sheets share the same paper dimensions. Keep one vector path
+    // All notebook sheets share the same paper dimensions. Keep the dot path
     // in page coordinates, never a bitmap or a cache keyed by page/zoom/tone.
     // The editor, export, and background shelf renderers share it. CGPath is
     // not Sendable in the SDK; borrow it only while appending to a local context.
@@ -175,6 +175,26 @@ struct NotePages: Codable, Equatable {
         }
         return OSAllocatedUnfairLock(uncheckedState: path)
     }()
+
+    // A sheet's ruling is fixed in paper units, not screen pixels. Keep just
+    // two lazily initialized paths shared by all sheets, zooms and appearances.
+    private static let ruledPath = makeLinePath(grid: false)
+    private static let gridPath = makeLinePath(grid: true)
+
+    private static func makeLinePath(grid: Bool) -> OSAllocatedUnfairLock<CGPath> {
+        let path = CGMutablePath()
+        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        if grid {
+            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+            }
+        }
+        return OSAllocatedUnfairLock(uncheckedState: path)
+    }
 
     static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
         g.saveGState()
@@ -195,16 +215,8 @@ struct NotePages: Codable, Equatable {
             g.fillPath()
             return
         }
-        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
-            g.move(to: CGPoint(x: 0, y: y))
-            g.addLine(to: CGPoint(x: size.width, y: y))
-        }
-        if paper.pattern == .grid {
-            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
-                g.move(to: CGPoint(x: x, y: 0))
-                g.addLine(to: CGPoint(x: x, y: size.height))
-            }
-        }
+        let linePath = paper.pattern == .grid ? gridPath : ruledPath
+        linePath.withLockUnchecked { g.addPath($0) }
         g.strokePath()
     }
 }

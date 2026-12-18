@@ -62,6 +62,17 @@ final class SettingsTests: XCTestCase {
 
     @MainActor
     func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        try assertPagedPatternMatchesOriginalPixels(.dots)
+    }
+
+    @MainActor
+    func testPagedLinesAndGridMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        try assertPagedPatternMatchesOriginalPixels(.lines)
+        try assertPagedPatternMatchesOriginalPixels(.grid)
+    }
+
+    @MainActor
+    private func assertPagedPatternMatchesOriginalPixels(_ pattern: Paper.Pattern) throws {
         // A fixed device-pixel window keeps even the 8× zoom case small.
         func pixels(_ draw: (CGContext) -> Void) throws -> Data {
             let width = 320, height = 320
@@ -84,13 +95,13 @@ final class SettingsTests: XCTestCase {
         for (origin, zoom, displayScale, style, tone) in cases {
             let rect = CGRect(origin: origin, size: CGSize(width: NotePages.size.width * zoom,
                                                            height: NotePages.size.height * zoom))
-            let paper = Paper(pattern: .dots, tone: tone)
+            let paper = Paper(pattern: pattern, tone: tone)
             let traits = UITraitCollection(userInterfaceStyle: style)
             let actual = try pixels { g in
                 g.scaleBy(x: displayScale, y: displayScale)
                 NotePages.paint(paper, in: rect, context: g, traits: traits)
             }
-            // Independent reference: the previous renderer appended each ellipse directly.
+            // Independent reference: append each mark to the transformed context directly.
             let expected = try pixels { g in
                 g.scaleBy(x: displayScale, y: displayScale)
                 g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
@@ -99,15 +110,31 @@ final class SettingsTests: XCTestCase {
                 g.translateBy(x: rect.minX, y: rect.minY)
                 let scale = rect.width / NotePages.size.width
                 g.scaleBy(x: scale, y: scale)
-                g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
-                for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
-                    for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
-                        g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                if pattern == .dots {
+                    g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
+                    for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                        for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                            g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                        }
                     }
+                    g.fillPath()
+                } else {
+                    g.setStrokeColor(paper.marks.resolvedColor(with: traits).cgColor)
+                    g.setLineWidth(0.85)
+                    for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                        g.move(to: CGPoint(x: 0, y: y))
+                        g.addLine(to: CGPoint(x: NotePages.size.width, y: y))
+                    }
+                    if pattern == .grid {
+                        for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                            g.move(to: CGPoint(x: x, y: 0))
+                            g.addLine(to: CGPoint(x: x, y: NotePages.size.height))
+                        }
+                    }
+                    g.strokePath()
                 }
-                g.fillPath()
             }
-            XCTAssertEqual(actual, expected, "zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
+            XCTAssertEqual(actual, expected, "pattern=\(pattern), zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
         }
     }
 
