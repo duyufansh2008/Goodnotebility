@@ -403,8 +403,21 @@ private final class ChunkDatabase {
         }
         return .init(number: sqlite3_last_insert_rowid(db), manifest: root, source: source)
     }
-    func revisions() throws -> [NotebookChunkLab.Revision] {
-        try statement("SELECT serial,manifest,source FROM revision ORDER BY serial DESC LIMIT 4") { s in
+    func contains(_ revision: NotebookChunkLab.Revision) throws -> Bool {
+        try statement("SELECT 1 FROM revision WHERE serial=? AND manifest=? AND source=?") { s in
+            guard sqlite3_bind_int64(s, 1, revision.number) == SQLITE_OK else { throw failed }
+            try bind(revision.manifest, to: s, at: 2); try bind(revision.source, to: s, at: 3)
+            switch sqlite3_step(s) {
+            case SQLITE_ROW: return true
+            case SQLITE_DONE: return false
+            default: throw failed
+            }
+        }
+    }
+    func revisions(onlyLatest: Bool = false) throws -> [NotebookChunkLab.Revision] {
+        let query = onlyLatest ? "SELECT serial,manifest,source FROM revision ORDER BY serial DESC LIMIT 1"
+                               : "SELECT serial,manifest,source FROM revision ORDER BY serial DESC LIMIT 4"
+        return try statement(query) { s in
             func hash(_ index: Int32) throws -> String {
                 guard sqlite3_column_bytes(s, index) == 64, let ptr = sqlite3_column_text(s, index)
                 else { throw failed }
@@ -454,6 +467,303 @@ private final class ChunkDatabase {
             else { throw failed }
             guard NotebookChunkLab.digest(value) == key else { throw failed }
             return value
+        }
+    }
+}
+
+// A staging adapter, not an autosave backend. The only caller today is XCTest.
+// Its namespace cannot collide with the disposable #101 cache or a notebook file.
+// The caller supplies a complete portable input, NEVER a partly resident editor Board.
+actor PagedRevisionStage {
+    struct Receipt: Equatable, Sendable {
+        fileprivate let owner: String
+        fileprivate let version: NotebookChunkLab.Revision
+    }
+    struct Result: Sendable { let receipt: Receipt; let newPageBlobs: Int }
+    private struct Page: Codable {
+        let id: UUID
+        let ink: [Int]
+        let objects: [Int]
+        let content: String?
+    }
+    private struct Manifest: Codable {
+        let format: Int
+        let owner: String
+        let metadata: String
+        let ink: Int
+        let objects: Int
+        let pages: [Page]
+    }
+    private static let maxBytes = 24 * 1024 * 1024
+    private static let maxManifest = 2 * 1024 * 1024
+    private let owner: String
+    private let directory: URL
+    init(scratch: URL, book: UUID, workspace: String) throws {
+        // No raw user paths, archive-provided IDs as paths, or real library locations.
+        // A discarded stage is recoverable from its untouched canonical notebook.
+        let tmp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let root = scratch.resolvingSymlinksInPath().standardizedFileURL
+        guard root.deletingLastPathComponent().path == tmp.path,
+              UUID(uuidString: root.lastPathComponent) != nil,
+              try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
+              workspace.utf8.count <= 64 else { throw NotebookChunkLab.Failure.unsupported }
+        owner = NotebookChunkLab.digest(Data(("MWPagedStage/1/" + book.uuidString + "/" + workspace).utf8))
+        directory = root.appendingPathComponent(owner, isDirectory: true)
+    }
+    private func open(readOnly: Bool = false) throws -> ChunkDatabase {
+        let fm = FileManager.default
+        if !readOnly && !fm.fileExists(atPath: directory.path) {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                                   attributes: [.protectionKey: FileProtectionType.complete])
+        }
+        let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard info.isDirectory == true, info.isSymbolicLink == false else { throw NotebookChunkLab.Failure.invalid }
+        return try ChunkDatabase(folder: directory, readOnly: readOnly)
+    }
+    private func transaction<T>(_ db: ChunkDatabase, _ body: () throws -> T) throws -> T {
+        try db.exec("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try Task.checkCancellation()
+            try db.exec("COMMIT")
+            return result
+        } catch {
+            try? db.exec("ROLLBACK")
+            throw error
+        }
+    }
+    private func match(_ expected: Receipt?, _ db: ChunkDatabase) throws {
+        let actual = try db.revisions(onlyLatest: true).first
+        guard expected?.owner == (actual == nil ? nil : owner),
+              expected?.version == actual else { throw NotebookChunkLab.Failure.changed }
+        // No automatic GC: no retained undo token may silently lose its blobs.
+        guard (actual?.number ?? 0) < 1_024 else { throw NotebookChunkLab.Failure.unsupported }
+    }
+    private func pinned(_ value: Receipt, _ db: ChunkDatabase) throws {
+        guard value.owner == owner, try db.contains(value.version) else { throw NotebookChunkLab.Failure.changed }
+    }
+    private func blob(_ bytes: Data, _ db: ChunkDatabase) throws -> (key: String, isNew: Bool) {
+        let key = NotebookChunkLab.digest(bytes)
+        let inserted = try db.put(key, bytes)
+        return (key, inserted)
+    }
+    private func manifest(_ revision: NotebookChunkLab.Revision, _ db: ChunkDatabase) throws -> Manifest {
+        let bytes = try db.bytes(revision.manifest, budget: Self.maxManifest)
+        let head = try PropertyListDecoder().decode(Manifest.self, from: bytes)
+        guard head.format == 1, head.owner == owner, (1...1024).contains(head.pages.count),
+              Set(head.pages.map(\.id)).count == head.pages.count, (0...32_768).contains(head.ink),
+              (0...2_048).contains(head.objects) else { throw NotebookChunkLab.Failure.invalid }
+        return head
+    }
+    // Each payload omits the global ranks. Inserting a stroke on page A can
+    // change B's rank table but is not a reason to write B's immutable payload.
+    func stage(complete bytes: Data, over expected: Receipt?) throws -> Result {
+        guard let plan = try BoardStore.inspectPortablePageOwnership(bytes) else { throw NotebookChunkLab.Failure.unsupported }
+        let input = try BoardStore.readBackup(bytes)
+        let db = try open()
+        return try transaction(db) {
+            try match(expected, db)
+            var metadata = input
+            metadata.drawing = PKDrawing(); metadata.blocks = []
+            // Groups belong to the root; a standalone metadata-only Board
+            // cannot carry groups referencing absent strokes through decode().
+            metadata.inkGroups = [:]
+            let meta = try blob(BoardStore.encode(metadata), db).key
+            let strokes = input.drawing.strokes
+            var pages = [Page](), writes = 0
+            for sheet in plan.sheets {
+                try Task.checkCancellation()
+                let key: String? = try autoreleasepool {
+                    guard !sheet.ink.isEmpty || !sheet.blocks.isEmpty else { return nil }
+                    let local = Board(drawing: PKDrawing(strokes: sheet.ink.map { strokes[$0] }),
+                                      blocks: sheet.blocks.map { input.blocks[$0] })
+                    let payload = try BoardStore.encode(local)
+                    guard payload.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+                    let stored = try blob(payload, db)
+                    if stored.isNew { writes += 1 }
+                    return stored.key
+                }
+                pages.append(Page(id: sheet.id, ink: sheet.ink, objects: sheet.blocks, content: key))
+            }
+            // Preserve groups in a separate lossless envelope, not in a partial drawing.
+            let envelope = RootMetadata(board: meta, groups: input.inkGroups)
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let root = Manifest(format: 1, owner: owner, metadata: try blob(encoder.encode(envelope), db).key,
+                                ink: strokes.count, objects: input.blocks.count, pages: pages)
+            let encoded = try encoder.encode(root)
+            guard encoded.count <= Self.maxManifest else { throw NotebookChunkLab.Failure.unsupported }
+            let key = try blob(encoded, db).key
+            let row = try db.append(root: key, source: NotebookChunkLab.digest(bytes))
+            // Use the cold reader, never compare just IDs or just ink counts.
+            let unpacked = try reconstruct(row, db)
+            guard try Self.sameArchive(unpacked, bytes) else { throw NotebookChunkLab.Failure.invalid }
+            return Result(receipt: Receipt(owner: owner, version: row), newPageBlobs: writes)
+        }
+    }
+    struct InkAppend: Sendable {
+        let sheet: UUID
+        let stroke: PKStroke
+    }
+    // A narrow writable transaction for already-admitted stages. Coordinates
+    // are in paper/world space. This API cannot move, erase, replace or omit
+    // a cold stroke. A native eraser or lasso must NOT be represented as append.
+    func appendInk(_ edits: [InkAppend], over expected: Receipt) throws -> Result {
+        guard (1...128).contains(edits.count) else { throw NotebookChunkLab.Failure.unsupported }
+        let db = try open()
+        return try transaction(db) {
+            try match(expected, db)
+            let old = try manifest(expected.version, db)
+            guard edits.count <= 32_768 - old.ink else { throw NotebookChunkLab.Failure.unsupported }
+            let envelope = try PropertyListDecoder().decode(RootMetadata.self, from: db.bytes(old.metadata, budget: Self.maxManifest))
+            let metadata = try BoardStore.readBackup(db.bytes(envelope.board, budget: Self.maxBytes))
+            guard let geometry = metadata.pages, geometry.sheets.map(\.id) == old.pages.map(\.id) else {
+                throw NotebookChunkLab.Failure.invalid
+            }
+            let positions = Dictionary(uniqueKeysWithValues: old.pages.enumerated().map { ($1.id, $0) })
+            var byPage = [Int: [(rank: Int, stroke: PKStroke)]]()
+            var points = 0
+            for (offset, edit) in edits.enumerated() {
+                try Task.checkCancellation()
+                let bounds = edit.stroke.renderBounds
+                guard let index = positions[edit.sheet], !bounds.isNull, !bounds.isEmpty, !bounds.isInfinite,
+                      geometry.frame(index).contains(bounds), envelope.groups[edit.stroke.groupKey] == nil,
+                      !edit.stroke.path.isEmpty, edit.stroke.path.count <= 8192 - points else {
+                    throw NotebookChunkLab.Failure.unsupported
+                }
+                points += edit.stroke.path.count
+                byPage[index, default: []].append((old.ink + offset, edit.stroke))
+            }
+            var updated = old.pages, writes = 0, remaining = Self.maxBytes
+            for (index, changes) in byPage {
+                let page = old.pages[index]
+                var local = Board()
+                if let key = page.content {
+                    let bytes = try db.bytes(key, budget: remaining)
+                    remaining -= bytes.count
+                    local = try BoardStore.readBackup(bytes)
+                }
+                let original = local.drawing
+                guard local.pages == nil, original.strokes.count == page.ink.count, local.blocks.count == page.objects.count else {
+                    throw NotebookChunkLab.Failure.invalid
+                }
+                local.drawing.strokes.append(contentsOf: changes.map { $0.stroke })
+                let bytes = try BoardStore.encode(local)
+                guard bytes.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+                let stored = try blob(bytes, db)
+                let back = try BoardStore.readBackup(db.bytes(stored.key, budget: Self.maxBytes))
+                guard back.blocks == local.blocks, back.drawing.strokes.count == local.drawing.strokes.count,
+                      BoardStore.hasPrefix(back.drawing.strokes, local.drawing) else { throw NotebookChunkLab.Failure.invalid }
+                // Also compare the opaque native encoding of the complete old
+                // page prefix; a count/geometry match alone is insufficient.
+                let prefix = PKDrawing(strokes: Array(back.drawing.strokes.prefix(original.strokes.count)))
+                guard prefix.dataRepresentation() == original.dataRepresentation() else { throw NotebookChunkLab.Failure.unsupported }
+                if stored.isNew { writes += 1 }
+                updated[index] = Page(id: page.id, ink: page.ink + changes.map { $0.rank }, objects: page.objects, content: stored.key)
+            }
+            let root = Manifest(format: 1, owner: owner, metadata: old.metadata,
+                                ink: old.ink + edits.count, objects: old.objects, pages: updated)
+            let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
+            let bytes = try encoder.encode(root)
+            guard bytes.count <= Self.maxManifest else { throw NotebookChunkLab.Failure.unsupported }
+            let hash = try blob(bytes, db).key
+            let source = NotebookChunkLab.digest(Data(("append/1/" + expected.version.manifest + "/" + hash).utf8))
+            let row = try db.append(root: hash, source: source)
+            // No cold page is rewritten. For this first implementation, the
+            // verification pass DOES read cold pages: never acknowledge a delta
+            // that would exceed the complete export budget or fail to decode.
+            let roundTrip = try BoardStore.readBackup(reconstruct(row, db))
+            guard roundTrip.drawing.strokes.count == root.ink, roundTrip.blocks.count == root.objects,
+                  roundTrip.pages == metadata.pages, roundTrip.inkGroups == envelope.groups,
+                  BoardStore.hasPrefix(Array(roundTrip.drawing.strokes.suffix(edits.count)),
+                                       PKDrawing(strokes: edits.map { $0.stroke })) else { throw NotebookChunkLab.Failure.invalid }
+            return Result(receipt: Receipt(owner: owner, version: row), newPageBlobs: writes)
+        }
+    }
+    private struct RootMetadata: Codable { let board: String; let groups: [String: String] }
+    private static func sameArchive(_ lhs: Data, _ rhs: Data) throws -> Bool {
+        guard let a = try PropertyListSerialization.propertyList(from: lhs, format: nil) as? NSDictionary,
+              let b = try PropertyListSerialization.propertyList(from: rhs, format: nil) as? NSDictionary else { return false }
+        return a.isEqual(b) // includes the entire opaque PKDrawing and original solid indices
+    }
+    private func reconstruct(_ revision: NotebookChunkLab.Revision, _ db: ChunkDatabase) throws -> Data {
+        let head = try manifest(revision, db)
+        var budget = 48 * 1024 * 1024
+        func get(_ key: String) throws -> Data {
+            let bytes = try db.bytes(key, budget: budget)
+            budget -= bytes.count
+            return bytes
+        }
+        let envelope = try PropertyListDecoder().decode(RootMetadata.self, from: get(head.metadata))
+        var board = try BoardStore.readBackup(get(envelope.board))
+        guard board.pages?.sheets.map(\.id) == head.pages.map(\.id), board.blocks.isEmpty,
+              board.drawing.strokes.isEmpty, board.inkGroups.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+        var ink = [PagedOwnership.Slice<PKStroke>](), blocks = [PagedOwnership.Slice<BoardBlock>]()
+        for page in head.pages {
+            try Task.checkCancellation()
+            guard let key = page.content else {
+                guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+                continue
+            }
+            let value = try BoardStore.readBackup(get(key))
+            guard value.pages == nil, !page.ink.isEmpty || !page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+            ink.append(.init(ranks: page.ink, items: value.drawing.strokes))
+            blocks.append(.init(ranks: page.objects, items: value.blocks))
+        }
+        guard let strokes = PagedOwnership.restoreOrder(ink, count: head.ink),
+              let objects = PagedOwnership.restoreOrder(blocks, count: head.objects) else { throw NotebookChunkLab.Failure.invalid }
+        board.drawing = PKDrawing(strokes: strokes); board.blocks = objects; board.inkGroups = envelope.groups
+        let complete = try BoardStore.encode(board)
+        guard complete.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+        return complete
+    }
+    struct ResidentSheet: Sendable {
+        let id: UUID
+        let drawing: PKDrawing
+        let blocks: [BoardBlock]
+    }
+    struct Window: Sendable {
+        let revision: Receipt
+        let active: UUID
+        let sheets: [ResidentSheet]
+    }
+    // Never cache a second window. Replacing this value drops cold page data;
+    // the full export path cannot accept Window or ResidentSheet.
+    func window(revision: Receipt, active: UUID) throws -> Window {
+        let db = try open(readOnly: true)
+        try pinned(revision, db)
+        let head = try manifest(revision.version, db)
+        guard let i = head.pages.firstIndex(where: { $0.id == active }) else { throw NotebookChunkLab.Failure.changed }
+        let range = max(0, i - 1)...min(head.pages.count - 1, i + 1)
+        var remaining = 4 * 1024 * 1024
+        let sheets = try head.pages[range].map { page -> ResidentSheet in
+            try Task.checkCancellation()
+            if let key = page.content {
+                let bytes = try db.bytes(key, budget: remaining)
+                remaining -= bytes.count
+                let local = try BoardStore.readBackup(bytes)
+                guard page.ink.count == local.drawing.strokes.count, page.objects.count == local.blocks.count,
+                      local.pages == nil else { throw NotebookChunkLab.Failure.invalid }
+                return ResidentSheet(id: page.id, drawing: local.drawing, blocks: local.blocks)
+            }
+            guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+            return ResidentSheet(id: page.id, drawing: PKDrawing(), blocks: [])
+        }
+        return Window(revision: revision, active: active, sheets: sheets)
+    }
+    func portable(_ receipt: Receipt) throws -> Data {
+        let db = try open(readOnly: true)
+        try pinned(receipt, db)
+        return try reconstruct(receipt.version, db)
+    }
+    // Restoration is a new commit. A stale pre-undo token cannot pass CAS after
+    // undo/redo returns to byte-identical content (the serial never goes backwards).
+    func restore(_ retained: Receipt, over expected: Receipt) throws -> Receipt {
+        let db = try open()
+        return try transaction(db) {
+            try match(expected, db); try pinned(retained, db)
+            _ = try reconstruct(retained.version, db)
+            return try Receipt(owner: owner, version: db.append(root: retained.version.manifest, source: retained.version.source))
         }
     }
 }

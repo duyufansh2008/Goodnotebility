@@ -135,6 +135,88 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(PagedOwnership.plan(pages, ink: [.init(bounds: border, key: "cross")], groups: [:], blocks: []))
     }
 
+    @MainActor
+    func testPagedStageColdWindowPinnedExportsAndMonotonicUndo() async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let bookID = UUID()
+        let a = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "local")
+        let b = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "local")
+        var pages = NotePages()
+        pages.sheets = (0..<8).map { _ in .init() }
+        var board = Board(blocks: [6, 1, 3, 1].enumerated().map { slot, i in
+            .init(kind: .text, frame: CGRect(x: 20, y: pages.frame(i).minY + 50, width: 100, height: 40),
+                  text: "slot-\(slot)")
+        }, pages: pages)
+        let first = try await a.stage(complete: BoardStore.encode(board), over: nil)
+        let region = try await b.window(revision: first.receipt, active: pages.sheets[1].id)
+        XCTAssertEqual(region.sheets.map(\.id), Array(pages.sheets.prefix(3)).map(\.id))
+        XCTAssertEqual(region.sheets[1].blocks.map(\.text), ["slot-1", "slot-3"])
+        XCTAssertFalse(region.sheets.flatMap(\.blocks).contains(where: { $0.text == "slot-0" }))
+
+        board.blocks[1].text = "edited"
+        board.blocks[2].text = "joint edit on another sheet"
+        let next = try await b.stage(complete: BoardStore.encode(board), over: first.receipt)
+        let edited = try await a.portable(next.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(edited).blocks, board.blocks)
+        let prior = try await a.portable(first.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(prior).blocks.map(\.text), (0..<4).map { "slot-\($0)" })
+
+        let undone = try await b.restore(first.receipt, over: next.receipt)
+        XCTAssertNotEqual(undone, first.receipt)
+        do {
+            _ = try await a.restore(next.receipt, over: first.receipt)
+            XCTFail("An old writer must fail even when undo restored the identical root")
+        } catch NotebookChunkLab.Failure.changed { }
+        let redone = try await a.restore(next.receipt, over: undone)
+        let finalExport = try await b.portable(redone)
+        XCTAssertEqual(try BoardStore.readBackup(finalExport).blocks, board.blocks)
+        let other = try PagedRevisionStage(scratch: scratch, book: bookID, workspace: "different")
+        _ = try await other.stage(complete: BoardStore.encode(board), over: nil)
+        do {
+            _ = try await other.portable(first.receipt)
+            XCTFail("A stage for another workspace must not admit this receipt")
+        } catch NotebookChunkLab.Failure.changed { }
+    }
+
+    @MainActor
+    func testPagedStageAtomicInkAppendKeepsInterleavedRanksAndRejectsWrongSheet() async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "local")
+        var pages = NotePages()
+        pages.sheets = (0..<5).map { _ in .init() }
+        let initial = try await stage.stage(complete: BoardStore.encode(Board(pages: pages)), over: nil)
+        func stroke(_ x: Int, _ sheet: Int) -> PKStroke {
+            let points = (0..<5).map { j in
+                PKStrokePoint(location: CGPoint(x: CGFloat(x+j), y: pages.frame(sheet).minY + 80),
+                              timeOffset: Double(j)/120, size: .init(width: 3, height: 3),
+                              opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .blue),
+                            path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(x))),
+                            transform: .identity, mask: nil, randomSeed: UInt32(x))
+        }
+        let values = [stroke(20, 4), stroke(30, 1), stroke(40, 4)]
+        let edits = zip([4, 1, 4], values).map { i, item in
+            PagedRevisionStage.InkAppend(sheet: pages.sheets[i].id, stroke: item)
+        }
+        let committed = try await stage.appendInk(edits, over: initial.receipt)
+        XCTAssertEqual(committed.newPageBlobs, 2)
+        let bytes = try await stage.portable(committed.receipt)
+        let full = try BoardStore.readBackup(bytes)
+        XCTAssertEqual(full.drawing.strokes.map { Int($0.path[0].location.x) }, [20, 30, 40])
+        do {
+            _ = try await stage.appendInk([.init(sheet: pages.sheets[1].id, stroke: values[0])], over: committed.receipt)
+            XCTFail("A stroke from another sheet must not be committed")
+        } catch NotebookChunkLab.Failure.unsupported { }
+        let reverted = try await stage.restore(initial.receipt, over: committed.receipt)
+        let empty = try await stage.portable(reverted)
+        XCTAssertTrue(try BoardStore.readBackup(empty).drawing.strokes.isEmpty)
+    }
+
     func testDryRunPortablePagePartitionDoesNotAdmitLossyOrPrivateData() throws {
         var pages = NotePages()
         pages.sheets = (0..<3).map { _ in .init() }
