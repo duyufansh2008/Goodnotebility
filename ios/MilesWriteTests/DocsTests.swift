@@ -1113,7 +1113,7 @@ extension DocsTests {
         let registered = CTFontManagerRegisterGraphicsFont(font, nil)
         defer { if registered { CTFontManagerUnregisterGraphicsFont(font, nil) } }
         for _ in 0..<2 {
-            TutorTextRenderer.images.removeAllObjects()
+            TutorTextRenderer.clearFormulaImages()
             let saved = try XCTUnwrap(TutorArchive.load(url).first?.turns.first?.answer)
             XCTAssertEqual(saved, answer)
             let value = TutorTextRenderer(source: saved, size: 17, color: .black).attributedText()

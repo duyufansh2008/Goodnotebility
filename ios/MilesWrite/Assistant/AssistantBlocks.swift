@@ -36,6 +36,27 @@ struct TutorRichText: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
+/// Foundation guarantees concurrent NSCache lookups/inserts/removals, and
+/// UIKit guarantees UIImage is immutable and thread-safe. Don't expose the
+/// cache, its delegate or mutable configuration outside this adapter.
+private final class TutorFormulaImageCache: @unchecked Sendable {
+    private let storage: NSCache<NSString, UIImage>
+
+    init() {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        storage = cache
+    }
+
+    func image(for key: String) -> UIImage? { storage.object(forKey: key as NSString) }
+
+    func insert(_ image: UIImage, for key: String, cost: Int) {
+        storage.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
+    func clear() { storage.removeAllObjects() }
+}
+
 // A render creates its own attributed string and attachments, so an offline
 // export never shares a UILabel or a layout manager with the live board.
 struct TutorTextRenderer {
@@ -45,11 +66,9 @@ struct TutorTextRenderer {
 
     static let formulas = try! NSRegularExpression(
         pattern: #"\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)"#)
-    static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 12 * 1024 * 1024
-        return cache
-    }()
+    private static let images = TutorFormulaImageCache()
+
+    static func clearFormulaImages() { images.clear() }
 
     func attributedText() -> NSAttributedString {
         let resolved = color
@@ -148,8 +167,8 @@ struct TutorTextRenderer {
         #if canImport(SwiftMath)
         guard !formula.isEmpty, formula.utf16.count <= 380, size > 0, size <= 96, Self.hasMathFont,
               !formula.contains("\\rule"), !formula.contains("\\space"), !formula.contains("\\kern") else { return nil }
-        let key = "\(formula)\(display)\(size)\(color)" as NSString
-        if let rendered = Self.images.object(forKey: key) { return rendered }
+        let key = "\(formula)\(display)\(size)\(color)"
+        if let rendered = Self.images.image(for: key) { return rendered }
         // MathImage registers a process-wide font, then calls fatalError on
         // registration failure. MTMathImage uses the same Latin Modern face
         // directly from its CGFont without changing the process registry.
@@ -158,7 +177,7 @@ struct TutorTextRenderer {
         // Even an empty TeX group must produce a non-zero renderer size.
         equation.contentInsets = UIEdgeInsets(top: 0.5, left: 0.5, bottom: 0.5, right: 0.5)
         guard let image = equation.asImage().1 else { return nil }
-        Self.images.setObject(image, forKey: key, cost: Int(image.size.height * image.size.width * 16))
+        Self.images.insert(image, for: key, cost: Int(image.size.height * image.size.width * 16))
         return image
         #else
         return nil
