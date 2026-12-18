@@ -107,6 +107,14 @@ private struct NativeSettings: View {
     @State private var rename = false
     @State private var pendingName = ""
     @State private var removing: Notebook?
+    private struct RestoreReceipt: Equatable {
+        let bookID: UUID
+        let workspace: String
+        let generation: UInt64
+        let event = UUID()
+    }
+    @State private var restored: RestoreReceipt?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var showModelSettings = false
     @State private var clearSamples = false
     @State private var clearingSamples = false
@@ -129,7 +137,11 @@ private struct NativeSettings: View {
     private var canvasColor: Color { Color(uiColor: UIColor(inkHex: dark ? "#17181a" : "#f5f6f7")) }
     private var ink: Color { Color(uiColor: UIColor(inkHex: dark ? "#f5f7fc" : "#26313c")) }
     private var candidates: [Notebook] { library.books.filter { !$0.archived } }
-    private var archived: [Notebook] { library.books.filter(\.archived) }
+    private var recentRows: [Notebook] {
+        let id = !account.workspaceLocked && restored?.workspace == library.workspace
+            && restored?.generation == account.generation ? restored?.bookID : nil
+        return library.books.filter { $0.archived || $0.id == id }
+    }
     private var appearanceOptions: [String] { ["system", "light", "dark"] }
     private var appearanceLabel: String {
         switch appearance {
@@ -466,15 +478,48 @@ private struct NativeSettings: View {
                 boardRow(item)
             }
         }
-        if !archived.isEmpty {
+        let rows = recentRows
+        if !rows.isEmpty {
             card("最近移除") {
-                ForEach(archived) { item in
-                    HStack {
-                        Text(item.name).lineLimit(2)
-                        Spacer()
-                        action("恢复") { attempt { try library.archive(item) } }
+                ForEach(rows) { item in
+                    ZStack(alignment: .leading) {
+                        if item.archived {
+                            HStack {
+                                Text(item.name).lineLimit(2)
+                                Spacer()
+                                action("恢复") { restoreRemoved(item) }
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.name).lineLimit(2)
+                                Label(settingText("已恢复到画板列表"), systemImage: "checkmark.circle.fill")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .transition(.opacity)
+                        }
                     }
+                    .animation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.15), value: item.archived)
                 }
+            }
+            // Keep the confirmation readable while VoiceOver explores the list.
+            .task(id: voiceOver ? nil : restored) { [restored, voiceOver] in
+                guard let receipt = restored, !voiceOver else { return }
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard !Task.isCancelled, self.restored == receipt else { return }
+                self.restored = nil
+            }
+            .onDisappear { restored = nil }
+        }
+    }
+
+    private func restoreRemoved(_ item: Notebook) {
+        attempt {
+            guard item.archived, !account.workspaceLocked, library.workspaceIsReadable else { throw CloudFailure.identity }
+            try library.archive(item)
+            restored = RestoreReceipt(bookID: item.id, workspace: library.workspace, generation: account.generation)
+            if voiceOver {
+                UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
             }
         }
     }

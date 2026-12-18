@@ -3,6 +3,7 @@ from pathlib import PurePosixPath
 import plistlib
 import re
 import subprocess
+from xml.parsers.expat import ExpatError
 
 PROJECT = "ios/MilesWrite.xcodeproj/project.pbxproj"
 DEPENDENCIES = {"MilesWrite": {"StudyWidget"}, "StudyWidget": set(),
@@ -119,6 +120,6 @@ def owns(root, git, revision, expected):
         owners = source_owners(plistlib.loads(xml))
         return all(owners.get(path) == {target} for path, target in expected.items())
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError, OSError,
-            plistlib.InvalidFileException, subprocess.SubprocessError):
+            plistlib.InvalidFileException, ExpatError, subprocess.SubprocessError):
         # Unavailable project/format/parser or unknown membership: full offline lane.
         return False

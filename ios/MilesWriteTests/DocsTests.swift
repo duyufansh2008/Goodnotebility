@@ -1,4 +1,5 @@
 import CoreText
+import ImageIO
 import PDFKit
 import PencilKit
 import XCTest
@@ -54,6 +55,39 @@ final class DocsTests: XCTestCase {
         XCTAssertGreaterThan(spread.size.width, spread.size.height)
         block.pageInk = [1: Data([0])]
         XCTAssertThrowsError(try Documents.annotatedPDF(block, drawing: PKDrawing()))
+    }
+
+    @MainActor
+    func testTutorPDFLayoutUsesTheCurrentSourceAndOnlyTheDisplayedPages() throws {
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 180)
+        func makePDF(_ label: String) -> Data {
+            UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+                for index in 0..<3 {
+                    context.beginPage()
+                    ("\(label)-\(index)" as NSString).draw(at: CGPoint(x: 12, y: 16),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+                }
+            }
+        }
+        var item = BoardBlock(kind: .pdf, frame: rect.offsetBy(dx: 170, dy: -90),
+                              rotation: .pi / 2, data: makePDF("first"), mode: "double")
+        let sample = CGRect(x: 5, y: 7, width: 16, height: 23)
+        for continuous in [false, true] {
+            item.pdfSizes = continuous ? Array(repeating: rect.size, count: 3) : nil
+            let resolved = try XCTUnwrap(Documents.tutorPDFLayout(page: 1, in: item))
+            let page = try XCTUnwrap(resolved.document.page(at: 1))
+            XCTAssertTrue(page.string?.contains("first-1") == true)
+            let expected = try XCTUnwrap(Documents.annotationBounds(sample, page: 1, in: item))
+            XCTAssertEqual(sample.applying(resolved.toWorld), expected)
+        }
+        item.pdfSizes = nil
+        XCTAssertNil(Documents.tutorPDFLayout(page: 2, in: item))
+        XCTAssertNil(Documents.tutorPDFLayout(page: -1, in: item))
+        item.data = makePDF("second") // Same block identity is not a document cache key.
+        let replaced = try XCTUnwrap(Documents.tutorPDFLayout(page: 0, in: item))
+        XCTAssertTrue(replaced.document.page(at: 0)?.string?.contains("second-0") == true)
+        item.data = Data([0, 1, 2])
+        XCTAssertNil(Documents.tutorPDFLayout(page: 0, in: item))
     }
 
     @MainActor
@@ -140,11 +174,27 @@ final class DocsTests: XCTestCase {
         XCTAssertEqual(parsed.rows, rows)
     }
 
-    func testBookOrderLocalTextAndInactiveScript() throws {
+    func testBookOrderLocalTextAndInactiveScript() async throws {
         let data = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAATUVUQS1JTkYvY29udGFpbmVyLnhtbLNJzs8rSczMSy2ysynKzy9Jy8xJVUgrzcnRLUgsybBV8g8I1gcpSc0r0csvSFPSt7PRR2gBAFBLAwQUAAAACABhGY1doaZAxVgAAACfAAAADwAAAE9QUy9jb250ZW50Lm9wZk2O0Q2AIAwFVyEdwC4A7FKwCFEIET4cX4IS+O3dvVRmsicdrGWkFByXqmWoHEXYFRAIf7NTYD3S9vgaL8CFm4WbyXFOlRwSf0UTW9R1M1aWG/Xy93F89QJQSwMEFAAAAAgAYRmNXbSEo3w0AAAAPQAAAA4AAABPUFMvY2gvYS54aHRtbLPJKMnNsbPJSE1MscvITElJzbPRB3NskvJTKu1sCuycMxILSlKLFBxt9AvsbPQhwvpgbQBQSwMEFAAAAAgAYRmNXQ2V2E05AAAAQwAAAA4AAABPUFMvY2gvYi54aHRtbLPJKMnNsbNJyk+ptLMpTi7KLCixy8hMSUnN09C00YcK2BTYOWckFpSkFik42egX2NnoQ9TrgzUDAFBLAQIUAxQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAAAAAAAAAAAACAAQAAAABNRVRBLUlORi9jb250YWluZXIueG1sUEsBAhQDFAAAAAgAYRmNXaGmQMVYAAAAnwAAAA8AAAAAAAAAAAAAAIABagAAAE9QUy9jb250ZW50Lm9wZlBLAQIUAxQAAAAIAGEZjV20hKN8NAAAAD0AAAAOAAAAAAAAAAAAAACAAe8AAABPUFMvY2gvYS54aHRtbFBLAQIUAxQAAAAIAGEZjV0NldhNOQAAAEMAAAAOAAAAAAAAAAAAAACAAU8BAABPUFMvY2gvYi54aHRtbFBLBQYAAAAABAAEAPkAAAC0AQAAAAA="))
         let book = try DocumentPackage(data).book()
         XCTAssertEqual(book.pages, ["Chapter B", "Chapter A"])
         XCTAssertEqual(book.chapters, [0: "Chapter B", 1: "Chapter A"])
+        async let parsing = DocumentPackage.readerChapters(data)
+        let reader = try await parsing
+        XCTAssertEqual(reader.pages, book.pages)
+        XCTAssertEqual(reader.chapters, book.chapters)
+    }
+
+    func testCancelledEPUBReaderChildStopsBeforeOpeningArchive() async {
+        let stopped = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            // Bad bytes distinguish an early cancellation from an attempted ZIP read.
+            async let parsing = DocumentPackage.readerChapters(Data([0]))
+            do { _ = try await parsing; return false }
+            catch is CancellationError { return true }
+            catch { return false }
+        }.value
+        XCTAssertTrue(stopped)
     }
 
     func testDelimitedQuotesLineBreakAndLimit() throws {
@@ -189,6 +239,83 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try CoordinatedImportSnapshot.make(root, limit: 32, oversized: DocumentError.large))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["exam.mwpk"])
         XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testTextImportSizeErrorsPreserveGlobalLimitAndInputFiles() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        for ext in ["TXT", "md", "Csv", "tsv"] {
+            let url = root.appendingPathComponent("attachment." + ext)
+            try Data().write(to: url)
+            for (count, expected) in [(Documents.maxTextBytes + 1, DocumentError.text),
+                                      (Documents.maxBytes + 1, DocumentError.large)] {
+                let writer = try FileHandle(forWritingTo: url)
+                try writer.truncate(atOffset: UInt64(count))
+                try writer.close()
+                for owned in [false, true] {
+                    do {
+                        _ = try await Documents.load(url, ownedTemporaryCopy: owned)
+                        XCTFail("Oversized text was accepted")
+                    } catch { XCTAssertEqual(error as? DocumentError, expected) }
+                }
+                XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, count)
+            }
+        }
+    }
+
+    func testTextImportKeepsExactByteBoundaryAndDecoders() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let boundary = root.appendingPathComponent("lesson.txt")
+        try Data(repeating: 65, count: Documents.maxTextBytes).write(to: boundary)
+        let boardText = try await Documents.load(boundary)
+        XCTAssertEqual(boardText.text.utf8.count, Documents.maxTextBytes)
+        let note = root.appendingPathComponent("lesson.MD")
+        try Data([0xff, 0xfe, 0x2d, 0x4e]).write(to: note)
+        let markdown = try await Documents.load(note, ownedTemporaryCopy: true)
+        XCTAssertEqual(markdown.text, "中")
+        for (ext, separator) in [("CSV", ","), ("TSV", "\t")] {
+            let url = root.appendingPathComponent("table." + ext)
+            try Data(("A" + separator + "中").utf8).write(to: url)
+            let table = try await Documents.load(url)
+            XCTAssertEqual(table.rows, [["A", "中"]])
+        }
+    }
+
+    @MainActor
+    func testFilesPDFRoutingRetainsPagesAndRequiresAnUnambiguousType() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            context.beginPage()
+            context.beginPage()
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let named = root.appendingPathComponent("讲义.PDF")
+        try bytes.write(to: named)
+        // Both the Files picker copy and an open-in-place URL use the direct loader.
+        for owned in [false, true] {
+            let ordinary = try await Documents.load(named, ownedTemporaryCopy: owned)
+            XCTAssertEqual(ordinary.kind, .pdf)
+            XCTAssertEqual(ordinary.pdfSizes, [rect.size, rect.size])
+            XCTAssertEqual(ordinary.data, bytes)
+        }
+
+        let typed = try XCTUnwrap(Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: true, data: bytes))
+        XCTAssertEqual(typed.title, "讲义")
+        XCTAssertEqual(typed.kind, .pdf)
+        XCTAssertEqual(typed.data, bytes)
+        XCTAssertEqual(typed.pdfSizes, [rect.size, rect.size])
+        XCTAssertNil(try Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: false, data: bytes))
+        XCTAssertNil(try Documents.importedPDF(named: "讲义.png", ext: "png", providerDeclaresPDF: true, data: bytes))
+        for invalid in [Data("not a PDF".utf8), Data("%PDF-1.7\n%%EOF".utf8)] {
+            XCTAssertThrowsError(try Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: true, data: invalid))
+        }
     }
 
     func testInvalidFileFailsWithoutSaving() async throws {
@@ -409,6 +536,34 @@ extension DocsTests {
         item.updatePDFFrame()
         XCTAssertEqual(PDFPageStrip(item).pages.map { $0.index }, [4])
         XCTAssertEqual(item.frame.size, sizes[4])
+    }
+
+    func testKnownPDFPageAndSpreadMatchFullLayoutAfterDocumentChanges() {
+        var item = BoardBlock(kind: .pdf, frame: CGRect(x: -70.5, y: 11.25, width: 90, height: 100))
+        for count in [1, 2, 5, 32, 999, 1000] {
+            item.pdfSizes = (0..<count).map { index in
+                CGSize(width: CGFloat((index * 73) % 211) + 0.25,
+                       height: CGFloat((index * 13 + count) % 299) + 0.75)
+            }
+            item.frame.origin.y += 7.5
+            for mode in ["single", "double", "flip"] {
+                item.mode = mode
+                for index in Set([0, count / 2, max(0, count - 2), count - 1]) {
+                    item.page = index
+                    let full = PDFPageStrip(item)
+                    let placement = PDFPageStrip.currentPlacement(in: item)
+                    XCTAssertEqual(placement?.page, full.pages.first { $0.index == index }?.rect)
+                    XCTAssertEqual(placement?.row, full.row(at: index))
+                }
+            }
+        }
+        item.page = -1
+        XCTAssertNil(PDFPageStrip.currentPlacement(in: item))
+        item.page = 1000
+        XCTAssertNil(PDFPageStrip.currentPlacement(in: item))
+        item.page = 0
+        item.pdfSizes = nil
+        XCTAssertEqual(item.focusFrame, item.frame)
     }
 
     func testPDFStripFarViewportDoesNotMountEveryPage() {
@@ -660,6 +815,61 @@ extension DocsTests {
         XCTAssertFalse(file.frame.contains(point))
         let window = CGRect(origin: point, size: CGSize(width: 1, height: 1))
         XCTAssertEqual(CanvasSpatialIndex([file.canvasBounds]).candidates(in: window), [0])
+    }
+
+    func testPDFTileRefinementsKeepTheNewestTierWithoutDroppingAnotherVisibleTile() throws {
+        var first = PDFTileRefinementSlot<Int>()
+        var second = PDFTileRefinementSlot<Int>()
+        let low = try XCTUnwrap(first.offer(128))
+        let other = try XCTUnwrap(second.offer(2048))
+        for tier in [256, 512, 1024, 512] { XCTAssertNil(first.offer(tier)) }
+        let last = try XCTUnwrap(first.finish(low.ticket))
+        XCTAssertEqual(last.request, 512) // Latest, not first or highest.
+        XCTAssertEqual(other.request, 2048)
+        XCTAssertNil(first.finish(low.ticket)) // A duplicate completion is stale.
+        XCTAssertNil(first.finish(last.ticket))
+        XCTAssertNil(second.finish(other.ticket))
+        XCTAssertNotNil(second.offer(128))
+    }
+
+    func testPDFTileRefinementResetDoesNotDrainReplacementGeneration() throws {
+        var slot = PDFTileRefinementSlot<Int>()
+        let old = try XCTUnwrap(slot.offer(128))
+        XCTAssertNil(slot.offer(256))
+        slot.clear() // Removed or superseded by a new source or ink.
+        let current = try XCTUnwrap(slot.offer(128))
+        XCTAssertNil(slot.offer(2048))
+        XCTAssertNil(slot.finish(old.ticket))
+        let last = try XCTUnwrap(slot.finish(current.ticket))
+        XCTAssertEqual(last.request, 2048)
+        XCTAssertNil(slot.finish(last.ticket))
+        slot.clear()
+        XCTAssertNotNil(slot.offer(512))
+    }
+
+    func testPDFRasterIdleBurstUsesOneWorkerAndKeepsTheLatestDeadline() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let first = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertEqual(first.first, now + .seconds(20))
+        for step in 1...100 {
+            XCTAssertNil(idle.touch(at: now + .milliseconds(step)))
+        }
+        let deadline = now + .milliseconds(20_100)
+        XCTAssertEqual(idle.wake(first.ticket, at: first.first), .wait(deadline))
+        XCTAssertEqual(idle.wake(first.ticket, at: deadline), .release)
+    }
+
+    func testPDFRasterIdleTrimRejectsOldWakeEvenIfNewAccessHasTheSameTime() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let old = try XCTUnwrap(idle.touch(at: now))
+        idle.clear()
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        let next = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertNotEqual(old.ticket, next.ticket)
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        XCTAssertEqual(idle.wake(next.ticket, at: next.first), .release)
     }
 
     func testPDFPageRasterLRUIncludesInkScaleAndCost() throws {
@@ -1165,6 +1375,42 @@ extension DocsTests {
         XCTAssertEqual(block.title, "Lesson.pdf")
         XCTAssertEqual(block.data, pdf)
         XCTAssertEqual(block.pdfSizes?.count, 1)
+    }
+
+    @MainActor
+    func testInspectedImageSourceMatchesFreshFirstFrameThumbnail() throws {
+        // A 3×2 TIFF rotated by its orientation tag, and a transparent two-frame GIF.
+        let fixtures = [
+            "SUkqAAgAAAALAAABBAABAAAAAwAAAAEBBAABAAAAAgAAAAIBAwADAAAAkgAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAmAAAABIBAwABAAAABgAAABUBAwABAAAAAwAAABYBBAABAAAAAgAAABcBBAABAAAAEgAAABwBAwABAAAAAQAAAAAAAAAIAAgACAD/AAAA/wAAAP/IAQAFCg8CAwQ=",
+            "R0lGODlhAwACAIEAAP8AAAD/AAAAAAAAACH5BAkUAAIALAAAAAADAAIAAAgIAAEEEDAQQEAAIfkECRQAAgAsAAAAAAMAAgCB/wAAAP8AAAAAAAAACAgAAwgAMDBAQAA7"
+        ]
+        for fixture in fixtures {
+            let data = try XCTUnwrap(Data(base64Encoded: fixture))
+            let source = try XCTUnwrap(Documents.imageSource(for: data))
+            XCTAssertNotNil(CGImageSourceGetType(source))
+            let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+            XCTAssertNotNil(CGImageSourceCopyPropertiesAtIndex(source, 0, metadataOptions))
+            // The old import used a fresh source after inspecting the type/properties.
+            let independent = try XCTUnwrap(CGImageSourceCreateWithData(
+                data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1800,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            let expected = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(independent, 0, options as CFDictionary))
+            let actual = try XCTUnwrap(Documents.thumbnail(from: source, maxPixel: 1800))
+            XCTAssertEqual(try XCTUnwrap(actual.pngData()), try XCTUnwrap(UIImage(cgImage: expected).pngData()))
+
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try data.write(to: url, options: .withoutOverwriting)
+            let imported = try DroppedAttachment.receive(url, as: .image)
+            XCTAssertEqual(imported.data, data)
+            guard case let .image(size, _) = imported.contents else { return XCTFail("Expected image attachment") }
+            XCTAssertEqual(size, UIImage(cgImage: expected).size)
+        }
     }
 
     func testDroppedAttachmentRejectsLinksArchivesAndLargeFiles() throws {

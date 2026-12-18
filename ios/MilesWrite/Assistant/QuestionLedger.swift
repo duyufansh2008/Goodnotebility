@@ -239,17 +239,32 @@ final class QuestionLedger {
         return result
     }
 
-    func pictures(_ id: UUID, firstOnly: Bool = false) throws -> [QuestionPicture] {
+    func firstPictureData(_ id: UUID) throws -> Data? {
+        var first: Data?
+        try readPictureRows(id, firstOnly: true) { data, _, _ in first = data }
+        return first
+    }
+
+    func pictures(_ id: UUID) throws -> [QuestionPicture] {
         var result = [QuestionPicture]()
+        try readPictureRows(id, firstOnly: false) { data, kind, page in
+            result.append(QuestionPicture(data: data, kind: kind, page: page))
+        }
+        return result
+    }
+
+    // Both projections validate the same row and own its bytes before SQLite advances.
+    // A preview needs the bytes, not the content identity used by full picture records.
+    private func readPictureRows(_ id: UUID, firstOnly: Bool,
+                                 visit: (Data, QuestionPicture.Kind, Int?) -> Void) throws {
         let sql = "SELECT bytes,kind,page FROM links JOIN pictures USING(hash) WHERE card=? ORDER BY links.rowid"
         try run(sql + (firstOnly ? " LIMIT 1" : ""), [id.uuidString]) { row in
             guard let bytes = sqlite3_column_blob(row, 0), let name = sqlite3_column_text(row, 1),
                   let kind = QuestionPicture.Kind(rawValue: String(cString: name)) else { throw failure }
             let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
             let page = sqlite3_column_text(row, 2).flatMap { Int(String(cString: $0)) }
-            result.append(QuestionPicture(data: data, kind: kind, page: page))
+            visit(data, kind, page)
         }
-        return result
     }
 
     private func attach(_ pictures: [QuestionPicture], to id: UUID) throws {

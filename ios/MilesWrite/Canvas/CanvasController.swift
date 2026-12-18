@@ -219,7 +219,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         positionObjects()
     }
 
-    private var moving: BoardBlock?
+    private var moving: BoardBlock? {
+        didSet { if moving == nil { movingSlot = nil } }
+    }
+    // A drag resolves the first committed ID both for the preview and for the
+    // viewport's moving exception. Keep a slot only, never a stale block or array.
+    private var movingSlot: (id: String, index: Int?)?
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
     private var transformSource: BoardBlock?
@@ -339,7 +344,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var zoomPercent = 100
     var canUndo: Bool { inkControls.canUndo }
     var canRedo: Bool { inkControls.canRedo }
-    @Published private(set) var blocks = [BoardBlock]()
+    @Published private(set) var blocks = [BoardBlock]() {
+        didSet { movingSlot = nil } // Covers removal, reorder, restore and in-place replacements.
+    }
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
     private var inlineText: CanvasTextSession?
@@ -1780,15 +1787,34 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         blockIndex = nil
     }
 
+    private static let blockIndexThreshold = 32
+
+    private func movingIndex(for id: String) -> Int? {
+        guard blocks.count >= Self.blockIndexThreshold else { return blocks.firstIndex { $0.id == id } }
+        if let slot = movingSlot, slot.id == id {
+            guard let i = slot.index else { return nil }
+            if blocks.indices.contains(i), blocks[i].id == id { return i }
+        }
+        let i = blocks.firstIndex { $0.id == id }
+        movingSlot = (id, i)
+        return i
+    }
+
+    // Match displayedBlocks.first without copying all blocks to append a live draft.
+    func dragOriginal(for id: String) -> BoardBlock? {
+        if let i = movingIndex(for: id) { return blocks[i] }
+        return recordingDraft?.id == id ? recordingDraft : nil
+    }
+
     private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {
         // Keep a linear fast path for the typical small board. A drag changes
         // only its preview, never the index of committed world coordinates.
-        if blockIndex == nil, blocks.count >= 32 {
+        if blockIndex == nil, blocks.count >= Self.blockIndexThreshold {
             blockIndex = CanvasSpatialIndex(blocks.map(\.canvasBounds))
         }
         var indices = blockIndex?.candidates(in: rect) ?? Array(blocks.indices)
-        if includeMoving, let moving, moving.id != recordingDraft?.id,
-           let index = blocks.firstIndex(where: { $0.id == moving.id }), !indices.contains(index) {
+        if includeMoving, blockIndex != nil, let moving, moving.id != recordingDraft?.id,
+           let index = movingIndex(for: moving.id), !indices.contains(index) {
             indices.append(index)
         }
         if let questionMatches {
@@ -2086,7 +2112,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // The first finger of a staggered pinch must not select it early.
             if moving?.kind != .image { selected = moving?.id }
         case .changed:
-            guard let original = displayedBlocks.first(where: { $0.id == moving?.id }) else { return }
+            guard let id = moving?.id, let original = dragOriginal(for: id) else { return }
             let delta = gesture.translation(in: view)
             moving?.frame = original.frame.offsetBy(dx: delta.x / canvas.zoomScale, dy: delta.y / canvas.zoomScale)
             meter.tick(lowPower: lowPower, action: .pan)
@@ -2234,8 +2260,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 readerSnapshot = input
             } else { current = before }
             if current.pdfSizes != nil {
-                setZoom(FilePanelLayout.scale(item: current, viewport: canvas.bounds.size))
-                go(to: current.focusCenter, animated: false)
+                let destination = FilePanelLayout.destination(item: current, viewport: canvas.bounds.size)
+                setZoom(destination.scale)
+                go(to: destination.center, animated: false)
             }
         } catch { issue = error.localizedDescription }
     }
@@ -2941,9 +2968,12 @@ extension CanvasController {
         ready && !isFocused && !inkBusy && !voice.locked && !zoomingBoard && moving == nil && transformSource == nil
     }
 
-    private func installPages(_ state: Board) {
-        let previous = scene
-        history.registerUndo(withTarget: self) { $0.installPages(previous) }
+    private func installPages(_ state: Board, replacing previous: Board) {
+        // The caller already captured the live board before its synchronous edit.
+        // On undo/redo, snapshot at replay time, not when this closure is created.
+        history.registerUndo(withTarget: self) { target in
+            target.installPages(previous, replacing: target.scene)
+        }
         lastPageStrokeCount = nil
         pages = state.pages
         inkGroups = state.inkGroups
@@ -2964,10 +2994,11 @@ extension CanvasController {
         }
         captureNativeChanges()
         guard pages == self.pages else { return }
-        var next = pages.reordered(scene, into: updated)
+        let before = scene
+        var next = pages.reordered(before, into: updated)
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
-        installPages(next)
+        installPages(next, replacing: before)
         showPage(index)
     }
 
@@ -3455,7 +3486,7 @@ extension CanvasController {
         if let b = parts.last?.bounds, !visible.intersects(b) {
             updated.center = CGPoint(x:b.midX,y:b.midY)
         } else { updated.center = before.center }
-        if parts.contains(where:{ $0.step.action != .select }) { installPages(updated) }
+        if parts.contains(where:{ $0.step.action != .select }) { installPages(updated, replacing: before) }
         if let part = parts.last, part.step.action == .select {
             let keys = Set(part.indices.map { before.drawing.strokes[$0].groupKey })
             let ink = drawing.strokes
@@ -3472,7 +3503,8 @@ extension CanvasController {
     func undoTutor(_ receipt: TutorReceipt) throws {
         guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else { throw TutorError() }
         captureNativeChanges()
-        let result = try receipt.restoring(scene)
-        installPages(result)
+        let before = scene
+        let result = try receipt.restoring(before)
+        installPages(result, replacing: before)
     }
 }

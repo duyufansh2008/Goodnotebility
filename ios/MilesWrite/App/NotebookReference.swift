@@ -50,8 +50,7 @@ final class NotebookWindowWorkset {
     }
 
     typealias Loaded = (board: Board?, whiteboard: UIImage?)
-    /// One bounded shared request at a time. Work for another revision is
-    /// permitted independently instead of blocking behind this request.
+    /// Each active revision decodes independently; leases share only an exact key.
     @MainActor
     final class Read {
         let key: Key
@@ -62,6 +61,11 @@ final class NotebookWindowWorkset {
             self.key = key
             task = Task.detached(priority: .utility, operation: operation)
         }
+
+        fileprivate func invalidate() {
+            users.removeAll()
+            task.cancel()
+        }
     }
 
     struct Lease: Sendable {
@@ -69,15 +73,19 @@ final class NotebookWindowWorkset {
         fileprivate let id: UUID
     }
 
-    private var sharedRead: Read?
+    // Bounded by live consumer leases, not by the number of books or revisions
+    // ever opened. No completed result is cached after its final lease leaves.
+    private var activeReads: [Read] = []
+
+    func isCurrent(_ lease: Lease) -> Bool { lease.read.users.contains(lease.id) }
 
     func acquire(_ key: Key, operation: @escaping @Sendable () throws -> Loaded) -> Lease {
         let read: Read
-        if let existing = sharedRead, existing.key == key {
+        if let existing = activeReads.first(where: { $0.key == key }) {
             read = existing
         } else {
             read = Read(key: key, operation: operation)
-            if sharedRead == nil { sharedRead = read }
+            activeReads.append(read)
         }
         let id = UUID()
         read.users.insert(id)
@@ -88,7 +96,7 @@ final class NotebookWindowWorkset {
         let read = lease.read
         guard read.users.remove(lease.id) != nil, read.users.isEmpty else { return }
         read.task.cancel()
-        if sharedRead === read { sharedRead = nil }
+        activeReads.removeAll { $0 === read }
     }
 
     // Only active reader views own render plans. The process does not retain an
@@ -101,8 +109,8 @@ final class NotebookWindowWorkset {
         epoch = UUID()
         seed = nil
         lastPlan = nil
-        sharedRead?.task.cancel()
-        sharedRead = nil
+        for read in activeReads { read.invalidate() }
+        activeReads.removeAll()
     }
 
     /// One small, immutable, copy-on-write seed. The serialized limit bounds
@@ -140,9 +148,10 @@ final class NotebookWindowWorkset {
         }
         if let key = seed?.key, !allowed(key) { seed = nil }
         if let key = lastPlan?.key, !allowed(key) { lastPlan = nil }
-        if let read = sharedRead, !allowed(read.key) {
-            read.task.cancel()
-            sharedRead = nil
+        activeReads.removeAll { read in
+            guard !allowed(read.key) else { return false }
+            read.invalidate()
+            return true
         }
         // Each window also re-resolves its route after awaiting.
     }
@@ -350,12 +359,16 @@ private struct NotebookReferenceReader: View {
                 return (scene, nil)
             }
             defer { repository.release(lease) }
-            let (scene, whiteboard) = try await withTaskCancellationHandler {
-                try await lease.read.task.value
+            let result = await withTaskCancellationHandler {
+                await lease.read.task.result
             } onCancel: {
                 Task { @MainActor in repository.release(lease) }
             }
             guard current() else { return }
+            // The source can be archived and restored while a synchronous decoder
+            // is finishing. A revoked lease cannot publish into its replacement.
+            guard repository.isCurrent(lease) else { revision &+= 1; return }
+            let (scene, whiteboard) = try result.get()
             // A peer may have completed this revision while we were on the disk path.
             if let shared = repository.plan(key) { install(shared); return }
             let plan: NotebookWindowWorkset.Plan

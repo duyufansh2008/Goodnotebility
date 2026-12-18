@@ -14311,6 +14311,22 @@
         }
       }
     },
+    "正在准备录音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing to Record"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備錄音"
+          }
+        }
+      }
+    },
     "开始录音": {
       "localizations": {
         "en": {
@@ -16209,6 +16225,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "墨色"
+          }
+        }
+      }
+    },
+    "已复制回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer copied"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製回答"
           }
         }
       }

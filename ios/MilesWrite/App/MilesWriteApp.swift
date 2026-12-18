@@ -23,21 +23,12 @@ struct MilesWriteApp: App {
 
     init() {
         // Classify before the default Library is created or a launch is recorded.
-        let offer = TutorialLaunch.prepare(defaults: .standard, root: .applicationSupportDirectory)
-        _showWelcome = State(initialValue: offer == .pending)
-        // Keep both explicit settings and the pre-upgrade default for existing
-        // installations. Do not infer the preferred input from a paired Pencil.
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
-        let installed = ["Library.json", "Notebook.mwpk", "Workspaces"].contains {
-            FileManager.default.fileExists(atPath: support.appending(path: $0).path)
-        }
-        let storedPreferences = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) }
-        if offer == .pending, UIDevice.current.userInterfaceIdiom == .phone, !installed {
-            for key in ["fingerDrawing", "practiceFinger"] where storedPreferences?[key] == nil {
-                defaults.set(true, forKey: key)
-            }
-        }
+        let offer = TutorialLaunch.prepare(defaults: defaults, root: support)
+        _showWelcome = State(initialValue: offer == .pending)
+        TutorialLaunch.configureInitialInput(offer: offer, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+                                             defaults: defaults, root: support, domain: Bundle.main.bundleIdentifier)
         _library = StateObject(wrappedValue: Library())
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous

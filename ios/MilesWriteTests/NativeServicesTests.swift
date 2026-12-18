@@ -74,6 +74,48 @@ final class NativeServicesTests: XCTestCase {
     }
 
     @MainActor
+    func testNotebookWindowOverlappingReadsRevokeOnlyTheirOwnLeases() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let library = Library(root: root), account = CloudAccount()
+        let a = Notebook(id: UUID(), name: "A", filename: "a.mwpk", directory: root)
+        let b = Notebook(id: UUID(), name: "B", filename: "b.mwpk", directory: root)
+        let routeA = NotebookReferenceRoute(a.id, library: library, account: account)
+        let routeB = NotebookReferenceRoute(b.id, library: library, account: account)
+        try Data([1]).write(to: a.store.url)
+        try Data([2]).write(to: b.store.url)
+        let keyA = try NotebookWindowWorkset.Key(route: routeA, url: a.store.url, files: a.store.journalFiles())
+        let keyB = try NotebookWindowWorkset.Key(route: routeB, url: b.store.url, files: b.store.journalFiles())
+        try Data([3]).write(to: b.store.url.appendingPathExtension("ink"))
+        let changedB = try NotebookWindowWorkset.Key(route: routeB, url: b.store.url, files: b.store.journalFiles())
+        let cache = NotebookWindowWorkset()
+        let other = cache.acquire(keyA) { (nil, nil) }
+        let old = cache.acquire(keyB) { (nil, nil) }
+        let first = cache.acquire(changedB) { (nil, nil) }
+        let peer = cache.acquire(changedB) { (nil, nil) }
+        XCTAssertFalse(other.read === old.read)
+        XCTAssertFalse(old.read === first.read)
+        XCTAssertTrue(first.read === peer.read)
+
+        cache.release(first)
+        XCTAssertFalse(cache.isCurrent(first))
+        XCTAssertTrue(cache.isCurrent(peer))
+        cache.prune([a])
+        XCTAssertTrue(cache.isCurrent(other))
+        XCTAssertFalse(cache.isCurrent(old))
+        XCTAssertFalse(cache.isCurrent(peer))
+
+        let reopened = cache.acquire(changedB) { (nil, nil) }
+        cache.release(peer) // A late callback from before archive cannot evict the replacement.
+        XCTAssertFalse(peer.read === reopened.read)
+        XCTAssertTrue(cache.isCurrent(reopened))
+        cache.reset()
+        XCTAssertFalse(cache.isCurrent(other))
+        XCTAssertFalse(cache.isCurrent(reopened))
+    }
+
+    @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

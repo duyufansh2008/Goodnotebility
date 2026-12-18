@@ -1,6 +1,244 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "当前安装版本高于最新正式版，不比较正式版 PR 数量。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build is newer than the latest release. Its release PR gap isn’t compared."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當前安裝版本高於最新正式版，不比較正式版 PR 數量。"
+          }
+        }
+      }
+    },
+    "正式版比此安装包多出的 PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PRs in the release but not this build"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正式版比此安裝包多出的 PR"
+          }
+        }
+      }
+    },
+    "仅主分支包含的已合并 PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merged PRs on main but not in this build"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅主分支包含的已合併 PR"
+          }
+        }
+      }
+    },
+    "主分支上次核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main branch last verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主分支上次核實"
+          }
+        }
+      }
+    },
+    "正式版 PR 上次核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release PRs last verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正式版 PR 上次核實"
+          }
+        }
+      }
+    },
+    "这些 PR 已合入主分支，但不一定已发布为可安装的更新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes on main may not yet be available in an installable release."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些 PR 已合入主分支，但不一定已發佈為可安裝的更新。"
+          }
+        }
+      }
+    },
+    "此安装包和主分支各有独立提交。这里只列主分支独有的 PR，不代表有新版本可安装。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build and main have different commits. Only PRs unique to main are listed; this does not mean an update is available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安裝包和主分支各有獨立提交。這裡只列主分支獨有的 PR，不代表有新版本可安裝。"
+          }
+        }
+      }
+    },
+    "查看这些 PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View these PRs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看這些 PR"
+          }
+        }
+      }
+    },
+    "主分支 PR 明细": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PRs unique to main"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主分支 PR 明細"
+          }
+        }
+      }
+    },
+    "在 GitHub 查看主分支差异": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare this build with main on GitHub"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 查看主分支差異"
+          }
+        }
+      }
+    },
+    "暂时无法核实主分支差异，不显示估算值。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The main branch comparison couldn’t be verified. No estimate is shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法核實主分支差異，不顯示估算值。"
+          }
+        }
+      }
+    },
+    "主分支本次未能核实，显示的是上次结果。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main couldn’t be verified this time. The previous result is shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主分支本次未能核實，顯示的是上次結果。"
+          }
+        }
+      }
+    },
+    "GitHub 暂时限制请求，请稍后刷新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub is rate limiting requests. Try refreshing later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub 暫時限制請求，請稍後重新整理。"
+          }
+        }
+      }
+    },
+    "尚未核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未核實"
+          }
+        }
+      }
+    },
     "整个空间最近获确认的时间": {
       "extractionState": "manual",
       "localizations": {
@@ -2938,6 +3176,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "畫板"
+          }
+        }
+      }
+    },
+    "已恢复到画板列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored to the board list"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢復到畫板列表"
           }
         }
       }

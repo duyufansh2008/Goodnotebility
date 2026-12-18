@@ -804,6 +804,70 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(try BoardStore.inspectPortablePageOwnership(BoardStore.encode(Board())))
     }
 
+    func testInstalledSpeechPackChecksAllBytesAndRechecksTheNamedFile() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let pack = root.appending(path: XASRModelFile.directory)
+        try fm.createDirectory(at: pack, withIntermediateDirectories: true)
+        let asset = XASRModelFile(name: "encoder.int8.onnx", support: root)
+        let target = pack.appending(path: asset.name)
+        // Independent, precomputed SHA-256 for repeated 0xad at a buffer boundary.
+        let cases = [(262_143, "b35b23d1e87799e2565f27ba40f60cc3558aea55343823ae5c11214c39d146e6"),
+                     (262_144, "53a503d93dcde338b2aa4bdac848b04e7a04b7d7c2c24f891ac637fbd5529236"),
+                     (262_145, "4a14bec2b97cf038d521950d3f1701997555d5f291602ae733f1f6c228015a16")]
+        for (size, digest) in cases {
+            let data = Data(repeating: 0xad, count: size)
+            try data.write(to: target, options: .atomic)
+            let version = try XCTUnwrap(asset.verified(bytes: size, digest: digest))
+            XCTAssertTrue(asset.stillNames(version))
+            XCTAssertNil(try asset.verified(bytes: size + 1, digest: digest))
+            try data.write(to: target, options: .atomic)
+            XCTAssertFalse(asset.stillNames(version)) // Same contents, new inode.
+            var damaged = data
+            damaged[size - 1] ^= 1
+            try damaged.write(to: target)
+            XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+        }
+        let (size, digest) = cases[0]
+        let other = root.appending(path: "other.onnx")
+        try Data(repeating: 0xad, count: size).write(to: other)
+        try fm.removeItem(at: target)
+        try fm.createSymbolicLink(at: target, withDestinationURL: other)
+        XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+        try fm.removeItem(at: target)
+        try fm.moveItem(at: other, to: target)
+        let moved = root.appending(path: "moved-pack")
+        try fm.moveItem(at: pack, to: moved)
+        try fm.createSymbolicLink(at: pack, withDestinationURL: moved)
+        XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+    }
+
+    func testSilenceScanKeepsFirstAudiblePeakAtEveryBlockBoundary() {
+        func scalar(_ peaks: [UInt8], _ start: Int) -> Int {
+            var index = start
+            while index < peaks.count && peaks[index] < 13 { index += 1 }
+            return index
+        }
+        // Changes the alignment of the first full block as well as the size of its tail.
+        for count in [0, 1, 15, 16, 17, 31, 32, 33, 48, 65] {
+            var peaks = [UInt8](repeating: 12, count: count)
+            for position in 0...count {
+                // The end sentinel leaves the entire recording silent.
+                if position < count { peaks[position] = position.isMultiple(of: 2) ? 13 : 255 }
+                for start in 0...(count + 1) {
+                    XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: start), scalar(peaks, start),
+                                   "count=\(count), position=\(position), start=\(start)")
+                }
+                if position < count { peaks[position] = 12 }
+            }
+        }
+        var peaks = [UInt8](repeating: 0, count: 1_000_000)
+        peaks[peaks.count - 1] = 13
+        XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: 3), 999_999)
+        peaks[32] = 13
+        XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: 3), 32)
+    }
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()
@@ -1075,6 +1139,52 @@ final class BoardTests: XCTestCase {
         XCTAssertLessThanOrEqual(cover.size.height, 336)
     }
 
+    func testShelfCarriesOnlyCertifiedBlankFirstPageAcrossLaterPageInk() async throws {
+        let book = shelfBook(), worker = ShelfThumbnailWorker()
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(contentsOf: (1..<20).map { _ in NotePages.Sheet() })
+        board.pages = pages
+        let base = try store.save(board), initial = try store.journalFiles()
+        var witness: CGRect?
+        let first = try ShelfCheckpoint.image(store, version: BoardFileVersion(book), dark: false) { witness = $0 }
+        XCTAssertNil(first)
+        XCTAssertEqual(witness, pages.frame(0))
+        let old = try await worker.image(for: book, dark: false)
+        XCTAssertNil(old)
+
+        let session = UUID()
+        func stroke(on index: Int) -> PKStroke {
+            var ink = sample().strokes[0]
+            let center = ink.renderBounds
+            ink.transform = CGAffineTransform(translationX: pages.frame(index).midX - center.midX,
+                                              y: pages.frame(index).midY - center.midY)
+            return ink
+        }
+        func append(_ all: [PKStroke], new: PKStroke, previous: BoardStore.JournalFiles,
+                    sequence: Int) throws -> NotebookChangeSet {
+            try store.saveSuffix(all, zoom: 1, center: .zero, base: base, expected: previous)
+            let next = try store.journalFiles()
+            let region = try XCTUnwrap(NotebookChangeSet.Region.make([new.renderBounds], pages: pages))
+            return .init(notebookID: book.id, url: store.url, session: session, sequence: sequence,
+                         previousCheckpoint: base, contentRevision: sequence, commit:
+                         .init(before: previous, after: next, checkpoint: base, scope: .appendedInk(region), center: .zero))
+        }
+        let last = stroke(on: 19), front = stroke(on: 0)
+        let far = try append([last], new: last, previous: initial, sequence: 1)
+        NotebookChangeSet.Ledger.shared.publish([far], at: store.url)
+        let stillBlank = try await worker.image(for: book, dark: false)
+        XCTAssertNil(stillBlank)
+        let near = try append([last, front], new: front, previous: try XCTUnwrap(far.commit.after), sequence: 2)
+        NotebookChangeSet.Ledger.shared.publish([far, near], at: store.url)
+        let changed = try await worker.image(for: book, dark: false)
+        XCTAssertNotNil(changed)
+        var renamed = book
+        renamed.name = "Different title"
+        let same = try await worker.image(for: renamed, dark: false)
+        XCTAssertTrue(try XCTUnwrap(changed) === XCTUnwrap(same))
+    }
+
     func testShelfTracksJournalInkAndItsViewportWithoutOpeningAnEditor() async throws {
         let book = shelfBook(), worker = ShelfThumbnailWorker()
         let base = try store.save(Board(center: .zero))
@@ -1130,6 +1240,9 @@ final class BoardTests: XCTestCase {
         try store.save(note)
         let protected = try await worker.image(for: book, dark: false)
         XCTAssertNil(protected)
+        var witness: CGRect?
+        _ = try ShelfCheckpoint.image(store, version: BoardFileVersion(book), dark: false) { witness = $0 }
+        XCTAssertNil(witness, "A restricted PDF is not a proven blank first page.")
         note.blocks[0].data = pdf(true)
         try store.save(note)
         let allowed = try await worker.image(for: book, dark: false)

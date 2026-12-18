@@ -2,6 +2,34 @@ import XCTest
 @testable import MilesWrite
 
 final class TutorContextTests: XCTestCase {
+    func testAvailableToolsUseExactReadCountsAndIgnoreIneligibleItems() throws {
+        func available(_ items: [TutorJSON], _ reads: [TutorJSON], adaptive: Bool = true) throws -> Set<String> {
+            let board: TutorJSON = ["items": items, "reads": reads, "adaptive": adaptive, "canSearch": true]
+            let definitions = try TutorCompletion.tools(for: ["board": board, "language": "en"])
+            let names = definitions.compactMap { ($0["function"] as? TutorJSON)?["name"] as? String }
+            return Set(names).intersection(["inspect", "edit", "search", "read_pages"])
+        }
+        let locked: TutorJSON = ["kind": "audio_locked", "ref": 1, "pages": 4]
+        let excerpt: TutorJSON = ["kind": "excerpt", "ref": 1, "pages": 4]
+        let recording: TutorJSON = ["kind": "recording", "ref": 2, "pages": 2]
+        let text: TutorJSON = ["kind": "text_block", "ref": 3, "pages": 1]
+        let duplicate: [TutorJSON] = [["ref": 2, "page": 1], ["ref": 2, "page": 1]]
+        XCTAssertEqual(try available([], []), [])
+        XCTAssertEqual(try available([locked, excerpt, ["ref": "1"]], [["ref": 1]]), [])
+        XCTAssertEqual(try available([recording], duplicate), [])
+        XCTAssertEqual(try available([recording], [["ref": 2], ["ref": 99]]), ["inspect", "search", "read_pages"])
+        XCTAssertEqual(try available([text], [["ref": 99], ["ref": "3"]]), ["inspect", "search"])
+        XCTAssertEqual(try available([["kind": "text_block", "ref": 3, "pages": Double.nan]], []), ["inspect", "search"])
+        XCTAssertEqual(try available([locked, ["kind": "text_block", "ref": 1, "pages": 0]],
+                                     [["ref": 1], ["ref": 1]]), ["edit"])
+        // A readable kind in the skipped suffix still counts for the separate read_pages decision.
+        XCTAssertEqual(try available([["kind": "text_block", "ref": 3, "pages": 4], recording],
+                                     [["ref": 3]]), ["inspect", "edit", "search", "read_pages"])
+        XCTAssertEqual(try available([text, recording], [["ref": 3]]), ["inspect", "edit", "search", "read_pages"])
+        XCTAssertEqual(try available([text, recording], [["ref": 3], ["ref": 2]], adaptive: false), ["edit"])
+        XCTAssertThrowsError(try available([text], duplicate + [["ref": 3]], adaptive: false))
+    }
+
     func testPersonalMemoryAndLongThreadsAreSeparated() throws {
         let key = UUID().uuidString
         let memory = TutorMemory(background: "Physics", preferences: "Hints first")

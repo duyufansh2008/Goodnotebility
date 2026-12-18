@@ -213,9 +213,7 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
         let zoom = canvas.zoomScale
         trace.zoom = zoom
         let origin = CGPoint(x: canvas.contentOffset.x - margin * zoom, y: canvas.contentOffset.y - margin * zoom)
-        grid.offset = origin
-        grid.zoom = zoom
-        grid.setNeedsDisplay()
+        grid.updateViewport(offset: origin, zoom: zoom, generation: model.generation)
         let visible = bounds.insetBy(dx: -100, dy: -220)
         var keep = Set<String>()
         var appearing = [(UILabel, Int)]()
@@ -276,12 +274,38 @@ final class JournalPaper: UIView, PKCanvasViewDelegate, UIGestureRecognizerDeleg
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { remember() }
 }
 
-private final class JournalGrid: UIView {
-    var zoom: CGFloat = 1
-    var offset = CGPoint.zero
+final class JournalGrid: UIView {
+    private struct Viewport: Equatable {
+        let offset: CGPoint
+        let zoom: CGFloat
+        let bounds: CGRect
+        let scale: CGFloat
+        let generation: Int
+        let traits: UITraitCollection
+        let background: UIColor?
+    }
+    private var viewport: Viewport?
+
+    @discardableResult
+    func updateViewport(offset: CGPoint, zoom: CGFloat, generation: Int) -> Bool {
+        let next = Viewport(offset: offset, zoom: zoom, bounds: bounds, scale: contentScaleFactor,
+                            generation: generation, traits: traitCollection, background: backgroundColor)
+        guard viewport != next else { return false }
+        viewport = next
+        setNeedsDisplay()
+        return true
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // A reattached grid may need a fresh backing even at the same viewport.
+        if window != nil { setNeedsDisplay() }
+    }
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        let zoom = viewport?.zoom ?? 1
+        let offset = viewport?.offset ?? .zero
         var gap = zoom * 24
         while gap < 9 { gap *= 2 }
         context.setFillColor(UIColor(inkHex: "#c9cdd3").cgColor)

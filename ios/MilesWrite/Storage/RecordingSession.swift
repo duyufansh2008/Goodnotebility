@@ -233,10 +233,6 @@ final class RecordingSession: ObservableObject {
     }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
-    var currentRow: Recording.Cue? {
-        let position = displayElapsed
-        return note?.transcript.last { $0.time <= position }
-    }
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
@@ -749,8 +745,7 @@ final class RecordingSession: ObservableObject {
         if skipSilence && !note.peaks.isEmpty {
             let scale = Double(note.peaks.count) / note.duration
             let i = Int(elapsed * scale)
-            var j = i
-            while j < note.peaks.count && note.peaks[j] < 13 { j += 1 }
+            let j = Recording.firstAudiblePeak(in: note.peaks, from: i)
             if Double(j-i)/scale > 0.9 { seek(Double(j)/scale - 0.12) }
         }
         guard followInk, let board else { return }

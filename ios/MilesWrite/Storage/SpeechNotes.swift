@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import Darwin
 import Speech
 import SherpaOnnx
 
@@ -15,8 +16,85 @@ enum VoiceEngine: String, CaseIterable, Sendable {
     static var current: Self { Self(rawValue: UserDefaults.standard.string(forKey: "recording.engine") ?? "") ?? .automatic }
 }
 
+/// Only installed, sandbox-owned acoustic models. Download publication has its own path.
+struct XASRModelFile {
+    static let directory = "Speech/XASR-480ms-v1"
+    static let chunkSize = 256 * 1024
+    let name: String
+    var support: URL = .applicationSupportDirectory
+
+    struct Version: Equatable {
+        private let info: stat
+
+        init?(_ fd: Int32) {
+            var value = stat()
+            guard fstat(fd, &value) == 0, value.st_mode & S_IFMT == S_IFREG,
+                  value.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+            info = value
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            let a = lhs.info, b = rhs.info
+            return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_gen == b.st_gen &&
+                a.st_size == b.st_size &&
+                a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
+                a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+        }
+
+        var size: Int64 { info.st_size }
+    }
+
+    private func descriptor(_ flags: Int32) -> Int32 {
+        // The system path may legitimately contain /var. Do not follow links in
+        // any component of the app-owned relative path below Application Support.
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else { return -1 }
+        let root = Darwin.open(support.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { return -1 }
+        defer { _ = Darwin.close(root) }
+        return openat(root, Self.directory + "/" + name, flags | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    private func namedVersion() -> Version? {
+        let fd = descriptor(O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        defer { _ = Darwin.close(fd) }
+        return Version(fd)
+    }
+
+    func stillNames(_ version: Version) -> Bool { namedVersion() == version }
+
+    func verified(bytes: Int, digest: String) throws -> Version? {
+        try Task.checkCancellation()
+        guard bytes > 0, let version = namedVersion(), version.size == Int64(bytes) else { return nil }
+        let fd = descriptor(O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { _ = Darwin.close(fd) }
+        guard Version(fd) == version else { return nil }
+        var hash = SHA256()
+        var buffer = [UInt8](repeating: 0, count: min(bytes, Self.chunkSize))
+        let complete = try buffer.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var remaining = bytes
+            while remaining > 0 {
+                try Task.checkCancellation()
+                let count = Darwin.read(fd, base, min(remaining, raw.count))
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { return false }
+                hash.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: count))
+                remaining -= count
+            }
+            return true
+        }
+        try Task.checkCancellation()
+        guard complete, Version(fd) == version,
+              hash.finalize().map({ String(format: "%02x", $0) }).joined() == digest,
+              stillNames(version) else { return nil }
+        return version
+    }
+}
+
 enum XASR {
-    static let folder = URL.applicationSupportDirectory.appending(path: "Speech/XASR-480ms-v1")
+    static let folder = URL.applicationSupportDirectory.appending(path: XASRModelFile.directory)
     static let files: [(String, Int, String)] = [
         ("tokens.txt", 58806, "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"),
         ("decoder.onnx", 11309084, "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257"),
@@ -91,8 +169,12 @@ enum XASR {
     }
 
     static func recognize(_ source: SpeechSamples, caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
-        guard files.allSatisfy({ verified(folder.appending(path: $0.0), $0.1, $0.2) }) else {
-            throw RecordingError("请前往「设置 → 性能」下载 X-ASR INT8 语音包。")
+        let invalidPack = RecordingError("请前往「设置 → 性能」下载 X-ASR INT8 语音包。")
+        var proofs: [(XASRModelFile, XASRModelFile.Version)] = []
+        for (name, bytes, digest) in files {
+            let file = XASRModelFile(name: name)
+            guard let version = try file.verified(bytes: bytes, digest: digest) else { throw invalidPack }
+            proofs.append((file, version))
         }
         func path(_ name: String) -> String { folder.appending(path: name).path }
         let transducer = sherpaOnnxOnlineTransducerModelConfig(encoder: path("encoder.int8.onnx"),
@@ -100,6 +182,10 @@ enum XASR {
         let model = sherpaOnnxOnlineModelConfig(tokens: path("tokens.txt"), transducer: transducer)
         var config = sherpaOnnxOnlineRecognizerConfig(featConfig: sherpaOnnxFeatureConfig(), modelConfig: model,
                                                        enableEndpoint: true, rule3MinUtteranceLength: 12)
+        // The native runtime opens paths, not our descriptors. Recheck all four names
+        // immediately before handing off; never cache a proof across recognitions.
+        try Task.checkCancellation()
+        guard proofs.allSatisfy({ $0.0.stillNames($0.1) }) else { throw invalidPack }
         let decoder = SherpaOnnxRecognizer(config: &config)
         var cues = [Recording.Cue]()
         var frames = 0
@@ -260,14 +346,14 @@ enum SpeechNotes {
             try await LocalWorkScheduler.shared.checkpoint(.summary)
             try progress(index + 1, chapters.count)
             guard let route else {
-                result += chapter.local()
+                result += try await chapter.local()
                 continue
             }
             try route.check(account)
             let text = chapter.prompt
             let scope = [route.scope, route.providerID, language, recording, String(index)]
-            let key = await cache.key(scope, text: text)
-            if !refresh, let cached = await cache.read(key), let points = try? chapter.resolve(cached) {
+            let lookup = await cache.lookup(scope, text: text, reuseReply: !refresh)
+            if let cached = lookup.reply, let points = try? chapter.resolve(cached) {
                 result += points
                 continue
             }
@@ -281,9 +367,12 @@ enum SpeechNotes {
             try Task.checkCancellation()
             let points = try chapter.resolve(reply.answer)
             result += points
-            await cache.save(reply.answer, at: key)
+            await cache.save(reply.answer, at: lookup.key)
         }
         try route?.check(account)
-        return try RecordingHighlights.combined(result)
+        let combined = try await RecordingHighlights.combined(result)
+        try Task.checkCancellation()
+        try route?.check(account)
+        return combined
     }
 }

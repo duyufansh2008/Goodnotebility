@@ -42,6 +42,44 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(place.filter(in: other))
     }
 
+    @MainActor
+    func testShelfInventoryMatchesBookOrderCountsAndFilterValidityAfterEdits() {
+        let notes2 = Notebook(id: UUID(), name: "同名笔记", filename: "first.mwpk", category: "课2")
+        let unfiled = Notebook(id: UUID(), name: "同名笔记", filename: "second.mwpk")
+        let notes10 = Notebook(id: UUID(), name: "课件", filename: "third.mwpk", category: "课10")
+        let archived = Notebook(id: UUID(), name: "旧笔记", filename: "archive.mwpk", archived: true, category: "已归档")
+        let legacyEmpty = Notebook(id: UUID(), name: "旧格式未分类", filename: "legacy.mwpk", category: "")
+        var renamed = notes2
+        renamed.name = "新标题"
+        renamed.category = "课10"
+        var moved = unfiled
+        moved.category = "课2"
+
+        let versions: [[Notebook]] = [
+            [notes2, unfiled, notes10, archived], [archived, renamed, moved, notes10],
+            [notes10, archived], [archived, unfiled], [legacyEmpty, archived, unfiled], [],
+        ]
+        let selections: [String?] = [nil, "", "课2", "课10", "已归档", "不存在"]
+        for books in versions {
+            let active = books.filter { !$0.archived }
+            let categories = Set(active.compactMap(\.category)).sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
+            }
+            for selection in selections {
+                let inventory = ShelfInventory(books, selected: selection)
+                let visible = active.filter { selection == nil || selection == ($0.category ?? "") }
+                XCTAssertEqual(inventory.categories, categories)
+                XCTAssertEqual(inventory.counts, Dictionary(grouping: active, by: { $0.category ?? "" }).mapValues { $0.count })
+                XCTAssertEqual(inventory.total, active.count)
+                XCTAssertEqual(inventory.visible, visible)
+                XCTAssertEqual(inventory.visibleIDs, Set(visible.map(\.id)))
+                if let selection {
+                    XCTAssertEqual(ShelfInventory.canSelect(selection, in: books), !categories.isEmpty && !visible.isEmpty)
+                }
+            }
+        }
+    }
+
     func testLegacyPapersAndAllPatternToneCombinations() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
@@ -174,10 +212,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(FilePanelLayout.selected([image], preferred: image.id))
         XCTAssertEqual(FilePanelLayout.selected(documents, preferred: pdf.id)?.id, pdf.id)
         XCTAssertEqual(FilePanelLayout.selected(documents, preferred: image.id)?.id, second.id)
-        XCTAssertEqual(FilePanelLayout.scale(item: pdf, viewport: CGSize(width: 412, height: 464)), 0.5, accuracy: 0.001)
+        let viewport = CGSize(width: 412, height: 464)
+        let target = FilePanelLayout.destination(item: pdf, viewport: viewport)
+        XCTAssertEqual(target.scale, 0.5, accuracy: 0.001)
+        XCTAssertEqual(target.center, CGPoint(x: 300, y: 400))
         var rotated = pdf
         rotated.rotation = .pi / 2
-        XCTAssertEqual(FilePanelLayout.scale(item: rotated, viewport: CGSize(width: 412, height: 464)), 0.375, accuracy: 0.001)
+        let turned = FilePanelLayout.destination(item: rotated, viewport: viewport)
+        XCTAssertEqual(turned.scale, 0.375, accuracy: 0.001)
+        XCTAssertEqual(turned.center, target.center)
     }
 
     func testSettingsLanguageBundles() throws {
@@ -314,6 +357,13 @@ extension SettingsTests {
         XCTAssertEqual(SettingsSample(monitor.inputSamples).p95, 0.001, accuracy: 0.00001)
         monitor.reset()
         XCTAssertTrue(monitor.inputSamples.isEmpty)
+    }
+
+    func testAutomaticIndexPriorityCapsInteractiveWorkWithoutRaisingBackgroundWork() {
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .userInitiated), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .medium), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .utility), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .background), .background)
     }
 
     @MainActor
@@ -492,6 +542,43 @@ extension SettingsTests {
         }
     }
 
+    func testFirstPhoneInputHonorsDeviceInstallEvidenceAndExplicitPreferences() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "FirstPhoneInput." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        func apply(_ offer: TutorialLaunch.State, phone: Bool = true) {
+            TutorialLaunch.configureInitialInput(offer: offer, isPhone: phone, defaults: defaults, root: root, domain: suite)
+        }
+        func stored(_ key: String) -> Bool? { defaults.persistentDomain(forName: suite)?[key] as? Bool }
+
+        apply(.seen)
+        apply(.established)
+        apply(.pending, phone: false)
+        XCTAssertNil(stored("fingerDrawing"))
+        XCTAssertNil(stored("practiceFinger"))
+
+        // A persisted pending offer is not sufficient evidence of a new phone.
+        for marker in ["Library.json", "Notebook.mwpk", "Workspaces"] {
+            let url = root.appending(path: marker)
+            try Data().write(to: url)
+            apply(.pending)
+            XCTAssertNil(stored("fingerDrawing"))
+            XCTAssertNil(stored("practiceFinger"))
+            try FileManager.default.removeItem(at: url)
+        }
+        defaults.set(false, forKey: "fingerDrawing")
+        apply(.pending)
+        XCTAssertEqual(stored("fingerDrawing"), false)
+        XCTAssertEqual(stored("practiceFinger"), true)
+        defaults.removeObject(forKey: "fingerDrawing")
+        defaults.set(false, forKey: "practiceFinger")
+        apply(.pending)
+        XCTAssertEqual(stored("fingerDrawing"), true)
+        XCTAssertEqual(stored("practiceFinger"), false)
+    }
+
     func testTutorialBookmarkResumesWithoutChangingTheFirstOffer() throws {
         let suite = "TutorialBookmarkTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -531,6 +618,72 @@ extension SettingsTests {
         }
         XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: nil))
         XCTAssertThrowsError(try NotebookPDFExport.scope(pages: nil, selected: selectedImage))
+    }
+
+    @MainActor
+    func testRecentWidgetReusesOnlyUnchangedProtectedPublication() throws {
+        let access = StudyAccess()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows = ["科学", "Chemistry", "歷史", "Fourth"].map { StudyAccess.Item(id: UUID(), title: $0) }
+        var reloads = 0
+        func publish(_ books: [StudyAccess.Item], _ workspace: String = "local", reuse: Bool = true) {
+            access.publishRecent(books, enabled: true, workspace: workspace, file: file,
+                                 allowReuse: reuse) { reloads += 1 }
+        }
+        publish(rows, reuse: false)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        try XCTSkipUnless(attributes[.protectionKey] as? FileProtectionType == .complete ||
+                          attributes[.protectionKey] as? String == FileProtectionType.complete.rawValue,
+                          "The test volume must support complete file protection")
+        let unchanged = try Data(contentsOf: file)
+        publish(Array(rows.prefix(3)) + [StudyAccess.Item(id: UUID(), title: "Changed fourth")])
+        XCTAssertEqual(reloads, 1)
+        XCTAssertEqual(try Data(contentsOf: file), unchanged)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                              ofItemAtPath: file.path)
+        publish(rows) // readable but downgraded protection must be repaired
+        XCTAssertEqual(reloads, 2)
+        let repaired = try FileManager.default.attributesOfItem(atPath: file.path)[.protectionKey]
+        XCTAssertTrue(repaired as? FileProtectionType == .complete ||
+                      repaired as? String == FileProtectionType.complete.rawValue)
+        publish(rows, "another-workspace")
+        XCTAssertEqual(reloads, 3)
+        publish(rows, "another-workspace", reuse: false) // initial delivery from another scene
+        XCTAssertEqual(reloads, 4)
+        publish([rows[1], rows[0], rows[2]], "another-workspace")
+        XCTAssertEqual(reloads, 5)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)),
+                       [rows[1], rows[0], rows[2]])
+    }
+
+    @MainActor
+    func testRecentWidgetRepairsMissingOrCorruptFileAndAlwaysRevokes() throws {
+        let access = StudyAccess()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows = [StudyAccess.Item(id: UUID(), title: "Test notebook")]
+        var reloads = 0
+        func publish(_ list: [StudyAccess.Item], enabled: Bool = true) {
+            access.publishRecent(list, enabled: enabled, workspace: "local", file: file,
+                                 allowReuse: true) { reloads += 1 }
+        }
+        publish(rows)
+        let first = try Data(contentsOf: file)
+        try Data(repeating: 0x20, count: first.count).write(to: file, options: [.atomic, .completeFileProtection])
+        publish(rows)
+        XCTAssertEqual(reloads, 2)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)), rows)
+        try FileManager.default.removeItem(at: file)
+        publish(rows)
+        XCTAssertEqual(reloads, 3)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        publish(rows, enabled: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        publish(rows)
+        publish([]) // workspace lock or an empty authorized shelf
+        XCTAssertEqual(reloads, 6)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     @MainActor

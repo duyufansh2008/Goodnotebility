@@ -290,8 +290,10 @@ extension PencilTests {
     func testEditedPackedIndexMatchesNativeSlotOrderAndGroupExpansion() {
         let ink = PKInk(.pen, color: .black)
         let sharedDate = Date(timeIntervalSinceReferenceDate: 1)
+        // Spatial traversal and native slot order intentionally differ.
+        // Each position is shared by two strokes with distinct slots.
         let original = (0..<300).map { i in
-            mark(CGPoint(x: i * 20, y: 0), ink,
+            mark(CGPoint(x: (i * 137 % 150) * 40, y: 0), ink,
                  date: (i == 5 || i == 295) ? sharedDate : Date(timeIntervalSinceReferenceDate: Double(i + 10)))
         }
         let groups = [original[5].groupKey: "group"]
@@ -309,7 +311,8 @@ extension PencilTests {
         copy.append(mark(CGPoint(x: 18, y: 900), ink, date: sharedDate))
         next = PKDrawing(strokes: copy)
         XCTAssertTrue(index.advance(from: live, to: next, edit: .append(1), groups: groups))
-        for rect in [CGRect(x: 0, y: -3, width: 200, height: 10),
+        for rect in [original[5].renderBounds, copy[3].renderBounds,
+                     CGRect(x: 0, y: -3, width: 200, height: 10),
                      CGRect(x: -20, y: 800, width: 650, height: 250),
                      CGRect(x: -100, y: -100, width: 10000, height: 1200)] {
             XCTAssertEqual(index.candidates(in: rect), copy.indices.filter { copy[$0].renderBounds.intersects(rect) })
@@ -379,6 +382,33 @@ extension PencilTests {
         c.redo()
         lassoRectangle(c, moved)
         XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+    }
+
+    @MainActor
+    func testDragOriginalFollowsCommittedOrderAndLiveDraftAfterMutations() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "drag-slots.mwpk")
+        let items = (0..<36).map { BoardBlock(id: "item-\($0)", kind: .text, text: "row \($0)") }
+        _ = try BoardStore(url: url).save(Board(blocks: items))
+        let board = makeBoard(url)
+        let last = try XCTUnwrap(items.last)
+        var draft = last
+        draft.title = "live"
+        board.showRecordingDraft(draft)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last)
+        board.change(items[0].id, to: nil)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last) // its old slot shifted
+        var replacement = last
+        replacement.title = "edited"
+        board.change(last.id, to: replacement)
+        XCTAssertEqual(board.dragOriginal(for: last.id), replacement)
+        board.change(last.id, to: nil)
+        XCTAssertEqual(board.dragOriginal(for: last.id), draft)
+        board.showRecordingDraft(nil)
+        XCTAssertNil(board.dragOriginal(for: last.id))
+        board.change(last.id, to: last)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last)
     }
 
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
@@ -1134,6 +1164,46 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    @MainActor
+    func testPageEditUndoRestoresRemovedInkAndRedoCapturesLiveContents() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        board.paper = .dark
+        let removed = BoardBlock(kind: .text, frame: CGRect(x: 80, y: NotePages.pitch + 60, width: 80, height: 30), text: "B")
+        board.blocks = [removed]
+        board.drawing = PKDrawing(strokes: [
+            mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .black), seed: 11),
+            mark(CGPoint(x: 30, y: NotePages.pitch + 60), PKInk(.pen, color: .red), seed: 22)
+        ])
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.scene
+        c.undoManager?.removeAllActions()
+        c.editPages([pages.sheets[0]], focus: 0)
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertTrue(c.blocks.isEmpty)
+
+        // A checkpoint doesn't open a separate undo group. Redo must restore
+        // what was live at undo time, not the earlier prepared page edit.
+        let late = BoardBlock(kind: .text, frame: CGRect(x: 90, y: 100, width: 80, height: 30), text: "A")
+        c.change(late.id, to: late, inlineCheckpoint: true)
+        let atUndo = c.scene
+        c.undo()
+        XCTAssertEqual(c.pages, original.pages)
+        XCTAssertEqual(c.blocks, original.blocks)
+        XCTAssertEqual(c.drawing.strokes.count, original.drawing.strokes.count)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, original.drawing))
+        c.redo()
+        XCTAssertEqual(c.pages, atUndo.pages)
+        XCTAssertEqual(c.blocks, atUndo.blocks)
+        XCTAssertEqual(c.drawing.strokes.count, atUndo.drawing.strokes.count)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, atUndo.drawing))
+    }
+
     func testFittedRotatedPDFUsesTheSameStripAsExport() throws {
         let pages = NotePages()
         for count in [1, 2] {

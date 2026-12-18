@@ -1,5 +1,6 @@
 import AppIntents
 import CoreSpotlight
+import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
 import WidgetKit
@@ -117,6 +118,63 @@ final class StudyAccess: ObservableObject {
         let title: String
     }
 
+    private struct RecentReceipt {
+        let file: URL
+        let workspace: String
+        let rows: [Item]
+        let data: Data
+
+        // Only the app writes this optional, protected projection. Do not read an
+        // unbounded, replaced or unprotected file to avoid a write of three titles.
+        func matches(file candidate: URL, workspace scope: String, rows desired: [Item]) -> Bool {
+            guard file == candidate, workspace.utf8.elementsEqual(scope.utf8),
+                  rows.elementsEqual(desired, by: { $0.id == $1.id && $0.title.utf8.elementsEqual($1.title.utf8) })
+            else { return false }
+            let fd = Darwin.open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { return false }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  info.st_size == Int64(data.count),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(info.st_ino),
+                  (attributes[.protectionKey] as? FileProtectionType) == .complete ||
+                    (attributes[.protectionKey] as? String) == FileProtectionType.complete.rawValue,
+                  let bytes = try? handle.read(upToCount: data.count + 1), bytes == data
+            else { return false }
+            // Check the pathname still denotes the protected inode we just read.
+            var current = stat()
+            return lstat(file.path, &current) == 0 && current.st_dev == info.st_dev &&
+                current.st_ino == info.st_ino && current.st_size == info.st_size
+        }
+    }
+    private var recentReceipt: RecentReceipt?
+
+    func publishRecent(_ books: [Item], enabled: Bool, workspace: String, file: URL?,
+                       allowReuse: Bool, reload: () -> Void) {
+        guard let file else { recentReceipt = nil; return }
+        guard enabled, !books.isEmpty else {
+            recentReceipt = nil
+            try? FileManager.default.removeItem(at: file)
+            reload()
+            return
+        }
+        let rows = Array(books.prefix(3))
+        if allowReuse, recentReceipt?.matches(file: file, workspace: workspace, rows: rows) == true { return }
+        recentReceipt = nil
+        do {
+            let data = try JSONEncoder().encode(rows)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            // Oversized or imported titles retain the original publication path.
+            if data.count <= 16 * 1024 {
+                recentReceipt = RecentReceipt(file: file, workspace: workspace, rows: rows, data: data)
+            }
+        } catch { try? FileManager.default.removeItem(at: file) }
+        reload()
+    }
+
     @Published var contentKeys = Set(UserDefaults.standard.stringArray(forKey: "studyContentKeys") ?? []) {
         didSet { UserDefaults.standard.set(Array(contentKeys), forKey: "studyContentKeys") }
     }
@@ -129,16 +187,11 @@ final class StudyAccess: ObservableObject {
     private var exposedHandwriting = false
 
     func update(_ books: [Item], spotlight: Bool, widget: Bool, workspace: String,
-                notebooks: [Notebook], changed: UUID? = nil) {
-        if changed == nil, let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) {
-            let file = root.appending(path: "Recent.json")
-            if widget, !books.isEmpty {
-                do {
-                    let data = try JSONEncoder().encode(Array(books.prefix(3)))
-                    try data.write(to: file, options: [.atomic, .completeFileProtection])
-                } catch { try? FileManager.default.removeItem(at: file) }
-            } else { try? FileManager.default.removeItem(at: file) }
-            WidgetCenter.shared.reloadTimelines(ofKind: "StudyWidget")
+                notebooks: [Notebook], changed: UUID? = nil, allowWidgetReuse: Bool = false) {
+        if changed == nil {
+            let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group)
+            publishRecent(books, enabled: widget, workspace: workspace, file: root?.appending(path: "Recent.json"),
+                          allowReuse: allowWidgetReuse) { WidgetCenter.shared.reloadTimelines(ofKind: "StudyWidget") }
         }
         // Serialize writes, including an in-flight publish when switching accounts.
         // A cancelled batch invalidates our in-memory diff before another publish.
@@ -332,9 +385,11 @@ struct StudyIndexing: ViewModifier {
             StudyAccess.Item(id: $0.id, title: $0.name)
         } : []
         let key = StateKey(workspace: library.workspace, content: access.contentKeys, ink: ink, images: images, titles: books, spotlight: spotlight, widget: recent)
-        content.onChange(of: key, initial: true) { _, value in
+        content.onChange(of: key, initial: true) { old, value in
+            // SwiftUI supplies the same pair on initial delivery; first appearance
+            // always republishes even if an earlier scene used this workspace.
             access.update(value.titles, spotlight: value.spotlight, widget: value.widget,
-                          workspace: value.workspace, notebooks: library.books)
+                          workspace: value.workspace, notebooks: library.books, allowWidgetReuse: old != value)
         }.onReceive(NotificationCenter.default.publisher(for: .studyContentChanged).receive(on: RunLoop.main)) { event in
             guard spotlight, enabled, let id = event.object as? UUID,
                   let book = library.books.first(where: { $0.id == id && !$0.archived }),

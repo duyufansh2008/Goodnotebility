@@ -118,7 +118,7 @@ actor TutorMistakeStore {
     }
 
     func picture(_ scope: String, id: UUID) throws -> Data? {
-        try ledger(scope).pictures(id, firstOnly: true).first?.data
+        try ledger(scope).firstPictureData(id)
     }
 
     func pictures(_ scope: String, id: UUID) throws -> [QuestionPicture] {

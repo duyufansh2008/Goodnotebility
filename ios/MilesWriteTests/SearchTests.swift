@@ -212,6 +212,28 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(state.canRetire(latest))
     }
 
+    func testOCRDownloadSessionsAreAnonymousAndBoundToOneInstallAndOrigin() {
+        var first = SearchAsset.DownloadSessions()
+        var next = SearchAsset.DownloadSessions()
+        defer { first.invalidate(); next.invalidate() }
+        let upstream = first.session(upstream: true)
+        let mirror = first.session(upstream: false)
+        XCTAssertTrue(upstream === first.session(upstream: true))
+        XCTAssertTrue(mirror === first.session(upstream: false))
+        XCTAssertFalse(upstream === mirror)
+        XCTAssertFalse(upstream === next.session(upstream: true))
+        XCTAssertFalse(mirror === next.session(upstream: false))
+        for (session, timeout) in [(upstream, 15.0), (mirror, 45.0)] {
+            let config = session.configuration
+            XCTAssertNil(config.httpCookieStorage)
+            XCTAssertFalse(config.httpShouldSetCookies)
+            XCTAssertNil(config.urlCredentialStorage)
+            XCTAssertNil(config.urlCache)
+            XCTAssertEqual(config.timeoutIntervalForRequest, timeout)
+            XCTAssertEqual(config.timeoutIntervalForResource, 300)
+        }
+    }
+
     func testPinnedPaddleOriginsAndRedirectBoundaries() throws {
         for model in [SearchModel.small, .medium, .quality] {
             for file in SearchAsset.suite(model) {
@@ -515,6 +537,28 @@ final class SearchTests: XCTestCase {
         XCTAssertThrowsError(try index.commit("a:1", revision: "4", center: .zero, keep: ["one"], changes: [:]))
     }
 
+    func testMultiPartCommitKeepsPayloadsSeparateAndRollsBackOnConflict() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let row = BoardSearchIndex.Entry(text: "alpha", label: "sample", point: .zero)
+        let other = BoardSearchIndex.Entry(text: "beta", label: "sample", point: .zero)
+        let store = try SearchStore(folder: folder)
+        try store.commit("a", revision: "1", center: .zero, keep: [],
+                         changes: ["first": [row], "second": [other], "blank": []])
+        try store.commit("b", revision: "1", center: .zero, keep: [], changes: ["first": [other]])
+        XCTAssertThrowsError(try store.commit("a", revision: "2", center: .zero, keep: ["first"],
+                                              changes: ["first": [other], "extra": [row]]))
+        XCTAssertNotNil(try store.center("a", revision: "1"))
+        XCTAssertEqual(try store.fingerprints("a"), Set(["first", "second", "blank"]))
+        XCTAssertEqual(try store.payload("a", fingerprint: "first"), [row])
+        XCTAssertEqual(try store.payload("a", fingerprint: "second"), [other])
+        XCTAssertEqual(try store.payload("a", fingerprint: "blank"), [])
+        XCTAssertEqual(try store.payload("b", fingerprint: "first"), [other])
+        try store.commit("a", revision: "3", center: .zero, keep: ["second"], changes: ["first": [other]])
+        XCTAssertEqual(try store.payload("a", fingerprint: "first"), [other])
+        XCTAssertEqual(try store.fingerprints("a"), Set(["first", "second"]))
+    }
+
     func testPruneBatchesOnlyStaleIndexKeysAndReopensIntact() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -631,6 +675,45 @@ extension SearchTests {
 }
 
 extension SearchTests {
+    func testRankedPassagesPreserveConcatenatedRowIDsAndLocations() {
+        typealias Row = BoardSearchIndex.Entry
+        let sampled = (0..<1_024).map { i in
+            Row(text: "shared", label: "page", point: .zero, page: i)
+        }
+        let other = Row(text: "shared", label: "page", point: .zero, page: 1_024)
+        let extra = [sampled[0], other, sampled[1_023], other]
+        let cases: [([Row], [Row])] = [
+            ([], []), ([], extra), (sampled, []), (sampled, extra),
+            (Array(sampled.prefix(7)), [other, other]),
+            (Array(sampled.prefix(8)), [other, other])
+        ]
+        for (sample, extras) in cases {
+            let previous = sample + extras.filter { !sample.contains($0) }
+            let rows = SemanticSearch.RankedPassages(sampled: sample, extra: extras)
+            XCTAssertEqual(rows.count, previous.count)
+            for id in previous.indices { XCTAssertEqual(rows[id], previous[id]) }
+        }
+    }
+
+    func testSemanticLeadersMatchFullStableRankingAcrossBatches() {
+        func check(_ scores: [Double], file: StaticString = #filePath, line: UInt = #line) {
+            var leaders = SemanticSearch.SemanticLeaders()
+            let rows = scores.enumerated().map { (id: scores.count - $0.offset, score: $0.element) }
+            for row in rows { leaders.consider(id: row.id, score: row.score) }
+            let expected = rows.filter { $0.score >= 0.52 }
+                .sorted { $0.score > $1.score }.prefix(24).map(\.id)
+            XCTAssertEqual(leaders.ids, expected, file: file, line: line)
+        }
+        for n in [0, 1, 23, 24, 25, 47, 48, 49, 72, 96, 1_120] {
+            check(Array(repeating: 0.52, count: n))
+            let increasing = (0..<n).map { 0.52 + Double($0) / 10_000 }
+            check(increasing)
+            check(Array(increasing.reversed()))
+        }
+        let bands: [Double] = [.nan, -.infinity, 0.52.nextDown, 0.52, 0.8, .infinity, 0.52, 0.8]
+        check((0..<1_120).map { bands[$0 % bands.count] })
+    }
+
     func testRelatedFusionRewardsAgreementAndKeepsExactFirst() {
         let merged = SemanticSearch.fusion(lexical: [1, 2], semantic: [3, 2])
         XCTAssertEqual(merged.first?.0, 2)

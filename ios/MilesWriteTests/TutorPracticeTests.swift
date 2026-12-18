@@ -213,6 +213,8 @@ extension TutorPracticeTests {
         XCTAssertEqual(result.state, .wrong)
         let pictures = try await store.pictures(scope, id: result.id)
         XCTAssertEqual(pictures, [page, work])
+        let preview = try await store.picture(scope, id: result.id)
+        XCTAssertEqual(preview, page.data)
         let faces = try await store.previews(scope)
         XCTAssertNil(faces.first?.extractedWork)
         let positive = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "计算 2+4", reason: "", solution: "6")
@@ -225,6 +227,8 @@ extension TutorPracticeTests {
         XCTAssertEqual(shared, [page])
         let deleted = try await store.pictures(scope, id: result.id)
         XCTAssertTrue(deleted.isEmpty)
+        let deletedPreview = try await store.picture(scope, id: result.id)
+        XCTAssertNil(deletedPreview)
     }
 
     func testMultiProblemFeedbackAndTypedAnswersStaySeparate() {

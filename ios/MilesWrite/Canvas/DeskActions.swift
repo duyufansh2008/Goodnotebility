@@ -205,7 +205,7 @@ extension WritingDesk {
         }
         if item.pdfSizes != nil, let actual = board.activeBlock {
             board.tools.selectedPDF = item.id
-            let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
+            let page = PDFPageStrip.currentPlacement(in: actual)?.page ?? actual.frame
             let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
             board.go(to: destination, animated: false)
         } else { board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY)) }
@@ -468,10 +468,10 @@ extension WritingDesk {
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw DocumentError.invalid }
                 guard data.count <= Documents.maxBytes else { throw DocumentError.large }
                 let block = try await Task.detached(priority: .userInitiated) {
-                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                    guard let source = Documents.imageSource(for: data),
                           let type = CGImageSourceGetType(source),
                           let ext = UTType(type as String)?.preferredFilenameExtension,
-                          let image = Documents.thumbnail(data, maxPixel: 1600) else { throw DocumentError.invalid }
+                          let image = Documents.thumbnail(from: source, maxPixel: 1600) else { throw DocumentError.invalid }
                     let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
                     return BoardBlock(kind: .image, title: String(localized: "照片") + "." + ext,
                                       frame: CGRect(origin: .zero, size: size), data: data)
@@ -663,7 +663,7 @@ extension WritingDesk {
         let title = book.name
         let snapshot = board.scene
         let bytes = try await NotebookBackup.background {
-            try NotebookBackup.archive(snapshot, limit: DriveV2Lab.maxSize)
+            try NotebookBackup.archive(snapshot, limit: DriveV2Lab.maxSize, oversized: DriveV2Staging.Failure.tooLarge)
         }
         try requireDriveV2(ticket)
         let drive = try await account.driveClient(interactive: false)

@@ -30,11 +30,12 @@ enum DocumentError: String, CaseIterable, LocalizedError {
 struct CoordinatedImportSnapshot: Sendable {
     let file: URL
     private let directory: URL
+    let providerDeclaresPDF: Bool
 
     func discard() { try? FileManager.default.removeItem(at: directory) }
 
     /// Caller owns any security scope. Never derive content from the original URL inside the accessor.
-    static func make(_ selected: URL, limit: Int, oversized: Error) throws -> Self {
+    static func make(_ selected: URL, limit: Int, oversized: Error, textLimit: Int? = nil) throws -> Self {
         try Task.checkCancellation()
         let name = selected.lastPathComponent
         guard selected.isFileURL, !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
@@ -46,42 +47,57 @@ struct CoordinatedImportSnapshot: Sendable {
             .posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen
         ])
         let file = directory.appendingPathComponent(name, isDirectory: false)
-        let snapshot = Self(file: file, directory: directory)
         do {
             var error: NSError?
-            var result: Result<Void, Error>?
+            var result: Result<Bool, Error>?
             NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: selected, options: .withoutChanges,
                                                             error: &error) { currentURL in
-                result = Result { try stream(currentURL, into: file, limit: limit, oversized: oversized) }
+                result = Result {
+                    try stream(currentURL, into: file, limit: limit, oversized: oversized, textLimit: textLimit)
+                    // The private copy does not inherit the provider's type metadata.
+                    guard selected.pathExtension.isEmpty else { return false }
+                    let values = try? currentURL.resourceValues(forKeys: [.contentTypeKey])
+                    return values?.contentType?.conforms(to: .pdf) == true
+                }
             }
             if let error { throw error }
             guard let result else { throw DocumentError.invalid }
-            try result.get()
+            let providerDeclaresPDF = try result.get()
             try Task.checkCancellation()
-            return snapshot
+            return Self(file: file, directory: directory, providerDeclaresPDF: providerDeclaresPDF)
         } catch {
-            snapshot.discard()
+            try? fm.removeItem(at: directory)
             throw error
         }
     }
 
-    private static func stream(_ source: URL, into target: URL, limit: Int, oversized: Error) throws {
-        try Task.checkCancellation()
+    // Inspect the inode that will actually be read, including when the caller already owns a temporary copy.
+    fileprivate static func input(_ source: URL) throws -> (handle: FileHandle, size: Int64) {
         let fd = source.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else { return -1 }
             return Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         }
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? input.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_size > 0 else { throw DocumentError.invalid }
-        guard info.st_size <= Int64(limit) else { throw oversized }
+              info.st_size > 0 else {
+            try? input.close()
+            throw DocumentError.invalid
+        }
+        return (input, info.st_size)
+    }
+
+    private static func stream(_ source: URL, into target: URL, limit: Int, oversized: Error, textLimit: Int?) throws {
+        try Task.checkCancellation()
+        let (input, size) = try Self.input(source)
+        defer { try? input.close() }
+        guard size <= Int64(limit) else { throw oversized }
+        if let textLimit, size > Int64(textLimit) { throw DocumentError.text }
         try Data().write(to: target, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
         let output = try FileHandle(forWritingTo: target)
         do {
-            var remaining = Int(info.st_size)
+            var remaining = Int(size)
             while remaining > 0 {
                 try Task.checkCancellation()
                 let count = min(1 << 20, remaining)
@@ -105,10 +121,12 @@ struct CoordinatedImportSnapshot: Sendable {
 
 enum Documents {
     static let maxBytes = 128 * 1024 * 1024
+    static let maxTextBytes = 1_200_000
 
     // Only reuse a copy with known provenance inside our temporary directory.
     // An open-in-place URL or a SwiftUI fileImporter selection always takes the coordinated path.
-    static func importCopy(_ url: URL, limit: Int, ownedTemporaryCopy: Bool = false) throws -> CoordinatedImportSnapshot? {
+    static func importCopy(_ url: URL, limit: Int, ownedTemporaryCopy: Bool = false,
+                           textLimit: Int? = nil) throws -> CoordinatedImportSnapshot? {
         guard url.isFileURL else { throw DocumentError.unsupported }
         if ownedTemporaryCopy {
             let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
@@ -117,36 +135,40 @@ enum Documents {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let oversized: Error = limit == maxBytes ? DocumentError.large : CocoaError(.fileReadTooLarge)
-        return try CoordinatedImportSnapshot.make(url, limit: limit, oversized: oversized)
+        return try CoordinatedImportSnapshot.make(url, limit: limit, oversized: oversized, textLimit: textLimit)
     }
 
     static func load(_ original: URL, ownedTemporaryCopy: Bool = false) async throws -> BoardBlock {
+        let ext = original.pathExtension.lowercased()
+        let textLimit = ["txt", "md", "csv", "tsv"].contains(ext) ? maxTextBytes : nil
         let copy = try await NotebookBackup.background {
-            try importCopy(original, limit: maxBytes, ownedTemporaryCopy: ownedTemporaryCopy)
+            // Even picker-owned extensionless files need the provider type while coordinated.
+            try importCopy(original, limit: maxBytes, ownedTemporaryCopy: ownedTemporaryCopy && !ext.isEmpty, textLimit: textLimit)
         }
         defer { copy?.discard() }
         try Task.checkCancellation()
         let url = copy?.file ?? original
-        let file = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
-        guard file.isRegularFile == true, file.isSymbolicLink != true else { throw DocumentError.invalid }
-        guard let size = file.fileSize, size <= maxBytes else { throw DocumentError.large }
-        let handle = try FileHandle(forReadingFrom: url)
+        let handle: FileHandle, size: Int64
+        do { (handle, size) = try CoordinatedImportSnapshot.input(url) }
+        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ELOOP) {
+            throw DocumentError.invalid
+        }
         defer { try? handle.close() }
-        guard let data = try handle.read(upToCount: maxBytes + 1), !data.isEmpty,
-              data.count == size else { throw DocumentError.invalid }
+        guard size <= Int64(maxBytes) else { throw DocumentError.large }
+        if let textLimit, size > Int64(textLimit) { throw DocumentError.text }
+        guard let data = try handle.read(upToCount: Int(size)), data.count == Int(size),
+              try handle.read(upToCount: 1)?.isEmpty != false else { throw DocumentError.invalid }
         try Task.checkCancellation()
-        let ext = url.pathExtension.lowercased()
-        var block = BoardBlock(kind: .image, title: String(url.lastPathComponent.prefix(255)), data: data)
+        let title = String(url.lastPathComponent.prefix(255))
+        if let pdf = try importedPDF(named: title, ext: ext, providerDeclaresPDF: copy?.providerDeclaresPDF == true, data: data) {
+            return pdf
+        }
+        var block = BoardBlock(kind: .image, title: title, data: data)
         var dimensions = CGSize(width: 540, height: 740)
         switch ext {
-        case "pdf":
-            block.kind = .pdf
-            block.pdfSizes = try pageSizes(document(data))
-            block.updatePDFFrame()
-            return block
         case "txt", "md":
             block.kind = .text
-            guard data.count <= 1_200_000 else { throw DocumentError.text }
+            guard data.count <= maxTextBytes else { throw DocumentError.text }
             let encoding: String.Encoding = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) ? .utf16 : .utf8
             guard let value = String(data: data, encoding: encoding), !value.contains("\0") else { throw DocumentError.text }
             block.text = value
@@ -218,9 +240,18 @@ enum Documents {
         return block
     }
 
+    /// Do not reinterpret mismatched extensions, generic data or a type claim without PDF bytes.
+    static func importedPDF(named title: String, ext: String, providerDeclaresPDF: Bool, data: Data) throws -> BoardBlock? {
+        guard ext == "pdf" || (ext.isEmpty && providerDeclaresPDF) else { return nil }
+        if ext.isEmpty && !DroppedAttachment.hasPDFHeader(data) { throw DocumentError.pdf }
+        var pdf = BoardBlock(kind: .pdf, title: title, data: data, pdfSizes: try pageSizes(document(data)))
+        pdf.updatePDFFrame()
+        return pdf
+    }
+
     /// Quoted fields may contain line breaks, doubled quotes or the delimiter itself.
     static func delimited(_ data: Data, separator: Character) throws -> [[String]] {
-        guard data.count <= 1_200_000, var text = String(data: data, encoding: .utf8), !text.contains("\0") else {
+        guard data.count <= maxTextBytes, var text = String(data: data, encoding: .utf8), !text.contains("\0") else {
             throw DocumentError.text
         }
         if text.first == "\u{feff}" { text.removeFirst() }
@@ -262,10 +293,17 @@ enum Documents {
         return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
     }
 
+    // One synchronous import can inspect the type and preview the same immutable bytes.
+    static func imageSource(for data: Data) -> CGImageSource? {
+        CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+    }
+
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        // Only the requested, orientation-correct thumbnail needs decoded pixels.
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        guard let source = imageSource(for: data) else { return nil }
+        return thumbnail(from: source, maxPixel: maxPixel)
+    }
+
+    static func thumbnail(from source: CGImageSource, maxPixel: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -400,16 +438,18 @@ struct DroppedAttachment: Transferable {
             guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
             return Self(data: bytes, contents: .pdf(try Documents.pageSizes(Documents.document(bytes))))
         }
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+        // Inspect dimensions without caching a decoded full-size image.
+        let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = Documents.imageSource(for: bytes),
               let identifier = CGImageSourceGetType(source),
               let actual = UTType(identifier as String), actual.conforms(to: .image),
               let ext = actual.preferredFilenameExtension,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, metadataOptions) as? [CFString: Any],
               let w = properties[kCGImagePropertyPixelWidth] as? NSNumber,
               let h = properties[kCGImagePropertyPixelHeight] as? NSNumber,
               (1...65536).contains(w.int64Value), (1...65536).contains(h.int64Value),
               w.int64Value * h.int64Value <= 120_000_000,
-              let preview = Documents.thumbnail(bytes, maxPixel: 1800)
+              let preview = Documents.thumbnail(from: source, maxPixel: 1800)
         else { throw DocumentError.invalid }
         return Self(data: bytes, contents: .image(preview.size, ext))
     }
