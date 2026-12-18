@@ -235,8 +235,8 @@ extension Documents {
             return local.concatenating(CGAffineTransform(scaleX: size.width / frame.width, y: size.height / frame.height))
         }
 
-        func owner(of stroke: PKStroke) -> Int? {
-            let point = Documents.inkAnchor(stroke, useStart: strip != nil).applying(worldToSpread)
+        func owner(at worldPoint: CGPoint) -> Int? {
+            let point = worldPoint.applying(worldToSpread)
             if let strip { return strip.hit(point) }
             return frames.first { $0.rect.contains(point) }?.index
         }
@@ -295,12 +295,16 @@ extension Documents {
             return abs(center.x) <= block.frame.width / 2 && abs(center.y) <= block.frame.height / 2
         }
 
-        func obscures(_ stroke: PKStroke, at targetAnchor: CGPoint) -> Bool {
-            if contains(targetAnchor) { return true }
-            // Legacy readers use the centre; full PDF strips use the first point.
-            // At the boundary don't export strokes the upper document can claim.
-            let ownAnchor = Documents.inkAnchor(stroke, useStart: strip != nil)
-            return ownAnchor != targetAnchor && contains(ownAnchor)
+        static func obscures(_ stroke: PKStroke, at targetAnchor: CGPoint, useStart: Bool,
+                             in overlays: [InkOccluder]) -> Bool {
+            // Same-kind overlays already checked their own anchor at targetAnchor.
+            // Only a mixed legacy/strip stack needs the other PencilKit coordinate.
+            lazy var otherAnchor = Documents.inkAnchor(stroke, useStart: !useStart)
+            return overlays.contains { overlay in
+                if overlay.contains(targetAnchor) { return true }
+                guard (overlay.strip != nil) != useStart else { return false }
+                return otherAnchor != targetAnchor && overlay.contains(otherAnchor)
+            }
         }
     }
 
@@ -315,12 +319,17 @@ extension Documents {
             let overlay = InkOccluder(block)
             defer { above.append(overlay) }
             guard block.kind == .pdf, block.supportsMarkup, overlay.extent.intersects(extent),
-                  let layout = try? PageLayout(block), let page = layout.owner(of: first),
-                  let frame = layout.frames.first(where: { $0.index == page }) else { continue }
-            guard strokes.allSatisfy({ stroke in
-                let point = inkAnchor(stroke, useStart: layout.strip != nil)
-                return layout.owner(of: stroke) == page && !above.contains(where: { $0.obscures(stroke, at: point) })
-            }), let transform = try? layout.worldToPage(page, frame.rect) else { continue }
+                  let layout = try? PageLayout(block) else { continue }
+            let useStart = layout.strip != nil
+            let firstPoint = inkAnchor(first, useStart: useStart)
+            guard let page = layout.owner(at: firstPoint),
+                  let frame = layout.frames.first(where: { $0.index == page }),
+                  !InkOccluder.obscures(first, at: firstPoint, useStart: useStart, in: above),
+                  strokes.dropFirst().allSatisfy({ stroke in
+                      let point = inkAnchor(stroke, useStart: useStart)
+                      return layout.owner(at: point) == page &&
+                          !InkOccluder.obscures(stroke, at: point, useStart: useStart, in: above)
+                  }), let transform = try? layout.worldToPage(page, frame.rect) else { continue }
             let local = drawing.transformed(using: transform).bounds
             guard !local.isNull, !local.isEmpty, local.midX.isFinite, local.midY.isFinite else { return nil }
             return (block.id, page, local)
@@ -337,11 +346,12 @@ extension Documents {
         guard !block.supportsMarkup || strip != nil || layout != nil else { return [] }
         let occluders = above.map(InkOccluder.init)
         var indices = IndexSet()
+        let useStart = strip != nil
         for (index, stroke) in drawing.strokes.enumerated() {
-            let point = inkAnchor(stroke, useStart: strip != nil)
+            let point = inkAnchor(stroke, useStart: useStart)
             if let strip, strip.hit(point.applying(transform)) == nil { continue }
-            if let layout, layout.owner(of: stroke) == nil { continue }
-            if contains(point), !occluders.contains(where: { $0.obscures(stroke, at: point) }) {
+            if let layout, layout.owner(at: point) == nil { continue }
+            if contains(point), !InkOccluder.obscures(stroke, at: point, useStart: useStart, in: occluders) {
                 indices.insert(index)
             }
         }
@@ -365,7 +375,7 @@ extension Documents {
             var transform = strokes[i].transform
             let p = start.location.applying(transform)
             guard let index = before.hit(p),
-                  !overlays.contains(where: { $0.obscures(strokes[i], at: p) }) else { continue }
+                  !InkOccluder.obscures(strokes[i], at: p, useStart: true, in: overlays) else { continue }
             let old = before.pages[index].rect, new = after.pages[index].rect
             transform.tx += new.minX - old.minX
             transform.ty += new.minY - old.minY
@@ -408,9 +418,11 @@ extension Documents {
         let layout = try PageLayout(block)
         let occluders = above.map(InkOccluder.init)
         var retained = [PKStroke](), moved = [Int: [PKStroke]]()
+        let useStart = layout.strip != nil
         for stroke in drawing.strokes {
-            if let index = layout.owner(of: stroke),
-               !occluders.contains(where: { $0.obscures(stroke, at: inkAnchor(stroke, useStart: layout.strip != nil)) }) {
+            let point = inkAnchor(stroke, useStart: useStart)
+            if let index = layout.owner(at: point),
+               !InkOccluder.obscures(stroke, at: point, useStart: useStart, in: occluders) {
                 moved[index, default: []].append(stroke)
             } else { retained.append(stroke) }
         }
