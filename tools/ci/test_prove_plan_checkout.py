@@ -24,7 +24,9 @@ class PlanCheckoutTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.w = Path(tmp.name)
-        self.cmd("git", "init", "-q")
+        self.cmd("git", "init", "-qb", "main")
+        (self.w / "tools/ci").mkdir(parents=True)
+        shutil.copyfile(Path(proof.__file__), self.w / "tools/ci/prove_plan_checkout.py")
         for name in proof.ROOTS:
             shutil.copytree(ROOT / name, self.w / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (self.w / "ios/App").mkdir()
@@ -80,6 +82,28 @@ class PlanCheckoutTests(unittest.TestCase):
         self.commit()
         self.scope()
         self.assertFalse(self.ok())
+
+    def test_actual_opt_in_step_and_fallback(self):
+        # Run only the planner checkout step, substituting a local public remote:
+        # no token, GitHub connection, Xcode process or workflow dispatch.
+        from textwrap import dedent
+        workflow = (ROOT / ".github/workflows/ios-split-pilot.yml").read_text()
+        plan = workflow.split("\n  plan:\n", 1)[1].split("\n  static:\n", 1)[0]
+        shell = dedent(plan.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
+        remote = "https://github.com/duyufansh2008/Goodnotebility.git"
+        for sha, accepts in [(self.sha, True), ("0" * 40, False)]:
+            with self.subTest(sha=sha), tempfile.TemporaryDirectory() as checkout:
+                out = Path(checkout) / "out"
+                out.touch()
+                env = dict(os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(out),
+                           GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url." + self.w.as_uri() + ".insteadOf",
+                           GIT_CONFIG_VALUE_0=remote, GIT_TERMINAL_PROMPT="0")
+                subprocess.run(["bash", "-c", shell], cwd=checkout, env=env, check=True,
+                               capture_output=True)
+                self.assertEqual(out.read_text(), "verified=true\n" if accepts else "")
+        self.assertIn("if: steps.narrow.outputs.verified != 'true'", plan)
+        self.assertIn("ref: ${{ github.sha }}\n          path: full-plan", plan)
+        self.assertIn("steps.narrow.outputs.verified == 'true' && 'narrow-plan' || 'full-plan'", plan)
 
     def test_committed_symlink_in_scope_rejects(self):
         (self.w / "ios/MilesWriteTests/Future.swift").symlink_to("../App/unused")
