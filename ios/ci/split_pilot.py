@@ -84,9 +84,26 @@ def collect(plan, source, dest):
 def helpers(plan, shard):
     if shard not in {r["id"] for r in matrix(plan)["include"]}:
         die("shard missing from this plan")
+    spec = plan["shards"][shard]
+    only, skip = spec["only"], spec["skip"]
+    if not isinstance(only, list) or not only or not isinstance(skip, list):
+        die("empty or invalid test selection")
+    if shard == "integration":
+        # Xcode gives -only-testing precedence over -skip-testing. Using a
+        # whole-target inclusion and nested exclusions together can re-enable
+        # the network OCR case. Use the complement only; newly discovered
+        # unit tests still execute, and missing/new cases fail the receipt.
+        live = "MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"
+        if only != ["MilesWriteTests"] or live not in skip or not all(
+                isinstance(s, str) and s.startswith("MilesWriteTests/") for s in skip):
+            die("unrecognized full integration exclusion plan")
+        selectors = [("skip", ["MilesWriteUITests", *skip])]
+    elif skip:
+        die("mixed XCTest include/exclude semantics require explicit coverage")
+    else:
+        selectors = [("only", only)]
     args = []
-    for name in ("only", "skip"):
-        filters = plan["shards"][shard][name]
+    for name, filters in selectors:
         if not isinstance(filters, list) or (name == "only" and not filters):
             die("empty or invalid test filter")
         for value in filters:
@@ -141,6 +158,9 @@ def cleanup(work):
     owned = work / "owned-device"
     if owned.is_file():
         device = str(uuid.UUID(owned.read_text()))
+        # XCTest may leave this one device booted; already-shut-down is fine.
+        subprocess.run(["xcrun", "simctl", "shutdown", device], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
         subprocess.run(["xcrun", "simctl", "delete", device], check=True)
         owned.unlink()
 

@@ -39,6 +39,19 @@ class PilotTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pilot.helpers(p, "core")
 
+    def test_integration_uses_only_exclusions_and_never_reenables_live_ocr(self):
+        live = "MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"
+        other = "MilesWriteTests/PencilTests"
+        plan = {"mode": "full", "matrix": {"include": [{"id": "integration"}]},
+                "shards": {"integration": {"only": ["MilesWriteTests"], "skip": [live, other]}}}
+        self.assertEqual(pilot.helpers(plan, "integration"),
+                         ["--skip", "MilesWriteUITests", "--skip", live, "--skip", other])
+        for missing_or_wrong in ([other], [live, "MilesWriteUITests/HomeTests"]):
+            altered = copy.deepcopy(plan)
+            altered["shards"]["integration"]["skip"] = missing_or_wrong
+            with self.assertRaises(ValueError):
+                pilot.helpers(altered, "integration")
+
     @patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"})
     def test_missing_extra_wrong_attempt_and_duplicate_artifact_never_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +139,9 @@ class PilotTests(unittest.TestCase):
                 self.assertEqual(simulated, ["test", "summary"])
                 with patch.object(subprocess, "run") as cleanup_call:
                     pilot.cleanup(scratch)
-                    self.assertEqual(cleanup_call.call_args.args[0][:3], ["xcrun", "simctl", "delete"])
+                    self.assertEqual([c.args[0][2] for c in cleanup_call.call_args_list], ["shutdown", "delete"])
+                    self.assertEqual({c.args[0][3] for c in cleanup_call.call_args_list},
+                                     {"01234567-1234-1234-1234-0123456789ab"})
                     self.assertFalse((scratch / "owned-device").exists())
                 (scratch / "receipts").rename(source / (pilot.prefix() + shard))
             pilot.collect(plan, source, root / "checked")
