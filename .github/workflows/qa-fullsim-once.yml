@@ -11,21 +11,21 @@ env:
   TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
 jobs:
   authorize:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.created && !github.event.deleted
+    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '0d4b0561601e46438b1da55225fb939190491e0a'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Validate the one-file carrier and exact tested main
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/qa/full-sim-ad3314630 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$TEST_SHA" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "0d4b0561601e46438b1da55225fb939190491e0a" && "$(git show -s --format=%P HEAD^)" == "$TEST_SHA" ]]
           [[ "$(git diff --name-status "$TEST_SHA" HEAD)" == $'A\t.github/workflows/qa-fullsim-once.yml' ]]
           [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" == "$TEST_SHA" ]]
           [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]]
@@ -41,11 +41,25 @@ jobs:
       notice: ${{ steps.fixture.outcome }}
     steps:
       - name: Require a freshly provisioned GitHub-hosted Apple runner
-        run: '[[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -s)" == Darwin && "$(xcodebuild -version | head -1)" == "Xcode 27.1" ]]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -s)" == Darwin && "$(xcodebuild -version | sed -n '1p')" == "Xcode 27.1" ]]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.TEST_SHA }}
           persist-credentials: false
+      - name: Use a job-private canonical workspace for SwiftPM and XCTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(cd "$RUNNER_TEMP" && pwd -P)
+          [[ "$root" == /Users/runner/* && "$root" != *$'\n'* && "$root" != *$'\r'* ]]
+          umask 077
+          private_tmp=$(mktemp -d "$root/miles-qa.XXXXXXXX")
+          [[ -d "$private_tmp" && ! -L "$private_tmp" && "$(cd "$private_tmp" && pwd -P)" == "$private_tmp" ]]
+          python3 -c 'import os,sys; x=sys.argv[1]; assert x==os.path.realpath(x) and x.startswith("/Users/runner/")' "$private_tmp"
+          echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
       - name: Inventory and build one Debug simulator package
         id: compile
         shell: bash
@@ -113,6 +127,17 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.product }}
           path: ${{ runner.temp }}/qa-shard/products
           merge-multiple: true
+      - name: Use a job-private canonical workspace for SwiftPM and XCTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(cd "$RUNNER_TEMP" && pwd -P)
+          [[ "$root" == /Users/runner/* && "$root" != *$'\n'* && "$root" != *$'\r'* ]]
+          umask 077
+          private_tmp=$(mktemp -d "$root/miles-qa.XXXXXXXX")
+          [[ -d "$private_tmp" && ! -L "$private_tmp" && "$(cd "$private_tmp" && pwd -P)" == "$private_tmp" ]]
+          python3 -c 'import os,sys; x=sys.argv[1]; assert x==os.path.realpath(x) and x.startswith("/Users/runner/")' "$private_tmp"
+          echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
       - name: Run assigned canonical shards without rebuilding
         env:
           WORK: ${{ runner.temp }}/qa-shard
