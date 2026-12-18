@@ -257,24 +257,28 @@ extension TutorMistakeStore {
             let key = "object-" + book.uuidString + block.id + (allowImages ? "-ocr-" : "-text-") +
                 SearchStore.hash(try PropertyListEncoder().encode(content))
             if try ledger(scope).seen(key) != nil { continue }
-            func collectText(_ text: String, _ page: Int?, uncertain: Bool = false, pdf: PDFDocument? = nil) throws {
+            let pdf = QuestionIntake.ExtractionPDF(block)
+            func collectText(_ text: String, _ page: Int?, uncertain: Bool = false) throws {
                 let source = QuestionSource(book: book, block: block.id, page: page, bounds: block.frame)
                 let events = QuestionIntake.fromText(text, source: source, uncertain: uncertain)
                 guard !events.isEmpty else { return }
-                let image = QuestionIntake.pagePicture(block, page: page ?? block.page, pdf: pdf)
+                let number = page ?? block.page
+                let image = block.kind == .pdf ? pdf?.picture(at: number)
+                    : QuestionIntake.pagePicture(block, page: number)
                 try collect(events, scope: scope, pictures: image.map { [$0] } ?? [])
             }
+            // The user's own notes are still eligible, without a restricted source image.
             for (page, note) in block.notes { try collectText(note, page) }
-            if block.kind == .pdf, let pdf = try? Documents.document(block.data) {
-                for page in 0..<min(pdf.pageCount, 1000) {
+            if let pdf {
+                for page in 0..<min(pdf.document.pageCount, 1000) {
                     try await LocalWorkScheduler.shared.checkpoint(.practice)
                     guard requested || QuestionIntake.enabled(scope) else { return }
                     let pageKey = key + "-page-" + String(page)
                     if try ledger(scope).seen(pageKey) != nil { continue }
-                    guard let leaf = pdf.page(at: page) else { continue }
-                    if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page, pdf: pdf) }
+                    guard let leaf = pdf.document.page(at: page) else { continue }
+                    if let text = leaf.string, !text.tutorTrim.isEmpty { try collectText(text, page) }
                     else if allowImages, let image = leaf.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage {
-                        try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true, pdf: pdf)
+                        try collectText(BoardSearchIndex.tutorText(image), page, uncertain: true)
                     }
                     try ledger(scope).mark(pageKey, id: nil)
                 }
@@ -357,8 +361,33 @@ extension QuestionIntake {
         return result
     }
 
-    static func pagePicture(_ block: BoardBlock, page: Int, pdf: PDFDocument? = nil) -> QuestionPicture? {
-        guard block.kind == .pdf || block.kind == .image else { return nil }
+    /// Bind the validated PDF to the very same block used to render its evidence.
+    /// A denied PDF must not fall back to the display renderer's own document read.
+    fileprivate struct ExtractionPDF {
+        private let block: BoardBlock
+        let document: PDFDocument
+
+        init?(_ block: BoardBlock) {
+            guard block.kind == .pdf, let document = try? Documents.extractionPDF(block.data) else { return nil }
+            self.block = block
+            self.document = document
+        }
+
+        func picture(at page: Int) -> QuestionPicture? {
+            QuestionIntake.renderPagePicture(block, page: page, pdf: document)
+        }
+    }
+
+    fileprivate static func pagePicture(_ block: BoardBlock, page: Int) -> QuestionPicture? {
+        if block.kind == .pdf { return ExtractionPDF(block)?.picture(at: page) }
+        guard block.kind == .image else { return nil }
+        return renderPagePicture(block, page: page, pdf: nil)
+    }
+
+    private static func renderPagePicture(_ block: BoardBlock, page: Int, pdf: PDFDocument?) -> QuestionPicture? {
+        if block.kind == .pdf {
+            guard let pdf, Documents.permitsPDFExtraction(pdf) else { return nil }
+        }
         return autoreleasepool {
             var copy = block
             copy.page = page
