@@ -1,3 +1,4 @@
+import os
 import PDFKit
 import PencilKit
 import SwiftUI
@@ -163,14 +164,16 @@ struct NotePages: Codable, Equatable {
 
     // All notebook sheets share the same paper dimensions. Keep one vector path
     // in page coordinates, never a bitmap or a cache keyed by page/zoom/tone.
-    private static let dotPath: CGPath = {
+    // The editor, export, and background shelf renderers share it. CGPath is
+    // not Sendable in the SDK; borrow it only while appending to a local context.
+    private static let dotPath: OSAllocatedUnfairLock<CGPath> = {
         let path = CGMutablePath()
         for y in stride(from: CGFloat(24), to: size.height, by: 24) {
             for x in stride(from: CGFloat(24), to: size.width, by: 24) {
                 path.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
             }
         }
-        return path
+        return OSAllocatedUnfairLock(uncheckedState: path)
     }()
 
     static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
@@ -188,7 +191,7 @@ struct NotePages: Codable, Equatable {
         g.setStrokeColor(mark)
         g.setLineWidth(0.85)
         if paper.pattern == .dots {
-            g.addPath(dotPath)
+            dotPath.withLockUnchecked { g.addPath($0) }
             g.fillPath()
             return
         }
