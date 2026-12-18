@@ -1778,8 +1778,9 @@ struct AssistantPanel: View {
                 partial = ""
                 if collect {
                     do {
+                        let reads = QuestionIntake.readImages(catalog.reads, items: catalog.items)
                         let pictures = await QuestionIntake.materials(pages: outgoing.pages, name: outgoing.name,
-                            capture: picture, selection: selection != nil, catalog: catalog, visible: currentPage)
+                            capture: picture, selection: selection != nil, reads: reads, visible: currentPage)
                         try Task.checkCancellation()
                         guard context == library.workspace, !account.workspaceLocked else { throw CloudFailure.identity }
                         try await practice.intake(turn, in: context, book: current.id, prior: previousID, useMemory: remember,
