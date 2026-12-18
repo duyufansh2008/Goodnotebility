@@ -320,15 +320,10 @@ extension WritingDesk {
 
     @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
         if !filesOpen && !board.palette && board.pencilMenu == nil &&
-            (board.status == .unreadable || pendingPDFPages != nil || staged != nil ||
-             board.inkSelection != nil || board.activeBlock != nil) {
+            (board.status == .unreadable || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
             if board.status == .unreadable {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
-            } else if let pending = pendingPDFPages {
-                pdfPageInsertionStatus(pending)
-                    .frame(maxWidth: min(392, layout.workWidth))
-                    .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
                 ViewThatFits(in: .horizontal) {
                     lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
@@ -352,6 +347,9 @@ extension WritingDesk {
     private func collapseTutor() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
         tutorCollapsed = true
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.tutorCollapseApplied)
+        #endif
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
@@ -361,6 +359,9 @@ extension WritingDesk {
         board.summonCenter = nil
         tutorCollapsed = false
         tutorVisible = true
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.tutorShowApplied)
+        #endif
     }
 
     private func tutor(in layout: DeskLayout) -> some View {
@@ -389,7 +390,12 @@ extension WritingDesk {
                                   }
                                   return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
                               },
-                              summoned: tutorAuto, close: { tutorVisible = false },
+                              summoned: tutorAuto, close: {
+                                  tutorVisible = false
+                                  #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                                  QAInteractionTrace.emit(.tutorCloseApplied)
+                                  #endif
+                              },
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, page, seconds in
                                   guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
@@ -517,29 +523,6 @@ extension WritingDesk {
                 .modifier(InkHistoryAvailability(ink: board.inkControls, action: .redo)).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
             if !compact { centerInkButton }
         }.padding(2).contentShape(Capsule()).deskMaterial()
-    }
-
-    private func pdfPageInsertionStatus(_ pending: DeskPDFPageInsertion) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: pending.candidate.block.title).lineLimit(1)
-            if pending.status == .inserting {
-                ProgressView("正在处理…")
-            } else {
-                Text("PDF 还未放入笔记。请完成当前操作后再试。")
-            }
-            HStack {
-                Button("取消", role: .cancel) { cancelPDFPageInsertion(pending.selection.id) }
-                    .accessibilityIdentifier("pdf-import-retry-cancel")
-                    .frame(minHeight: 44)
-                if pending.status == .retry {
-                    Button("重试") { retryPDFPageInsertion(pending.selection.id) }
-                        .accessibilityIdentifier("pdf-import-retry")
-                        .frame(minHeight: 44)
-                }
-            }
-        }
-        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
-        .deskMaterial()
     }
 
     @ViewBuilder private var contextualBar: some View {
@@ -872,8 +855,7 @@ extension WritingDesk {
                     if let staged {
                         if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
                         else { self.staged = nil }
-                    } else if let pendingPDFPages { cancelPDFPageInsertion(pendingPDFPages.selection.id) }
-                    else if filesOpen || board.palette { closePopups() }
+                    } else if filesOpen || board.palette { closePopups() }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }

@@ -7,6 +7,9 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+import OSLog
+#endif
 
 @main
 struct MilesWriteApp: App {
@@ -22,6 +25,9 @@ struct MilesWriteApp: App {
     @State private var studyReturn: StudyReturn?
 
     init() {
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.arm()
+        #endif
         // Classify before the default Library is created or a launch is recorded.
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
@@ -309,7 +315,6 @@ struct WritingDesk: View {
     @State var fileImportSelection: DeskFileImportSelection?
     @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
     @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
-    @State var pendingPDFPages: DeskPDFPageInsertion?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -342,16 +347,9 @@ struct WritingDesk: View {
             store: book.store, offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account)))
     }
 
-    var acceptsPDFPageInsertion: Bool {
-        phase == .active && panel == nil && !reading && !showSettings && !showQuestions && !pickingPhoto &&
-            !filesOpen && !tutorVisible && graphLaunch == nil && sheetInPlace == nil &&
-            !rename && sharing == nil && !board.palette && board.pencilMenu == nil
-    }
-
     var editorBusy: Bool {
         showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        graphLaunch != nil || staged != nil || importedPDFChoice != nil || pendingPDFPages != nil ||
-        sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
+        graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
@@ -419,17 +417,7 @@ struct WritingDesk: View {
     private var deskWithSheets: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
-            .task(id: pendingPDFPages?.selection.id) {
-                guard let nonce = pendingPDFPages?.selection.id, let deadline = pendingPDFPages?.expiresAt else { return }
-                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
-                guard !Task.isCancelled else { return }
-                expirePDFPageInsertion(nonce)
-            }
-            .onChange(of: account.generation) { _, _ in
-                cancelFileBackup()
-                discardPendingPDFPages()
-            }
-            .onChange(of: library.canvasID) { _, _ in discardPendingPDFPages() }
+            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onReceive(library.$current) { current in
                 if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
@@ -580,7 +568,13 @@ struct WritingDesk: View {
                 if open { board.openSelected = false; openBlock() }
             }
             .onChange(of: board.textPoint) { _, point in
-                if let point { beginText(at: point); board.textPoint = nil }
+                if let point {
+                    #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                    QAInteractionTrace.emit(.canvasPointDelivered)
+                    #endif
+                    beginText(at: point)
+                    board.textPoint = nil
+                }
             }
             .onChange(of: board.ask) { _, go in
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
@@ -693,7 +687,7 @@ struct WritingDesk: View {
         } }
         .statusBarHidden(true)
         .overlay {
-            if busy && pendingPDFPages == nil { ProgressView("正在处理…").padding(20).deskMaterial() }
+            if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
         }
         .tint(accent)
     }
@@ -716,3 +710,97 @@ extension View {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+/// Simulator-only telemetry. Fixed stages and booleans; never reads editor text or accessibility.
+@MainActor
+enum QAInteractionTrace {
+    enum Stage: String, Sendable {
+        case armed
+        case overflow
+        case appTextFieldDidBegin
+        case appTextFieldDidEnd
+        case appTextViewDidBegin
+        case appTextViewDidEnd
+        case keyboardWillShow
+        case keyboardDidShow
+        case keyboardWillHide
+        case keyboardDidHide
+        case windowDidBecomeKey
+        case windowDidResignKey
+        case tutorShowApplied
+        case tutorCollapseApplied
+        case tutorCloseApplied
+        case canvasToolChanged
+        case canvasTapTouch
+        case canvasTapShouldBegin
+        case canvasTapRecognized
+        case canvasPointPublished
+        case canvasPointDelivered
+        case canvasTextAtPoint
+        case canvasTextPageValid
+        case canvasTextCandidate
+        case canvasEditorMounted
+        case canvasEditorWindow
+        case canvasFocusAttempt
+        case canvasFocusReturned
+        case canvasFocusPermitArmed
+        case canvasFocusDelegateEnd
+        case canvasFocusPermitResult
+        case canvasFocusRecovery
+        case canvasFocusCompetingResponder
+        case canvasFocusRecoveryReturned
+        case canvasFocusSettledByInput
+        case canvasFocusSettledByKeyboard
+        case canvasTextFinish
+        case canvasTextExitTap
+        case canvasTextExitTool
+        case canvasTextExitAccessory
+        case canvasTextExitEscape
+        case brushFingerChanged
+        case brushDismissRequested
+        case brushPolicyChanged
+        case brushTouchMinimumChanged
+    }
+
+    private static let log = Logger(subsystem: "bar.miles.MilesWrite.qa", category: "Interaction")
+    private static var observers: [NSObjectProtocol] = []
+    private static var sequence: UInt64 = 0
+
+    static func arm() {
+        guard observers.isEmpty else { return }
+        let events: [(Notification.Name, Stage)] = [
+            (UITextField.textDidBeginEditingNotification, .appTextFieldDidBegin),
+            (UITextField.textDidEndEditingNotification, .appTextFieldDidEnd),
+            (UITextView.textDidBeginEditingNotification, .appTextViewDidBegin),
+            (UITextView.textDidEndEditingNotification, .appTextViewDidEnd),
+            (UIResponder.keyboardWillShowNotification, .keyboardWillShow),
+            (UIResponder.keyboardDidShowNotification, .keyboardDidShow),
+            (UIResponder.keyboardWillHideNotification, .keyboardWillHide),
+            (UIResponder.keyboardDidHideNotification, .keyboardDidHide),
+            (UIWindow.didBecomeKeyNotification, .windowDidBecomeKey),
+            (UIWindow.didResignKeyNotification, .windowDidResignKey)
+        ]
+        let center = NotificationCenter.default
+        observers = events.map { name, stage in
+            center.addObserver(forName: name, object: nil, queue: nil) { _ in
+                // Observe UIKit's main-thread events without scheduling a new hop.
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated { QAInteractionTrace.emit(stage) }
+            }
+        }
+        emit(.armed)
+    }
+
+    static func emit(_ stage: Stage, _ a: Bool? = nil, _ b: Bool? = nil, _ c: Bool? = nil) {
+        guard sequence <= 512 else { return }
+        sequence += 1
+        let overflow = sequence == 513
+        let recorded: Stage = overflow ? .overflow : stage
+        func bit(_ value: Bool?) -> String { value.map { $0 ? "1" : "0" } ?? "-" }
+        let timeUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000)
+        let line = "seq=\(sequence) time_us=\(timeUs) stage=\(recorded.rawValue) a=\(bit(overflow ? nil : a)) b=\(bit(overflow ? nil : b)) c=\(bit(overflow ? nil : c))"
+        log.notice("\(line, privacy: .public)")
+    }
+}
+#endif

@@ -7,6 +7,9 @@ struct BrushPalette: View {
     var body: some View {
         InkPalette(settings: $board.tools, finger: $finger, tool: board.instrument,
                    paper: board.paper, width: width, supportsStrokeErase: true) {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.brushDismissRequested, board.palette)
+            #endif
             board.palette = false
         }
     }
@@ -131,7 +134,12 @@ struct InkPalette: View {
                     }
                 }.font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 46)
                     .accessibilityIdentifier("finger-input")
-                    .onChange(of: finger) { _, _ in dismiss() }
+                    .onChange(of: finger) { old, new in
+                        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                        QAInteractionTrace.emit(.brushFingerChanged, old, new, supportsStrokeErase)
+                        #endif
+                        dismiss()
+                    }
             } else if tool == .marker {
                 Divider()
                 HStack {
