@@ -1,0 +1,42 @@
+name: Checked iOS package archive
+description: Restore/save one public, checksum-verified ZIP on the opt-in main producer, never build products.
+inputs:
+  phase:
+    description: restore before resolving packages or save after the producer succeeds
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Prepare an isolated package cache
+      id: prepare
+      if: inputs.phase == 'restore' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && runner.os == 'macOS'
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/archive.py" prepare
+    - name: Restore just the public archive
+      id: lookup
+      if: steps.prepare.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        key: ${{ steps.prepare.outputs.key }}
+        path: ios/build/ci-sherpa-archive-v1/archive.zip
+    - name: Verify exact cache hit before use
+      if: steps.prepare.outputs.key != '' && steps.lookup.outputs.cache-matched-key == steps.prepare.outputs.key
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/archive.py" restore
+    - name: Collect only a verified SwiftPM download
+      id: collect
+      if: inputs.phase == 'save' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && runner.os == 'macOS' && env.MILES_ARCHIVE_CACHE_KEY != '' && env.MILES_ARCHIVE_CACHE_HIT != 'true'
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/archive.py" collect
+    - name: Save public archive on cold build
+      if: steps.collect.outputs.ready == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        key: ${{ env.MILES_ARCHIVE_CACHE_KEY }}
+        path: ios/build/ci-sherpa-archive-v1/archive.zip
+    - name: Remove temporary exchange file
+      if: always() && inputs.phase == 'save' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && env.MILES_ARCHIVE_CACHE_KEY != ''
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/archive.py" cleanup
