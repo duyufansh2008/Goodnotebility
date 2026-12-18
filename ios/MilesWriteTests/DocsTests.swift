@@ -1373,7 +1373,7 @@ extension DocsTests {
         XCTAssertEqual(document.pageCount, 2)
         XCTAssertTrue(document.page(at: 0)?.string?.contains("Page 1") == true)
         XCTAssertTrue(document.page(at: 1)?.string?.contains("Page 2") == true)
-        XCTAssertEqual(choice.pdfPageInsertion, .unverifiedForEncryptedDocument)
+        XCTAssertEqual(choice.pdfPageInsertion, .keepEncryptedOriginal)
         XCTAssertFalse(choice.allowsPDFPageInsertion)
         XCTAssertEqual(choice.block.data, bytes)
         XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
@@ -1398,8 +1398,10 @@ extension DocsTests {
     }
 
     @MainActor
-    func testFullyAuthorizedEncryptedPDFCanSplitAndLockedPDFIsRejected() throws {
-        // Companion AES-128 fixture: the current user is allowed to copy and assemble.
+    func testReadableEncryptedPDFKeepsOriginalAndLockedPDFIsRejected() throws {
+        // Companion AES-128 fixture: copying and assembly are both allowed in the
+        // original. Neither Apple permission API distinguishes it from the
+        // assembly-restricted fixture. The app retains both encrypted originals.
         let bytes = try XCTUnwrap(Data(base64Encoded: """
         JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCgoyIDAgb2Jq
         Cjw8L1R5cGUvUGFnZXMvQ291bnQgMi9LaWRzWzQgMCBSIDcgMCBSXT4+CmVuZG9iagoKMyAwIG9iago8PC9Gb250PDwv
@@ -1428,13 +1430,16 @@ extension DocsTests {
         XCTAssertTrue(document.isEncrypted)
         XCTAssertTrue(document.allowsCopying)
         let choice = try Documents.pdfForPlacement(named: "Assembly allowed.pdf", data: bytes)
-        XCTAssertTrue(choice.allowsPDFPageInsertion)
-        let pages = try NotePages.splitPDF(choice.block)
-        XCTAssertEqual(pages.count, 2)
-        for (index, page) in pages.enumerated() {
-            let leaf = try Documents.document(page.data)
-            XCTAssertEqual(leaf.pageCount, 1)
-            XCTAssertTrue(leaf.page(at: 0)?.string?.contains("Page \(index + 1)") == true)
+        XCTAssertEqual(choice.pdfPageInsertion, .keepEncryptedOriginal)
+        XCTAssertFalse(choice.allowsPDFPageInsertion)
+        XCTAssertEqual(choice.block.data, bytes)
+        XCTAssertEqual(document.pageCount, 2)
+        for index in 0..<document.pageCount {
+            XCTAssertTrue(document.page(at: index)?.string?.contains("Page \(index + 1)") == true)
+        }
+        XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
+        XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
         }
 
         let format = UIGraphicsPDFRendererFormat()

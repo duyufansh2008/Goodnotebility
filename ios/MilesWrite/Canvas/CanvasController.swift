@@ -694,6 +694,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         alignInkSurface()
         // An inline editor can already be active when this appearance finishes.
         // Leave its native text session in charge instead of stealing its responder.
+        if inlineText != nil { recordQATextTap("canvas-appeared") }
         if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
@@ -3099,6 +3100,7 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
+            self.recordQATextTap("delegate-end")
             self.finishCanvasText()
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
@@ -3245,8 +3247,15 @@ extension CanvasController {
         if current != s.draft { applyCanvasTypingBlock(s.draft, session: s) }
     }
 
-    func finishCanvasText(cancel: Bool = false) {
+    func finishCanvasText(cancel: Bool = false, qaSource: StaticString = #fileID, qaLine: UInt = #line) {
         guard let s = inlineText else { return }
+        #if DEBUG
+        if Self.qaTextTapEnabled {
+            recordQATextTap("ending@\(qaSource):\(qaLine)" +
+                            "[editor=\(s.editor.isFirstResponder),canvas=\(canvas.isFirstResponder)," +
+                            "active=\(UIApplication.shared.applicationState == .active)]")
+        }
+        #endif
         recordQATextTap(cancel ? "editor-cancelled" : "editor-ended")
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
@@ -3382,6 +3391,7 @@ extension CanvasController {
 
     @objc private func typingKeyboardChanged(_ note: Notification) {
         guard let s = inlineText, s.editor.isFirstResponder else { return }
+        recordQATextTap("keyboard-frame")
         queueCanvasCaretReveal(s)
     }
 

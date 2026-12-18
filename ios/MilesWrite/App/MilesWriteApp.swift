@@ -502,8 +502,8 @@ struct WritingDesk: View {
             } message: { choice in
                 if choice.allowsPDFPageInsertion {
                     Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
-                } else if choice.pdfPageInsertion == .unverifiedForEncryptedDocument {
-                    Text("无法确认可拆分此加密 PDF。你仍可保留整份讲义。")
+                } else if choice.pdfPageInsertion == .keepEncryptedOriginal {
+                    Text("加密 PDF 仅保留整份讲义，不会拆页。")
                 } else {
                     Text("此 PDF 不能拆页，但可以保留整份讲义。")
                 }
@@ -530,6 +530,9 @@ struct WritingDesk: View {
     var body: some View {
         deskWithDialogs
             .onChange(of: phase) { _, next in
+                if board.typingOnCanvas {
+                    board.recordQATextTap(next == .active ? "scene-active" : (next == .background ? "scene-background" : "scene-inactive"))
+                }
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
                     if account.usesApple { Task { await account.validateAppleCredential() } }

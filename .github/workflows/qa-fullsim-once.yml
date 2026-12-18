@@ -5,19 +5,19 @@ on:
 permissions:
   contents: read
 env:
-  GOODNOTEBILITY_SOURCE_SHA: '7a9840195f8f5db614b4b0ff0940d5e0e6589efa'
-  TEST_SHA: '7a9840195f8f5db614b4b0ff0940d5e0e6589efa'
+  GOODNOTEBILITY_SOURCE_SHA: 'c5483b8088e748a58ebb2a8db3bfedd7ec9dc29f'
+  TEST_SHA: 'c5483b8088e748a58ebb2a8db3bfedd7ec9dc29f'
   QA_BASE: 'ad331463006462d76ae97c83597a052c935e03f1'
-  QA_TREE: 'd59de5365a7821bf664e0e66b12dde5ae2b02856'
-  QA_STERILE_PRODUCT: '78e219da2ed0cf556549963629df2689677029d8'
-  QA_STERILE_TREE: 'ce91ae711aecd3fc3190b86db4b89f36b5e17672'
-  QA_RUNTIME_DIFF_SHA256: '9468bffcbe05412384964a97adfff39fb207630d74dbf42041a200051a9fb64e'
-  QA_OVERLAY_SHA256: '3ac2dff85d424c6c1649c703417900ebc642244b3bbad23e578505af27845fc4'
+  QA_TREE: '4943252370576c5f0595781ca52de74258e1087a'
+  QA_STERILE_PRODUCT: 'a651ecd9c0856a1c709c8659df341158317c6083'
+  QA_STERILE_TREE: '46da10900635fa29c4172f68363b34310f96a8be'
+  QA_RUNTIME_DIFF_SHA256: 'be4bb0c0fa673a569eba2f377f3fc5d39bea80e91b43edabcdafed27bcfb93d3'
+  QA_OVERLAY_SHA256: '14e7da99c9ad10daa8a7f2adbe7bc055b5b8db92e9e3795db072ea2b3048700e'
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
   TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
 jobs:
   authorize:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == 'd6b7b6d363999731a49f3ca8fae35027a3eda483'
+    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '6b0f6a3c3b36bf1e0c17efcd5ac8ff285e3a9e5a'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -31,15 +31,15 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/qa/full-sim-ad3314630 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "d6b7b6d363999731a49f3ca8fae35027a3eda483 $TEST_SHA" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "6b0f6a3c3b36bf1e0c17efcd5ac8ff285e3a9e5a $TEST_SHA" ]]
           [[ "$(git show -s --format=%P "$TEST_SHA")" == "$QA_STERILE_PRODUCT" ]]
-          [[ "$(git show -s --format=%P "$QA_STERILE_PRODUCT")" == "$QA_BASE 1cd04712dba61546fc978aaac20e52685b7a9c3b ffbcc08272d3a3594f4490ee99ed3d7bace8d4d0 094ee0dde5f695ae5d9dec14c4642cc585da43fb 60542a5b7cbaf3ec00f20f19ae05b738b09fb815 38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865" ]]
+          [[ "$(git show -s --format=%P "$QA_STERILE_PRODUCT")" == "$QA_BASE 1cd04712dba61546fc978aaac20e52685b7a9c3b fb06839219387ed360de7e9dba6783f35573a332 094ee0dde5f695ae5d9dec14c4642cc585da43fb 60542a5b7cbaf3ec00f20f19ae05b738b09fb815 38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865" ]]
           [[ "$(git rev-parse "$QA_STERILE_PRODUCT^{tree}")" == "$QA_STERILE_TREE" ]]
           [[ "$(git diff --no-ext-diff --binary --full-index "$QA_STERILE_PRODUCT" "$TEST_SHA" | sha256sum | cut -d" " -f1)" == "$QA_RUNTIME_DIFF_SHA256" ]]
           [[ "$(git diff --name-only "$QA_STERILE_PRODUCT" "$TEST_SHA")" == $'ios/MilesWrite/App/MilesWriteApp.swift\nios/MilesWrite/Canvas/CanvasController.swift\nios/MilesWriteUITests/SettingsNavigationTests.swift' ]]
           [[ "$(git rev-parse "$TEST_SHA^{tree}")" == "$QA_TREE" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/252/head | cut -f1)" == "1cd04712dba61546fc978aaac20e52685b7a9c3b" ]]
-          [[ "$(git ls-remote --exit-code origin refs/pull/253/head | cut -f1)" == "ffbcc08272d3a3594f4490ee99ed3d7bace8d4d0" ]]
+          [[ "$(git ls-remote --exit-code origin refs/pull/253/head | cut -f1)" == "fb06839219387ed360de7e9dba6783f35573a332" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/254/head | cut -f1)" == "094ee0dde5f695ae5d9dec14c4642cc585da43fb" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/255/head | cut -f1)" == "60542a5b7cbaf3ec00f20f19ae05b738b09fb815" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/256/head | cut -f1)" == "38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865" ]]
@@ -168,7 +168,7 @@ jobs:
                   "testCopyRestrictedPDFRemainsReadableButIsNotStagedForTutor",
                   "testMultipageImportOnlyOffersPageInsertionWhenPermitted",
                   "testAssemblyRestrictedPDFStillPermitsCopyingAndPreservesOriginal",
-                  "testFullyAuthorizedEncryptedPDFCanSplitAndLockedPDFIsRejected",
+                  "testReadableEncryptedPDFKeepsOriginalAndLockedPDFIsRejected",
                   "testTextImportSizeErrorsPreserveGlobalLimitAndInputFiles"
               )]
           }
