@@ -400,6 +400,120 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    // Feed the production UIKit action with deterministic finger positions, not
+    // directly into beginBoardZoom (which would bypass object hit testing).
+    @MainActor
+    private final class FixturePinch: UIPinchGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var phase: UIGestureRecognizer.State = .possible
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override var numberOfTouches: Int { phase == .ended ? 0 : 2 }
+        override func location(in view: UIView?) -> CGPoint {
+            surface?.convert(center, to: view) ?? .zero
+        }
+        override func location(ofTouch i: Int, in view: UIView?) -> CGPoint {
+            let p = CGPoint(x: center.x + (i == 0 ? -18 : 18), y: center.y)
+            return surface?.convert(p, to: view) ?? .zero
+        }
+    }
+
+    @MainActor
+    private func fixtureImage() -> Data {
+        let size = CGSize(width: 8, height: 8)
+        return UIGraphicsImageRenderer(size: size).pngData {
+            $0.cgContext.setFillColor(UIColor.blue.cgColor)
+            $0.cgContext.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+
+    @MainActor
+    private final class CancelledRotation: UIRotationGestureRecognizer {
+        override var state: UIGestureRecognizer.State {
+            get { .cancelled }
+            set {}
+        }
+    }
+
+    @MainActor
+    func testPinchOverImageNavigatesWithoutEditingOrSelecting() throws {
+        for paged in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let path = root.appending(path: "pinch.mwpk")
+            let store = BoardStore(url: path)
+            let frame = CGRect(x: 220, y: 280, width: 300, height: 220)
+            let item = BoardBlock(kind: .image, frame: frame, data: fixtureImage())
+            _ = try store.save(Board(center: CGPoint(x: frame.midX, y: frame.midY),
+                                     blocks: [item], pages: paged ? NotePages() : nil))
+            let c = makeBoard(path)
+            let gesture = FixturePinch()
+            gesture.surface = c.view
+            for (tool, selection, factor): (Instrument, String?, CGFloat) in [
+                (.pen, nil, 1.5), (.move, nil, 0.85), (.pen, item.id, 1.2)
+            ] {
+                c.instrument = tool
+                c.selected = selection
+                let before = c.canvas.zoomScale
+                gesture.center = c.canvas.convert(
+                    CGPoint(x: (frame.midX + c.inkOrigin.x) * before,
+                            y: (frame.midY + c.inkOrigin.y) * before), to: c.view)
+                gesture.phase = .began
+                c.magnify(gesture)
+                gesture.scale = factor
+                gesture.phase = .changed
+                c.magnify(gesture)
+                gesture.phase = .ended
+                c.magnify(gesture)
+                XCTAssertEqual(c.canvas.zoomScale, before * factor, accuracy: 0.001)
+                XCTAssertEqual(c.selected, selection)
+                XCTAssertEqual(c.blocks, [item])
+                XCTAssertFalse(c.undoManager?.canUndo ?? false)
+                XCTAssertTrue(c.canvas.panGestureRecognizer.isEnabled)
+            }
+            c.save()
+            XCTAssertEqual(try store.load().blocks, [item])
+        }
+    }
+
+    @MainActor
+    func testPinchOnSelectedImageResizesOnlyImageAndUndoesOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appending(path: "selected.mwpk")
+        let c = makeBoard(path)
+        c.apply(BoardBlock(kind: .image, data: fixtureImage()))
+        let item = try XCTUnwrap(c.activeBlock)
+        c.undoManager?.removeAllActions()
+        let zoom = c.canvas.zoomScale
+        let offset = c.canvas.contentOffset
+        let gesture = FixturePinch()
+        gesture.surface = c.view
+        gesture.center = c.canvas.convert(
+            CGPoint(x: (item.frame.midX + c.inkOrigin.x) * zoom,
+                    y: (item.frame.midY + c.inkOrigin.y) * zoom), to: c.view)
+        gesture.phase = .began
+        c.magnify(gesture)
+        gesture.scale = 1.5
+        gesture.phase = .changed
+        c.magnify(gesture)
+        c.turnObject(CancelledRotation()) // A secondary recognizer cannot discard the primary edit.
+        gesture.phase = .ended
+        c.magnify(gesture)
+        XCTAssertEqual(c.canvas.zoomScale, zoom)
+        XCTAssertEqual(c.canvas.contentOffset, offset)
+        XCTAssertEqual(c.activeBlock?.id, item.id)
+        let resized = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(resized.frame.width, item.frame.width * 1.5, accuracy: 0.001)
+        XCTAssertEqual(resized.frame.height, item.frame.height * 1.5, accuracy: 0.001)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? false)
+    }
+
     @MainActor
     func testPinchKeepsLastTwoTouchViewportOnLift() {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

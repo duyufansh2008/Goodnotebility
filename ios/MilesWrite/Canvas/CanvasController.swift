@@ -196,6 +196,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
     private var transformSource: BoardBlock?
+    private weak var transformOwner: UIGestureRecognizer?
     private var transformFocus = CGPoint.zero
     private var zoomingBoard = false
     private var applyingViewport = false
@@ -619,6 +620,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         pinch.addTarget(self, action: #selector(magnify(_:)))
         pinch.delegate = self
         view.addGestureRecognizer(pinch)
+        // A finger lifting from a pinch must not turn into a tap on the image.
+        for tap in [pick, double, typeTap] { tap.require(toFail: pinch) }
         configureTool()
     }
 
@@ -909,18 +912,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF,
               targets[0].recording?.locked != true,
               questionCards[targets[0].id] == nil || (instrument == .move && questionCards[targets[0].id]?.locked != true) else { return nil }
-        return targets[0]
+        let block = targets[0]
+        // Merely landing on a picture (including a diagram) is not an edit.
+        // Require the move tool and a pre-existing selection; a pinch cannot
+        // create its own selection. Other block types keep their existing rules.
+        if block.kind == .image && (instrument != .move || selected != block.id) { return nil }
+        return block
     }
 
-    @objc private func turnObject(_ gesture: UIRotationGestureRecognizer) { transformObject(gesture) }
+    @objc func turnObject(_ gesture: UIRotationGestureRecognizer) { transformObject(gesture) }
 
     private func transformObject(_ gesture: UIGestureRecognizer) {
         if gesture.state == .began, transformSource == nil {
             guard !zoomingBoard, let block = target(for: gesture) else { return }
             DeviceEvents.record(.object)
+            cancelDraggingForPinch()
             transformSource = block
+            transformOwner = gesture
             transformFocus = point(gesture)
-            selected = block.id
+            if selected != block.id { selected = block.id }
             moving = block
             canvas.panGestureRecognizer.isEnabled = false
             pinch.scale = 1
@@ -929,13 +939,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard let source = transformSource else { return }
         switch gesture.state {
         case .changed:
-            guard gesture.numberOfTouches == 2, pinch.scale.isFinite, pinch.scale > 0, turn.rotation.isFinite else { return }
+            let scale = (gesture as? UIPinchGestureRecognizer)?.scale ?? pinch.scale
+            let angle = (gesture as? UIRotationGestureRecognizer)?.rotation ?? turn.rotation
+            guard gesture.numberOfTouches == 2, scale.isFinite, scale > 0, angle.isFinite else { return }
             let minimum = max(0.01, 32 / max(1, min(source.frame.width, source.frame.height)))
-            let zoom = min(32768 / max(source.frame.width, source.frame.height), max(minimum, pinch.scale))
+            let zoom = min(32768 / max(source.frame.width, source.frame.height), max(minimum, scale))
             let delta = CGPoint(x: source.frame.midX-transformFocus.x, y: source.frame.midY-transformFocus.y)
-                .applying(CGAffineTransform(rotationAngle: turn.rotation))
+                .applying(CGAffineTransform(rotationAngle: angle))
             var item = source
-            item.rotation = atan2(sin(source.rotation + turn.rotation), cos(source.rotation + turn.rotation))
+            item.rotation = atan2(sin(source.rotation + angle), cos(source.rotation + angle))
             item.frame.size = CGSize(width: source.frame.width * zoom, height: source.frame.height * zoom)
             if item.kind == .text { item.size = min(96, max(8, source.size * zoom)) }
             let p = point(gesture)
@@ -945,7 +957,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             meter.tick(lowPower: lowPower, action: .zoom)
             positionObjects()
         case .ended, .failed, .cancelled:
+            // Pinch and rotation can recognize together. A late cancellation of
+            // the secondary recognizer must not clear or commit the owner's edit.
+            guard transformOwner === gesture else { return }
             let result = moving
+            transformOwner = nil
             transformSource = nil
             moving = nil
             canvas.panGestureRecognizer.isEnabled = true
@@ -955,14 +971,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
-    @objc private func magnify(_ gesture: UIPinchGestureRecognizer) {
+    @objc func magnify(_ gesture: UIPinchGestureRecognizer) {
         if transformSource != nil || (gesture.state == .began && target(for: gesture) != nil) {
             transformObject(gesture)
             return
         }
         switch gesture.state {
         case .began:
-            if gesture.numberOfTouches == 2 { beginBoardZoom(at: gesture.location(in: view)) }
+            if gesture.numberOfTouches == 2 {
+                cancelDraggingForPinch()
+                beginBoardZoom(at: gesture.location(in: view))
+            }
         case .changed:
             updateBoardZoom(scale: gesture.scale, at: gesture.location(in: view), touches: gesture.numberOfTouches)
         case .ended, .cancelled, .failed:
@@ -1829,7 +1848,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if (gestureRecognizer === pinch || gestureRecognizer === turn) && trace.pencilInContact { return false }
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
         if gestureRecognizer === drag {
-            guard inlineText == nil, transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
+            guard inlineText == nil, !zoomingBoard, transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
                   item.recording?.locked != true, questionCards[item.id]?.locked != true else { return false }
             return instrument == .move || (item.kind == .recording && !fingerDrawing)
         }
@@ -1918,13 +1937,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             else { openSelected = true }
         }
     }
+    private func cancelDraggingForPinch() {
+        // A staggered pinch may have started a one-finger drag preview. Drop
+        // that preview before either the board or the selected object takes over.
+        if drag.state == .began || drag.state == .changed {
+            drag.isEnabled = false
+            drag.isEnabled = true
+        }
+        if moving != nil { moving = nil; positionObjects() }
+    }
+
     @objc private func dragBlock(_ gesture: UIPanGestureRecognizer) {
-        guard transformSource == nil else { return }
+        guard !zoomingBoard, transformSource == nil else { return }
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))
             if moving?.recording?.locked == true { moving = nil }
-            selected = moving?.id
+            // For a picture, commitTransform selects it on a completed drag.
+            // The first finger of a staggered pinch must not select it early.
+            if moving?.kind != .image { selected = moving?.id }
         case .changed:
             guard let original = displayedBlocks.first(where: { $0.id == moving?.id }) else { return }
             let delta = gesture.translation(in: view)
