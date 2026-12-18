@@ -88,9 +88,33 @@ final class TutorStudioTests: XCTestCase {
         XCTAssertTrue(groups[0].prompt.contains("[1] edited"))
         XCTAssertEqual(try groups[0].resolve("[2] correct cue").first?.time, 51.25)
         XCTAssertThrowsError(try groups[0].resolve("[999] out of range"))
-        let parts = try RecordingHighlights.combined(groups[0].resolve("[2] second\n[1] first\n[1] first"))
+        let parts = try await RecordingHighlights.combined(groups[0].resolve("[2] second\n[1] first\n[1] first"))
         XCTAssertEqual(parts.map(\.time), [1.1, 51.25])
         XCTAssertEqual(RecordingHighlights.excerpt("Only one sentence."), "Only one sentence.")
+    }
+
+    func testLocalHighlightsKeepCueIdentityAndRejectCancelledWork() async throws {
+        let lines: [RecordingHighlights.Line] = [.init(time: 1, text: "Short"), .init(time: 9, text: "Important conclusion.")]
+        let chapter = RecordingHighlights.Chapter(lines: lines)
+        let local = try await chapter.local()
+        XCTAssertEqual(local.map(\.time), [9])
+        XCTAssertEqual(local.map(\.text), ["Important conclusion."])
+
+        let first = Recording.Cue(time: 3, text: "original", edited: "Edited")
+        let tied = Recording.Cue(time: 3, text: "Other")
+        let duplicate = Recording.Cue(time: 6, text: " edited ")
+        let combined = try await RecordingHighlights.combined([duplicate, first, tied])
+        XCTAssertEqual(combined, [first, tied]) // Preserve stable ordering, original UUIDs and edited text.
+
+        let cancelled = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { _ = try await chapter.local(); return false }
+            catch is CancellationError {} catch { return false }
+            do { _ = try await RecordingHighlights.combined([first]); return false }
+            catch is CancellationError { return true } catch { return false }
+        }
+        let rejected = await cancelled.value
+        XCTAssertTrue(rejected)
     }
 
     func testRecordingCheckpointsAreProviderAndAccountScoped() async {

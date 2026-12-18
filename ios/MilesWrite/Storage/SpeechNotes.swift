@@ -260,7 +260,7 @@ enum SpeechNotes {
             try await LocalWorkScheduler.shared.checkpoint(.summary)
             try progress(index + 1, chapters.count)
             guard let route else {
-                result += chapter.local()
+                result += try await chapter.local()
                 continue
             }
             try route.check(account)
@@ -284,6 +284,9 @@ enum SpeechNotes {
             await cache.save(reply.answer, at: key)
         }
         try route?.check(account)
-        return try RecordingHighlights.combined(result)
+        let combined = try await RecordingHighlights.combined(result)
+        try Task.checkCancellation()
+        try route?.check(account)
+        return combined
     }
 }

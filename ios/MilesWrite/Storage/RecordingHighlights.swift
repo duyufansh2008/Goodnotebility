@@ -3,12 +3,12 @@ import CryptoKit
 
 /// Numbering is transient and local to one request. Never trust timestamps invented by a model.
 enum RecordingHighlights {
-    struct Line {
-        var time: Double
-        var text: String
+    struct Line: Sendable {
+        let time: Double
+        let text: String
     }
-    struct Chapter {
-        var lines: [Line]
+    struct Chapter: Sendable {
+        let lines: [Line]
         var prompt: String {
             lines.enumerated().map { "[\($0.offset + 1)] \($0.element.text)" }.joined(separator: "\n")
         }
@@ -31,10 +31,13 @@ enum RecordingHighlights {
             return result
         }
 
-        func local() -> [Recording.Cue] {
+        // Same task and priority; only the immutable transcript crosses the executor boundary.
+        @concurrent func local() async throws -> [Recording.Cue] {
+            try Task.checkCancellation()
             let chosen = RecordingHighlights.select(lines.map(\.text), limit: min(4, 1 + lines.count / 12))
-            return chosen.map { index in
-                Recording.Cue(time: lines[index].time, text: RecordingHighlights.excerpt(lines[index].text, limit: 1))
+            return try chosen.map { index in
+                try Task.checkCancellation()
+                return Recording.Cue(time: lines[index].time, text: RecordingHighlights.excerpt(lines[index].text, limit: 1))
             }
         }
     }
@@ -102,9 +105,11 @@ enum RecordingHighlights {
             .prefix(max(0, limit)).map { $0.0 }.sorted()
     }
 
-    static func combined(_ rows: [Recording.Cue]) throws -> [Recording.Cue] {
+    @concurrent static func combined(_ rows: [Recording.Cue]) async throws -> [Recording.Cue] {
+        try Task.checkCancellation()
         var seen = Set<String>()
         let distinct = rows.sorted { $0.time < $1.time }.filter { seen.insert($0.display.lowercased().tutorTrim).inserted }
+        try Task.checkCancellation()
         guard !distinct.isEmpty, distinct.count <= 100_000 else {
             throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。"))
         }
