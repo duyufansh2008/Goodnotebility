@@ -17605,6 +17605,40 @@
         }
       }
     },
+    "PDF 还未放入笔记。请完成当前操作后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The PDF hasn’t been placed. Finish your current action and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 還沒放進筆記。請完成目前的操作後再試。"
+          }
+        }
+      }
+    },
+    "这次导入未完成。请在当前笔记重新选择文件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The import didn’t finish. Select the file again in the current note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次匯入未完成。請在目前的筆記重新選擇檔案。"
+          }
+        }
+      }
+    },
     "正在处理…": {
       "extractionState": "manual",
       "localizations": {

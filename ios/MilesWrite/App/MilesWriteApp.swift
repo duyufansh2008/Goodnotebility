@@ -213,6 +213,32 @@ enum DeskPanel: String, Identifiable {
     var id: String { rawValue }
 }
 
+// A Files picker may complete while its sheet is still animating away.
+// Remember a single result for the exact editor that opened that picker.
+struct DeskFileImportSelection {
+    let id = UUID()
+    let context: NotebookBackupTicket
+    let canvas: String
+    private(set) var url: URL?
+    private var completed = false
+
+    init(context: NotebookBackupTicket, canvas: String) {
+        self.context = context
+        self.canvas = canvas
+    }
+
+    func ownsDestination(_ current: NotebookBackupTicket, canvas: String) -> Bool {
+        self.canvas == canvas && context.workspace == current.workspace && context.book == current.book
+    }
+
+    mutating func receive(_ url: URL?, id: UUID) -> Bool {
+        guard id == self.id, !completed else { return false }
+        completed = true
+        self.url = url
+        return true
+    }
+}
+
 struct WritingDesk: View {
     @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) private var phase
@@ -283,6 +309,9 @@ struct WritingDesk: View {
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
     @State var importedPDFChoice: BoardBlock?
+    @State var fileImportSelection: DeskFileImportSelection?
+    @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
+    @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -324,7 +353,7 @@ struct WritingDesk: View {
     }
 
     var editorBusy: Bool {
-        showQuestions || panel != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
+        showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active || board.openingReadOnly
     }
@@ -398,6 +427,13 @@ struct WritingDesk: View {
                 board.viewIfLoaded?.setNeedsLayout()
                 cancelFileBackup()
             }
+            .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
+            .onReceive(library.$current) { current in
+                if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
+            }
+            .onChange(of: showLibrary) { _, showing in
+                if showing { cancelDeskFileImport() }
+            }
             .onChange(of: account.workspaceLocked) { _, locked in
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
@@ -412,7 +448,7 @@ struct WritingDesk: View {
                     questionResume = nil
                     studyReturn = nil
                     collectedQuestion = nil
-                    importedPDFChoice = nil
+                    cancelDeskFileImport()
                     importPickerDismissing = false
                     openingFile = nil
                     board.voice.leave()
@@ -477,7 +513,7 @@ struct WritingDesk: View {
             ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
                 Button("把 \(Documents.pageCount(file)) 页插入笔记") { insertHandoutPages(file) }
                 Button("保留整份作一份讲义") { placeWholeHandout(file) }
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) { clearPDFImportOffer(file.id) }
             } message: { _ in
                 Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
             }
@@ -620,7 +656,13 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.finishCanvasText(); board.voice.leave(); cancelFileBackup() }
+        .onDisappear {
+            board.finishCanvasText()
+            board.voice.leave()
+            cancelFileBackup()
+            // A compact system file sheet can cover the editor; accepting its result is not leaving the note.
+            if panel != .importFile && fileImportSelection == nil { cancelDeskFileImport() }
+        }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }

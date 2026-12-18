@@ -77,13 +77,14 @@ extension WritingDesk {
             }
         case .pages: NotePageList(board: board)
         case .importFile:
-            let generation = account.generation
-            BoardFilePicker { url in
-                guard importStillCurrent(generation) else { return }
-                importPickerDismissing = true
-                panel = nil
-                if let url { load(url, importedCopy: true) }
-            }.ignoresSafeArea()
+            if let selection = fileImportSelection {
+                BoardFilePicker { url in
+                    guard panel == .importFile, var pending = fileImportSelection,
+                          pending.receive(url, id: selection.id) else { return }
+                    fileImportSelection = pending
+                    panel = nil
+                }.ignoresSafeArea()
+            }
         case .backupFolder, .restoreBackup:
             let restore = target == .restoreBackup
             let pickerID = backupPickerID
@@ -142,6 +143,7 @@ extension WritingDesk {
 
     func panelDidDismiss() {
         importPickerDismissing = false
+        if panel == nil { finishDeskFileImport() }
         shortcutQuery = ""
         searchResume = nil
         if let suggestedTitle {
