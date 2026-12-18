@@ -144,6 +144,22 @@ actor SemanticSearch {
         }
     }
 
+    /// Passages, locations and FTS row IDs belong to a single row revision.
+    /// A normalized native vector has no location: only its exact input,
+    /// model and authorization lane matter. This namespace lives in the
+    /// workspace's existing disposable engine, not in a shared or disk cache.
+    struct NotebookScope {
+        let corpus: String
+        let vectors: String
+
+        init(indexKey: String, rowID: String, configuration: String, recordings: Bool, formulas: Bool) {
+            func field(_ value: String) -> String { "\(value.utf8.count):\(value)" }
+            let lane = field(indexKey) + field(configuration) + (recordings ? "1" : "0") + (formulas ? "1" : "0")
+            vectors = lane
+            corpus = lane + field(rowID)
+        }
+    }
+
     // Byte-exact prefix framing: neither delimiter-like user text nor Unicode
     // normalization may alias different input or a different model revision.
     static func vectorKey(scope: String, language: String, revision: Int, dimension: Int, text: String) -> Data {
@@ -231,6 +247,7 @@ actor SemanticSearch {
     }
 
     func ranked(_ passages: [Entry], query: String, scope: String = "session",
+                notebookScope: NotebookScope? = nil,
                 extra: [Entry] = [], excluding exact: String? = nil) async throws -> [(Entry, Double)] {
         guard !passages.isEmpty || !extra.isEmpty else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
@@ -241,7 +258,7 @@ actor SemanticSearch {
             return !BoardSearchIndex.fold(passage.text).contains(exact)
         }
         let lexical = LexicalQuery(query)
-        let known = try keywordOrder(lexical, passages: passages, scope: scope).filter { includes(passages[$0]) }
+        let known = try keywordOrder(lexical, passages: passages, scope: notebookScope?.corpus ?? scope).filter { includes(passages[$0]) }
         let scoredAdditions: [(id: Int, score: Int)] = additions.enumerated().map { offset, passage in
             let text = BoardSearchIndex.fold(passage.text)
             let score = lexical.terms.filter { term in text.contains(term) }.count
@@ -251,15 +268,17 @@ actor SemanticSearch {
             .sorted { $0.score == $1.score ? $0.id < $1.id : $0.score > $1.score }
             .prefix(16).map(\.id)
         let words = added.isEmpty ? known : Self.fusion(lexical: known, semantic: added).map(\.0)
+        // Callers without an explicit notebook partition retain their original session isolation.
+        let embeddingScope = notebookScope?.vectors ?? scope
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
         var scores = [(Int, Double)]()
         if let model = try await model(for: language),
-           let target = try await vectorsFor([query], scope: scope, language: language, model: model)[0] {
+           let target = try await vectorsFor([query], scope: embeddingScope, language: language, model: model)[0] {
             for start in stride(from: 0, to: corpus.count, by: 8) {
                 try await LocalWorkScheduler.shared.checkpoint(.recognition)
                 let ids = (start..<min(start + 8, corpus.count)).filter { includes(corpus[$0]) }
                 guard !ids.isEmpty else { continue }
-                let batch = try await vectorsFor(ids.map { corpus[$0].text }, scope: scope, language: language, model: model)
+                let batch = try await vectorsFor(ids.map { corpus[$0].text }, scope: embeddingScope, language: language, model: model)
                 for (index, value) in zip(ids, batch) {
                     guard let value else { continue }
                     let score = Self.dot(value, target)

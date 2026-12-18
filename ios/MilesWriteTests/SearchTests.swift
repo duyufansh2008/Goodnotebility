@@ -581,6 +581,30 @@ extension SearchTests {
         XCTAssertFalse(BoardSearchScope.page.includes(econ, currentID: other.id))
     }
 
+    func testRelatedVectorsCanSurviveEditsButNotInputOrPermissionChanges() {
+        typealias Scope = SemanticSearch.NotebookScope
+        func scope(_ rows: String, _ book: String = "space:A:text", _ config: String = "en",
+                   audio: Bool = false, formulas: Bool = false) -> Scope {
+            Scope(indexKey: book, rowID: rows, configuration: config, recordings: audio, formulas: formulas)
+        }
+        func key(_ s: Scope, _ text: String, language: String = "en", revision: Int = 1, dimension: Int = 8) -> Data {
+            SemanticSearch.vectorKey(scope: s.vectors, language: language, revision: revision, dimension: dimension, text: text)
+        }
+        let old = scope("r1"), fresh = scope("r2")
+        XCTAssertNotEqual(old.corpus, fresh.corpus)
+        XCTAssertEqual(key(old, "unchanged"), key(fresh, "unchanged"))
+        XCTAssertNotEqual(key(old, "é"), key(fresh, "e\u{301}"))
+        XCTAssertNotEqual(key(old, "unchanged"), key(fresh, "changed"))
+        for other in [scope("r2", "space:B:text"), scope("r2", "other:A:text"), scope("r2", "space:A:ink"),
+                      scope("r2", "space:A:text", "zh"), scope("r2", audio: true), scope("r2", formulas: true)] {
+            XCTAssertNotEqual(key(old, "same"), key(other, "same"))
+        }
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", language: "zh"))
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", revision: 2))
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", dimension: 16))
+        XCTAssertNotEqual(scope("r", "a:b", "c").vectors, scope("r", "a", "b:c").vectors)
+    }
+
     func testRelatedIndexIsPartitionedAndReusable() async throws {
         let engine = SemanticSearch()
         let a = BoardSearchIndex.Entry(text: "energy potential", label: "A", point: .zero)

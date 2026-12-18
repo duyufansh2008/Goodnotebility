@@ -820,17 +820,19 @@ actor BoardSearchIndex {
         defer { endRuntime(.related) }
         let engine = semantic ?? SemanticSearch()
         semantic = engine
-        let scope = indexKey + ":" + rowID(indexKey, stamp, ink: ink) + (includeRecordings ? ":audio" : ":noAudio") + (includeGraphFormulas ? ":formulas" : "")
+        let scope = SemanticSearch.NotebookScope(indexKey: indexKey, rowID: rowID(indexKey, stamp, ink: ink),
+            configuration: ink ? recognitionConfiguration(book) : Locale.preferredLanguages.joined(separator: ","),
+            recordings: includeRecordings, formulas: includeGraphFormulas)
         let passages: [Entry]
-        if let cached = semanticPassages.firstIndex(where: { $0.scope == scope }) {
+        if let cached = semanticPassages.firstIndex(where: { $0.scope == scope.corpus }) {
             passages = semanticPassages.remove(at: cached).entries
         } else {
             passages = try store.passages(indexKey, recordings: includeRecordings, graphFormulas: includeGraphFormulas)
         }
-        semanticPassages.append((scope, passages))
+        semanticPassages.append((scope.corpus, passages))
         if semanticPassages.count > 4 { semanticPassages.removeFirst() }
         let extra = try store.relatedCandidates(indexKey, query: query, recordings: includeRecordings, graphFormulas: includeGraphFormulas)
-        let found = try await engine.ranked(passages, query: query, scope: scope,
+        let found = try await engine.ranked(passages, query: query, notebookScope: scope,
                                             extra: extra, excluding: Self.fold(query))
         guard generation == epoch, semantic === engine, try revision(book, ink: ink) == stamp else {
             throw CancellationError()
