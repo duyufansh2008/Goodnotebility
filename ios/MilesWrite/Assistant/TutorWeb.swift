@@ -101,6 +101,17 @@ enum TutorWeb {
         let sources: [Source]
     }
 
+    /// A search failure is a completed no-evidence turn, not permission to attach the private composer.
+    static var noLiveEvidence: String {
+        String(localized: "这次没有可核实的网页来源，不能确认实时信息。普通问答仍可使用。")
+    }
+
+    /// The ordinary route remains available. Never present an ungrounded forecast or deadline as checked.
+    static func offlinePrompt(_ text: String) -> String {
+        guard TutorPublicTopic.asksForSources(text) || TutorPublicTopic.canonical(text) != nil else { return text }
+        return String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。") + "\n" + text
+    }
+
     static let endpoint = URL(string: "https://miles.bar/write/api/tutor/web")!
     static func command(_ text: String) -> String? {
         let trimmed = text.tutorTrim
