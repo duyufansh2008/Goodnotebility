@@ -256,9 +256,26 @@ final class SearchTests: XCTestCase {
 
     func testPaddleCTCAndDetectorEdges() throws {
         let scores: [Float] = [0.01,0.8,0.19, 0.01,0.85,0.14, 1,0,0, 0.1,0.9,0]
-        let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: ["","甲","乙"])
+        let dictionary = ["","甲","乙"]
+        let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: dictionary)
         XCTAssertEqual(word, "甲甲")
         XCTAssertEqual(alternatives, ["乙甲"])
+        try scores.withUnsafeBufferPointer {
+            let native = UnsafeRawBufferPointer($0)
+            let storage = UnsafeMutableRawPointer.allocate(byteCount: native.count + 1,
+                                                          alignment: MemoryLayout<Float>.alignment)
+            defer { storage.deallocate() }
+            let shifted = storage.advanced(by: 1)
+            shifted.copyMemory(from: try XCTUnwrap(native.baseAddress), byteCount: native.count)
+            let decoded = try PaddleSearch.decodeScores(.init(start: shifted, count: native.count), dictionary: dictionary)
+            XCTAssertEqual(decoded.text, word)
+            XCTAssertEqual(decoded.alternatives, alternatives)
+            XCTAssertEqual(decoded.confidence.bitPattern, ((Float(0.8) + Float(0.9)) / 2).bitPattern)
+            XCTAssertThrowsError(try PaddleSearch.decodeScores(.init(start: shifted, count: native.count - 1),
+                                                               dictionary: dictionary))
+            XCTAssertThrowsError(try PaddleSearch.decodeScores(
+                .init(start: shifted, count: native.count - MemoryLayout<Float>.stride), dictionary: dictionary))
+        }
         XCTAssertTrue(BoardSearchIndex.near("计算方法", "记算方"))
         XCTAssertFalse(BoardSearchIndex.near("计算方法", "记算"))
         var map = [Float](repeating: 0, count: 32 * 16)
