@@ -145,6 +145,52 @@ extension CloudTests {
         let edit = try CloudArchive.delta(title: "异地", board: snapshot(["a"]), checkpoint: &foreign)
         XCTAssertThrowsError(try cp.checkChanges(edit[0]))
     }
+
+    func testDeltaReplaysPendingOnlyDeletionsInSortedBatches() throws {
+        let obsolete = (0..<60).map { "gone-\($0)" } + ["late"]
+        func snapshot(_ ids: [String]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "format": "miles-write", "version": 4,
+                "strokes": ids.map { ["id": $0, "tool": "text"] }
+            ] as [String: Any])
+        }
+        func unpack(_ packs: [Data], checkpoint: CloudCheckpoint) throws -> [[(key: String, deleted: Bool)]] {
+            try packs.map { data in
+                try checkpoint.checkChanges(data)
+                let pack = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                return try XCTUnwrap(pack["changes"] as? [[String: Any]]).map { change in
+                    let key = try XCTUnwrap((change["key"] as? [String])?.last)
+                    return (key, change["value"] is NSNull)
+                }
+            }
+        }
+
+        var checkpoint = CloudCheckpoint()
+        _ = try CloudArchive.delta(title: "笔记", board: snapshot(["keep"] + obsolete), checkpoint: &checkpoint)
+        checkpoint.pending = ["late"] // "late" is both in the old hashes and still pending.
+        let first = try CloudArchive.delta(title: "笔记", board: snapshot(["keep"]), checkpoint: &checkpoint)
+        let deletions = try unpack(first, checkpoint: checkpoint)
+        XCTAssertEqual(deletions.map(\.count), [48, 13])
+        XCTAssertTrue(deletions.joined().allSatisfy { $0.deleted })
+        XCTAssertEqual(deletions.joined().map { $0.key }, obsolete.sorted())
+        XCTAssertEqual(checkpoint.pending, Set(obsolete))
+        XCTAssertTrue(obsolete.allSatisfy { checkpoint.hashes[$0] == nil })
+
+        // Keep the unacknowledged deletions through relaunch, but upload any restored key as a live record.
+        checkpoint = try PropertyListDecoder().decode(CloudCheckpoint.self, from: PropertyListEncoder().encode(checkpoint))
+        let restored = obsolete[0]
+        let pendingDeletions = obsolete.filter { $0 != restored } + ["keep"]
+        let retry = try CloudArchive.delta(title: "笔记", board: snapshot([restored]), checkpoint: &checkpoint)
+        let edits = try unpack(retry, checkpoint: checkpoint)
+        XCTAssertEqual(edits.map(\.count), [48, 14])
+        XCTAssertEqual(edits.joined().filter { !$0.deleted }.map { $0.key }, [restored])
+        XCTAssertEqual(edits.joined().filter { $0.deleted }.map { $0.key }, pendingDeletions.sorted())
+        XCTAssertEqual(checkpoint.pending, Set(pendingDeletions + [restored]))
+        XCTAssertNotNil(checkpoint.hashes[restored])
+
+        checkpoint.pending.removeAll() // Simulate matching remote acknowledgements.
+        XCTAssertTrue(try CloudArchive.delta(title: "笔记", board: snapshot([restored]), checkpoint: &checkpoint).isEmpty)
+    }
 }
 
 extension CloudTests {
