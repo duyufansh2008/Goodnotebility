@@ -55,8 +55,15 @@ class Handoff(unittest.TestCase):
         self.assertIn("transaction(db, snapshot: true)", full)
         self.assertIn("receipt.owner == receiptOwner", full)
         self.assertIn("db.revisions(onlyLatest: true).first == receipt.version", full)
-        self.assertIn("readSheet(index, of: head, db: db", full)
-        self.assertIn("archive(receipt, db)", full)
+        self.assertEqual(full.count("reconstruct("), 1)
+        self.assertIn("reconstruct(receipt.version, db, capturing: page)", full)
+        self.assertNotIn("readSheet(", full)
+        self.assertIn("CompleteArchive(revision: receipt, bytes: sameRead.bytes)", full)
+        extraction = STORE.split("throws -> WholeRead", 1)[1].split("struct ResidentSheet", 1)[0]
+        self.assertIn("if capture { active = decoded }", extraction)
+        self.assertIn("ink.append(.init(ranks: page.ink, items: decoded.drawing.strokes))", extraction)
+        self.assertIn("PagedOwnership.restoreOrder", extraction)
+        self.assertIn("limit: capture ? 4 * 1024 * 1024 : Int.max", extraction)
         self.assertIn('("MWPagedStageReceipt/1/" + location.path)', STORE)
 
 

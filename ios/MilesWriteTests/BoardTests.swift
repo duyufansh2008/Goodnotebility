@@ -333,6 +333,144 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
+        var pages = NotePages()
+        pages.sheets = (0..<7).map { _ in .init() }
+        let active = pages.sheets[0].id
+        let cold = BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(6).minY + 36, width: 180, height: 48),
+                              text: "still required when not visible")
+        let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
+        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
+        let staged = try await stage.stage(complete: seed, over: nil)
+        _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
+        let folders = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
+        let file = try XCTUnwrap(folders.first).appendingPathComponent("chunks.sqlite")
+        func corruptOnlyCold() throws {
+            var handle: OpaquePointer?
+            XCTAssertEqual(sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil), SQLITE_OK)
+            let db = try XCTUnwrap(handle)
+            defer { sqlite3_close(db) }
+            let raw: Data = try {
+                var stmt: OpaquePointer?
+                XCTAssertEqual(sqlite3_prepare_v2(db, """
+                    SELECT payload FROM chunk WHERE key=(SELECT manifest FROM revision ORDER BY serial DESC LIMIT 1)
+                    """, -1, &stmt, nil), SQLITE_OK)
+                let query = try XCTUnwrap(stmt)
+                defer { sqlite3_finalize(query) }
+                XCTAssertEqual(sqlite3_step(query), SQLITE_ROW)
+                let bytes = try XCTUnwrap(sqlite3_column_blob(query, 0))
+                return Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
+            }()
+            let root = try XCTUnwrap(PropertyListSerialization.propertyList(from: raw, options: [], format: nil)
+                as? [String: Any])
+            let rows = try XCTUnwrap(root["pages"] as? [[String: Any]])
+            let coldRow = try XCTUnwrap(rows.last)
+            let id = try XCTUnwrap(coldRow["content"] as? String)
+            var stmt: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, "UPDATE chunk SET payload = zeroblob(length(payload)) WHERE key=?",
+                                             -1, &stmt, nil), SQLITE_OK)
+            let update = try XCTUnwrap(stmt)
+            defer { sqlite3_finalize(update) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            XCTAssertEqual(sqlite3_bind_text(update, 1, id, -1, transient), SQLITE_OK)
+            XCTAssertEqual(sqlite3_step(update), SQLITE_DONE)
+            XCTAssertEqual(sqlite3_changes(db), 1)
+        }
+        try corruptOnlyCold()
+        let stillVisible = try await stage.window(revision: staged.receipt, active: active)
+        XCTAssertEqual(stillVisible.sheets.map(\.index), [0, 1])
+        do {
+            _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
+            XCTFail("A healthy active window or an earlier successful read cannot stand in for a cold hash")
+        } catch NotebookChunkLab.Failure.database { }
+    }
+
+    @MainActor
+    func testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
+        var pages = NotePages()
+        pages.sheets = (0..<7).map { _ in .init() }
+        let active = pages.sheets[1].id
+        let cold = BoardBlock(kind: .text,
+                              frame: CGRect(x: 24, y: pages.frame(6).minY + 84, width: 150, height: 64),
+                              text: "keep the cold sheet")
+        func stroke(x: Int, page: Int) -> PKStroke {
+            let y = pages.frame(page).minY + 80
+            let inputs = (0..<8).map { i in
+                PKStrokePoint(location: CGPoint(x: CGFloat(x+i), y: y), timeOffset: Double(i)/120,
+                              size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: inputs,
+                            creationDate: Date(timeIntervalSince1970: Double(x))), mask: nil, randomSeed: UInt32(x))
+        }
+        let initial = Board(drawing: PKDrawing(strokes: [stroke(x: 30, page: 6), stroke(x: 60, page: 1)]),
+                            center: CGPoint(x: 384, y: pages.frame(1).midY), blocks: [cold], pages: pages)
+        let original = try BoardStore.encode(initial)
+        let canonical = scratch.appendingPathComponent("Original.mwpk")
+        try original.write(to: canonical, options: .atomic)
+        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
+        let staged = try await stage.stage(complete: original, over: nil)
+        let handoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
+        XCTAssertEqual(handoff.active.drawing.strokes.count, 1)
+        XCTAssertTrue(handoff.active.blocks.isEmpty)
+        // A closed, test-only boundary: the normal CanvasController receives
+        // the proven COMPLETE bytes on an isolated copy, not the active sheet.
+        let copy = BoardStore(url: scratch.appendingPathComponent("NativeEditorCopy.mwpk"))
+        try handoff.archive.bytes.write(to: copy.url, options: .atomic)
+        let locked = CanvasController(store: copy, openingOwnerGeneration: { nil })
+        locked.view.frame = CGRect(x: 0, y: 0, width: 800, height: 640)
+        locked.view.setNeedsLayout()
+        locked.view.layoutIfNeeded()
+        locked.restore()
+        XCTAssertFalse(locked.ready)
+        locked.save()
+        XCTAssertEqual(try Data(contentsOf: copy.url), handoff.archive.bytes)
+
+        let editor = CanvasController(store: copy, openingOwnerGeneration: { 1 })
+        editor.view.frame = CGRect(x: 0, y: 0, width: 800, height: 640)
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        if !editor.ready { editor.restore() }
+        XCTAssertTrue(editor.ready)
+        XCTAssertEqual(editor.blocks, [cold])
+        let history = try XCTUnwrap(editor.undoManager)
+        history.groupsByEvent = false
+        let lastSheet = try XCTUnwrap(pages.sheets.last)
+        let reordered = [lastSheet] + Array(pages.sheets.dropLast())
+        history.beginUndoGrouping()
+        // The exact app command used by page controls, not the staging undo model.
+        editor.editPages(reordered, focus: 0)
+        history.endUndoGrouping()
+        XCTAssertTrue(history.canUndo)
+        XCTAssertEqual(editor.pages?.sheets.map(\.id), reordered.map(\.id))
+        XCTAssertEqual(editor.blocks.first?.frame.minY, 84)
+        editor.undo()
+        XCTAssertEqual(editor.pages, pages)
+        XCTAssertEqual(editor.blocks, [cold])
+        XCTAssertTrue(history.canRedo)
+        editor.redo()
+        editor.save()
+        XCTAssertEqual(editor.status, .saved)
+        let persisted = try copy.load()
+        XCTAssertEqual(persisted.pages?.sheets.map(\.id), reordered.map(\.id))
+        XCTAssertEqual(persisted.blocks.first?.frame.minY, 84)
+        let ranks = persisted.drawing.strokes.compactMap { s in s.path.first.map { $0.location.applying(s.transform) } }
+        XCTAssertEqual(ranks.map { Int($0.x) }, [30, 60])
+        let savedPages = try XCTUnwrap(persisted.pages)
+        XCTAssertEqual(ranks.map { savedPages.index($0.y) }, [0, 2])
+        XCTAssertEqual(try Data(contentsOf: canonical), original)
+        let stageOriginal = try await stage.currentArchive(expecting: staged.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(stageOriginal.bytes).pages, pages)
+    }
+
+    @MainActor
     func testPagedTrialCanvasHandoffKeepsColdContentAcrossCommitUndoAndReopen() async throws {
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -725,7 +725,15 @@ actor PagedRevisionStage {
               let b = try PropertyListSerialization.propertyList(from: rhs, format: nil) as? NSDictionary else { return false }
         return a.isEqual(b) // includes the entire opaque PKDrawing and original solid indices
     }
+    private struct WholeRead {
+        let bytes: Data
+        let active: ResidentSheet?
+    }
     private func reconstruct(_ revision: NotebookChunkLab.Revision, _ db: ChunkDatabase) throws -> Data {
+        try reconstruct(revision, db, capturing: nil).bytes
+    }
+    private func reconstruct(_ revision: NotebookChunkLab.Revision, _ db: ChunkDatabase, capturing activeID: UUID?)
+        throws -> WholeRead {
         let head = try manifest(revision, db)
         var budget = 48 * 1024 * 1024
         func get(_ key: String) throws -> Data {
@@ -738,23 +746,29 @@ actor PagedRevisionStage {
         guard board.pages?.sheets.map(\.id) == head.pages.map(\.id), board.blocks.isEmpty,
               board.drawing.strokes.isEmpty, board.inkGroups.isEmpty else { throw NotebookChunkLab.Failure.invalid }
         var ink = [PagedOwnership.Slice<PKStroke>](), blocks = [PagedOwnership.Slice<BoardBlock>]()
-        for page in head.pages {
-            try Task.checkCancellation()
-            guard let key = page.content else {
+        var active: ResidentSheet? = nil
+        for (index, page) in head.pages.enumerated() {
+            let capture = page.id == activeID
+            if !capture, page.content == nil {
+                try Task.checkCancellation()
                 guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
-                continue
+                continue // Do not construct a PencilKit drawing for every empty cold sheet.
             }
-            let value = try BoardStore.readBackup(get(key))
-            guard value.pages == nil, !page.ink.isEmpty || !page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
-            ink.append(.init(ranks: page.ink, items: value.drawing.strokes))
-            blocks.append(.init(ranks: page.objects, items: value.blocks))
+            let decoded = try readSheet(index, of: head, db: db, remaining: &budget,
+                                        limit: capture ? 4 * 1024 * 1024 : Int.max)
+            // The borrowed native drawing is the very same drawing contributing
+            // the original stroke ranks to the complete reconstruction below.
+            if capture { active = decoded }
+            ink.append(.init(ranks: page.ink, items: decoded.drawing.strokes))
+            blocks.append(.init(ranks: page.objects, items: decoded.blocks))
         }
+        if activeID != nil, active == nil { throw NotebookChunkLab.Failure.changed }
         guard let strokes = PagedOwnership.restoreOrder(ink, count: head.ink),
               let objects = PagedOwnership.restoreOrder(blocks, count: head.objects) else { throw NotebookChunkLab.Failure.invalid }
         board.drawing = PKDrawing(strokes: strokes); board.blocks = objects; board.inkGroups = envelope.groups
         let complete = try BoardStore.encode(board)
         guard complete.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
-        return complete
+        return WholeRead(bytes: complete, active: active)
     }
     struct ResidentSheet: Sendable {
         let index: Int // Absolute zero-based position in this immutable manifest, not in the window.
@@ -782,11 +796,12 @@ actor PagedRevisionStage {
         return Window(revision: revision, active: active, sheets: sheets)
     }
     private func readSheet(_ index: Int, of head: Manifest, db: ChunkDatabase,
-                           remaining: inout Int) throws -> ResidentSheet {
+                           remaining: inout Int, limit: Int = .max) throws -> ResidentSheet {
         let page = head.pages[index]
         try Task.checkCancellation()
         if let key = page.content {
-            let bytes = try db.bytes(key, budget: remaining)
+            guard !page.ink.isEmpty || !page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+            let bytes = try db.bytes(key, budget: min(remaining, limit))
             remaining -= bytes.count
             let local = try BoardStore.readBackup(bytes)
             guard page.ink.count == local.drawing.strokes.count, page.objects.count == local.blocks.count,
@@ -843,11 +858,9 @@ actor PagedRevisionStage {
             guard receipt.owner == receiptOwner, try db.revisions(onlyLatest: true).first == receipt.version else {
                 throw NotebookChunkLab.Failure.changed
             }
-            let head = try manifest(receipt.version, db)
-            guard let index = head.pages.firstIndex(where: { $0.id == page }) else { throw NotebookChunkLab.Failure.changed }
-            var remaining = 4 * 1024 * 1024
-            let active = try readSheet(index, of: head, db: db, remaining: &remaining)
-            return try CompleteHandoff(archive: archive(receipt, db), active: active)
+            let sameRead = try reconstruct(receipt.version, db, capturing: page)
+            guard let active = sameRead.active else { throw NotebookChunkLab.Failure.changed }
+            return CompleteHandoff(archive: CompleteArchive(revision: receipt, bytes: sameRead.bytes), active: active)
         }
     }
 
