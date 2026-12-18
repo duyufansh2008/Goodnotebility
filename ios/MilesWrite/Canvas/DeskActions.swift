@@ -468,10 +468,10 @@ extension WritingDesk {
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw DocumentError.invalid }
                 guard data.count <= Documents.maxBytes else { throw DocumentError.large }
                 let block = try await Task.detached(priority: .userInitiated) {
-                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                    guard let source = Documents.imageSource(for: data),
                           let type = CGImageSourceGetType(source),
                           let ext = UTType(type as String)?.preferredFilenameExtension,
-                          let image = Documents.thumbnail(data, maxPixel: 1600) else { throw DocumentError.invalid }
+                          let image = Documents.thumbnail(from: source, maxPixel: 1600) else { throw DocumentError.invalid }
                     let size = Documents.fit(image.size, in: CGSize(width: 520, height: 620))
                     return BoardBlock(kind: .image, title: String(localized: "照片") + "." + ext,
                                       frame: CGRect(origin: .zero, size: size), data: data)
