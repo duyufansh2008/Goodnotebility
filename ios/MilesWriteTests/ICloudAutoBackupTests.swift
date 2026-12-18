@@ -176,6 +176,42 @@ final class ICloudAutoBackupTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsReceiptIsScopedToTheCurrentBookAndDurableRevision() async throws {
+        let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), account = CloudAccount(), backend = Fake()
+        let prefs = ICloudBackupPreferences(defaults)
+        let backup = ICloudAutoBackup(backend: backend, preferences: prefs)
+        backup.bind(library, account: account)
+        _ = try await backup.backups()
+        let owner = try XCTUnwrap(backup.owner), book = library.current
+        backup.turnOn(owner)
+        XCTAssertEqual(backup.localReceipt(for: book), .unavailable) // no durable file
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "saved")]))
+        let stamp = try XCTUnwrap(ICloudBackupSnapshot.stamp(book))
+        let date = Date(timeIntervalSince1970: 2_000)
+        // Even identical metadata under another notebook, owner or workspace is not a match.
+        try prefs.confirm(stamp, date: date, owner: owner, scope: "", book: UUID())
+        try prefs.confirm(stamp, date: date, owner: .init(id: "fixture-apple-B"), scope: "", book: book.id)
+        try prefs.confirm(stamp, date: date, owner: owner, scope: "other", book: book.id)
+        XCTAssertEqual(backup.localReceipt(for: book), .unconfirmed)
+        try prefs.confirm(stamp, date: date, owner: owner, scope: "", book: book.id)
+        XCTAssertEqual(backup.localReceipt(for: book), .confirmed(date))
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "changed on disk")]))
+        XCTAssertEqual(backup.localReceipt(for: book), .unconfirmed)
+        let edited = try XCTUnwrap(ICloudBackupSnapshot.stamp(book))
+        try prefs.confirm(edited, date: date, owner: owner, scope: "", book: book.id)
+        try library.rename(book, to: "Renamed")
+        XCTAssertEqual(backup.localReceipt(for: book), .unavailable) // stale selection
+        XCTAssertEqual(backup.localReceipt(for: library.current), .unconfirmed)
+        backup.turnOff()
+        XCTAssertEqual(backup.localReceipt(for: library.current), .unavailable)
+        let sent = await backend.uploads()
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    @MainActor
     func testRestoreCreatesNewNotebookWithoutEnablingBackupOrOverwritingOriginal() async throws {
         let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -36,7 +36,7 @@ struct AccountPanel: View {
                     else if account.offersSignIn { signIn }
                 }.disabled(account.working)
             }
-            ICloudBackupPanel(backup: iCloudBackup)
+            ICloudBackupPanel(backup: iCloudBackup, book: library.current)
             if CloudAccount.cloudAccountsEnabled && NotebookMirror.configured && account.inAccountWorkspace && !account.isAdmin {
                 NotebookMirrorPanel(account: account, library: library).id(account.generation)
             }
