@@ -55,7 +55,7 @@ struct WebJournal: View {
             .task(id: phase) {
                 guard phase == .active else { return }
                 while !Task.isCancelled {
-                    await model.updateSnapshot()
+                    await model.updateSnapshot(account)
                     do { try await Task.sleep(for: .seconds(900)) } catch { return }
                 }
             }
@@ -118,7 +118,7 @@ struct WebJournal: View {
 
     private func sync() {
         Task { await model.refresh(account) }
-        Task { await model.updateSnapshot() }
+        Task { await model.updateSnapshot(account, manual: true) }
     }
 
     private var tools: some View {
