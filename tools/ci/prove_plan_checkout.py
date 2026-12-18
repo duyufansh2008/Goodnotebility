@@ -14,10 +14,12 @@ import sys
 # Unrelated CI tests/docs can change without opting a new reader into this lane.
 HELPERS = {
     "check-test-plans.py": "c5bcc94ac940b9ea7f7449df5a32e4a765e9a74d",
+    # Imported by pr_tests; full matrix planning never calls its project reader.
+    "native_membership.py": "057e771ccbe51c60729315e0644fa127094dc253",
     "pr_impact.py": "081683f4c07e25ad9936c198c891643c1305690d",
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",
-    "pr_tests.py": "d916fd7ed78e00c7664f213230c6de56d8e4f8e2",
+    "pr_tests.py": "04c7d2b602476bfe3478358afac353d7984b8d47",
     "shard_schedule.py": "b4c9acb46009c9d5e8086ed351da542657da52d9",
     "sim_products.py": "06ec6ba944e10f9287b425585ab452dfcacbd50d",
     "split_pilot.py": "ee596b7cb4be3dec2eb70fbe48251111389028ba",
