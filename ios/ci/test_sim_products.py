@@ -1,4 +1,5 @@
 """Run with python3 ios/ci/test_sim_products.py. Fake tools, no Apple SDK or simulator."""
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import sim_products as products
 
@@ -181,6 +183,81 @@ class ProductsTests(unittest.TestCase):
         self.invoke("build")
         self.consume("--only", "OtherTarget/OtherTest", ok=False)
         self.assertFalse(any("test-without-building" in c for c in self.commands()))
+
+    def test_only_equal_large_framework_bodies_share_archive_storage(self):
+        base = self.root / products.PRODUCTS
+        apps = ("MilesWrite.app", "MilesWriteUITests-Runner.app", "StudyWidget.appex")
+        names = []
+        for i, app in enumerate(apps):
+            binary = base / app / "Frameworks/Core.framework/Core"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes((b"A" if i < 2 else b"B") * products.BLOB_MIN)
+            binary.chmod(0o755 if i == 0 else 0o644)
+            # Even identical large arbitrary resources are NOT content-reference candidates.
+            (binary.parent / "resource").write_bytes(b"Z" * products.BLOB_MIN)
+            names.append(binary.relative_to(self.root).as_posix())
+        plan, meta, archive = (self.root / n for n in ("plan", "stamp", "archive.tar"))
+        plan.write_text("plan")
+        meta.write_text("metadata")
+        self.assertEqual(products.write_tar(archive, self.root, plan, meta), products.BLOB_MIN)
+        with tarfile.open(archive, "r:") as tar:
+            self.assertEqual([m.name for m in tar if m.islnk()], [names[1]])
+            ref = tar.getmember(names[1])
+            self.assertEqual(ref.linkname, names[0])
+            self.assertEqual(ref.pax_headers[products.BLOB_PROOF], products.digest(self.root / names[0]))
+        dest = self.root / "out"
+        dest.mkdir()
+        products.unpack(archive, dest)
+        for name in names:
+            actual, expect = dest / name, self.root / name
+            self.assertEqual(actual.read_bytes(), expect.read_bytes())
+            self.assertEqual(actual.stat().st_mode & 0o777, expect.stat().st_mode & 0o777)
+        self.assertFalse((dest / names[0]).samefile(dest / names[1]))
+
+    def test_content_reference_requires_checked_prior_body_and_expansion_budget(self):
+        base = products.PRODUCTS
+        a, b, c = (f"{base}/{host}/Frameworks/Core.framework/Core" for host in
+                   ("MilesWrite.app", "MilesWriteUITests-Runner.app", "StudyWidget.appex"))
+        data = b"A" * products.BLOB_MIN
+        sha = hashlib.sha256(data).hexdigest()
+        def regular(name):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            return info, io.BytesIO(data)
+        def reference(name, origin, proof=sha):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname = tarfile.LNKTYPE, origin
+            if proof is not None:
+                info.pax_headers[products.BLOB_PROOF] = proof
+            return info, None
+        cases = [(reference(b, a), regular(a)), (regular(a), reference(b, a, None)),
+                 (regular(a), reference(b, a, "0" * 64)),
+                 (regular(a), reference(b, "../outside")),
+                 (regular(a), reference(b, a), reference(c, b)),
+                 (regular(a), reference(b + ".p12", a)),
+                 (regular(a + ".txt"), reference(b, a + ".txt"))]
+        for index, entries in enumerate(cases):
+            with self.subTest(index=index), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                folder = Path(temp)
+                archive, dest = folder / "artifact.tar", folder / "unpacked"
+                dest.mkdir()
+                with tarfile.open(archive, "w:") as tar:
+                    for info, stream in entries:
+                        tar.addfile(info, stream)
+                with self.assertRaises(ValueError):
+                    products.unpack(archive, dest)
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            folder = Path(temp)
+            archive, dest = folder / "capped.tar", folder / "out"
+            dest.mkdir()
+            with tarfile.open(archive, "w:") as tar:
+                tar.addfile(*regular(a))
+                tar.addfile(*reference(b, a))
+            with patch.object(products, "LIMIT", len(data) * 2 - 1):
+                self.assertLess(archive.stat().st_size, products.LIMIT)
+                with self.assertRaisesRegex(ValueError, "oversized"):
+                    products.unpack(archive, dest)
+            self.assertFalse((dest / b).exists())
 
     def test_archive_rejects_paths_types_and_unexpected_products(self):
         for name, kind, link in [("../outside", tarfile.REGTYPE, ""),
