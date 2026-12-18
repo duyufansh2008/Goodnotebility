@@ -1,9 +1,11 @@
+import CryptoKit
 import SwiftUI
 
 struct TutorModelSettings: View {
     @ObservedObject var account: CloudAccount
     @Environment(\.dismiss) private var dismiss
     @State private var scope = ""
+    @State private var openedGeneration: UInt64?
     @State private var provider = TutorModelChoice.custom
     @State private var loadedCustom = false
     @State private var endpoint = ""
@@ -20,7 +22,9 @@ struct TutorModelSettings: View {
     @State private var discovery: Task<Void, Never>?
     @State private var webCheck: Task<Void, Never>?
     @State private var webCheckID: UUID?
-    @State private var relayWebEnabled = false
+    @State private var openedProfileID: UUID?
+    @State private var savedProfileID: UUID?
+    @State private var savedRelaySearch: SavedRelaySearch?
     @State private var shareOriginal = false
     @State private var appleWebEnabled = false
     @State private var managedWebEnabled = false
@@ -29,6 +33,56 @@ struct TutorModelSettings: View {
     @State private var initialAssistant = ""
     @State private var initialNaming = ""
     @State private var initialBrief = ""
+    @State private var manualAssistant = false
+    @State private var modelListUnavailable = false
+    @State private var modelListIssue = ""
+    @State private var textIssue = ""
+    @State private var loadingModelList = false
+    @State private var checkingText = false
+    @State private var textCheck = TextCheck.unverified
+    @State private var textDraftRevision = UUID()
+
+    private struct TextProof: Equatable {
+        let model: String
+        let receiver: URL
+        let revision: UUID
+        // Session-only binding. Neither the key nor its digest is printed or persisted.
+        let keyDigest: Data
+
+        static func digest(_ key: String) -> Data { Data(SHA256.hash(data: Data(key.utf8))) }
+    }
+
+    private enum TextCheck: Equatable {
+        case unverified, passed(TextProof), notConfirmed
+    }
+
+    private struct SavedRelaySearch: Equatable {
+        let profileID: UUID
+        let receiver: URL
+        let model: String
+
+        init(_ profile: TutorProfile) {
+            profileID = profile.id
+            receiver = profile.base
+            model = profile.assistant
+        }
+
+        /// Identify the saved host and port without displaying a path or credentials.
+        var origin: String? {
+            guard var parts = URLComponents(url: receiver, resolvingAgainstBaseURL: false) else { return nil }
+            parts.path = ""
+            return parts.string
+        }
+    }
+
+    private var textIsVerified: Bool {
+        guard case .passed(let proof) = textCheck else { return false }
+        return contextCurrent && proof.revision == textDraftRevision && proof.model == assistantModel &&
+            (try? TutorProvider.endpoint(endpoint)) == proof.receiver
+    }
+
+    private var savedProfileChanged: Bool { openedProfileID != savedProfileID }
+    private var showsDraftSearch: Bool { edited || savedProfileChanged }
 
     private var edited: Bool {
         endpoint != originalAddress || !secret.isEmpty || selectedAssistant != initialAssistant ||
@@ -36,15 +90,24 @@ struct TutorModelSettings: View {
     }
 
     private var canSave: Bool {
-        provider == .custom && !admin && discovery == nil && webCheck == nil && !account.workspaceLocked && scope == currentScope &&
-        models.contains(selectedAssistant) && models.contains(namingModel)
+        provider == .custom && !admin && discovery == nil && webCheck == nil && contextCurrent && !savedProfileChanged &&
+        (models.contains(assistantModel) || (manualAssistant && textIsVerified)) &&
+        TutorProvider.validModel(assistantModel) &&
+        (namingModel == assistantModel || models.contains(namingModel))
     }
 
-    private var namingModel: String { selectedNaming.isEmpty ? selectedAssistant : selectedNaming }
+    private var assistantModel: String { selectedAssistant.tutorTrim }
+    private var namingModel: String { selectedNaming.isEmpty ? assistantModel : selectedNaming }
+    private var canReadModels: Bool {
+        !endpoint.tutorTrim.isEmpty && (!secret.isEmpty || (saved && endpoint == originalAddress))
+    }
 
     private var admin: Bool { account.isAdmin && account.inAccountWorkspace }
     private var currentScope: String {
         TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
+    }
+    private var contextCurrent: Bool {
+        !account.workspaceLocked && scope == currentScope && openedGeneration == account.generation
     }
 
     var body: some View {
@@ -52,18 +115,19 @@ struct TutorModelSettings: View {
             Form {
                 Section {
                     Button("撤回此空间的外部 AI 授权", role: .destructive) {
-                        guard currentScope == scope, !account.workspaceLocked else { return }
+                        guard contextCurrent else { return }
                         TutorPermissions.shared.revoke(scope)
-                    }.disabled(currentScope != scope || account.workspaceLocked)
+                    }.disabled(!contextCurrent)
                     Link("隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                 } footer: {
                     Text("撤回后停止新的发送，包括网页搜索与接口验证。已发送的数据无法收回；本机笔记不受影响。")
                 }
                 Section {
                     Picker("助教提供方", selection: Binding(get: { provider }, set: { next in
-                        guard !account.workspaceLocked, currentScope == scope else { return }
+                        guard contextCurrent else { return }
                         discovery?.cancel()
                         stopWebCheck()
+                        invalidateTextVerification()
                         provider = next
                         next.save(scope)
                         if next == .custom { loadCustomProfile() }
@@ -71,7 +135,7 @@ struct TutorModelSettings: View {
                     })) {
                         Text("Apple 本机模型").tag(TutorModelChoice.apple)
                         Text("自定义模型").tag(TutorModelChoice.custom)
-                    }.disabled(discovery != nil || currentScope != scope || account.workspaceLocked)
+                    }.disabled(discovery != nil || !contextCurrent)
                         .accessibilityIdentifier("tutor-provider")
                 } footer: {
                     if provider == .apple {
@@ -84,7 +148,7 @@ struct TutorModelSettings: View {
                         Toggle("按需查找公开资料", isOn: Binding(get: { appleWebEnabled }, set: { setWeb($0) }))
                             .accessibilityIdentifier("tutor-apple-web")
                         webStatus
-                        if appleWebEnabled { originalSwitch }
+                        if appleWebEnabled { originalSwitch() }
                     } footer: {
                         Text("默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。")
                     }
@@ -96,56 +160,12 @@ struct TutorModelSettings: View {
                         Toggle("按需查找公开资料", isOn: Binding(get: { managedWebEnabled }, set: { setWeb($0) }))
                             .accessibilityIdentifier("tutor-managed-web")
                         webStatus
-                        if managedWebEnabled { originalSwitch }
+                        if managedWebEnabled { originalSwitch() }
                     } footer: {
                         Text("默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。")
                     }
                 } else if provider == .custom {
-                    connection
-                    if !models.isEmpty {
-                        Section("选择模型") {
-                            modelPicker("助教模型", id: "assistant-model", selection: $selectedAssistant)
-                        }
-                        Section {
-                            DisclosureGroup("高级模型选项") {
-                                Picker("命名模型", selection: $selectedNaming) {
-                                    Text("使用助教模型").tag("")
-                                    ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
-                                }.pickerStyle(.navigationLink).accessibilityIdentifier("naming-model")
-                                Picker("简短纯文字提问", selection: $brief) {
-                                    Text("使用助教模型").tag("")
-                                    ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
-                                }.pickerStyle(.navigationLink)
-                                Button("检查助教模型能力") { probe() }
-                                    .disabled(discovery != nil || selectedAssistant.isEmpty)
-                                if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
-                                Text("检查只发三个测试样例，不发送笔记。接口可能计费。")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Section {
-                        Toggle("按需查找公开资料", isOn: Binding(get: { relayWebEnabled }, set: setWeb))
-                            .accessibilityIdentifier("tutor-relay-web")
-                        webStatus
-                        if relayWebEnabled && !edited { originalSwitch }
-                        if !saved || edited { Text("先保存模型设置，再开启网页搜索。").font(.footnote) }
-                    } footer: {
-                        Text("首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。")
-                    }.disabled(currentScope != scope || account.workspaceLocked)
-                    if !errorText.isEmpty {
-                        Text(errorText).foregroundStyle(.red).accessibilityIdentifier("model-error")
-                    }
-                    Section {
-                        if saved {
-                            Button("移除接口和密钥", role: .destructive) { removing = true }
-                        }
-                    } footer: {
-                        if edited && !canSave && discovery == nil {
-                            Text(LocalizedStringKey(models.isEmpty ? "填写接口和密钥，获取模型列表后再保存。" : "请选择助教模型。"))
-                        }
-                        Text("提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。")
-                    }
+                    customModelSections
                 }
             }
             .navigationTitle("AI 模型")
@@ -162,8 +182,13 @@ struct TutorModelSettings: View {
             }
             .confirmationDialog("移除当前空间的接口和密钥？", isPresented: $removing, titleVisibility: .visible) {
                 Button("移除", role: .destructive) {
-                    guard currentScope == scope, !admin else { return }
+                    guard contextCurrent, !admin else { return }
                     do {
+                        guard let profile = try TutorVault.read(scope), profile.id == openedProfileID,
+                              profile.base.absoluteString == originalAddress else {
+                            refreshWebConsent()
+                            return
+                        }
                         stopWebCheck()
                         try TutorVault.remove(scope)
                         TutorPermissions.shared.revoke(scope)
@@ -178,6 +203,7 @@ struct TutorModelSettings: View {
         .task {
             guard !account.workspaceLocked else { return }
             scope = currentScope
+            openedGeneration = account.generation
             provider = TutorModelChoice.read(scope)
             refreshWebConsent()
             loadCustomProfile()
@@ -187,23 +213,145 @@ struct TutorModelSettings: View {
             guard (change.object as? String) == scope, scope == currentScope else { return }
             discovery?.cancel()
             stopWebCheck()
-            webMessage = ""
+            invalidateTextVerification()
             refreshWebConsent()
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorRelayWeb.searchGrantChanged)) { change in
             if (change.object as? String) == scope { refreshWebConsent() }
         }
-        .onDisappear { discovery?.cancel(); stopWebCheck(); secret = "" }
+        .onReceive(NotificationCenter.default.publisher(for: TutorRelayWeb.changed)) { change in
+            guard (change.object as? String) == scope, contextCurrent else { return }
+            refreshWebConsent()
+            if case .passed(let proof) = textCheck,
+               (try? TextProof.digest(key())) != proof.keyDigest {
+                invalidateTextVerification()
+            }
+        }
+        .onDisappear { discovery?.cancel(); stopWebCheck(); invalidateTextVerification(); secret = "" }
         .onChange(of: account.workspaceLocked) { _, locked in if locked { discovery?.cancel(); stopWebCheck(); dismiss() } }
         .onChange(of: account.generation) { _, _ in discovery?.cancel(); stopWebCheck(); secret = ""; dismiss() }
         .onChange(of: currentScope) { _, _ in discovery?.cancel(); stopWebCheck(); secret = ""; dismiss() }
         .onChange(of: endpoint) { _, value in if value != verifiedAddress { stopWebCheck() } }
-        .onChange(of: selectedAssistant) { _, _ in stopWebCheck() }
+        .onChange(of: selectedAssistant) { before, after in
+            if before.tutorTrim != after.tutorTrim {
+                stopWebCheck()
+                invalidateTextVerification()
+            }
+        }
         .onChange(of: secret) { _, value in if !value.isEmpty { stopWebCheck() } }
     }
 
+    @ViewBuilder private var customModelSections: some View {
+        connection
+        if !models.isEmpty || manualAssistant {
+            Section {
+                if manualAssistant {
+                    TextField("助教模型 ID", text: $selectedAssistant)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("assistant-model-id")
+                    if !models.isEmpty {
+                        Button("从列表选择模型") {
+                            manualAssistant = false
+                            if !models.contains(selectedAssistant) {
+                                selectedAssistant = models.count == 1 ? models[0] : ""
+                            }
+                        }
+                    }
+                } else {
+                    modelPicker("助教模型", id: "assistant-model", selection: $selectedAssistant)
+                }
+                plainTextStatus
+            } header: {
+                Text("选择模型")
+            } footer: {
+                Text("模型列表并不代表模型已经回答过。验证只发送固定测试文字，不发送笔记。接口可能计费。")
+            }
+            .disabled(discovery != nil || webCheck != nil || !contextCurrent)
+        } else if modelListUnavailable {
+            Section {
+                Button("手动输入助教模型 ID") { manualAssistant = true }
+            }
+            .disabled(discovery != nil || webCheck != nil || !contextCurrent)
+        }
+        if !models.isEmpty {
+            Section {
+                DisclosureGroup("高级模型选项") {
+                    if !manualAssistant {
+                        Button("手动输入助教模型 ID") { manualAssistant = true }
+                            .disabled(discovery != nil || webCheck != nil)
+                    }
+                    Picker("命名模型", selection: $selectedNaming) {
+                        Text("使用助教模型").tag("")
+                        ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }.pickerStyle(.navigationLink).accessibilityIdentifier("naming-model")
+                    Picker("简短纯文字提问", selection: $brief) {
+                        Text("使用助教模型").tag("")
+                        ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }.pickerStyle(.navigationLink)
+                    Button("检查助教模型能力") { probe() }
+                        .disabled(discovery != nil || selectedAssistant.isEmpty)
+                    if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
+                    Text("检查只发三个测试样例，不发送笔记。接口可能计费。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(discovery != nil || webCheck != nil || !contextCurrent)
+        }
+        Section {
+            if showsDraftSearch || !saved {
+                Text("当前配置尚未验证网页搜索")
+                    .accessibilityIdentifier("tutor-search-draft-unverified")
+                Text(LocalizedStringKey(savedProfileChanged
+                    ? "暂时无法核对已保存配置。请关闭后重新打开。"
+                    : "先保存模型设置，再开启网页搜索。"))
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Toggle("按需查找公开资料", isOn: Binding(get: { savedRelaySearch != nil }, set: setWeb))
+                    .disabled(webCheck != nil || discovery != nil)
+                    .accessibilityIdentifier("tutor-relay-web")
+                if webCheck == nil {
+                    Text(LocalizedStringKey(savedRelaySearch == nil ? "网页搜索未开启" : "网页搜索已验证并开启"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                webStatus
+                if let savedRelaySearch { originalSwitch(for: savedRelaySearch) }
+            }
+        } footer: {
+            Text("首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。")
+        }.disabled(!contextCurrent)
+        if showsDraftSearch, let previous = savedRelaySearch {
+            Section("已保存配置的网页搜索仍开启") {
+                if let origin = previous.origin {
+                    Text(verbatim: origin).privacySensitive()
+                }
+                Text(verbatim: previous.model).privacySensitive()
+                Button("关闭已保存配置的网页搜索") { disableRelaySearch(previous) }
+                    .accessibilityIdentifier("tutor-saved-relay-disable")
+            }
+            .disabled(!contextCurrent)
+        }
+        if !errorText.isEmpty {
+            Text(errorText).foregroundStyle(.red).accessibilityIdentifier("model-error")
+        }
+        Section {
+            if saved && openedProfileID == savedProfileID {
+                Button("移除接口和密钥", role: .destructive) { removing = true }
+                    .disabled(!contextCurrent)
+            }
+        } footer: {
+            if edited && !canSave && discovery == nil {
+                if manualAssistant {
+                    Text("手动输入的模型需要先通过文字验证。")
+                } else {
+                    Text(LocalizedStringKey(models.isEmpty ? "填写接口和密钥，获取模型列表后再保存。" : "请选择助教模型。"))
+                }
+            }
+            Text("提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。")
+        }
+    }
+
     private func loadCustomProfile() {
-        guard provider == .custom, !loadedCustom, !admin, !account.workspaceLocked, scope == currentScope else { return }
+        guard provider == .custom, !loadedCustom, !admin, contextCurrent else { return }
         loadedCustom = true
         do {
             if let profile = try TutorVault.read(scope) {
@@ -214,7 +362,7 @@ struct TutorModelSettings: View {
                 models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
                 selectedAssistant = profile.assistant
                 selectedNaming = profile.naming
-                relayWebEnabled = TutorRelayWeb.ready(profile) && webPermit(profile.base) != nil
+                openedProfileID = profile.id
                 verifiedAddress = profile.base.absoluteString
                 initialAssistant = selectedAssistant
                 initialNaming = selectedNaming
@@ -230,10 +378,25 @@ struct TutorModelSettings: View {
         return TutorPermissions.relayWebReceiver(base)
     }
 
-    private var originalSwitch: some View {
-        Toggle("允许搜索服务使用本次问题原文", isOn: Binding(get: { shareOriginal }, set: { allowed in
-            guard currentScope == scope, !account.workspaceLocked, let receiver = settingsReceiver,
+    private func originalSwitch(for renderedRelay: SavedRelaySearch? = nil) -> some View {
+        let renderedScope = scope
+        let renderedGeneration = account.generation
+        return Toggle("允许搜索服务使用本次问题原文", isOn: Binding(get: { shareOriginal }, set: { allowed in
+            guard contextCurrent, let receiver = settingsReceiver,
                   TutorPermissions.shared.confirmedWeb(scope: scope, receiver: receiver) != nil else { return }
+            if let renderedRelay {
+                // Never apply the original-question choice to a newer profile at the same address.
+                guard provider == .custom, !admin, !showsDraftSearch, scope == renderedScope,
+                      account.generation == renderedGeneration, savedRelaySearch == renderedRelay,
+                      receiver == TutorPermissions.relayWebReceiver(renderedRelay.receiver),
+                      let profile = try? TutorVault.read(renderedScope), SavedRelaySearch(profile) == renderedRelay,
+                      TutorRelayWeb.ready(profile) else {
+                    refreshWebConsent()
+                    return
+                }
+            } else if provider == .custom && !admin {
+                return
+            }
             TutorPermissions.shared.setWeb(true, scope: scope, receiver: receiver, originalAuthorized: allowed)
             shareOriginal = allowed
         }))
@@ -259,16 +422,20 @@ struct TutorModelSettings: View {
             .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
             .accessibilityIdentifier("model-api-key")
             Button(action: discover) {
-                if discovery != nil { ProgressView() }
-                else { Label("获取模型列表", systemImage: "arrow.clockwise") }
+                Label("继续", systemImage: "arrow.right")
             }
-            .disabled(endpoint.tutorTrim.isEmpty || (secret.isEmpty && !(saved && endpoint == originalAddress)))
+            .disabled(!canReadModels)
             .accessibilityIdentifier("models-discover")
+            if loadingModelList {
+                ProgressView("正在获取模型列表")
+            } else if !modelListIssue.isEmpty {
+                Text(verbatim: modelListIssue).font(.footnote).foregroundStyle(.secondary)
+            }
         } header: {
             Text("OpenAI 兼容接口")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("填写 HTTPS 接口根地址或版本路径。获取模型列表时只发送密钥，不发送画板。")
+                Text("填写 HTTPS 接口根地址或版本路径。继续会获取模型列表，只发送密钥，不发送画板。")
                 if account.inAccountWorkspace {
                     Text("密钥仅保存在本机钥匙串，按账号隔离，不参与同步。")
                 } else {
@@ -276,7 +443,7 @@ struct TutorModelSettings: View {
                 }
             }
         }
-        .disabled(discovery != nil || account.workspaceLocked || currentScope != scope)
+        .disabled(discovery != nil || webCheck != nil || !contextCurrent || savedProfileChanged)
     }
 
     private func modelPicker(_ title: LocalizedStringKey, id: String, selection: Binding<String>) -> some View {
@@ -293,39 +460,142 @@ struct TutorModelSettings: View {
         brief = ""
         diagnostics = ""
         errorText = ""
+        manualAssistant = false
+        modelListUnavailable = false
+        modelListIssue = ""
+        invalidateTextVerification()
+    }
+
+    private func invalidateTextVerification() {
+        textDraftRevision = UUID()
+        textCheck = .unverified
+        textIssue = ""
     }
 
     private func key() throws -> String {
-        guard scope == currentScope, !account.workspaceLocked, !admin else { throw CloudFailure.identity }
+        guard contextCurrent, !admin else { throw CloudFailure.identity }
         if !secret.isEmpty { return try TutorProvider.credential(secret) }
-        guard saved, let profile = try TutorVault.read(scope), profile.base.absoluteString == endpoint
-        else { throw TutorError("请输入有效的 API 密钥。") }
+        guard saved, let profile = try TutorVault.read(scope), profile.id == openedProfileID,
+              profile.base.absoluteString == endpoint else { throw TutorError("请输入有效的 API 密钥。") }
         return profile.token
     }
 
     private func discover() {
-        guard discovery == nil else { return }
-        errorText = ""
+        guard discovery == nil, webCheck == nil, canReadModels, contextCurrent, !savedProfileChanged,
+              provider == .custom, !admin else { return }
+        let address = endpoint
+        let workspace = scope, generation = account.generation
+        let epoch = TutorPermissions.shared.epoch(workspace)
+        modelListIssue = ""
+        loadingModelList = true
         discovery = Task { @MainActor in
-            defer { discovery = nil }
+            defer { loadingModelList = false; discovery = nil }
             do {
-                let fetched = try await TutorProvider.discover(endpoint: endpoint, key: key())
                 try Task.checkCancellation()
-                guard currentScope == scope, !admin else { return }
+                guard contextCurrent, account.generation == generation, scope == workspace,
+                      provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
+                      endpoint == address else { return }
+                let token = try key()
+                let fetched = try await TutorProvider.discover(endpoint: address, key: token)
+                guard !Task.isCancelled, contextCurrent, scope == workspace, account.generation == generation,
+                      provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
+                      endpoint == address, (try? key()) == token else { return }
                 models = fetched
+                modelListUnavailable = false
+                manualAssistant = false
                 if !models.contains(selectedAssistant) { selectedAssistant = models.count == 1 ? models[0] : "" }
                 if !models.contains(selectedNaming) { selectedNaming = "" }
                 if !models.contains(brief) { brief = "" }
-            } catch is CancellationError {}
-            catch { errorText = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。") }
+            } catch {
+                guard !Task.isCancelled, contextCurrent, scope == workspace, account.generation == generation,
+                      provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
+                      endpoint == address else { return }
+                modelListUnavailable = true
+                modelListIssue = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。")
+            }
+        }
+    }
+
+    @ViewBuilder private var plainTextStatus: some View {
+        if TutorProvider.validModel(assistantModel) {
+            if checkingText {
+                ProgressView("正在验证普通文字回答")
+            } else {
+                Label {
+                    switch textCheck {
+                    case .unverified: Text("普通文字回答尚未验证")
+                    case .passed: Text(LocalizedStringKey(textIsVerified ? "本次已收到文字测试回复" : "普通文字回答尚未验证"))
+                    case .notConfirmed: Text("未能验证普通文字回答")
+                    }
+                } icon: {
+                    Image(systemName: textIsVerified ? "checkmark.circle" : "info.circle")
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("tutor-text-verification")
+                if !textIssue.isEmpty {
+                    Text(verbatim: textIssue).font(.footnote).foregroundStyle(.secondary)
+                }
+                Button(action: verifyText) {
+                    Text(LocalizedStringKey(textCheck == .unverified ? "验证普通文字回答" : "重新验证普通文字回答"))
+                }
+                .accessibilityIdentifier("tutor-text-verify")
+            }
+        }
+    }
+
+    private func verifyText() {
+        let model = assistantModel, address = endpoint
+        guard discovery == nil, webCheck == nil, canReadModels, TutorProvider.validModel(model),
+              contextCurrent, !savedProfileChanged, provider == .custom, !admin else { return }
+        let workspace = scope, generation = account.generation
+        let permissions = TutorPermissions.shared
+        let epoch = permissions.epoch(workspace), revision = TutorModelChoice.revision(workspace)
+        let draft = textDraftRevision
+        let validate: @MainActor () throws -> Void = {
+            try Task.checkCancellation()
+            guard scope == workspace, currentScope == workspace, account.generation == generation,
+                  !account.workspaceLocked, provider == .custom, !admin,
+                  TutorModelChoice.read(workspace) == .custom, TutorModelChoice.revision(workspace) == revision,
+                  permissions.epoch(workspace) == epoch, textDraftRevision == draft,
+                  endpoint == address, assistantModel == model
+            else { throw CloudFailure.identity }
+        }
+        textIssue = ""
+        textCheck = .unverified
+        checkingText = true
+        discovery = Task { @MainActor in
+            defer { checkingText = false; discovery = nil }
+            do {
+                try validate()
+                // Only fixed public text. Use production transport and its bounded compatibility handling.
+                let candidate = try TutorProfile(endpoint: address, key: key(), assistant: model, naming: model)
+                let validateRequest: @MainActor () throws -> Void = {
+                    try validate()
+                    guard try key() == candidate.token else { throw CloudFailure.identity }
+                }
+                let sample: TutorJSON = ["question": "Reply with only OK.", "language": "en", "offlineSourceFallback": true]
+                let reply = try await TutorProvider.respond(candidate, naming: false, body: sample,
+                                                             verify: validateRequest, update: { _ in })
+                try validateRequest()
+                guard reply.proposal == nil, reply.additionalReads.isEmpty, !reply.answer.tutorTrim.isEmpty else {
+                    textCheck = .notConfirmed
+                    return
+                }
+                textCheck = .passed(TextProof(model: model, receiver: candidate.base, revision: draft,
+                                             keyDigest: TextProof.digest(candidate.token)))
+            } catch {
+                guard (try? validate()) != nil else { return }
+                textCheck = .notConfirmed
+                if let error = error as? TutorError { textIssue = error.localizedDescription }
+            }
         }
     }
 
     private func probe() {
-        guard discovery == nil, !selectedAssistant.isEmpty else { return }
+        guard discovery == nil, webCheck == nil, TutorProvider.validModel(assistantModel) else { return }
         errorText = ""
         diagnostics = ""
-        let model = selectedAssistant
+        let model = assistantModel
         discovery = Task { @MainActor in
             defer { discovery = nil }
             do {
@@ -349,7 +619,7 @@ struct TutorModelSettings: View {
                 let labels = [String(localized: "流式回答"), String(localized: "看图"), String(localized: "工具调用")]
                 for (index, sample) in examples.enumerated() {
                     try Task.checkCancellation()
-                    guard scope == currentScope, model == selectedAssistant, !admin,
+                    guard scope == currentScope, model == assistantModel, !admin,
                           try key() == token, try TutorProvider.endpoint(endpoint) == url else { return }
                     var payload = sample
                     payload["model"] = model
@@ -367,7 +637,7 @@ struct TutorModelSettings: View {
                         default: ok = call?["name"] as? String == "ping"
                         }
                     } catch { try Task.checkCancellation() }
-                    guard scope == currentScope, model == selectedAssistant else { return }
+                    guard scope == currentScope, model == assistantModel else { return }
                     diagnostics += (diagnostics.isEmpty ? "" : "   ") + labels[index] + (ok ? " ✓" : " —")
                 }
             } catch is CancellationError {} catch { errorText = error.localizedDescription }
@@ -399,16 +669,34 @@ struct TutorModelSettings: View {
         appleWebEnabled = TutorRelayWeb.appleEnabled(scope) &&
             permissions.confirmedWeb(scope: scope, receiver: TutorPermissions.appleWebReceiver) != nil
         managedWebEnabled = permissions.confirmedWeb(scope: scope, receiver: TutorPermissions.managedWebReceiver) != nil
-        if let profile = try? TutorVault.read(scope) {
-            relayWebEnabled = TutorRelayWeb.ready(profile) && webPermit(profile.base) != nil
-        } else { relayWebEnabled = false }
+        let profile = contextCurrent ? (try? TutorVault.read(scope)) : nil
+        savedProfileID = profile?.id
+        savedRelaySearch = profile.flatMap {
+            TutorRelayWeb.ready($0) && webPermit($0.base) != nil ? SavedRelaySearch($0) : nil
+        }
         shareOriginal = settingsReceiver.flatMap { permissions.confirmedWeb(scope: scope, receiver: $0) }?.originalAuthorized == true
     }
 
+    private func disableRelaySearch(_ expected: SavedRelaySearch) {
+        guard contextCurrent, provider == .custom, !admin,
+              let profile = try? TutorVault.read(scope), SavedRelaySearch(profile) == expected,
+              TutorRelayWeb.ready(profile), webPermit(expected.receiver) != nil else {
+            refreshWebConsent()
+            return
+        }
+        stopWebCheck()
+        TutorPermissions.shared.setWeb(false, scope: scope, receiver: TutorPermissions.relayWebReceiver(expected.receiver))
+        refreshWebConsent()
+    }
+
     private func setWeb(_ enabled: Bool) {
-        guard currentScope == scope, !account.workspaceLocked else { return }
+        guard contextCurrent else { return }
         let personal = provider == .custom && !admin
-        if personal && (!saved || edited) {
+        if personal && !enabled {
+            if let savedRelaySearch { disableRelaySearch(savedRelaySearch) }
+            return
+        }
+        if personal && (!saved || showsDraftSearch || discovery != nil) {
             webMessage = String(localized: "先保存模型设置，再开启网页搜索。")
             return
         }
@@ -422,7 +710,8 @@ struct TutorModelSettings: View {
             return
         }
         let profile = personal ? (try? TutorVault.read(scope)) : nil
-        guard !personal || (profile != nil && profile?.base.absoluteString == endpoint && profile?.assistant == selectedAssistant) else { return }
+        guard !personal || (profile?.id == openedProfileID && profile?.base.absoluteString == endpoint &&
+                            profile?.assistant == assistantModel) else { return }
         let workspace = scope, generation = account.generation, id = UUID(), choice = provider
         let epoch = permissions.epoch(scope), revision = permissions.webRevision(scope: scope, receiver: receiver)
         let choiceRevision = TutorModelChoice.revision(scope)
@@ -460,7 +749,7 @@ struct TutorModelSettings: View {
                 permissions.setWeb(true, scope: workspace, receiver: receiver, afterVerification: true)
                 if choice == .apple { TutorRelayWeb.setAppleEnabled(true, scope: workspace) }
                 refreshWebConsent()
-                webMessage = String(localized: "已确认能够搜索网页。")
+                if !personal { webMessage = String(localized: "已确认能够搜索网页。") }
             } catch {
                 guard (try? validate()) != nil else { return }
                 switch error {
@@ -480,10 +769,22 @@ struct TutorModelSettings: View {
             guard canSave else { return }
             let token = try key()
             let previous = try TutorVault.read(scope)
+            guard previous?.id == openedProfileID else {
+                invalidateTextVerification()
+                refreshWebConsent()
+                return
+            }
             let base = try TutorProvider.endpoint(endpoint)
+            if manualAssistant && !models.contains(assistantModel) {
+                guard textIsVerified, case .passed(let proof) = textCheck, proof.receiver == base,
+                      proof.keyDigest == TextProof.digest(token) else {
+                    invalidateTextVerification()
+                    return
+                }
+            }
             let id = previous?.base == base && previous?.token == token &&
-                previous?.assistant == selectedAssistant && (previous?.briefModel ?? "") == brief ? previous?.id : nil
-            var profile = try TutorProfile(endpoint: endpoint, key: token, assistant: selectedAssistant,
+                previous?.assistant == assistantModel && (previous?.briefModel ?? "") == brief ? previous?.id : nil
+            var profile = try TutorProfile(endpoint: endpoint, key: token, assistant: assistantModel,
                                            naming: namingModel, id: id ?? UUID())
             if !brief.isEmpty && models.contains(brief) { profile.briefModel = brief }
             let cached: TutorRelayWeb.Verification = id != nil ? (previous?.searchAccess?.verification ?? .unverified) : .unverified
@@ -491,10 +792,11 @@ struct TutorModelSettings: View {
             let canSearch = id != nil && previous.map(TutorRelayWeb.ready) == true && webPermit(base) != nil
             profile.searchAccess = .init(enabled: canSearch, verification: cached, revision: id != nil ? previous?.searchAccess?.revision : UUID())
             try TutorVault.save(profile, scope: scope)
-            relayWebEnabled = canSearch
+            openedProfileID = profile.id
             // The normalized endpoint is the same saved origin and does not invalidate its own probe.
             endpoint = base.absoluteString
             originalAddress = endpoint
+            selectedAssistant = profile.assistant
             initialAssistant = selectedAssistant
             initialNaming = selectedNaming
             initialBrief = brief
