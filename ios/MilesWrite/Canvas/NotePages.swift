@@ -233,16 +233,21 @@ struct NoteRenderer {
     // Both paths intentionally use the same UIKit renderer for visual fidelity.
     func writePDF(to url: URL) throws {
         try Task.checkCancellation()
-        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { drawPDF($0, cancellable: true) }
+        var invalidInk = false
+        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { context in
+            drawPDF(context, cancellable: true, onInvalidInk: { invalidInk = true })
+        }
         try Task.checkCancellation()
+        // The share caller owns a protected staging file and discards it on error.
+        if invalidInk { throw DocumentError.invalid }
     }
 
-    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false) {
+    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false, onInvalidInk: () -> Void = {}) {
         for i in pages.sheets.indices {
             if cancellable && Task.isCancelled { break }
             autoreleasepool {
                 output.beginPage()
-                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2)
+                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2, onInvalidInk: onInvalidInk)
             }
         }
     }
@@ -268,7 +273,8 @@ struct NoteRenderer {
         }
     }
 
-    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false) {
+    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false,
+                      onInvalidInk: () -> Void = {}) {
         let rect = pages.frame(i)
         g.saveGState()
         defer { g.restoreGState() }
@@ -290,17 +296,6 @@ struct NoteRenderer {
             if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
                 for leaf in PDFPageStrip(item).visible(in: box) {
                     guard let page = pdf.page(at: leaf.index) else { continue }
-                    if reading, item.pageInk?[leaf.index] != nil {
-                        var single = item
-                        single.page = leaf.index
-                        single.mode = "single"
-                        let size = CGSize(width: min(1536, leaf.rect.width * raster),
-                                          height: min(1536, leaf.rect.height * raster))
-                        if let marked = Documents.preview(single, maxSize: size, cachedPDF: pdf) {
-                            marked.draw(in: leaf.rect)
-                            continue
-                        }
-                    }
                     let natural = Documents.pageSize(page)
                     g.saveGState()
                     g.clip(to: leaf.rect)
@@ -309,6 +304,22 @@ struct NoteRenderer {
                               y: -leaf.rect.height / max(0.01, natural.height))
                     page.draw(with: .cropBox, to: g)
                     g.restoreGState()
+                    // The PDF page does not contain MilesWrite's stored PencilKit
+                    // layer. Draw the vector source first (its text stays searchable)
+                    // and composite only ink belonging to this visible attachment leaf.
+                    if let data = item.pageInk?[leaf.index] {
+                        guard let saved = try? PKDrawing(data: data) else { onInvalidInk(); continue }
+                        let local = saved.bounds.intersection(CGRect(origin: .zero, size: natural))
+                        if !local.isNull, !local.isEmpty, natural.width > 0, natural.height > 0 {
+                            let sx = leaf.rect.width / natural.width, sy = leaf.rect.height / natural.height
+                            let dest = CGRect(x: leaf.rect.minX + local.minX * sx, y: leaf.rect.minY + local.minY * sy,
+                                              width: local.width * sx, height: local.height * sy)
+                            let density = min(raster * max(sx, sy), 2048 / max(local.width, local.height))
+                            if density.isFinite, density > 0 {
+                                traits.performAsCurrent { saved.image(from: local, scale: density).draw(in: dest) }
+                            }
+                        }
+                    }
                 }
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
