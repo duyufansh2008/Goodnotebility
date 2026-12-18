@@ -93,8 +93,49 @@ struct ReleaseNoticeFeed: Sendable {
     }
     struct Row: Codable, Identifiable, Sendable {
         let number: Int, title: String
+        var mergeSHA: String? = nil // Older, already verified caches have no per-row SHA.
         var id: Int { number }
+        // Repositories often append automation markers to a human title. Omit
+        // only these exact trailing tokens from the list; details retain the title.
+        var displayTitle: String {
+            var name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            while let marker = [" [skip ci]", " [skip ipa]"].first(where: { name.hasSuffix($0) }) {
+                name.removeLast(marker.count)
+                name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return name.isEmpty ? title : name
+        }
     }
+    struct Detail: Sendable {
+        let title: String, author: String?, mergedAt: Date, summary: String, shortened: Bool, files: Int?
+    }
+
+    /// A detail request cannot add membership to a comparison. Its caller must already
+    /// have a row from a pinned, complete main comparison. Build all URLs locally.
+    func detail(for row: Row) async throws -> Detail {
+        struct Payload: Decodable {
+            struct User: Decodable { let login: String }
+            let number: Int, title: String, state: String, merged: Bool, merged_at: Date, merge_commit_sha: String
+            let base: Pull.Base, user: User?, body: String?, changed_files: Int?
+        }
+        guard row.number > 0 else { throw Failure.incomplete }
+        let page = try await get("/pulls/\(row.number)", Self.json)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let pr = try decoder.decode(Payload.self, from: page.data)
+        guard pr.number == row.number, !pr.title.isEmpty, pr.state == "closed", pr.merged,
+              pr.base.ref == "main", pr.base.repo.full_name.lowercased() == Self.repository.lowercased(),
+              Self.isSHA(pr.merge_commit_sha), row.mergeSHA.map({ $0 == pr.merge_commit_sha }) ?? true
+        else { throw Failure.incomplete }
+        let body = (pr.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only display plain text. No remote Markdown images, inline links or HTML.
+        let excerpt = body.prefix(8_000)
+        let login = pr.user?.login.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Detail(title: String(pr.title.prefix(512)), author: login.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) },
+                      mergedAt: pr.merged_at, summary: String(excerpt), shortened: excerpt.endIndex != body.endIndex,
+                      files: pr.changed_files.flatMap { $0 >= 0 ? $0 : nil })
+    }
+
     enum Relation: String, Codable { case identical, ahead, behind, diverged }
     struct MainGap: Codable {
         let source: String, head: String, relation: Relation, rows: [Row], verifiedAt: Date
@@ -102,7 +143,7 @@ struct ReleaseNoticeFeed: Sendable {
             source == installed && ReleaseNoticeFeed.isSHA(source) && ReleaseNoticeFeed.isSHA(head)
                 && (source == head) == (relation == .identical)
                 && rows.count <= 800 && Set(rows.map(\.number)).count == rows.count
-                && rows.allSatisfy { $0.number > 0 && !$0.title.isEmpty && $0.title.count <= 200 }
+                && rows.allSatisfy { $0.number > 0 && !$0.title.isEmpty && $0.title.count <= 200 && ($0.mergeSHA.map(ReleaseNoticeFeed.isSHA) ?? true) }
                 && ((relation != .identical && relation != .behind) || rows.isEmpty)
         }
     }
@@ -233,7 +274,7 @@ struct ReleaseNoticeFeed: Sendable {
         let pulls = try await mergedPulls()
         return pulls.compactMap { (pr: Pull) -> Row? in
             guard let sha = pr.merge_commit_sha, targets.contains(sha), !mainOnly || pr.base.ref == "main" else { return nil }
-            return Row(number: pr.number, title: String(pr.title.prefix(200)))
+            return Row(number: pr.number, title: String(pr.title.prefix(200)), mergeSHA: sha)
         }.sorted { $0.number > $1.number }
     }
     private func mergedPulls() async throws -> [Pull] {

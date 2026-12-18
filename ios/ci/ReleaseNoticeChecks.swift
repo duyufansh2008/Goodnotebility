@@ -207,3 +207,30 @@ do {
     try await damaged.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
     fatalError("malformed response was accepted as authoritative")
 } catch ReleaseNoticeFeed.Failure.incomplete {}
+
+
+// Detail is secondary to a verified list: require the same repository, base, number
+// and (when present) merge-result SHA. Inert text only; missing author/body are valid.
+let detailRow = ReleaseNoticeFeed.Row(number: 7, title: "A verified title", mergeSHA: target)
+precondition(ReleaseNoticeFeed.Row(number: 7, title: "保留中间 [skip ci] 标记 [skip ci] [skip ipa]").displayTitle == "保留中间 [skip ci] 标记")
+let detailPath = "/pulls/7"
+func detailPage(number: Int = 7, state: String = "closed", merged: Bool = true,
+                branch: String = "main", repo: String = ReleaseNoticeFeed.repository,
+                sha: String = target, body: String? = nil, files: Int = 3) throws -> Page {
+    var value = pull(number, sha, merged, base: branch, repository: repo)
+    value["state"] = state; value["merged"] = merged; value["user"] = NSNull()
+    value["changed_files"] = files; value["body"] = body
+    return try page(value)
+}
+let long = String(repeating: "笔", count: 8_001)
+let longDetail = try await feed([detailPath: detailPage(body: long)]).detail(for: detailRow)
+precondition(longDetail.summary.count == 8_000 && longDetail.shortened && longDetail.files == 3 && longDetail.author == nil)
+let oldRow = ReleaseNoticeFeed.Row(number: 7, title: "Legacy verified row")
+let oldDetail = try await feed([detailPath: detailPage(files: -1)]).detail(for: oldRow)
+precondition(oldDetail.summary.isEmpty && !oldDetail.shortened && oldDetail.files == nil)
+let invalidDetailPages = try [detailPage(number: 8), detailPage(state: "open"), detailPage(merged: false), detailPage(branch: "release"),
+                    detailPage(repo: "someone/else"), detailPage(sha: direct)]
+for invalid in invalidDetailPages {
+    await mustFail { _ = try await feed([detailPath: invalid]).detail(for: detailRow); return 0 }
+}
+print("PASS: validated PR details, strict merge membership, bounded inert text and legacy verified list")
