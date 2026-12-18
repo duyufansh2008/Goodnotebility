@@ -1,0 +1,52 @@
+name: Temporary exact Swift 6 source and modules probe
+on:
+  push:
+    branches: ['ci/apple-sdk-check/swift6-modules-5189a36731ad92f04b2b353895b6d6afbd686b61']
+permissions:
+  contents: read
+jobs:
+  modules:
+    if: github.event.created && !github.event.deleted
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      EXPECTED_SOURCE: '5189a36731ad92f04b2b353895b6d6afbd686b61'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify frozen draft source and allowlisted probe files
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$EXPECTED_SOURCE"
+          [[ "$GITHUB_REF" == "refs/heads/ci/apple-sdk-check/swift6-modules-$expected" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$expected" ]]
+          [[ "$(git diff --name-status "$expected" HEAD)" == $'A\t.github/workflows/ios-swift6-module-probe.yml\nA\tios/ci/swift6_module_probe.py' ]]
+          [[ "$(git ls-remote --exit-code origin refs/pull/154/head)" == "$expected"$'\trefs/pull/154/head' ]]
+          cp ios/ci/swift6_module_probe.py "$RUNNER_TEMP/gnb-swift6-module-probe.py"
+          git checkout --detach "$expected"
+          [[ "$(git rev-parse HEAD)" == "$expected" ]]
+          printf 'Reviewed App and XCTest source SHA: %s\n' "$expected"
+      - name: Typecheck Swift 6 targets and emit scratch modules only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE" ]]
+          export MODULE_PROBE_REPORT="$RUNNER_TEMP/gnb-swift6-module-diagnostics"
+          mkdir -p "$MODULE_PROBE_REPORT"
+          python3 "$RUNNER_TEMP/gnb-swift6-module-probe.py"
+      - name: Upload module-only compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: swift6-module-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gnb-swift6-module-diagnostics/source.txt
+            ${{ runner.temp }}/gnb-swift6-module-diagnostics/*.log
+          if-no-files-found: warn
+          retention-days: 7
