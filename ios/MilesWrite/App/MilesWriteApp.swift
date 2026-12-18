@@ -530,6 +530,9 @@ struct WritingDesk: View {
     var body: some View {
         deskWithDialogs
             .onChange(of: phase) { _, next in
+                if board.typingOnCanvas {
+                    board.recordQATextTap(next == .active ? "scene-active" : (next == .background ? "scene-background" : "scene-inactive"))
+                }
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
                     if account.usesApple { Task { await account.validateAppleCredential() } }
@@ -562,7 +565,11 @@ struct WritingDesk: View {
                 if open { board.openSelected = false; openBlock() }
             }
             .onChange(of: board.textPoint) { _, point in
-                if let point { beginText(at: point); board.textPoint = nil }
+                if let point {
+                    board.recordQATextTap("point-delivered")
+                    beginText(at: point)
+                    board.textPoint = nil
+                }
             }
             .onChange(of: board.ask) { _, go in
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
