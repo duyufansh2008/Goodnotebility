@@ -1,0 +1,183 @@
+name: iPad split XCTest pilot
+# A benchmark lane, not a release/PR/main check. No arbitrary ref or command input.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+    steps:
+      - name: Refuse anything except a current manual main checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == duyufansh2008/Goodnotebility && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: plan
+        run: |
+          python3 ios/ci/test_shards.py plan --mode full > "$RUNNER_TEMP/plan.json"
+          python3 ios/ci/split_pilot.py matrix "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  static:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native resource parity and test plan inventory without a Mac
+        run: |
+          node ios/ci/icons.mjs --check
+          node ios/ci/journal.mjs --check
+          node ios/ci/tutor.mjs --check
+          python3 ios/ci/check-test-plans.py
+          python3 ios/ci/test_split_pilot.py
+
+  products:
+    needs: plan
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    outputs:
+      id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.products_sha256 }}
+      simulator: ${{ steps.build.outputs.simulator }}
+      attempt: ${{ steps.build.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Optionally restore verified public package archive
+        uses: ./.github/actions/ios-package-archive-cache
+        with:
+          phase: restore
+      - name: Build simulator tests once and bind the payload digest
+        id: build
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/split-build.XXXXXXXX")
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          python3 ios/ci/split_pilot.py simulator >> "$GITHUB_OUTPUT"
+          python3 ios/ci/sim_products.py build --sha "$GITHUB_SHA" --artifact "$work/products"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Optionally save verified public package archive
+        uses: ./.github/actions/ios-package-archive-cache
+        with:
+          phase: save
+      - id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: split-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.build.outputs.work }}/products/products.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  shard:
+    needs: [plan, products]
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      SHARD: ${{ matrix.id }}
+      TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require this exact attempt's product and plan
+        id: setup
+        env:
+          PRODUCT_ID: ${{ needs.products.outputs.id }}
+          PRODUCT_ATTEMPT: ${{ needs.products.outputs.attempt }}
+          PLAN_ATTEMPT: ${{ needs.plan.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCT_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" == "$PRODUCT_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == "$PLAN_ATTEMPT" ]]
+          work=$(mktemp -d "$RUNNER_TEMP/split-shard.XXXXXXXX")
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          python3 ios/ci/test_shards.py plan --mode full > "$work/plan.json"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.products.outputs.id }}
+          merge-multiple: true
+          path: ${{ steps.setup.outputs.work }}/products
+      - name: Run only this shard on a fresh iPad and attest its results
+        env:
+          WORK: ${{ steps.setup.outputs.work }}
+          PRODUCT_SHA256: ${{ needs.products.outputs.sha256 }}
+          SIM_SPEC: ${{ needs.products.outputs.simulator }}
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 ios/ci/split_pilot.py run "$WORK"
+      - name: Remove this shard's temporary simulator
+        if: always() && steps.setup.outputs.work != ''
+        env:
+          WORK: ${{ steps.setup.outputs.work }}
+        run: python3 ios/ci/split_pilot.py cleanup "$WORK"
+      - name: Keep concise test diagnostics on a failed shard
+        if: failure() && steps.setup.outputs.work != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: split-failure-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+          path: |
+            ${{ steps.setup.outputs.work }}/test.log
+            ${{ steps.setup.outputs.work }}/summary.json
+          if-no-files-found: warn
+          retention-days: 1
+      - name: Save checked receipt only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: split-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+          path: ${{ steps.setup.outputs.work }}/receipts/${{ matrix.id }}.json
+          if-no-files-found: error
+          retention-days: 3
+
+  verdict:
+    if: always()
+    needs: [plan, static, products, shard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reject a skipped, failed or cancelled prerequisite
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e 'keys == ["plan","products","shard","static"] and all(.[]; .result == "success")' <<< "$RESULTS" >/dev/null
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: split-receipt-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/split-receipts
+      - name: Require every expected shard at this SHA and attempt
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/split-verdict.XXXXXXXX")
+          python3 ios/ci/test_shards.py plan --mode full > "$work/plan.json"
+          python3 ios/ci/split_pilot.py collect "$work/plan.json" "$RUNNER_TEMP/split-receipts" "$work/checked"
+          python3 ios/ci/test_shards.py verify --plan "$work/plan.json" --receipts "$work/checked"
+          echo "Split pilot: full offline shard evidence verified for $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT. Not release proof." >> "$GITHUB_STEP_SUMMARY"
