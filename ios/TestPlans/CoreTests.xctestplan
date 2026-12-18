@@ -1,0 +1,28 @@
+{
+  "configurations": [
+    {
+      "id": "48D52F7C-E2B7-4DCF-8299-6286EC5FB4C0",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "AD749641845AD9281327D8F7",
+        "name": "MilesWriteTests"
+      },
+      "parallelizable": true,
+      "selectedTests": [
+        "InkModelTests/testHoverCursorCapsLeadAndRejectsTurns()",
+        "InkModelTests/testIncrementalCorrectionDedupAndContactWinding()",
+        "InkModelTests/testWebReferenceCommittedInk()",
+        "InkModelTests/testWebShapesAndWindingCue()",
+        "TutorStudioTests/testGraphPreservesFunctionAndRegeneratesGeometry()"
+      ]
+    }
+  ],
+  "version": 1
+}
