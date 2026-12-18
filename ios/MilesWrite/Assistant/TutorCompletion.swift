@@ -1,5 +1,12 @@
 import Foundation
 
+typealias TutorJSON = [String: Any]
+
+struct TutorError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = NSLocalizedString(message, comment: "") }
+}
+
 /// Same immutable catalog used by the managed service. Never interpolate caller-supplied
 /// language tags, student text, document excerpts or tool results into system instructions.
 enum TutorPrompts {
@@ -22,7 +29,7 @@ enum TutorPrompts {
     }
 
     static func text(_ key: String, language: String? = nil) throws -> String {
-        let locale = language.flatMap { ["en", "zh-Hans", "zh-Hant"].contains($0) ? $0 : nil } ?? Tutor.language
+        let locale = language.flatMap { ["en", "zh-Hans", "zh-Hant"].contains($0) ? $0 : nil } ?? preferred(Locale.preferredLanguages)
         guard let value = catalog?[key]?[locale], !value.isEmpty else { throw TutorError() }
         return value
     }
@@ -61,13 +68,11 @@ enum TutorPrompts {
 enum TutorCompatibility: Error { case tools, streaming }
 
 // Normalize streamed Chat Completions to the same validated proposal path as JSON.
-struct TutorCompletion {
-    private static let contract: TutorJSON = {
-        guard let url = Bundle.main.url(forResource: "TutorTools", withExtension: "json"),
-              let bytes = try? Data(contentsOf: url),
-              let data = try? JSONSerialization.jsonObject(with: bytes) as? TutorJSON else { return [:] }
-        return data
-    }()
+struct TutorCompletion: Sendable {
+    // A cached [String: Any] would share a non-Sendable object graph. Keep the
+    // original immutable bytes and materialize a local schema only for tool requests.
+    private static let contract: Data? = Bundle.main.url(forResource: "TutorTools", withExtension: "json")
+        .flatMap { try? Data(contentsOf: $0) }
     static func guidance(_ body: TutorJSON) throws -> String {
         let intent = body["intent"] as? String ?? "auto"
         var keys = ["native.core"]
@@ -93,7 +98,9 @@ struct TutorCompletion {
     }
 
     static func tools(for body: TutorJSON) throws -> [TutorJSON] {
-        guard var definitions = contract["tools"] as? [TutorJSON], !definitions.isEmpty else { throw TutorError() }
+        guard let bytes = contract,
+              let contract = try JSONSerialization.jsonObject(with: bytes) as? TutorJSON,
+              var definitions = contract["tools"] as? [TutorJSON], !definitions.isEmpty else { throw TutorError() }
         let native = body["nativeTutor"] as? Int == 2
         let intent = body["intent"] as? String ?? "auto"
         if native {
@@ -132,7 +139,7 @@ struct TutorCompletion {
         }.map { try TutorPrompts.localizedTool($0, language: body["language"] as? String) }
     }
 
-    private struct Call {
+    private struct Call: Sendable {
         var id: String?
         var name = ""
         var arguments = ""
@@ -141,48 +148,76 @@ struct TutorCompletion {
     private var calls = [Int: Call]()
     private var argumentBytes = 0
     private(set) var answer = ""
+    private var answerUnits = 0
     private var reason: String?
     private var nextUpdate: TimeInterval = 0
     private(set) var done = false
 
-    private mutating func append(_ fragments: [TutorJSON]) throws {
+    // JSONSerialization is deliberately confined to decoding one flexible relay
+    // frame. Only immutable Swift values enter the per-request accumulator.
+    private struct ToolFragment: Sendable {
+        let index: Int
+        let id: String?
+        let name: String?
+        let arguments: String?
+    }
+
+    private enum Frame: Sendable {
+        case ignored, done
+        case delta(String, [ToolFragment], finish: String?)
+
+        static func decode(_ line: Data) throws -> Self {
+            guard let source = String(data: line, encoding: .utf8) else { throw TutorError() }
+            guard source.hasPrefix("data:") else { return .ignored }
+            let data = source.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            if data.isEmpty { return .ignored }
+            if data == "[DONE]" { return .done }
+            guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? TutorJSON,
+                  event["error"] == nil else { throw TutorError("回答已中断") }
+            guard let choices = event["choices"] as? [TutorJSON] else {
+                if event["usage"] != nil { return .ignored }
+                throw TutorError()
+            }
+            guard let choice = choices.first else { return .ignored }
+            guard (choice["index"] as? Int ?? 0) == 0 else { throw TutorError() }
+            let delta = choice["delta"] as? TutorJSON
+            let raw = delta?["tool_calls"] as? [TutorJSON] ?? []
+            let fragments = raw.map { item in
+                let function = item["function"] as? TutorJSON
+                return ToolFragment(index: item["index"] as? Int ?? (raw.count == 1 ? 0 : -1),
+                                    id: item["id"] as? String, name: function?["name"] as? String,
+                                    arguments: function?["arguments"] as? String)
+            }
+            return .delta(delta?["content"] as? String ?? "", fragments, finish: choice["finish_reason"] as? String)
+        }
+    }
+
+    private mutating func append(_ fragments: [ToolFragment]) throws {
         for fragment in fragments {
-            let index = fragment["index"] as? Int ?? (fragments.count == 1 ? 0 : -1)
+            let index = fragment.index
             guard (0..<Self.maxCalls).contains(index) else { throw TutorError() }
             var call = calls[index] ?? Call()
-            if let id = fragment["id"] as? String, !id.isEmpty {
+            if let id = fragment.id, !id.isEmpty {
                 guard call.id == nil || call.id == id else { throw TutorError() }
                 call.id = id
             }
-            let function = fragment["function"] as? TutorJSON
-            if let name = function?["name"] as? String, name != call.name { call.name += name }
-            if let args = function?["arguments"] as? String {
+            if let name = fragment.name, name != call.name { call.name += name }
+            if let args = fragment.arguments {
+                guard args.utf8.count <= 262_144 - argumentBytes else { throw TutorError("接口返回的内容过大。") }
                 argumentBytes += args.utf8.count
                 call.arguments += args
             }
-            guard call.name.utf8.count <= 32, argumentBytes <= 262_144 else { throw TutorError("接口返回的内容过大。") }
+            guard call.name.utf8.count <= 32 else { throw TutorError("接口返回的内容过大。") }
             calls[index] = call
         }
     }
 
-    mutating func feed(_ line: Data) throws -> String? {
-        guard !done, let source = String(data: line, encoding: .utf8) else { throw TutorError() }
-        guard source.hasPrefix("data:") else { return nil }
-        let data = String(source.dropFirst(5)).tutorTrim
-        if data.isEmpty { return nil }
-        if data == "[DONE]" { done = true; return nil }
-        guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? TutorJSON,
-              event["error"] == nil else { throw TutorError("回答已中断") }
-        guard let choices = event["choices"] as? [TutorJSON] else {
-            if event["usage"] != nil { return nil }
-            throw TutorError()
-        }
-        guard let choice = choices.first else { return nil }
-        guard (choice["index"] as? Int ?? 0) == 0 else { throw TutorError() }
-        let finish = choice["finish_reason"] as? String
-        let delta = choice["delta"] as? TutorJSON ?? [:]
-        let part = delta["content"] as? String ?? ""
-        let fragments = delta["tool_calls"] as? [TutorJSON] ?? []
+    mutating func feed(_ line: Data, now: TimeInterval? = nil) throws -> String? {
+        try Task.checkCancellation()
+        guard !done else { throw TutorError() }
+        let frame = try Frame.decode(line)
+        if case .done = frame { done = true; return nil }
+        guard case let .delta(part, fragments, finish) = frame else { return nil }
         if let reason {
             // A trailing usage/empty stop frame must never repeat or extend the answer.
             guard part.isEmpty, fragments.isEmpty, finish == nil || finish == reason else { throw TutorError() }
@@ -191,15 +226,18 @@ struct TutorCompletion {
         if let finish, !finish.isEmpty { reason = finish }
         try append(fragments)
         guard !part.isEmpty else { return nil }
+        let units = part.utf16.count
+        guard units <= 64_000 - answerUnits else { throw TutorError("接口返回的内容过大。") }
+        answerUnits += units
         answer += part
-        guard answer.utf16.count <= 64_000 else { throw TutorError("接口返回的内容过大。") }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = now ?? ProcessInfo.processInfo.systemUptime
         guard now >= nextUpdate else { return nil }
         nextUpdate = now + 0.08
         return answer
     }
 
     func finish() throws -> Data {
+        try Task.checkCancellation()
         guard done || reason != nil else { throw TutorError("连接已中断，请重试") }
         guard reason == nil || reason == "stop" || reason == "tool_calls" else { throw TutorError("回答已中断") }
         var message: TutorJSON = ["content": answer]
