@@ -19,3 +19,18 @@ python3 ios/ci/sim_products.py test --sha "$sha" --artifact "$RUNNER_TEMP/downlo
 * The CLI prints `products_sha256` and writes that step output under Actions. The consumer checks the digest before reading the tar and extracts into a new private temporary directory for each invocation. Pass selectors as repeated `--only` / `--skip` arguments, not shell-generated commands. The runner checks that the destination is an available iPad and preserves serial XCTest logging.
 * Only reviewed, same-run simulator products from a trusted repository checkout may be executed. A digest is for integrity, not authorization. Publish just `products.tar`, not DerivedData, logs, checkouts, source caches, keychains or credentials. The current bundle allowlist and target checks intentionally fail if the product topology changes: update the contract and fixtures, do not broadly archive the checkout.
 * Test without Xcode: `python3 ios/ci/test_sim_products.py`. Fixtures cover relocation, executable modes, symlinks, selectors, pins, digest, toolchain and path rejection. These do not prove real package resolution, bundle loading or Apple runtime behavior; verify these on the pinned Mac before treating the split as production test evidence.
+
+### 双层并行：仅手动 Core 对照试验
+
+手动 main 试点的 `parallel_core` 默认关闭。外层最多同时使用两台 Mac；
+勾选后，仅 Core 组使用 Xcode 的两个 XCTest 工作进程。它们按类在模拟器副本上分配测试，
+不是把五个方法同时并发执行：四个属于 InkModelTests，一个属于 TutorStudioTests。
+本机必须有两个逻辑核心，使用固定的 Xcode 27.1，并且其帮助列表必须包含两个并行选项。
+仅限一次性 Mac；自托管池只有在整个虚拟机确实会在每项作业后销毁时，才可由管理员
+设置仓库变量 `MILES_DISPOSABLE_XCODE_27=true`。不要为反复使用的 Mac 设置它。
+
+测试方法、产物摘要、提交、重试及门槛不变。串行组仍核对原始日志；并行 Core
+从同一个 xcresult 核对汇总与逐方法记录，遇到重复、缺失、跳过或陌生格式均不通过。
+启动失败不会重跑成“通过”，也不会影响默认串行路线。计时样本与串行调度分开。
+复制模拟器的开销可能比这五个方法的运行时间还长；尚未实测，不能推断有提速。
+参考：[Apple 关于类分配和模拟器副本的说明](https://developer.apple.com/documentation/xcode-release-notes/xcode-10-release-notes)。

@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import patch
 
 import split_pilot as pilot
+import sim_products
+import test_shards
 
 BASE = {"mode": "full", "matrix": {"include": [{"id": "core"}, {"id": "ui"}]},
         "shards": {"core": {"only": ["MilesWriteTests/BoardTests"], "skip": []},
@@ -123,11 +125,24 @@ class PilotTests(unittest.TestCase):
                         self.assertEqual(command[2:5], ["test", "--sha", plan["commit"]])
                         self.assertEqual(command[command.index("--digest") + 1], "1" * 64)
                         self.assertEqual(command[command.index("--result") + 2:], pilot.helpers(plan, shard))
-                        for case in part["expected"]:
+                        for case in ([] if shard == "core" else part["expected"]):
                             bundle, klass, method = case.split("/")
                             kwargs["stdout"].write(f"Test Case '-[{bundle}.{klass} {method}]' passed (0.1 seconds).\n")
                         simulated.append("test")
-                    elif command[:4] == ["xcrun", "xcresulttool", "get", "test-results"]:
+                    elif command[:5] == ["xcrun", "xcresulttool", "get", "test-results", "tests"]:
+                        self.assertEqual(shard, "core")
+                        suites = {}
+                        for case in part["expected"]:
+                            bundle, klass, method = case.split("/")
+                            suites.setdefault(klass, []).append(dict(nodeType="Test Case", name=method + "()",
+                                nodeIdentifier=klass + "/" + method + "()", result="Passed"))
+                        children = [dict(nodeType="Test Suite", name=k, result="Passed", children=v)
+                                    for k, v in suites.items()]
+                        target = dict(nodeType="Unit test bundle", name=bundle, result="Passed", children=children)
+                        json.dump({"testNodes": [dict(nodeType="Test Plan", name="MilesWrite", result="Passed",
+                                                     children=[target])]}, kwargs["stdout"])
+                        simulated.append("tree")
+                    elif command[:5] == ["xcrun", "xcresulttool", "get", "test-results", "summary"]:
                         json.dump(dict(result="Passed", failedTests=0, skippedTests=0,
                                        passedTests=len(part["expected"])), kwargs["stdout"])
                         simulated.append("summary")
@@ -135,10 +150,11 @@ class PilotTests(unittest.TestCase):
                         return actual_run(command, **kwargs)
                     return subprocess.CompletedProcess(command, 0)
 
-                with patch.dict(os.environ, SHARD=shard), patch.object(subprocess, "run", side_effect=fake), \
+                with patch.dict(os.environ, SHARD=shard, MILES_PARALLEL_CORE=str(shard == "core").lower()), \
+                        patch.object(subprocess, "run", side_effect=fake), \
                         patch.object(subprocess, "check_output", return_value="01234567-1234-1234-1234-0123456789AB"):
                     pilot.run(scratch)
-                self.assertEqual(simulated, ["test", "summary"])
+                self.assertEqual(simulated, ["test", "summary"] + (["tree"] if shard == "core" else []))
                 with patch.object(subprocess, "run") as cleanup_call:
                     pilot.cleanup(scratch)
                     self.assertEqual([c.args[0][2] for c in cleanup_call.call_args_list], ["shutdown", "delete"])
@@ -151,6 +167,38 @@ class PilotTests(unittest.TestCase):
             verified = json.loads(subprocess.check_output([*base, "verify", "--plan", root / "plan.json",
                                                           "--receipts", root / "checked"]))
             self.assertEqual(verified["distinctPasses"], sum(len(p["expected"]) for p in plan["shards"].values()))
+
+    def test_parallel_evidence_never_accepts_a_retry_or_a_different_case(self):
+        plan = test_shards.checkout_plan("full")
+        ids = plan["shards"]["core"]["expected"]
+        self.assertEqual(set(ids), sim_products.PARALLEL_CORE)
+        self.assertEqual({s.split("/")[1] for s in ids}, {"InkModelTests", "TutorStudioTests"})
+
+        def node(kind, name, **kwargs):
+            return dict(nodeType=kind, name=name, result="Passed", **kwargs)
+        suites = {}
+        for case in ids:
+            _, suite, method = case.split("/")
+            suites.setdefault(suite, []).append(node("Test Case", method + "()", nodeIdentifier=suite + "/" + method + "()"))
+        def tree(bundle, groups):
+            return {"testNodes": [node("Test Plan", "MilesWrite", children=[
+                node("Unit test bundle", bundle, children=[
+                    node("Test Suite", s, children=ls) for s, ls in groups.items()])])]}
+        summary = dict(result="Passed", failedTests=0, skippedTests=0, passedTests=len(ids))
+        self.assertEqual(test_shards.core_receipt(plan, "core", tree("MilesWriteTests", suites), summary),
+                         test_shards.expected_receipt(plan, "core"))
+        case = suites["InkModelTests"][0]
+        for bundle, change in [("MilesWriteUITests", [case]), ("MilesWriteTests", []),
+                               ("MilesWriteTests", [case, case]),
+                               ("MilesWriteTests", [{**case, "result": "Skipped"}]),
+                               ("MilesWriteTests", [{**case, "nodeIdentifier": "Other/testCase()"}]),
+                               ("MilesWriteTests", [{**case, "children": [node("Repetition", "1")]}])]:
+            altered = {**suites, "InkModelTests": [*change, *suites["InkModelTests"][1:]]}
+            with self.subTest(bundle=bundle, change=change), self.assertRaises(ValueError):
+                test_shards.core_receipt(plan, "core", tree(bundle, altered), summary)
+        for shard, totals in [("ui", summary), ("core", {**summary, "failedTests": 1})]:
+            with self.assertRaises(ValueError):
+                test_shards.core_receipt(plan, shard, tree("MilesWriteTests", suites), totals)
 
     def test_manual_workflow_dependency_graph(self):
         # Inspect the checked-in job headers without a runtime YAML dependency.
