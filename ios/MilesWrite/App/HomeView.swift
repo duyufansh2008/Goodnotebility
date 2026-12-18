@@ -699,7 +699,22 @@ private struct PersonalShelf: View {
         get { navigation.filter(in: navigationScope) }
         nonmutating set { navigation.select(newValue, in: navigationScope) }
     }
-    @State private var removing: Notebook?
+    private struct RemovalContext: Equatable {
+        let scope: ShelfNavigation.Scope
+        let directory: URL
+    }
+    private struct RemovalRequest {
+        let context: RemovalContext
+        let item: Notebook
+    }
+    private struct RemovedShelfRoute: Identifiable {
+        let context: RemovalContext
+        let id = UUID()
+    }
+
+    @State private var removing: RemovalRequest?
+    @State private var removedShelf: RemovedShelfRoute?
+    @State private var restoreFailure: String?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
@@ -738,6 +753,17 @@ private struct PersonalShelf: View {
                             questionButton
                             if !inventory.categories.isEmpty { filters(inventory) }
                         }
+                        if let context = removalContext,
+                           library.books.contains(where: { $0.archived && $0.directory == context.directory }) {
+                            Button {
+                                removedShelf = RemovedShelfRoute(context: context)
+                            } label: {
+                                Label(settingText("最近移除"), systemImage: "archivebox")
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .foregroundStyle(accent)
+                            .accessibilityIdentifier("library-recently-removed")
+                        }
                         shelf(visible: inventory.visible, categories: inventory.categories, compact: width <= 570,
                               singleColumn: width < 320 || typeSize.isAccessibilitySize)
                     }
@@ -760,14 +786,24 @@ private struct PersonalShelf: View {
                 self.filter = nil
             }
         }
-        .alert("删除画板？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { item in
-            Button("删除画板", role: .destructive) {
+        .onChange(of: removalContext) { _, _ in
+            clearRemovalPresentation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            clearRemovalPresentation()
+        }
+        .sheet(item: $removedShelf, onDismiss: { restoreFailure = nil }) { route in
+            removedNotebooks(route)
+        }
+        .alert("移除", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { request in
+            Button("移除", role: .destructive) {
+                guard let item = currentRemovalItem(request.item, in: request.context, archived: false) else { return }
                 do { try remove(item) } catch { failure = error.localizedDescription }
             }
             Button("取消", role: .cancel) {}
-        } message: { item in
-            Text(verbatim: item.name + "\n" + String(localized: "可在设置的「最近移除」中恢复。不会删除云端副本。"))
+        } message: { request in
+            Text(verbatim: request.item.name + "\n" + settingText("可以在「最近移除」中恢复。"))
         }
         .alert("重命名画板", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { item in
@@ -790,6 +826,74 @@ private struct PersonalShelf: View {
         .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
+    }
+
+    private var removalContext: RemovalContext? {
+        guard shelfPhase == .active, library.workspaceIsReadable,
+              UIApplication.shared.isProtectedDataAvailable, let navigationScope else { return nil }
+        return RemovalContext(scope: navigationScope, directory: library.current.directory)
+    }
+
+    private func clearRemovalPresentation() {
+        removing = nil
+        removedShelf = nil
+        restoreFailure = nil
+    }
+
+    private func currentRemovalItem(_ shown: Notebook, in context: RemovalContext, archived: Bool) -> Notebook? {
+        guard removalContext == context, shown.directory == context.directory else { return nil }
+        return library.books.first {
+            $0.id == shown.id && $0.filename == shown.filename && $0.directory == context.directory && $0.archived == archived
+        }
+    }
+
+    private func removedNotebooks(_ route: RemovedShelfRoute) -> some View {
+        // Never render a replacement workspace into a previously opened sheet.
+        let archived = removalContext == route.context
+            ? library.books.filter { $0.archived && $0.directory == route.context.directory } : []
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return NavigationStack {
+            List(archived) { item in
+                Button {
+                    restoreRemoved(item, in: route)
+                } label: {
+                    layout {
+                        Text(verbatim: item.name).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("恢复").foregroundStyle(accent)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("恢复")
+                .accessibilityValue(Text(verbatim: item.name))
+                .accessibilityIdentifier("library-restore-\(item.id)")
+            }
+            .navigationTitle(settingText("最近移除"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { removedShelf = nil }
+                        .accessibilityIdentifier("library-recovery-close")
+                }
+            }
+            .alert("Goodnotebility", isPresented: Binding(get: { restoreFailure != nil }, set: { if !$0 { restoreFailure = nil } })) {
+                Button("好") { restoreFailure = nil }
+            } message: { Text(restoreFailure ?? "") }
+        }
+    }
+
+    private func restoreRemoved(_ shown: Notebook, in route: RemovedShelfRoute) {
+        guard removedShelf?.id == route.id,
+              let item = currentRemovalItem(shown, in: route.context, archived: true) else { return }
+        do {
+            // Restore the shelf entry in one transaction, without entering the
+            // editor, changing the filter or granting any access.
+            try library.restoreToShelf(item)
+            removedShelf = nil
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
+            }
+        } catch { restoreFailure = error.localizedDescription }
     }
 
     private func shelfHeading(compact: Bool) -> some View {
@@ -952,8 +1056,13 @@ private struct PersonalShelf: View {
                 Button("移出分类", systemImage: "folder.badge.minus") { assign(item, nil) }
             }
             Divider()
-            Button("删除画板", systemImage: "trash", role: .destructive) { removing = item }
-                .accessibilityIdentifier("library-delete-\(item.id)")
+            Button("移除", systemImage: "archivebox", role: .destructive) {
+                guard let context = removalContext,
+                      let active = currentRemovalItem(item, in: context, archived: false) else { return }
+                removing = RemovalRequest(context: context, item: active)
+            }
+            .disabled(removalContext == nil)
+            .accessibilityIdentifier("library-delete-\(item.id)")
         } label: {
             Image(systemName: "ellipsis").font(.headline).foregroundStyle(muted)
                 .frame(width: 44, height: 44).contentShape(Rectangle())

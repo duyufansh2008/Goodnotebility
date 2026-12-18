@@ -841,12 +841,13 @@ final class Library: ObservableObject {
         try JSONEncoder().encode(next).write(to: index, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
-    private func persist(_ next: [Notebook]) throws {
+    private func persist(_ next: [Notebook], preservingCurrent: Bool = false) throws {
         guard !locked, let active = next.first(where: { !$0.archived }),
-              next.allSatisfy({ $0.directory == directory }) else { throw CocoaError(.fileWriteUnknown) }
+              next.allSatisfy({ $0.directory == directory }),
+              !preservingCurrent || active == current else { throw CocoaError(.fileWriteUnknown) }
         try Self.write(next, to: directory)
         books = next
-        current = active
+        if !preservingCurrent { current = active }
     }
 
     @discardableResult
@@ -1029,6 +1030,26 @@ final class Library: ObservableObject {
         if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
         try persist(next)
         if !item.archived { NotebookShortcutAccess.shared.retire(item.id, workspace: workspace) }
+    }
+
+    /// Restoring to the shelf is not opening the notebook. The persisted first
+    /// active item also selects the editor on the next cold launch.
+    func restoreToShelf(_ item: Notebook) throws {
+        guard !locked, item.archived, item.directory == directory,
+              let index = books.firstIndex(of: item),
+              let activeIndex = books.firstIndex(where: { !$0.archived }),
+              books[activeIndex] == current else { throw CocoaError(.fileReadNoPermission) }
+        var next = books
+        var restored = next[index]
+        restored.archived = false
+        if index < activeIndex {
+            next.remove(at: index)
+            // Removing an earlier entry moved current one slot up.
+            next.insert(restored, at: activeIndex)
+        } else {
+            next[index] = restored
+        }
+        try persist(next, preservingCurrent: true)
     }
 
     var categories: [String] {
