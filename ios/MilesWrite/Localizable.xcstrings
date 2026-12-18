@@ -630,6 +630,23 @@
         }
       }
     },
+    "无法确认可拆分此加密 PDF。你仍可保留整份讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This encrypted PDF’s page permissions couldn’t be verified. You can still keep the whole handout."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認能否拆分這份加密 PDF。你仍可保留整份講義。"
+          }
+        }
+      }
+    },
     "未能完成操作": {
       "extractionState": "manual",
       "localizations": {

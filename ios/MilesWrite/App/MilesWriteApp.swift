@@ -502,6 +502,8 @@ struct WritingDesk: View {
             } message: { choice in
                 if choice.allowsPDFPageInsertion {
                     Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
+                } else if choice.pdfPageInsertion == .unverifiedForEncryptedDocument {
+                    Text("无法确认可拆分此加密 PDF。你仍可保留整份讲义。")
                 } else {
                     Text("此 PDF 不能拆页，但可以保留整份讲义。")
                 }

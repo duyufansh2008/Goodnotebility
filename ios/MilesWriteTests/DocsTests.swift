@@ -1299,17 +1299,85 @@ extension DocsTests {
         """, options: .ignoreUnknownCharacters))
         let choice = try Documents.pdfForPlacement(named: "Assembly restricted.pdf", data: bytes)
         let document = try Documents.extractionPDF(choice.block.data)
+        recordNativePDFPermissions(document, label: "copy allowed, assembly denied")
+        XCTAssertTrue(document.isEncrypted)
         XCTAssertTrue(document.allowsCopying)
-        XCTAssertFalse(document.allowsDocumentAssembly)
         XCTAssertEqual(document.pageCount, 2)
         XCTAssertTrue(document.page(at: 0)?.string?.contains("Page 1") == true)
         XCTAssertTrue(document.page(at: 1)?.string?.contains("Page 2") == true)
+        XCTAssertEqual(choice.pdfPageInsertion, .unverifiedForEncryptedDocument)
         XCTAssertFalse(choice.allowsPDFPageInsertion)
         XCTAssertEqual(choice.block.data, bytes)
         XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
         XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
             XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
         }
+    }
+
+    @MainActor
+    func testFullyAuthorizedEncryptedPDFCanSplitAndLockedPDFIsRejected() throws {
+        // Companion AES-128 fixture: the current user is allowed to copy and assemble.
+        let bytes = try XCTUnwrap(Data(base64Encoded: """
+        JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCgoyIDAgb2Jq
+        Cjw8L1R5cGUvUGFnZXMvQ291bnQgMi9LaWRzWzQgMCBSIDcgMCBSXT4+CmVuZG9iagoKMyAwIG9iago8PC9Gb250PDwv
+        aGVsdiA1IDAgUj4+Pj4KZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgMTAwIDE1MF0vUm90
+        YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s2IDAgUl0+PgplbmRvYmoKCjUgMCBvYmoK
+        PDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhL0VuY29kaW5nL1dpbkFuc2lFbmNvZGlu
+        Zz4+CmVuZG9iagoKNiAwIG9iago8PC9MZW5ndGggOTYvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnpznS+2kFM/
+        KvfFTOEprFXanT4CeEVqqXMWbCjkSroUP3XWaKQeDg4nvPCW1aWyx4jOUN+RwZZAGBKtxhFzQ825fOO0Gy9/3t9kestd
+        Cn+wD4EZEfmDbNVFUeQZ11gowgplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFsw
+        IDAgMTAwIDE1MF0vUm90YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s4IDAgUl0+Pgpl
+        bmRvYmoKCjggMCBvYmoKPDwvTGVuZ3RoIDk2L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQqadkUkT73t3WNPVLZn
+        8mHFguWkt2RN4UndJS9M2zZgtwkFu8GcCM1XweI/dbbpytzCa4HMkyDhwPl4CyIIbGfBlZ8dMkhQiYqzl+jmtkTOVvhH
+        crobNV3qCsOnKHPjF7sKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDkKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAw
+        MDE2IDAwMDAwIG4gCjAwMDAwMDAwNjIgMDAwMDAgbiAKMDAwMDAwMDEyMCAwMDAwMCBuIAowMDAwMDAwMTYxIDAwMDAw
+        IG4gCjAwMDAwMDAyNjggMDAwMDAgbiAKMDAwMDAwMDM1NyAwMDAwMCBuIAowMDAwMDAwNTIxIDAwMDAwIG4gCjAwMDAw
+        MDA2MjggMDAwMDAgbiAKCnRyYWlsZXIKPDwvU2l6ZSA5L1Jvb3QgMSAwIFIvSURbPEMyQURDMjkzQzNBMTFDQzNCRkMz
+        QjVDMkIwQzNBOUMzPihcMjAyXDAyNF9gQXwweFwwMzFwXDMyMVwxNzcyTHJ5KV0vRW5jcnlwdDw8L0ZpbHRlci9TdGFu
+        ZGFyZC9SIDQvViA0L0xlbmd0aCAxMjgvUCAtNC9FbmNyeXB0TWV0YWRhdGEgdHJ1ZS9TdG1GL1N0ZENGL1N0ckYvU3Rk
+        Q0YvQ0Y8PC9TdGRDRjw8L0F1dGhFdmVudC9Eb2NPcGVuL0NGTS9BRVNWMi9MZW5ndGggMTY+Pj4+L088NDhGMjE5N0Ey
+        RUExRkVDODMxOUI1ODZBNkQ2QjIxQzA4RTY4NjVENzcxMEJDMDdBNDhBQkRBMzFFRjgxRUNBQz4vVTw2REIwN0YwNzU2
+        MTRENzk0NDhGRUY4NDgyMDQ1NzgwMDI4QkY0RTVFNEU3NThBNDE2NDAwNEU1NkZGRkEwMTA4Pj4+Pj4Kc3RhcnR4cmVm
+        Cjc5MgolJUVPRgo=
+        """, options: .ignoreUnknownCharacters))
+        let document = try Documents.extractionPDF(bytes)
+        recordNativePDFPermissions(document, label: "copy and assembly allowed")
+        XCTAssertTrue(document.isEncrypted)
+        XCTAssertTrue(document.allowsCopying)
+        let choice = try Documents.pdfForPlacement(named: "Assembly allowed.pdf", data: bytes)
+        XCTAssertTrue(choice.allowsPDFPageInsertion)
+        let pages = try NotePages.splitPDF(choice.block)
+        XCTAssertEqual(pages.count, 2)
+        for (index, page) in pages.enumerated() {
+            let leaf = try Documents.document(page.data)
+            XCTAssertEqual(leaf.pageCount, 1)
+            XCTAssertTrue(leaf.page(at: 0)?.string?.contains("Page \(index + 1)") == true)
+        }
+
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextUserPassword as String: "synthetic-open-password",
+            kCGPDFContextOwnerPassword as String: "synthetic-owner-password"
+        ]
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 150)
+        let locked = UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData {
+            $0.beginPage()
+            $0.beginPage()
+        }
+        let lockedDocument = try XCTUnwrap(PDFDocument(data: locked))
+        recordNativePDFPermissions(lockedDocument, label: "locked")
+        XCTAssertTrue(lockedDocument.isLocked)
+        XCTAssertThrowsError(try Documents.pdfForPlacement(named: "Locked.pdf", data: locked)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdf)
+        }
+    }
+
+    private func recordNativePDFPermissions(_ document: PDFDocument, label: String) {
+        let quartz = document.documentRef
+        let permissionBits = quartz.map { String($0.accessPermissions.rawValue) } ?? "unavailable"
+        print("PDF permission fixture [\(label)] encrypted=\(document.isEncrypted), locked=\(document.isLocked), "
+              + "grant=\(document.permissionsStatus.rawValue), toolkitCopy=\(document.allowsCopying), "
+              + "toolkitAssembly=\(document.allowsDocumentAssembly), coreBits=\(permissionBits)")
     }
 
     @MainActor
