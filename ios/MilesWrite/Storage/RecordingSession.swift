@@ -233,10 +233,6 @@ final class RecordingSession: ObservableObject {
     }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
-    var currentRow: Recording.Cue? {
-        let position = displayElapsed
-        return note?.transcript.last { $0.time <= position }
-    }
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner

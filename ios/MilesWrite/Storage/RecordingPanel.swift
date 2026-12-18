@@ -121,6 +121,45 @@ struct RecordingPanel: View {
     }
 }
 
+/// Scoped to one presented reader; never sorts, copies cue payloads, or persists an index.
+@MainActor
+final class RecordingCueLookup {
+    private var snapshot: [Recording.Cue] = []
+    private var ordered = false
+
+    func reset() {
+        snapshot = []
+        ordered = false
+    }
+
+    func row(in rows: [Recording.Cue], at time: Double) -> Recording.Cue? {
+        // Short lists are cheaper to scan. Do not retain an oversized, unvalidated import.
+        guard (64...100_000).contains(rows.count) else {
+            if !snapshot.isEmpty { reset() }
+            return rows.last { $0.time <= time }
+        }
+        // Both buffers are alive during this comparison. Holding the old Array value
+        // guarantees copy-on-write on edits; no pointer escapes either closure.
+        let unchanged = rows.count == snapshot.count && rows.withUnsafeBufferPointer { current in
+            snapshot.withUnsafeBufferPointer { $0.baseAddress == current.baseAddress }
+        }
+        if !unchanged {
+            snapshot = rows
+            ordered = rows[0].time.isFinite && rows.indices.dropFirst().allSatisfy {
+                rows[$0].time.isFinite && rows[$0 - 1].time <= rows[$0].time
+            }
+        }
+        guard ordered else { return rows.last { $0.time <= time } }
+        if let last = rows.last, last.time <= time { return last }
+        var low = 0, high = rows.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if rows[middle].time <= time { low = middle + 1 } else { high = middle }
+        }
+        return low == 0 ? nil : rows[low - 1]
+    }
+}
+
 private struct RecordingDocument: View {
     @ObservedObject var voice: RecordingSession
     @ObservedObject var account: CloudAccount
@@ -131,6 +170,7 @@ private struct RecordingDocument: View {
     @State private var name = ""
     @State private var query = ""
     @State private var matches: [Recording.Cue] = []
+    @State private var cueLookup = RecordingCueLookup()
     @FocusState private var searching: Bool
     @State private var follow = true
     @State private var replace = false
@@ -160,7 +200,8 @@ private struct RecordingDocument: View {
                 }
             }
         }
-        .onChange(of: voice.tab) { _, _ in query = ""; follow = !searching }
+        .onChange(of: voice.tab) { _, _ in cueLookup.reset(); query = ""; follow = !searching }
+        .onChange(of: voice.itemID) { _, _ in cueLookup.reset() }
         .onChange(of: searching) { _, focused in
             if focused { follow = false }
         }
@@ -189,7 +230,7 @@ private struct RecordingDocument: View {
         } message: {
             Text("录音名称最多 120 个字符")
         }
-        .onDisappear { if !voice.expanded { clean() } }
+        .onDisappear { cueLookup.reset(); if !voice.expanded { clean() } }
     }
 
     private func contents(_ note: Recording?, at position: Double) -> some View {
@@ -362,7 +403,7 @@ private struct RecordingDocument: View {
     private func transcript(_ rows: [Recording.Cue], at position: Double) -> some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = term.isEmpty ? rows : matches
-        let active = rows.last { $0.time <= position }?.id
+        let active = cueLookup.row(in: rows, at: position)?.id
         let target = follow && term.isEmpty ? active : nil
         return ScrollViewReader { proxy in
             ScrollView {
@@ -501,6 +542,7 @@ private struct InkReplay: View {
     @State private var strokes: [(Double, PKStroke)] = []
     @State private var preview: UIImage?
     @State private var end = -1
+    @State private var cueLookup = RecordingCueLookup()
 
     var body: some View {
         NavigationStack {
@@ -511,7 +553,9 @@ private struct InkReplay: View {
                 } else {
                     ContentUnavailableView("当前时段暂无笔迹", systemImage: "pencil.line")
                 }
-                if let row = voice.currentRow { Text(row.display).font(.body).lineLimit(4) }
+                if let row = cueLookup.row(in: voice.note?.transcript ?? [], at: voice.displayElapsed) {
+                    Text(row.display).font(.body).lineLimit(4)
+                }
                 Slider(value: Binding(get: { voice.displayElapsed }, set: { voice.seek($0) }), in: 0...note.duration)
                     .accessibilityLabel("播放进度").accessibilityValue(Recording.clock(voice.displayElapsed))
                 HStack(spacing: 12) {
@@ -532,6 +576,7 @@ private struct InkReplay: View {
             render()
         }
         .onChange(of: voice.displayElapsed) { _, _ in render() }
+        .onDisappear { cueLookup.reset() }
     }
     private func render() {
         var lo = 0, hi = strokes.count
