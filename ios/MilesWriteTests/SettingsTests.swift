@@ -616,6 +616,65 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testRecentWidgetReusesOnlyUnchangedProtectedPublication() throws {
+        let access = StudyAccess()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows = ["科学", "Chemistry", "歷史", "Fourth"].map { StudyAccess.Item(id: UUID(), title: $0) }
+        var reloads = 0
+        func publish(_ books: [StudyAccess.Item], _ workspace: String = "local", reuse: Bool = true) {
+            access.publishRecent(books, enabled: true, workspace: workspace, file: file,
+                                 allowReuse: reuse) { reloads += 1 }
+        }
+        publish(rows, reuse: false)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        try XCTSkipUnless(attributes[.protectionKey] as? FileProtectionType == .complete ||
+                          attributes[.protectionKey] as? String == FileProtectionType.complete.rawValue,
+                          "The test volume must support complete file protection")
+        let unchanged = try Data(contentsOf: file)
+        publish(Array(rows.prefix(3)) + [StudyAccess.Item(id: UUID(), title: "Changed fourth")])
+        XCTAssertEqual(reloads, 1)
+        XCTAssertEqual(try Data(contentsOf: file), unchanged)
+        publish(rows, "another-workspace")
+        XCTAssertEqual(reloads, 2)
+        publish(rows, "another-workspace", reuse: false) // initial delivery from another scene
+        XCTAssertEqual(reloads, 3)
+        publish([rows[1], rows[0], rows[2]], "another-workspace")
+        XCTAssertEqual(reloads, 4)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)),
+                       [rows[1], rows[0], rows[2]])
+    }
+
+    @MainActor
+    func testRecentWidgetRepairsMissingOrCorruptFileAndAlwaysRevokes() throws {
+        let access = StudyAccess()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows = [StudyAccess.Item(id: UUID(), title: "Test notebook")]
+        var reloads = 0
+        func publish(_ list: [StudyAccess.Item], enabled: Bool = true) {
+            access.publishRecent(list, enabled: enabled, workspace: "local", file: file,
+                                 allowReuse: true) { reloads += 1 }
+        }
+        publish(rows)
+        let first = try Data(contentsOf: file)
+        try Data(repeating: 0x20, count: first.count).write(to: file, options: [.atomic, .completeFileProtection])
+        publish(rows)
+        XCTAssertEqual(reloads, 2)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)), rows)
+        try FileManager.default.removeItem(at: file)
+        publish(rows)
+        XCTAssertEqual(reloads, 3)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        publish(rows, enabled: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        publish(rows)
+        publish([]) // workspace lock or an empty authorized shelf
+        XCTAssertEqual(reloads, 6)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor
     func testStudyRequestsWaitForSaveAndDispatchInOrderExactlyOnce() throws {
         let access = StudyAccess()
         access.send(.create("Revision"))
