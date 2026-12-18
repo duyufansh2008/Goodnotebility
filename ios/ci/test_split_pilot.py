@@ -200,6 +200,124 @@ class PilotTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 test_shards.core_receipt(plan, shard, tree("MilesWriteTests", suites), totals)
 
+    def test_prewarm_uses_only_owned_device_and_waits_before_tests(self):
+        uid = "01234567-1234-1234-1234-0123456789AB"
+        spec = dict(runtime="rt", type="iPad", build="test")
+        repo = "duyufansh2008/Goodnotebility"
+        env = dict(SHARD="ui", GITHUB_RUN_ID="23", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="f"*40, PRODUCT_SHA256="0"*64,
+                   SIM_SPEC=json.dumps(spec), MILES_PREWARM_SIMULATOR="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY=repo, RUNNER_ENVIRONMENT="github-hosted",
+                   GITHUB_WORKFLOW_REF=repo+"/.github/workflows/ios-split-pilot.yml@refs/heads/main")
+        with patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            (work / "plan.json").write_text(json.dumps(BASE))
+            marker = work / "owned-device"
+            calls = []
+            inventory = {"devices": {"rt": [dict(udid=uid, name=pilot.owned_name(work), isAvailable=True,
+                                                 deviceTypeIdentifier=spec["type"])]}}
+            def fake_output(cmd, **kw):
+                calls.append(cmd)
+                if cmd[2] == "create":
+                    self.assertEqual(cmd[3:], [pilot.owned_name(work), spec["type"], spec["runtime"]])
+                    return uid
+                self.assertEqual(cmd[2:], ["list", "devices", "--json"])
+                return json.dumps(inventory)
+            def fake_run(cmd, **kw):
+                calls.append(cmd)
+                if cmd[:2] == ["xcrun", "simctl"]:
+                    self.assertEqual(cmd[3].upper(), uid)
+                    if cmd[2] == "boot":
+                        self.assertEqual(marker.read_text(), uid)  # cleanup survives a failed boot/download
+                    if cmd[2] in ("boot", "bootstatus"):
+                        self.assertTrue(kw["check"])
+                        self.assertGreater(kw["timeout"], 0)
+                elif cmd[1].endswith("/sim_products.py"):
+                    self.assertEqual(cmd[2], "test")
+                    self.assertEqual(cmd[cmd.index("--device")+1], uid)
+                elif cmd[1] != "xcresulttool" and not cmd[1].endswith("/test_shards.py"):
+                    self.fail(f"unexpected subprocess {cmd}")
+                return subprocess.CompletedProcess(cmd, 0)
+            with patch.object(pilot, "check_runtime") as rt, patch.object(subprocess, "run", side_effect=fake_run), \
+                    patch.object(subprocess, "check_output", side_effect=fake_output):
+                pilot.prewarm(work)
+                self.assertEqual([c[2] for c in calls], ["create", "boot"])
+                with self.assertRaises(ValueError):
+                    pilot.prewarm(work)
+                pilot.run(work)
+                pilot.cleanup(work)
+                actions = [c[2] if c[:2] == ["xcrun","simctl"] else c[1].split("/")[-1] for c in calls]
+                self.assertEqual(actions, ["create","boot","list","bootstatus","sim_products.py",
+                                           "xcresulttool","test_shards.py","list","shutdown","delete"])
+                self.assertEqual(rt.call_count, 2)
+                self.assertFalse(marker.exists())
+
+    def test_prewarm_rejects_foreign_stale_or_unsafe_lease(self):
+        uid = "FEDCBA98-1234-1234-1234-0123456789AB"
+        env = dict(GITHUB_RUN_ID="9", GITHUB_RUN_ATTEMPT="1", SHARD="ink", MILES_PREWARM_SIMULATOR="true")
+        with patch.dict(os.environ, env), tempfile.TemporaryDirectory() as td:
+            work=Path(td)
+            marker=work / "owned-device"
+            with self.assertRaises(ValueError):
+                pilot.checked_lease(work)
+            marker.write_text(uid)
+            dev = dict(udid=uid, name=pilot.owned_name(work), isAvailable=True, deviceTypeIdentifier="ipad")
+            spec = dict(runtime="rt", type="ipad", build="test")
+            for devices in ([], [dev, dev], [{**dev, "name":"other-owner"}], [{**dev, "udid":"other"}]):
+                with patch.object(subprocess, "check_output", return_value=json.dumps({"devices":{"rt": devices}})), \
+                        patch.object(subprocess, "run") as run:
+                    with self.assertRaises(ValueError):
+                        pilot.cleanup(work)
+                    run.assert_not_called()
+            for runtime, change in [("old", {}), ("rt", {"isAvailable": False}), ("rt", {"deviceTypeIdentifier":"other"})]:
+                with patch.object(subprocess, "check_output", return_value=json.dumps({"devices":{runtime:[{**dev,**change}]}})), \
+                        self.assertRaises(ValueError):
+                    pilot.checked_lease(work, spec)
+            marker.unlink()
+            (work/"foreign").write_text(uid)
+            marker.symlink_to(work/"foreign")
+            with patch.object(subprocess, "check_output") as cmd, self.assertRaises(ValueError):
+                pilot.checked_lease(work)
+            cmd.assert_not_called()
+
+    def test_prewarm_refuses_unauthorized_runners_before_device_creation(self):
+        repo = "duyufansh2008/Goodnotebility"
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY=repo,
+                   GITHUB_WORKFLOW_REF=repo+"/.github/workflows/ios-split-pilot.yml@refs/heads/main",
+                   MILES_PREWARM_SIMULATOR="true", RUNNER_ENVIRONMENT="self-hosted", MILES_DISPOSABLE_MAC="true", SHARD="ui")
+        with patch.dict(os.environ, env, clear=True):
+            pilot.check_prewarm_context()
+            for key, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF","refs/heads/topic"),
+                               ("GITHUB_REPOSITORY","other/fork"), ("SHARD","missing"), ("GITHUB_WORKFLOW_REF","bad"),
+                               ("MILES_PREWARM_SIMULATOR","false"), ("MILES_DISPOSABLE_MAC","false")):
+                with patch.dict(os.environ, {key:value}), patch.object(pilot,"create_owned") as create, self.assertRaises(ValueError):
+                    pilot.prewarm(Path("."))
+                create.assert_not_called()
+
+    def test_prewarm_failure_is_not_a_cold_retry_or_a_passing_receipt(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            (work/"plan.json").write_text(json.dumps(BASE))
+            with patch.dict(os.environ, SHARD="ui", MILES_PREWARM_SIMULATOR="true", SIM_SPEC="{}"), \
+                    patch.object(pilot,"check_prewarm_context"), patch.object(pilot,"check_runtime"), \
+                    patch.object(pilot,"checked_lease",return_value="owned"), patch.object(pilot,"create_owned") as create, \
+                    patch.object(subprocess,"run",side_effect=subprocess.TimeoutExpired("bootstatus",180)) as cmd:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    pilot.run(work)
+                self.assertEqual(cmd.call_args.args[0], ["xcrun","simctl","bootstatus","owned"])
+                create.assert_not_called()
+                self.assertFalse((work/"receipts").exists())
+
+    def test_prewarm_workflow_default_order_and_timing_isolation(self):
+        workflow = WORKFLOW.read_text()
+        self.assertRegex(workflow, r"prewarm_simulator:\n[^\n]*\n *type: boolean\n *required: false\n *default: false")
+        shard = workflow.split("  shard:\n", 1)[1].split("  verdict:\n", 1)[0]
+        operations = ["Require this exact attempt", "if: inputs.prewarm_simulator", "/split_pilot.py prewarm",
+                      "uses: actions/download-artifact", "/split_pilot.py run", "/split_pilot.py cleanup"]
+        positions = [shard.index(op) for op in operations]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("if: always() && steps.setup.outputs.work != ''", shard)
+        self.assertIn("inputs.prewarm_simulator && ' Prewarm' || ''", shard)
+
     def test_manual_workflow_dependency_graph(self):
         # Inspect the checked-in job headers without a runtime YAML dependency.
         workflow = WORKFLOW.read_text()

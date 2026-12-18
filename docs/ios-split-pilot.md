@@ -8,4 +8,17 @@ The full plan may emit up to six nonempty shards with at most **two** Mac jobs i
 
 Logs and the xcresult summary from a failing shard are kept for one day when available. The CI receipt is kept for three days; products are kept for one. The temporary simulator is deleted after the test, including ordinary failures; an interrupted host may need its operator to remove a leftover `iPad-MW-split-…` device. No existing iPad is erased or repurposed.
 
+**Optional boot/download overlap.** Leave **prewarm_simulator** unchecked for the original cold path.
+On a disposable Mac only (a GitHub-hosted runner, or an operator-attested disposable VM with
+`MILES_DISPOSABLE_XCODE_27=true`), checking it requests boot of the shard’s own new iPad *after*
+validating the exact plan/product attempt and *before* downloading products. No extra Mac/device,
+test installation, test result, warm snapshot, or inter-job state is created. After download the
+shard rechecks the leased UUID, name, runtime and hardware, then waits up to 180 seconds for boot
+readiness. Digest, source, toolchain, XCTest execution and receipts still follow their usual checks.
+A boot/timeout/lease error fails the shard rather than retrying silently; cleanup runs even after
+an ordinary download failure. A killed VM is the operator's responsibility, not a reusable cache.
+The `Prewarm` suffix keeps these timings out of the cold scheduler. For benchmarking, alternate
+cold and warm runs at the same SHA/configuration on equivalent disposable Macs; compare job and
+boot/download elapsed time as well as failures and Mac minutes. No measured improvement is claimed.
+
 **Before considering promotion:** run this pilot and the existing full offline lane on the same SHA, compare exact unit/UI membership and results, exercise a controlled failure/retry, and compare queue, build, upload/download, test wall time and total Mac minutes over repeated comparable runs. A single green pilot is not release evidence or a speedup measurement. Until verified on Apple hardware, don't change existing branch protection or release gates to use this pilot.
