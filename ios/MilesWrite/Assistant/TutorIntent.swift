@@ -35,22 +35,36 @@ struct TutorIntent {
         let s = q.filter { !$0.isWhitespace }
         func has(_ words: [String]) -> Bool { words.contains { s.contains($0) } }
         func matches(_ pattern: String) -> Bool { q.range(of: pattern, options: .regularExpression) != nil }
-        let noAction = matches(#"(?:别|別|不(?:要|用|必|准|需|想|需要)?|无需|無需|禁止|避免)(?:再|给我|幫我|帮我|自动|自動|直接|去|动手|用.{1,8})?(?:画|畫|绘|繪|作图|作圖|拉直|标|標|圈|批注|批註|写|寫|改|删|刪|擦|动|動|操作|调用|調用)|只(?:要|需)?(?:讲|講|解释|解釋|回答|說明|说明|给提示|給提示|用文字)|\b(?:don't|do not|never|without|no)\s+(?:\w+\s+){0,2}(?:draw|plot|graph|mark|highlight|edit|write|erase|straighten|annotate)\w*|\b(?:just|only)\s+(?:explain|answer|describe)"#)
+        // Do not turn “don't ask me a guiding question; draw it” into a ban on drawing.
+        // A negated or ambiguous clause stays ordinary user text for the model, never a
+        // stronger system-level teaching instruction. Other clauses still express requests.
+        let clauses = q.components(separatedBy: CharacterSet(charactersIn: "，,。.!！?？;；\n"))
+        let declines = #"(?:别|別|不要|不用|不必|不想|不需|不是|并非|並非|无需|無需|毋須|請勿|请勿|禁止|避免)|\b(?:no|not|never|without|avoid|skip|instead of|rather than|don't|won't|shouldn't)\b"#
+        let affirmative = clauses.filter { $0.range(of: declines, options: .regularExpression) == nil }
+        let compact = affirmative.map { $0.filter { !$0.isWhitespace } }
+        func asks(_ words: [String]) -> Bool { compact.contains { clause in words.contains { clause.contains($0) } } }
+        func asksMatching(_ pattern: String) -> Bool {
+            affirmative.contains { $0.range(of: pattern, options: .regularExpression) != nil }
+        }
+        let noAction = matches(#"(?:别|別|不(?:要|用|必|准|需|想|需要)?|无需|無需|禁止|避免)(?:再|给我|幫我|帮我|自动|自動|直接|去|动手|用.{1,8})?(?:画|畫|绘|繪|作图|作圖|拉直|标|標|圈|批注|批註|写|寫|改|删|刪|擦|动|動|操作|调用|調用)|\b(?:don't|do not|never|without|no)\s+(?:\w+\s+){0,2}(?:draw|plot|graph|mark|highlight|edit|write|erase|straighten|annotate)\w*"#) ||
+            asksMatching(#"只(?:要|需)?(?:讲|講|解释|解釋|回答|說明|说明|给提示|給提示|用文字)|\b(?:just|only)\s+(?:explain|answer|describe)"#)
         // Provide a stronger instruction only for an explicit request in this question.
         // Unrecognized phrasing still reaches the model unchanged with its eligible tools.
         let declineHints = has(["不要提示","不用提示","別給提示","别给提示","不要給提示","不要给提示"]) ||
             matches(#"\b(?:no|without|skip) (?:the )?hints?\b|\b(?:don't|do not) (?:give|offer)(?: me)? (?:any )?hints?\b"#)
-        let hint = !declineHints && (has(["只提示","只给提示","只給提示","别告诉我答案","別告訴我答案","不要给答案","不要給答案","先给思路","先給思路"]) ||
-            matches(#"\b(?:hints? only|(?:only|just) (?:give (?:me )?|offer )?(?:(?:me|a|one|some|the next) )?hints?)\b"#))
+        let withholdAnswer = has(["别告诉我答案","別告訴我答案","不要给答案","不要給答案"]) ||
+            matches(#"\b(?:don't|do not) (?:tell|give) me the answer\b"#)
+        let hint = !declineHints && (withholdAnswer || asks(["只提示","只给提示","只給提示","先给思路","先給思路"]) ||
+            asksMatching(#"\b(?:hints? only|(?:only|just) (?:give (?:me )?|offer )?(?:(?:me|a|one|some|the next) )?hints?)\b"#))
         if hint { style = .hint }
-        else if has(["引导我思考","引導我思考","问我引导性问题","問我引導性問題","askmeaguidingquestion"]) { style = .guide }
-        else if !noAction && has(["逐步板书","逐步板書","一步一步板书","一步一步板書","stepbystepontheboard","step-by-stepontheboard"]) { style = .boardSteps }
-        else if has(["快速回答","简短回答","簡短回答","answerbriefly","giveashortanswer"]) { style = .quick }
-        else if has(["深度讲解","深度講解","详细讲解","詳細講解","explainindepth","explainfromfirstprinciples"]) { style = .detailed }
-        else if has(["帮我批改","幫我批改","批改我的","grademy","markmyanswer"]) { style = .grade }
-        else if has(["整理我的笔记","整理我的筆記","帮我整理笔记","幫我整理筆記","organizemynotes","organisemynotes"]) { style = .notes }
-        else if has(["帮我复习","幫我複習","帮我备考","幫我備考","quizme","helpmerevise","helpmestudyformyexam"]) { style = .revision }
-        else if has(["结合课堂","結合課堂","按课堂内容","按課堂內容","usemylecturenotes"]) { style = .classwork }
+        else if asks(["引导我思考","引導我思考","问我引导性问题","問我引導性問題","askmeaguidingquestion"]) { style = .guide }
+        else if !noAction && asks(["逐步板书","逐步板書","一步一步板书","一步一步板書","stepbystepontheboard","step-by-stepontheboard"]) { style = .boardSteps }
+        else if asks(["快速回答","简短回答","簡短回答","answerbriefly","giveashortanswer"]) { style = .quick }
+        else if asks(["深度讲解","深度講解","详细讲解","詳細講解","explainindepth","explainfromfirstprinciples"]) { style = .detailed }
+        else if asks(["帮我批改","幫我批改","批改我的","grademy","markmyanswer"]) { style = .grade }
+        else if asks(["整理我的笔记","整理我的筆記","帮我整理笔记","幫我整理筆記","organizemynotes","organisemynotes"]) { style = .notes }
+        else if asks(["帮我复习","幫我複習","帮我备考","幫我備考","quizme","helpmerevise","helpmestudyformyexam"]) { style = .revision }
+        else if asks(["结合课堂","結合課堂","按课堂内容","按課堂內容","usemylecturenotes"]) { style = .classwork }
         else { style = .automatic }
         let mark = has(["圈出","圈起","圆圈","圓圈","画圈","畫圈","标出原文","標出原文","划线","劃線","下划线","底線","荧光","螢光","钢笔","鋼筆","铅笔","鉛筆","单线笔","單線筆","批注","批註","高亮","擦掉","擦除","套索","整理笔迹","整理筆跡","手写一","手寫一","highlight","underline","annotate","circlearound","circlethestep","erasethe","handwrite"])
         let visual = has(["思维导图","思維導圖","关系图","關係圖","流程图","流程圖","时间轴","時間軸","受力图","受力圖","电路图","電路圖","分子结构图","分子結構圖","统计图","統計圖","柱状图","柱狀圖","辅助线","輔助線","示意图","示意圖","mindmap","flowchart","timeline","freebodydiagram","barchart"])
@@ -71,7 +85,7 @@ struct TutorIntent {
             route = .plan
         } else { route = .auto }
 
-        interactive = !hint && (style == .revision || has(["练习","練習","翻卡","互动","互動","交互","测验","測驗","quiz","flashcard","interactive","滑杆","滑桿"]))
+        interactive = !hint && (style == .revision || asks(["练习","練習","翻卡","互动","互動","交互","测验","測驗","quiz","flashcard","interactive","滑杆","滑桿"]))
         if has(["经济","經濟","供给","供給","供需","需求","市场","市場","福利","supply","demand","economics"]) {
             subject = "economics"
         } else if has(["物理","受力","电路","電路","速度","physics","force","circuit"]) {

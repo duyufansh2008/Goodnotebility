@@ -162,6 +162,16 @@ import CoreGraphics
         precondition(TutorIntent("Please grade my solution", continuing: false).style == .grade)
         precondition(TutorIntent("详细讲解这个概念", continuing: false).style == .detailed)
         precondition(TutorIntent("What is a quiz?", continuing: false).style == .automatic)
+        for q in ["不要引导我思考，直接画出 y=x 的图像", "別引導我思考，直接畫出 y=x", "Don't ask me a guiding question; plot y=x."] {
+            let explicit = TutorIntent(q, continuing: false)
+            precondition(explicit.style == .automatic && explicit.route == .graph)
+        }
+        for q in ["不要逐步板书，直接告诉我答案", "請勿逐步板書，告訴我答案", "Skip the step-by-step on the board; tell me the result."] {
+            let explicit = TutorIntent(q, continuing: false)
+            precondition(explicit.style == .automatic && explicit.route == .auto)
+        }
+        precondition(!TutorIntent("Don't quiz me.", continuing: false).interactive)
+        precondition(TutorIntent("不要只给提示，给我画图", continuing: false).route == .graph)
         precondition(TutorIntent.Route.auto.permits("plot_graph") && TutorIntent.Route.auto.permits("canvas_plan"))
         for route in [TutorIntent.Route.explain, .plan, .graph] {
             precondition(route.permits("inspect") && !route.permits("edit"))
