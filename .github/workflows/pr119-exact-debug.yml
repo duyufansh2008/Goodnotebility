@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   exact_ipad_debug:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.before == '8c5426f91ee86de43ace76999f6dffe2ebbf32a8' && !github.event.forced && !github.event.deleted
+    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.before == '80123e6b3fc52b0a2a049f03a4caf758361162b0' && !github.event.forced && !github.event.deleted
     runs-on: xcode-27
     timeout-minutes: 35
     env:
-      EXPECTED_PR_SHA: 'c40886ae8c398652b820cebd4bf90955c7ece038'
+      EXPECTED_PR_SHA: '9cf97f341ff12952866d1b6eec6f304c529efd5e'
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CODE_SIGNING_ALLOWED: 'NO'
       CODE_SIGNING_REQUIRED: 'NO'
@@ -30,7 +30,7 @@ jobs:
           xcrun simctl list runtimes
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 'c40886ae8c398652b820cebd4bf90955c7ece038'
+          ref: '9cf97f341ff12952866d1b6eec6f304c529efd5e'
           persist-credentials: false
           fetch-depth: 1
       - name: Run and verify only the two PR 119 XCTest methods
@@ -95,7 +95,7 @@ jobs:
           cold=testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt
           editor=testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy
           set +e
-          xcodebuild test -project ios/MilesWrite.xcodeproj -scheme PR119Debug -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO             -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/result.xcresult"             "-only-testing:MilesWriteTests/BoardTests/$cold" "-only-testing:MilesWriteTests/BoardTests/$editor"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''             2>&1 | tee "$scratch/xcodebuild.log" | grep -Ei "SwiftEmitModule .*MilesWrite|Test Case .*-\[MilesWriteTests.BoardTests|TEST (FAILED|SUCCEEDED)|error:"
+          xcodebuild test -project ios/MilesWrite.xcodeproj -scheme PR119Debug -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO             -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/result.xcresult"             "-only-testing:MilesWriteTests/BoardTests/$cold" "-only-testing:MilesWriteTests/BoardTests/$editor"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''             2>&1 | tee "$scratch/xcodebuild.log" | grep -Ei "SwiftEmitModule .*MilesWrite|Test Case .*-\[MilesWriteTests.BoardTests|PR119-COMPAT|TEST (FAILED|SUCCEEDED)|error:"
           rc=${PIPESTATUS[0]}
           set -e
           if (( rc != 0 )); then
