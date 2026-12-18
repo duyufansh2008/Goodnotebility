@@ -10,6 +10,7 @@ import os
 import platform
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -140,21 +141,31 @@ def write_tar(path, products, plan, metadata):
 def unpack(path, dest):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= LIMIT,
             "invalid or oversized product archive")
-    require(hasattr(tarfile, "data_filter"), "use Python with the tarfile data extraction filter")
-    seen, links, total = set(), set(), 0
+    seen, links, total = set(), {}, 0
     # No custom archive command, compression bombs, hard links, devices, or links used as parents.
     with tarfile.open(path, "r:") as tar:
         for item in tar:
             p = archive_path(item.name)
             total += item.size
-            require(len(seen) < MAX_FILES and total <= LIMIT and p not in seen and not links.intersection(p.parents),
+            require(len(seen) < MAX_FILES and total <= LIMIT and p not in seen and not any(parent in links for parent in p.parents),
                     "duplicate, oversized or linked product path")
             seen.add(p)
             require(item.isfile() or item.isdir() or item.issym(), "unexpected tar member")
-            if item.issym():
+            target = dest / p
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if item.isdir():
+                target.mkdir(exist_ok=True)
+            elif item.issym():
                 safe_link(item)
-                links.add(p)
-            tar.extract(item, dest, filter="data", set_attrs=True)
+                links[p] = item.linkname
+            else:
+                # Copy data only. Don't restore tar owners, special modes, links or file attributes.
+                with tar.extractfile(item) as source, target.open("xb") as sink:
+                    shutil.copyfileobj(source, sink)
+                target.chmod(0o755 if item.mode & 0o111 else 0o644)
+    # Materialize links last, so no archive member can be written through one.
+    for p, link in links.items():
+        (dest / p).symlink_to(link)
     require(all((dest / p).resolve(strict=True).is_relative_to(dest) for p in links), "invalid product link")
 
 
@@ -236,7 +247,8 @@ def test(args, identity):
     device = str(uuid.UUID(args.device)).upper()
     sims = json.loads(output("xcrun", "simctl", "list", "devices", "available", "--json"))["devices"]
     require(any(re.search(r"\.iOS-\d+(?:-\d+)*$", runtime) and s.get("udid", "").upper() == device
-                and s["name"].startswith("iPad") for runtime, values in sims.items() for s in values),
+                and s.get("deviceTypeIdentifier", "").startswith("com.apple.CoreSimulator.SimDeviceType.iPad-")
+                for runtime, values in sims.items() for s in values),
             "destination is not an available iPad simulator")
     selectors = []
     for opt, values in (("only", args.only), ("skip", args.skip)):

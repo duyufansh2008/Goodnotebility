@@ -2,7 +2,7 @@
 
 This helper separates the original MilesWrite Debug simulator scheme into Apple's [build-for-testing and test-without-building actions](https://developer.apple.com/library/archive/technotes/tn2339/_index.html). It is not a new full-test gate. Continue to verify selected test IDs and xcresult counts with the suite's existing evidence rules. Preview, device/IPA, release and standalone OCR workflows are separate.
 
-From a clean same-repository checkout on the configured Xcode runner (Python 3.9+ with tarfile's data filter):
+From a clean same-repository checkout on the configured Xcode runner (Python 3.9+):
 
 ```sh
 sha=$(git rev-parse HEAD)

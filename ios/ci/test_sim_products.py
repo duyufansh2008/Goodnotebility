@@ -31,7 +31,8 @@ elif name == "xcrun" and args[0] == "--sdk":
     print("24A123")
 elif name == "xcrun":
     print(json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0":
-        [{"udid":"12345678-1234-1234-1234-123456789abc","name":"iPad Pro"}]}}))
+        [{"udid":"12345678-1234-1234-1234-123456789abc","name":"private-shard",
+          "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"}]}}))
 elif args == ["-version"]:
     print("Xcode 27.1\nBuild version " + os.environ.get("XCB", "18B1"))
 elif "-resolvePackageDependencies" in args:
@@ -97,8 +98,8 @@ class ProductsTests(unittest.TestCase):
 
     def consume(self, *args, **kwargs):
         checksum = kwargs.pop("digest", products.digest(self.art / "products.tar"))
-        self.invoke("test", "--device", UDID, "--digest", checksum, "--result",
-                    self.root / "fresh" / "run.xcresult", *args, **kwargs)
+        result = kwargs.pop("result", self.root / "fresh" / "run.xcresult")
+        self.invoke("test", "--device", UDID, "--digest", checksum, "--result", result, *args, **kwargs)
 
     def commands(self):
         return [json.loads(line) for line in self.record.read_text().splitlines()] if self.record.exists() else []
@@ -115,12 +116,15 @@ class ProductsTests(unittest.TestCase):
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(products.__file__, self.script)
         self.consume("--only", "MilesWriteTests", "--skip", "MilesWriteTests/SearchTests/testLive")
+        self.consume("--only", "MilesWriteUITests", result=self.root / "ui" / "run.xcresult")
         commands = self.commands()
         self.assertEqual(sum("build-for-testing" in c for c in commands), 1)
-        self.assertEqual(sum("test-without-building" in c for c in commands), 1)
+        self.assertEqual(sum("test-without-building" in c for c in commands), 2)
         self.assertEqual(sum("-packageCachePath" in c for c in commands), 2)
-        self.assertIn("-only-testing:MilesWriteTests", commands[-1])
-        self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLive", commands[-1])
+        runs = [c for c in commands if "test-without-building" in c]
+        self.assertIn("-only-testing:MilesWriteTests", runs[0])
+        self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLive", runs[0])
+        self.assertIn("-only-testing:MilesWriteUITests", runs[1])
 
     def test_reject_mismatched_xcode_sha_and_lock(self):
         self.invoke("build")
