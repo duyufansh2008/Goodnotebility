@@ -9,9 +9,11 @@ struct DocumentPackage {
     private var files: [String: Entry] = [:]
 
     init(_ data: Data) throws {
+        try Task.checkCancellation()
         archive = try Archive(data: data, accessMode: .read)
         var remaining: UInt64 = 192 * 1024 * 1024
         for (index, entry) in archive.enumerated() {
+            if index.isMultiple(of: 256) { try Task.checkCancellation() }
             guard index < 20_000, entry.uncompressedSize <= remaining else { throw DocumentError.large }
             remaining -= entry.uncompressedSize
             if entry.type == .directory { continue }
@@ -209,7 +211,15 @@ struct DocumentPackage {
         return result
     }
 
-    func book() throws -> (pages: [String], cover: Data?, chapters: [Int: String]) {
+    /// Called in an `async let` owned by the reader's SwiftUI task. The reader
+    /// needs chapter text, not the cover JPEG used when importing an EPUB.
+    nonisolated static func readerChapters(_ data: Data) throws -> (pages: [String], chapters: [Int: String]) {
+        let book = try DocumentPackage(data).book(includeCover: false)
+        try Task.checkCancellation()
+        return (book.pages, book.chapters)
+    }
+
+    func book(includeCover: Bool = true) throws -> (pages: [String], cover: Data?, chapters: [Int: String]) {
         var root: String?
         try xml("META-INF/container.xml") { event in
             if case .start("rootfile", let attrs) = event, root == nil { root = attrs["full-path"] }
@@ -229,6 +239,7 @@ struct DocumentPackage {
         var cover = coverID.flatMap { manifest[$0] }
         var pages: [String] = [], visited = Set<String>(), length = 0
         func append(_ content: String) throws {
+            try Task.checkCancellation()
             let cleaned = content.replacingOccurrences(of: "[ \t\r]+", with: " ", options: .regularExpression)
                 .replacingOccurrences(of: " *\n *", with: "\n", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,6 +248,7 @@ struct DocumentPackage {
             guard length <= 12_000_000 else { throw DocumentError.large }
             var start = 0
             while start < chars.count {
+                try Task.checkCancellation()
                 var end = min(start + 750, chars.count)
                 if end < chars.count {
                     if let stop = chars[(start+481)...end].lastIndex(where: { [10, 32, 0x3002].contains($0) }) {
@@ -292,6 +304,7 @@ struct DocumentPackage {
         }
         if pages.isEmpty, let cover { pages.append("\u{2}" + cover) }
         guard !pages.isEmpty, pages.count < 100_000 else { throw DocumentError.invalid }
+        guard includeCover else { return (pages, nil, names) }
         let thumbnail = cover.flatMap { try? read($0) }.flatMap { Documents.thumbnail($0, maxPixel: 1080) }
         return (pages, thumbnail?.jpegData(compressionQuality: 0.9), names)
     }
