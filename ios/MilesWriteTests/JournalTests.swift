@@ -1,8 +1,32 @@
+import UIKit
 import XCTest
 @testable import MilesWrite
 
 @MainActor
 final class JournalTests: XCTestCase {
+    func testGridSkipsOnlyMatchingViewportRequests() {
+        let grid = JournalGrid(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let origin = CGPoint(x: -0.25, y: 1.125)
+        func update(_ offset: CGPoint = .zero, _ zoom: CGFloat = 1, _ edition: Int = 0) -> Bool {
+            grid.updateViewport(offset: offset, zoom: zoom, generation: edition)
+        }
+
+        XCTAssertTrue(update())
+        XCTAssertFalse(update())
+        XCTAssertTrue(update(origin))
+        XCTAssertTrue(update(origin, 1.0001))
+        XCTAssertFalse(update(origin, 1.0001))
+        grid.bounds.size.width += 1
+        XCTAssertTrue(update(origin, 1.0001))
+        XCTAssertTrue(update(origin, 1.0001, 1))
+        grid.contentScaleFactor = grid.contentScaleFactor == 3 ? 2 : 3
+        XCTAssertTrue(update(origin, 1.0001, 1))
+        grid.backgroundColor = .magenta
+        XCTAssertTrue(update(origin, 1.0001, 1))
+        XCTAssertFalse(update(origin, 1.0001, 1))
+        XCTAssertTrue(update())
+    }
+
     private func publicSnapshot(_ stamp: Int) throws -> [String: Any] {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "JournalReleases", withExtension: "json"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
