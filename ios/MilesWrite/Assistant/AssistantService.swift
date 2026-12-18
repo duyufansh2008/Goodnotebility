@@ -3,13 +3,6 @@ import CryptoKit
 import Security
 import PDFKit
 
-typealias TutorJSON = [String: Any]
-
-struct TutorError: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = NSLocalizedString(message, comment: "") }
-}
-
 extension String {
     func tutorLimit(_ limit: Int) -> String {
         guard utf16.count > limit else { return self }
