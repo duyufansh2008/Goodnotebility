@@ -207,6 +207,51 @@ final class DocsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
+    func testTextImportSizeErrorsPreserveGlobalLimitAndInputFiles() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        for ext in ["TXT", "md", "Csv", "tsv"] {
+            let url = root.appendingPathComponent("attachment." + ext)
+            try Data().write(to: url)
+            for (count, expected) in [(Documents.maxTextBytes + 1, DocumentError.text),
+                                      (Documents.maxBytes + 1, DocumentError.large)] {
+                let writer = try FileHandle(forWritingTo: url)
+                try writer.truncate(atOffset: UInt64(count))
+                try writer.close()
+                for owned in [false, true] {
+                    do {
+                        _ = try await Documents.load(url, ownedTemporaryCopy: owned)
+                        XCTFail("Oversized text was accepted")
+                    } catch { XCTAssertEqual(error as? DocumentError, expected) }
+                }
+                XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, count)
+            }
+        }
+    }
+
+    func testTextImportKeepsExactByteBoundaryAndDecoders() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let boundary = root.appendingPathComponent("lesson.txt")
+        try Data(repeating: 65, count: Documents.maxTextBytes).write(to: boundary)
+        let boardText = try await Documents.load(boundary)
+        XCTAssertEqual(boardText.text.utf8.count, Documents.maxTextBytes)
+        let note = root.appendingPathComponent("lesson.MD")
+        try Data([0xff, 0xfe, 0x2d, 0x4e]).write(to: note)
+        let markdown = try await Documents.load(note, ownedTemporaryCopy: true)
+        XCTAssertEqual(markdown.text, "中")
+        for (ext, separator) in [("CSV", ","), ("TSV", "\t")] {
+            let url = root.appendingPathComponent("table." + ext)
+            try Data(("A" + separator + "中").utf8).write(to: url)
+            let table = try await Documents.load(url)
+            XCTAssertEqual(table.rows, [["A", "中"]])
+        }
+    }
+
     func testInvalidFileFailsWithoutSaving() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
