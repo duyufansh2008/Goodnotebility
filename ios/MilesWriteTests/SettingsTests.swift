@@ -42,6 +42,44 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(place.filter(in: other))
     }
 
+    @MainActor
+    func testShelfInventoryMatchesBookOrderCountsAndFilterValidityAfterEdits() {
+        let notes2 = Notebook(id: UUID(), name: "同名笔记", filename: "first.mwpk", category: "课2")
+        let unfiled = Notebook(id: UUID(), name: "同名笔记", filename: "second.mwpk")
+        let notes10 = Notebook(id: UUID(), name: "课件", filename: "third.mwpk", category: "课10")
+        let archived = Notebook(id: UUID(), name: "旧笔记", filename: "archive.mwpk", archived: true, category: "已归档")
+        let legacyEmpty = Notebook(id: UUID(), name: "旧格式未分类", filename: "legacy.mwpk", category: "")
+        var renamed = notes2
+        renamed.name = "新标题"
+        renamed.category = "课10"
+        var moved = unfiled
+        moved.category = "课2"
+
+        let versions: [[Notebook]] = [
+            [notes2, unfiled, notes10, archived], [archived, renamed, moved, notes10],
+            [notes10, archived], [archived, unfiled], [legacyEmpty, archived, unfiled], [],
+        ]
+        let selections: [String?] = [nil, "", "课2", "课10", "已归档", "不存在"]
+        for books in versions {
+            let active = books.filter { !$0.archived }
+            let categories = Set(active.compactMap(\.category)).sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
+            }
+            for selection in selections {
+                let inventory = ShelfInventory(books, selected: selection)
+                let visible = active.filter { selection == nil || selection == ($0.category ?? "") }
+                XCTAssertEqual(inventory.categories, categories)
+                XCTAssertEqual(inventory.counts, Dictionary(grouping: active, by: { $0.category ?? "" }).mapValues { $0.count })
+                XCTAssertEqual(inventory.total, active.count)
+                XCTAssertEqual(inventory.visible, visible)
+                XCTAssertEqual(inventory.visibleIDs, Set(visible.map(\.id)))
+                if let selection {
+                    XCTAssertEqual(ShelfInventory.canSelect(selection, in: books), !categories.isEmpty && !visible.isEmpty)
+                }
+            }
+        }
+    }
+
     func testLegacyPapersAndAllPatternToneCombinations() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()

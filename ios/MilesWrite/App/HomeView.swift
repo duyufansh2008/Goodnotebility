@@ -633,6 +633,51 @@ struct ShelfNavigationHost: ViewModifier {
     }
 }
 
+/// Read-only metadata for one rendering of the shelf, never cached across
+/// notebook or workspace changes. Category counts never need grouped notebooks.
+struct ShelfInventory {
+    let categories: [String]
+    let counts: [String: Int]
+    let total: Int
+    let visible: [Notebook]
+    let visibleIDs: Set<UUID>
+
+    init(_ books: [Notebook], selected: String?) {
+        var categories = Set<String>()
+        var counts = [String: Int]()
+        var total = 0
+        var visible = [Notebook]()
+        var visibleIDs = Set<UUID>()
+        for book in books where !book.archived {
+            let label = book.category ?? ""
+            if let category = book.category { categories.insert(category) }
+            counts[label, default: 0] += 1
+            total += 1
+            if selected == nil || selected == label {
+                visible.append(book)
+                visibleIDs.insert(book.id)
+            }
+        }
+        self.categories = categories.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        self.counts = counts
+        self.total = total
+        self.visible = visible
+        self.visibleIDs = visibleIDs
+    }
+
+    static func canSelect(_ category: String, in books: [Notebook]) -> Bool {
+        // Without an explicit category the shelf shows no category filters.
+        var hasCategory = false
+        var hasMatch = false
+        for book in books where !book.archived {
+            hasCategory = hasCategory || book.category != nil
+            hasMatch = hasMatch || (book.category ?? "") == category
+            if hasCategory && hasMatch { return true }
+        }
+        return false
+    }
+}
+
 private struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -675,16 +720,13 @@ private struct PersonalShelf: View {
     var body: some View {
         GeometryReader { frame in
             let width = frame.size.width
-            let categories = library.categories
-            let selected = filter
-            let visible = library.books.filter { !$0.archived && (selected == nil || selected == ($0.category ?? "")) }
-            let ids = Set(visible.map(\.id))
+            let inventory = ShelfInventory(library.books, selected: filter)
             // Long labels and narrow iPad windows use the same single-pane
             // navigation as iPhone. Selection is shared across both layouts.
             let showsSidebar = width >= 800 && !typeSize.isAccessibilitySize
             HStack(spacing: 0) {
                 if showsSidebar {
-                    sidebar(categories)
+                    sidebar(inventory)
                         .frame(width: min(270, max(216, width * 0.26)))
                     Divider()
                 }
@@ -694,9 +736,9 @@ private struct PersonalShelf: View {
                         shelfHeading(compact: width <= 570)
                         if !showsSidebar {
                             questionButton
-                            if !categories.isEmpty { filters(categories) }
+                            if !inventory.categories.isEmpty { filters(inventory) }
                         }
-                        shelf(visible: visible, categories: categories, compact: width <= 570,
+                        shelf(visible: inventory.visible, categories: inventory.categories, compact: width <= 570,
                               singleColumn: width < 320 || typeSize.isAccessibilitySize)
                     }
                     .padding(.horizontal, width <= 570 ? 16 : 24)
@@ -704,7 +746,7 @@ private struct PersonalShelf: View {
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .scrollPosition(id: scrollTarget(ids: ids, first: visible.first?.id), anchor: .top)
+                .scrollPosition(id: scrollTarget(ids: inventory.visibleIDs, first: inventory.visible.first?.id), anchor: .top)
             }
         }
         .buttonStyle(.plain)
@@ -714,7 +756,7 @@ private struct PersonalShelf: View {
             localNotesAvailable = account.inAccountWorkspace && (try? library.guestCandidates().isEmpty) == false
         }
         .onChange(of: library.books, initial: true) { _, books in
-            if let filter, library.categories.isEmpty || !books.contains(where: { !$0.archived && ($0.category ?? "") == filter }) {
+            if let filter, !ShelfInventory.canSelect(filter, in: books) {
                 self.filter = nil
             }
         }
@@ -814,9 +856,7 @@ private struct PersonalShelf: View {
             .accessibilityIdentifier("library-questions")
     }
 
-    private func sidebar(_ categories: [String]) -> some View {
-        let books = library.books.filter { !$0.archived }
-        let counts = Dictionary(grouping: books, by: { $0.category ?? "" }).mapValues { $0.count }
+    private func sidebar(_ inventory: ShelfInventory) -> some View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 brandButton(compact: true)
@@ -825,11 +865,11 @@ private struct PersonalShelf: View {
                 Divider().padding(.vertical, 4)
                 Text("画板分类").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                sidebarRow(nil, title: String(localized: "全部"), count: books.count)
-                ForEach(categories, id: \.self) { category in
-                    sidebarRow(category, title: category, count: counts[category] ?? 0)
+                sidebarRow(nil, title: String(localized: "全部"), count: inventory.total)
+                ForEach(inventory.categories, id: \.self) { category in
+                    sidebarRow(category, title: category, count: inventory.counts[category] ?? 0)
                 }
-                if !categories.isEmpty, let count = counts[""] {
+                if !inventory.categories.isEmpty, let count = inventory.counts[""] {
                     sidebarRow("", title: String(localized: "未分类"), count: count)
                 }
             }
@@ -855,16 +895,14 @@ private struct PersonalShelf: View {
         .accessibilityAddTraits(filter == value ? .isSelected : [])
     }
 
-    private func filters(_ categories: [String]) -> some View {
-        let books = library.books.filter { !$0.archived }
-        let counts = Dictionary(grouping: books, by: { $0.category ?? "" }).mapValues { $0.count }
+    private func filters(_ inventory: ShelfInventory) -> some View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                filterButton(nil, String(localized: "全部"), books.count)
-                ForEach(categories, id: \.self) { value in
-                    filterButton(value, value, counts[value] ?? 0)
+                filterButton(nil, String(localized: "全部"), inventory.total)
+                ForEach(inventory.categories, id: \.self) { value in
+                    filterButton(value, value, inventory.counts[value] ?? 0)
                 }
-                if let count = counts[""] {
+                if let count = inventory.counts[""] {
                     filterButton("", String(localized: "未分类"), count)
                 }
             }.padding(.horizontal, 2)
