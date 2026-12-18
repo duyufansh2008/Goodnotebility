@@ -429,25 +429,39 @@ struct WritingDesk: View {
             .preferredColorScheme(Paper.appearanceScheme(appearance))
     }
 
-    private var deskWithSheets: some View {
+    private var readingDestination: DocumentReader {
+        let reference: ((BoardBlock) -> Void)? =
+            multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil
+        return DocumentReader(block: $pending, book: book, drawing: PKDrawing(), reference: reference,
+                              commitMarkup: { saved in
+            guard library.current.id == book.id, !account.workspaceLocked else { return }
+            board.endReading(saved)
+            board.save()
+        })
+    }
+
+    private var deskWithReader: some View {
         deskWithStudyCovers
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if library.current.id == book.id { board.finishReading(pending) }
-            }) {
-                DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
-                               reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
-                               commitMarkup: { saved in
-                    guard library.current.id == book.id, !account.workspaceLocked else { return }
-                    board.endReading(saved)
-                    board.save()
-                })
-            }
+            }) { readingDestination }
+    }
+
+    private var deskPickingPhotos: some View {
+        deskWithReader
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
             .onChange(of: photo) { _, item in
                 if let item { photo = nil; importPhoto(item) }
             }
-            .onOpenURL { url in handleDeskURL(url) }
     }
+
+    // Type-check this system modifier independently of the opaque presentation
+    // chain. Returning the modified content directly preserves scene routing.
+    private func observingDeskURLs<Content: View>(_ content: Content) -> some View {
+        content.onOpenURL { (url: URL) in handleDeskURL(url) }
+    }
+
+    private var deskWithSheets: some View { observingDeskURLs(deskPickingPhotos) }
 
     private func handleDeskURL(_ url: URL) {
         if NativeGoogle.handle(url) { return }
