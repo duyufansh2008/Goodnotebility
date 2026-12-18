@@ -98,6 +98,43 @@ final class AssistantTests: XCTestCase {
         XCTAssertEqual(stream.answer, "你好")
     }
 
+    func testChatKitTracksEachItemThroughCompletion() throws {
+        var stream = TutorStream()
+        func emit(_ json: String) throws -> String? {
+            _ = try stream.feed("data: " + json)
+            return try stream.feed("")
+        }
+        let first = #"{"type":"thread.item.done","item":{"type":"assistant_message","id":"a","content":[{"text":"A"}]}}"#
+        XCTAssertEqual(try emit(first), "A")
+        XCTAssertNil(try emit(first))
+        let delta = #"{"type":"thread.item.updated","item_id":"b","update":{"type":"assistant_message.content_part.text_delta","delta":"B"}}"#
+        XCTAssertEqual(try emit(delta), "AB")
+        _ = try emit(#"{"type":"client_effect","name":"canvas.proposal","data":{"kind":"text"}}"#)
+        XCTAssertThrowsError(try stream.finish(), "Neither another item's done nor a proposal completes unfinished text")
+        XCTAssertNil(try emit(#"{"type":"thread.item.done","item":{"type":"assistant_message","id":"b","content":[{"text":"B"}]}}"#))
+        XCTAssertNil(try emit(delta), "A completed item cannot append its text twice")
+        try stream.finish()
+        XCTAssertEqual(stream.answer, "AB")
+    }
+
+    func testChatKitGraphemeFragmentsAndUTF16Budget() throws {
+        var stream = TutorStream()
+        func delta(_ text: String) throws -> String? {
+            let object: TutorJSON = ["type":"thread.item.updated", "item_id":"a",
+                                     "update":["type":"assistant_message.content_part.text_delta", "delta":text]]
+            let data = try JSONSerialization.data(withJSONObject: object)
+            _ = try stream.feed("data: " + String(decoding: data, as: UTF8.self))
+            return try stream.feed("")
+        }
+        XCTAssertEqual(try delta("e"), "e")
+        XCTAssertEqual(try delta("\u{301}"), "e\u{301}", "Combining scalars still change the preview")
+        XCTAssertNil(try delta(""))
+        _ = try delta(String(repeating: "🧪", count: 31_999))
+        XCTAssertEqual(stream.answer.utf16.count, 64_000)
+        XCTAssertThrowsError(try delta("x"))
+        XCTAssertEqual(stream.answer.utf16.count, 64_000, "An over-budget fragment must not be retained")
+    }
+
     func testNoRequestBeforeSendAndServerSchema() throws {
         let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"], admin: "fixture-admin")
         XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/admin/ask")
