@@ -183,3 +183,13 @@ precondition(ReleaseNoticeFeed.retryDate(status: 429, retryAfter: "120", remaini
 precondition(ReleaseNoticeFeed.retryDate(status: 403, retryAfter: nil, remaining: "0", reset: nil, now: verifiedAt) != nil)
 precondition(ReleaseNoticeFeed.retryDate(status: 403, retryAfter: nil, remaining: "59", reset: nil, now: verifiedAt) == nil)
 precondition(ReleaseNoticeFeed.retryDate(status: 404, retryAfter: nil, remaining: nil, reset: nil, now: verifiedAt) == nil)
+
+let withdrawn = ReleaseNoticeFeed { _, _ in throw ReleaseNoticeFeed.Failure.notFound }
+do {
+    try await withdrawn.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("withdrawn detached publication reused")
+} catch ReleaseNoticeFeed.Failure.untrustedInstallation {}
+do {
+    try await limited.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("rate-limited publication treated as verified")
+} catch ReleaseNoticeFeed.Failure.rateLimited {}

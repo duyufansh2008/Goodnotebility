@@ -11,7 +11,7 @@ struct ReleaseNoticeFeed: Sendable {
     private let ledger = Ledger()
     init(get: @escaping Fetch) { self.get = get }
     static let json = "application/vnd.github+json"
-    enum Failure: Error { case incomplete, rateLimited(Date) }
+    enum Failure: Error { case incomplete, notFound, untrustedInstallation, rateLimited(Date) }
     struct Provenance: Codable, Equatable {
         let releaseID: Int, revision: String, packageDigest: String
         var isValid: Bool { releaseID > 0 && ReleaseNoticeFeed.isSHA(revision) && ReleaseNoticeFeed.isPackageDigest(packageDigest) }
@@ -151,7 +151,7 @@ struct ReleaseNoticeFeed: Sendable {
         guard let published = release.workflowProvenance else { throw Failure.incomplete }
         let targetPage = try await get("/commits/\(release.tag_name)", "application/vnd.github.sha")
         let target = String(decoding: targetPage.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard target == published.revision else { throw Failure.incomplete }
+        guard target == published.revision else { throw Failure.untrustedInstallation }
         return published
     }
     func missingPRs(from installed: String, to published: Provenance) async throws -> Int {
@@ -173,20 +173,27 @@ struct ReleaseNoticeFeed: Sendable {
     func mainGap(from installed: String, version: String, to head: String, knownRelease: Provenance?) async throws -> MainGap {
         let delta = try await difference(from: installed, to: head)
         if delta.relation == .diverged || delta.relation == .behind {
-            // GitHub can resolve SHAs from forks in the same network. Only label a detached
-            // install if its exact SHA is also attested by that version's official publication.
-            if knownRelease?.isValid != true || knownRelease?.revision != installed {
-                guard Self.version(version) != nil else { throw Failure.incomplete }
-                let tag = "ios-v\(version)"
-                let page = try await get("/releases/tags/\(tag)", Self.json)
-                let release = try JSONDecoder().decode(Release.self, from: page.data)
-                guard release.tag_name == tag else { throw Failure.incomplete }
-                let proof = try await verifiedProvenance(for: release)
-                guard proof.revision == installed else { throw Failure.incomplete }
-            }
+            try await verifyDetached(installed, version: version, knownRelease: knownRelease)
         }
         let records = try await rows(in: delta.commits, mainOnly: true)
         return MainGap(source: installed, head: head, relation: delta.relation, rows: records, verifiedAt: Date())
+    }
+    // Fork SHAs may resolve under the upstream repository. A split history is allowed only
+    // for the exact official publication, including when an immutable PR list is reused.
+    func verifyDetached(_ installed: String, version: String, knownRelease: Provenance?) async throws {
+        if let knownRelease {
+            guard knownRelease.isValid, knownRelease.revision == installed else { throw Failure.untrustedInstallation }
+            return
+        }
+        guard Self.version(version) != nil else { throw Failure.untrustedInstallation }
+        let tag = "ios-v\(version)"
+        do {
+            let page = try await get("/releases/tags/\(tag)", Self.json)
+            let release = try JSONDecoder().decode(Release.self, from: page.data)
+            guard release.tag_name == tag, let published = release.workflowProvenance,
+                  published.revision == installed else { throw Failure.untrustedInstallation }
+            _ = try await verifiedProvenance(for: release)
+        } catch Failure.notFound { throw Failure.untrustedInstallation }
     }
     private func difference(from installed: String, to target: String) async throws -> Delta {
         guard Self.isSHA(installed), Self.isSHA(target) else { throw Failure.incomplete }
@@ -281,6 +288,7 @@ extension ReleaseNoticeFeed {
                                      reset: http.value(forHTTPHeaderField: "X-RateLimit-Reset"), now: Date()) {
                 throw Failure.rateLimited(retry)
             }
+            if http.statusCode == 404 { throw Failure.notFound }
             guard http.statusCode == 200, http.expectedContentLength <= Int64(allowance) else { throw Failure.incomplete }
             var data = Data()
             for try await byte in bytes {

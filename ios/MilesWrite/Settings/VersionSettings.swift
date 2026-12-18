@@ -72,7 +72,7 @@ private final class UpdateNotice: ObservableObject {
             }
         }
         let feed = ReleaseNoticeFeed.live()
-        if releaseDue { await checkRelease(feed, manual: manual) }
+        let knownRelease = releaseDue ? await checkRelease(feed, manual: manual) : nil
         guard mainDue, !Task.isCancelled else { return }
         guard Date() >= nextAttempt else { mainUnconfirmed = true; return }
         do {
@@ -82,9 +82,11 @@ private final class UpdateNotice: ObservableObject {
                (0..<86_400).contains(Date().timeIntervalSince(cached.verifiedAt)) {
                 // A successful tip lookup confirms the same immutable comparison. Keep the
                 // original verification time; do not make a historical PR list look newer.
+                if cached.relation == .diverged || cached.relation == .behind {
+                    try await feed.verifyDetached(source, version: version, knownRelease: knownRelease)
+                }
                 gap = cached
             } else {
-                let knownRelease = result?.version == version ? result?.verified?.provenance : nil
                 gap = try await feed.mainGap(from: source, version: version, to: head, knownRelease: knownRelease)
             }
             try Task.checkCancellation()
@@ -92,6 +94,13 @@ private final class UpdateNotice: ObservableObject {
             mainUnconfirmed = false
             mainCheckedAt = Date()
             if let bytes = try? JSONEncoder().encode(MainSnapshot(identity: identity, gap: gap, checkedAt: mainCheckedAt)) { UserDefaults.standard.set(bytes, forKey: mainCache) }
+        } catch ReleaseNoticeFeed.Failure.untrustedInstallation {
+            // An explicit withdrawal or an attested different source is not a transient error.
+            mainGap = nil
+            mainCheckedAt = .distantPast
+            mainUnconfirmed = true
+            nextAutomaticMainAttempt = Date().addingTimeInterval(900)
+            UserDefaults.standard.removeObject(forKey: mainCache)
         } catch ReleaseNoticeFeed.Failure.rateLimited(let date) {
             mainUnconfirmed = true
             rateLimited(until: date)
@@ -102,7 +111,8 @@ private final class UpdateNotice: ObservableObject {
             }
         }
     }
-    private func checkRelease(_ feed: ReleaseNoticeFeed, manual: Bool) async {
+    private func checkRelease(_ feed: ReleaseNoticeFeed, manual: Bool) async -> ReleaseNoticeFeed.Provenance? {
+        var checkedInstallRelease: ReleaseNoticeFeed.Provenance?
         do {
             let release = try await feed.latestRelease()
             try Task.checkCancellation()
@@ -116,6 +126,7 @@ private final class UpdateNotice: ObservableObject {
                !published.lexicographicallyPrecedes(installed) {
                 do {
                     let provenance = try await feed.verifiedProvenance(for: release)
+                    if latest == version { checkedInstallRelease = provenance }
                     if let cached = prior?.verified?.reusable(for: provenance, at: Date(), manual: manual) {
                         verified = cached
                     } else {
@@ -126,7 +137,7 @@ private final class UpdateNotice: ObservableObject {
                 catch ReleaseNoticeFeed.Failure.rateLimited(let date) { rateLimited(until: date) }
                 catch { if !Task.isCancelled { issue = "合并记录暂未核实，不显示估算值。" } }
             }
-            if Task.isCancelled { result = prior; return }
+            if Task.isCancelled { result = prior; return nil }
             // Report the version on a partial lookup, never a count for unknown provenance.
             // Reusing a verified count does not change its original verification time.
             let snapshot = Snapshot(identity: identity, version: latest, releaseCheckedAt: releaseCheckedAt, verified: verified)
@@ -134,6 +145,7 @@ private final class UpdateNotice: ObservableObject {
             if let bytes = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(bytes, forKey: cache) }
         } catch ReleaseNoticeFeed.Failure.rateLimited(let date) { rateLimited(until: date) }
         catch { if !Task.isCancelled { issue = "暂时无法连接 GitHub；已有数据是上次成功检查的结果。" } }
+        return checkedInstallRelease
     }
     private func rateLimited(until date: Date) {
         nextAttempt = date
