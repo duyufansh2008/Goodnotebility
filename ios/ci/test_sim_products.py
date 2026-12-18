@@ -126,6 +126,44 @@ class ProductsTests(unittest.TestCase):
         self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLive", runs[0])
         self.assertIn("-only-testing:MilesWriteUITests", runs[1])
 
+    def pilot_env(self):
+        return {"GITHUB_REPOSITORY": "duyufansh2008/Goodnotebility", "GITHUB_REF": "refs/heads/main",
+                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": SHA,
+                "GITHUB_WORKFLOW_REF": "duyufansh2008/Goodnotebility/.github/workflows/"
+                                       "ios-split-pilot.yml@refs/heads/main",
+                "MILES_NATIVE_COMPILATION_CACHE": "true"}
+
+    def test_cache_requested_only_for_compile_and_never_in_products(self):
+        self.env.update(self.pilot_env())
+        self.invoke("build")
+        self.consume("--only", "MilesWriteTests")
+        commands = [c for c in self.commands() if any(x.startswith("COMPILATION_CACHE_") for x in c)]
+        self.assertEqual(len(commands), 1)
+        self.assertIn("build-for-testing", commands[0])
+        self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", commands[0])
+        self.assertIn("COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES", commands[0])
+        self.assertIn("COMPILATION_CACHE_ENABLE_PLUGIN=NO", commands[0])
+        self.assertIn("COMPILATION_CACHE_REMOTE_SERVICE_PATH=", commands[0])
+        dd = Path(commands[0][commands[0].index("-derivedDataPath") + 1])
+        self.assertIn("COMPILATION_CACHE_CAS_PATH=" + str(dd.parent / "CompilationCache.noindex"), commands[0])
+        self.assertFalse(dd.parent.exists())
+        with tarfile.open(self.art / "products.tar") as archive:
+            self.assertFalse(any("CompilationCache" in n for n in archive.getnames()))
+
+    def test_cache_opt_out_and_unknown_context_preserve_normal_settings(self):
+        context = self.pilot_env()
+        identity = {"xcode": "Xcode 27.1\nBuild version test", "sha": SHA}
+        for key, bad in [("MILES_NATIVE_COMPILATION_CACHE", None), ("MILES_NATIVE_COMPILATION_CACHE", "false"),
+                         ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_EVENT_NAME", "push"),
+                         ("GITHUB_REPOSITORY", "other/fork"), ("GITHUB_WORKFLOW_REF", "other/workflow"),
+                         ("GITHUB_SHA", "0" * 40), ("GITHUB_REF", "refs/heads/topic")]:
+            with self.subTest(key=key, bad=bad):
+                env = {**context, key: bad}
+                self.assertEqual(products.native_cache_settings(identity, self.root, env), [])
+        self.assertEqual(products.native_cache_settings({**identity, "xcode": "Xcode 27.2"},
+                                                        self.root, context), [])
+        self.assertFalse((self.root / "CompilationCache.noindex").exists())
+
     def test_reject_mismatched_xcode_sha_and_lock(self):
         self.invoke("build")
         self.consume(digest="0" * 64, ok=False)

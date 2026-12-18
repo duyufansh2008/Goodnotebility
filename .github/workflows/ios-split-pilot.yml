@@ -2,6 +2,12 @@ name: iPad split XCTest pilot
 # A benchmark lane, not a release/PR/main check. No arbitrary ref or command input.
 on:
   workflow_dispatch:
+    inputs:
+      native_compilation_cache:
+        description: "Measure native compilation caching (fresh local store, emits Xcode remarks)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 
@@ -69,6 +75,8 @@ jobs:
           phase: restore
       - name: Build simulator tests once and bind the payload digest
         id: build
+        env:
+          MILES_NATIVE_COMPILATION_CACHE: ${{ inputs.native_compilation_cache && 'true' || 'false' }}
         run: |
           set -euo pipefail
           work=$(mktemp -d "$RUNNER_TEMP/split-build.XXXXXXXX")
