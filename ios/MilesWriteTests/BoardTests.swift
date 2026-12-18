@@ -369,6 +369,54 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    private func strictlyStageSyntheticFixture(_ original: Data, in stage: PagedRevisionStage,
+                                               file: StaticString = #filePath, line: UInt = #line)
+        async throws -> PagedRevisionStage.Result {
+        var fixture = original
+        switch try BoardStore.portablePagePreflight(original) {
+        case .success: break
+        case .failure(.opaqueInkRoundTrip):
+            // This is a separate test artifact. A customer's opaque archive
+            // cannot be silently normalized, and strict admission must reject it.
+            do {
+                _ = try await stage.stage(complete: original, over: nil)
+                XCTFail("Strict stage accepted the nonstable original native bytes", file: file, line: line)
+                throw NotebookChunkLab.Failure.invalid
+            } catch NotebookChunkLab.Failure.unsupported { }
+            let sourceBoard = try BoardStore.readBackup(original)
+            func metadata(_ value: Data) throws -> NSDictionary {
+                var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: value, options: [], format: nil)
+                    as? [String: Any])
+                root.removeValue(forKey: "strokes")
+                return NSDictionary(dictionary: root)
+            }
+            let sourceMetadata = try metadata(original)
+            for _ in 0..<3 {
+                fixture = try BoardStore.encode(BoardStore.readBackup(fixture))
+                let normalizedBoard = try BoardStore.readBackup(fixture)
+                let normalizedInk = normalizedBoard.drawing.strokes
+                guard try sourceMetadata.isEqual(metadata(fixture)),
+                      normalizedInk.count == sourceBoard.drawing.strokes.count,
+                      BoardStore.hasPrefix(normalizedInk, sourceBoard.drawing)
+                else {
+                    XCTFail("Synthetic normalization changed recognized drawing fields or metadata", file: file, line: line)
+                    throw NotebookChunkLab.Failure.invalid
+                }
+                if case .success = try BoardStore.portablePagePreflight(fixture) { break }
+            }
+        case .failure(let rejection): throw rejection
+        }
+        try requireSupportedPagedFixture(fixture, file: file, line: line)
+        do {
+            return try await stage.stage(complete: fixture, over: nil)
+        } catch {
+            XCTFail("Native archival preflight passed; strict full reconstruction rejected the test fixture: \(error)",
+                    file: file, line: line)
+            throw error
+        }
+    }
+
+    @MainActor
     func testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt() async throws {
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -380,9 +428,8 @@ final class BoardTests: XCTestCase {
         let cold = BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(6).minY + 36, width: 180, height: 48),
                               text: "still required when not visible")
         let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
-        try requireSupportedPagedFixture(seed)
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await stage.stage(complete: seed, over: nil)
+        let staged = try await strictlyStageSyntheticFixture(seed, in: stage)
         _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
         let folders = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
         let file = try XCTUnwrap(folders.first).appendingPathComponent("chunks.sqlite")
@@ -450,11 +497,10 @@ final class BoardTests: XCTestCase {
         let initial = Board(drawing: PKDrawing(strokes: [stroke(x: 30, page: 6), stroke(x: 60, page: 1)]),
                             center: CGPoint(x: 384, y: pages.frame(1).midY), blocks: [cold], pages: pages)
         let original = try BoardStore.encode(initial)
-        try requireSupportedPagedFixture(original)
         let canonical = scratch.appendingPathComponent("Original.mwpk")
         try original.write(to: canonical, options: .atomic)
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await stage.stage(complete: original, over: nil)
+        let staged = try await strictlyStageSyntheticFixture(original, in: stage)
         let handoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
         XCTAssertEqual(handoff.active.drawing.strokes.count, 1)
         XCTAssertTrue(handoff.active.blocks.isEmpty)
