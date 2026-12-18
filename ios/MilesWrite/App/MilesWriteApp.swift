@@ -307,6 +307,8 @@ struct WritingDesk: View {
     @State var staged: BoardBlock?
     @State var importedPDFChoice: BoardBlock?
     @State var fileImportSelection: DeskFileImportSelection?
+    @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
+    @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -410,6 +412,13 @@ struct WritingDesk: View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.generation) { _, _ in cancelFileBackup() }
+            .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
+            .onReceive(library.$current) { current in
+                if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
+            }
+            .onChange(of: showLibrary) { _, showing in
+                if showing { cancelDeskFileImport() }
+            }
             .onChange(of: account.workspaceLocked) { _, locked in
                 if locked {
                     board.finishCanvasText()
@@ -422,8 +431,6 @@ struct WritingDesk: View {
                     questionResume = nil
                     studyReturn = nil
                     collectedQuestion = nil
-                    importedPDFChoice = nil
-                    if staged?.kind == .pdf { staged = nil }
                     cancelDeskFileImport()
                     importPickerDismissing = false
                     openingFile = nil
@@ -489,7 +496,7 @@ struct WritingDesk: View {
             ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
                 Button("把 \(Documents.pageCount(file)) 页插入笔记") { insertHandoutPages(file) }
                 Button("保留整份作一份讲义") { placeWholeHandout(file) }
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) { clearPDFImportOffer(file.id) }
             } message: { _ in
                 Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
             }
@@ -632,7 +639,13 @@ struct WritingDesk: View {
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
-        .onDisappear { board.finishCanvasText(); board.voice.leave(); cancelFileBackup() }
+        .onDisappear {
+            board.finishCanvasText()
+            board.voice.leave()
+            cancelFileBackup()
+            // A compact system file sheet can cover the editor; accepting its result is not leaving the note.
+            if panel != .importFile && fileImportSelection == nil { cancelDeskFileImport() }
+        }
         .onChange(of: board.blocks.map(\.id)) { _, ids in
             if let id = board.voice.itemID, !ids.contains(id) { board.voice.close() }
         }

@@ -675,6 +675,26 @@ extension SearchTests {
 }
 
 extension SearchTests {
+    func testRankedPassagesPreserveConcatenatedRowIDsAndLocations() {
+        typealias Row = BoardSearchIndex.Entry
+        let sampled = (0..<1_024).map { i in
+            Row(text: "shared", label: "page", point: .zero, page: i)
+        }
+        let other = Row(text: "shared", label: "page", point: .zero, page: 1_024)
+        let extra = [sampled[0], other, sampled[1_023], other]
+        let cases: [([Row], [Row])] = [
+            ([], []), ([], extra), (sampled, []), (sampled, extra),
+            (Array(sampled.prefix(7)), [other, other]),
+            (Array(sampled.prefix(8)), [other, other])
+        ]
+        for (sample, extras) in cases {
+            let previous = sample + extras.filter { !sample.contains($0) }
+            let rows = SemanticSearch.RankedPassages(sampled: sample, extra: extras)
+            XCTAssertEqual(rows.count, previous.count)
+            for id in previous.indices { XCTAssertEqual(rows[id], previous[id]) }
+        }
+    }
+
     func testSemanticLeadersMatchFullStableRankingAcrossBatches() {
         func check(_ scores: [Double], file: StaticString = #filePath, line: UInt = #line) {
             var leaders = SemanticSearch.SemanticLeaders()

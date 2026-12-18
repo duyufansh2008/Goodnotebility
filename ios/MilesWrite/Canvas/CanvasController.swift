@@ -2865,7 +2865,7 @@ extension CanvasController {
         updateHistory()
     }
 
-    private var canEditPages: Bool {
+    var canEditPages: Bool {
         ready && !isFocused && !inkBusy && !voice.locked && !zoomingBoard && moving == nil && transformSource == nil
     }
 

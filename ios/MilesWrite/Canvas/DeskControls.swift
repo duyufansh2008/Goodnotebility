@@ -525,7 +525,10 @@ extension WritingDesk {
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         } else if let staged {
             HStack {
-                Button("取消", role: .cancel) { self.staged = nil }.frame(minWidth: 44, minHeight: 44)
+                Button("取消", role: .cancel) {
+                    if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
+                    else { self.staged = nil }
+                }.frame(minWidth: 44, minHeight: 44)
                 Text(verbatim: staged.title).lineLimit(1).truncationMode(.middle).font(.footnote).frame(maxWidth: 120)
                 Button("放在这里") {
                     var copy = staged
@@ -533,10 +536,7 @@ extension WritingDesk {
                         copy.center(at: CGPoint(x: board.visible.minX + p.x / board.canvas.zoomScale,
                                                 y: board.visible.minY + p.y / board.canvas.zoomScale))
                     }
-                    if copy.kind == .pdf {
-                        guard !account.workspaceLocked, library.current.id == book.id,
-                              library.current.directory == book.directory else { return }
-                    }
+                    if copy.kind == .pdf, !canPlaceImportedPDF(copy.id) { return }
                     board.apply(copy, centerNew: placementPoint == nil)
                     if copy.kind == .pdf && !board.blocks.contains(where: { $0.id == copy.id }) {
                         // apply can decline while PencilKit is settling. Keep the ready-to-place PDF.
@@ -545,7 +545,8 @@ extension WritingDesk {
                         }
                         return
                     }
-                    self.staged = nil
+                    if copy.kind == .pdf { clearPDFImportOffer(copy.id) }
+                    else { self.staged = nil }
                 }.frame(minHeight: 44)
             }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
         } else if let item = board.activeBlock { selection(item) }
@@ -847,8 +848,10 @@ extension WritingDesk {
             Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
             if board.pencilMenu == nil {
                 Button("取消选择") {
-                    if staged != nil { staged = nil }
-                    else if filesOpen || board.palette { closePopups() }
+                    if let staged {
+                        if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
+                        else { self.staged = nil }
+                    } else if filesOpen || board.palette { closePopups() }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }

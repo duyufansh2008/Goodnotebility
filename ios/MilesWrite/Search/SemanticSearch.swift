@@ -272,20 +272,39 @@ actor SemanticSearch {
         return result
     }
 
+    /// Two immutable snapshots share the existing array storage. Row IDs still
+    /// address the sample first, then the query-specific additions.
+    struct RankedPassages {
+        private let sampled: [Entry]
+        let additions: [Entry]
+
+        init(sampled: [Entry], extra: [Entry]) {
+            self.sampled = sampled
+            // Preserve separate entries at different positions as well as
+            // duplicates within extra; only entries already in sampled are excluded.
+            self.additions = extra.filter { !sampled.contains($0) }
+        }
+
+        var count: Int { sampled.count + additions.count }
+
+        subscript(id: Int) -> Entry {
+            id < sampled.count ? sampled[id] : additions[id - sampled.count]
+        }
+    }
+
     func ranked(_ passages: [Entry], query: String, scope: String = "session",
                 notebookScope: NotebookScope? = nil,
                 extra: [Entry] = [], excluding exact: String? = nil) async throws -> [(Entry, Double)] {
         guard !passages.isEmpty || !extra.isEmpty else { return [] }
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
-        let additions = extra.filter { !passages.contains($0) }
-        let corpus = passages + additions
+        let corpus = RankedPassages(sampled: passages, extra: extra)
         func includes(_ passage: Entry) -> Bool {
             guard let exact, !exact.isEmpty else { return true }
             return !BoardSearchIndex.fold(passage.text).contains(exact)
         }
         let lexical = LexicalQuery(query)
         let known = try keywordOrder(lexical, passages: passages, scope: notebookScope?.corpus ?? scope).filter { includes(passages[$0]) }
-        let scoredAdditions: [(id: Int, score: Int)] = additions.enumerated().map { offset, passage in
+        let scoredAdditions: [(id: Int, score: Int)] = corpus.additions.enumerated().map { offset, passage in
             let text = BoardSearchIndex.fold(passage.text)
             let score = lexical.terms.filter { term in text.contains(term) }.count
             return (id: passages.count + offset, score: score)
