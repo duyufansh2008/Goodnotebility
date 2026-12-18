@@ -219,12 +219,18 @@ class PRRouting(unittest.TestCase):
         run = f.lane("changed", **{**env, "PR_BASE_SHA": head})
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertNotIn("-only-testing", f.trace.read_text())
-        # Stub parser fails: full keeps both targets and only excludes live OCR.
-        f.stub("plutil", "exit 7")
-        run = f.lane("changed", **env)
-        self.assertEqual(run.returncode, 0, run.stdout)
-        self.assertIn("PR test selection:\nfull", run.stdout)
-        self.assertNotIn("-only-testing:", f.trace.read_text())
+        # Conversion can fail by exit status or by malformed successful output.
+        # Either way the full lane retains evidence checks from both targets.
+        for converter in ("exit 7", "printf '%s' '<?xml version=\"1.0\"?><plist><dict>'"):
+            with self.subTest(converter=converter):
+                f.stub("plutil", converter)
+                run = f.lane("changed", **env)
+                self.assertEqual(run.returncode, 0, run.stdout)
+                self.assertIn("PR test selection:\nfull", run.stdout)
+                self.assertNotIn("-only-testing:", f.trace.read_text())
+                failed = f.lane("changed", **{**env, "PASSES": "0"})
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("PR test selection:\nfull", failed.stdout)
         f.stub("plutil", "cat")
         # Source still exists with the exact eligible name, but is no longer a
         # member of its expected target at the merge revision.
