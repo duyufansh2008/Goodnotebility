@@ -11,12 +11,28 @@ enum TutorialLaunch {
         // or enumerate an account folder just to decide whether to offer help.
         let earlier = defaults.bool(forKey: "nativePrivacyNoticeSeen")
             || defaults.object(forKey: "deviceEvents.v1") != nil
-            || ["Library.json", "Notebook.mwpk", "Workspaces"].contains {
-                FileManager.default.fileExists(atPath: root.appending(path: $0).path)
-            }
+            || hasLibrary(at: root)
         let result: State = earlier ? .established : .pending
         defaults.set(result.rawValue, forKey: key)
         return result
+    }
+
+    private static func hasLibrary(at root: URL) -> Bool {
+        ["Library.json", "Notebook.mwpk", "Workspaces"].contains {
+            FileManager.default.fileExists(atPath: root.appending(path: $0).path)
+        }
+    }
+
+    static func configureInitialInput(offer: State, isPhone: Bool, defaults: UserDefaults, root: URL, domain: String?) {
+        // A pending tutorial can survive an interrupted first launch, so still
+        // check for a library before writing either setting on a new phone.
+        guard offer == .pending, isPhone, !hasLibrary(at: root) else { return }
+        // Registered fallback values are not explicit choices. Read the application
+        // domain only for the fresh phone that may actually need these defaults.
+        let saved = domain.flatMap { defaults.persistentDomain(forName: $0) }
+        for key in ["fingerDrawing", "practiceFinger"] where saved?[key] == nil {
+            defaults.set(true, forKey: key)
+        }
     }
 
     static func didShow(defaults: UserDefaults) {
