@@ -136,12 +136,33 @@ final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable {
         case body(JournalReleases, Data, JournalPublicTag?)
     }
 
-    static func fetch(ifCurrent tag: JournalPublicTag?, configuration config: URLSessionConfiguration = .ephemeral) async throws -> Reply {
+    private enum Retry: Error { case unconditional }
+    typealias Configuration = @Sendable () -> URLSessionConfiguration
+
+    @MainActor static func fetch(ifCurrent tag: JournalPublicTag?,
+                                 configuration: Configuration = { .ephemeral },
+                                 canRetry: () -> Bool = { true }) async throws -> Reply {
+        let start = ProcessInfo.processInfo.systemUptime
+        do { return try await attempt(tag, configuration: configuration(), lifetime: 18) }
+        catch Retry.unconditional {
+            try Task.checkCancellation()
+            guard canRetry() else { throw CancellationError() }
+            // Only an ambiguous conditional 304/redirect can reach this path. Retry the
+            // original endpoint once, with no tag, within the first check's time allowance.
+            let remaining = 18 - (ProcessInfo.processInfo.systemUptime - start)
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            return try await attempt(nil, configuration: configuration(), lifetime: remaining)
+        }
+    }
+
+    private static func attempt(_ tag: JournalPublicTag?, configuration config: URLSessionConfiguration,
+                                lifetime: TimeInterval) async throws -> Reply {
+        try Task.checkCancellation()
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForResource = 18
+        config.timeoutIntervalForResource = lifetime
         let session = URLSession(configuration: config, delegate: JournalDownload(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -151,11 +172,13 @@ final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable {
         }
         let (stream, response) = try await session.bytes(for: request)
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw CloudFailure.invalid }
-        if http.statusCode == 304 {
-            guard let tag, JournalPublicTag(http) == tag else { throw CloudFailure.invalid }
-            return .unchanged(tag)
+        guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
+        guard http.url == endpoint else {
+            if tag != nil { throw Retry.unconditional }
+            throw CloudFailure.invalid
         }
+        if http.statusCode == 304, let tag, JournalPublicTag(http) == tag { return .unchanged(tag) }
+        if tag != nil, (300..<400).contains(http.statusCode) { throw Retry.unconditional }
         guard http.statusCode == 200,
               http.mimeType?.lowercased() == "application/json",
               http.expectedContentLength <= Int64(JournalReleases.byteLimit) else { throw CloudFailure.invalid }
@@ -360,7 +383,9 @@ final class JournalModel: ObservableObject {
         let sent = !manual && previous?.scope == scope ? previous?.tag : nil
         publicValidator = nil // cancellation, failure, or a new scope makes the next attempt unconditional
         do {
-            let reply = try await JournalDownload.fetch(ifCurrent: sent)
+            let reply = try await JournalDownload.fetch(ifCurrent: sent, canRetry: {
+                self.canReplaceSnapshot && ProbeScope(account) == scope
+            })
             try Task.checkCancellation()
             guard canReplaceSnapshot, let catalog, ProbeScope(account) == scope else { return }
             let next: JournalReleases, data: Data, tag: JournalPublicTag?
