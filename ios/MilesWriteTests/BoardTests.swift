@@ -11,6 +11,44 @@ import SQLite3
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
 
+    func testInstalledSpeechPackChecksAllBytesAndRechecksTheNamedFile() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let pack = root.appending(path: XASRModelFile.directory)
+        try fm.createDirectory(at: pack, withIntermediateDirectories: true)
+        let asset = XASRModelFile(name: "encoder.int8.onnx", support: root)
+        let target = pack.appending(path: asset.name)
+        // Independent, precomputed SHA-256 for repeated 0xad at a buffer boundary.
+        let cases = [(262_143, "b35b23d1e87799e2565f27ba40f60cc3558aea55343823ae5c11214c39d146e6"),
+                     (262_144, "53a503d93dcde338b2aa4bdac848b04e7a04b7d7c2c24f891ac637fbd5529236"),
+                     (262_145, "4a14bec2b97cf038d521950d3f1701997555d5f291602ae733f1f6c228015a16")]
+        for (size, digest) in cases {
+            let data = Data(repeating: 0xad, count: size)
+            try data.write(to: target, options: .atomic)
+            let version = try XCTUnwrap(asset.verified(bytes: size, digest: digest))
+            XCTAssertTrue(asset.stillNames(version))
+            XCTAssertNil(try asset.verified(bytes: size + 1, digest: digest))
+            try data.write(to: target, options: .atomic)
+            XCTAssertFalse(asset.stillNames(version)) // Same contents, new inode.
+            var damaged = data
+            damaged[size - 1] ^= 1
+            try damaged.write(to: target)
+            XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+        }
+        let (size, digest) = cases[0]
+        let other = root.appending(path: "other.onnx")
+        try Data(repeating: 0xad, count: size).write(to: other)
+        try fm.removeItem(at: target)
+        try fm.createSymbolicLink(at: target, withDestinationURL: other)
+        XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+        try fm.removeItem(at: target)
+        try fm.moveItem(at: other, to: target)
+        let moved = root.appending(path: "moved-pack")
+        try fm.moveItem(at: pack, to: moved)
+        try fm.createSymbolicLink(at: pack, withDestinationURL: moved)
+        XCTAssertNil(try asset.verified(bytes: size, digest: digest))
+    }
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()
