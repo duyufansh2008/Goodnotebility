@@ -278,10 +278,17 @@ enum Documents {
         return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
     }
 
+    // One synchronous import can inspect the type and preview the same immutable bytes.
+    static func imageSource(for data: Data) -> CGImageSource? {
+        CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+    }
+
     static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        // Only the requested, orientation-correct thumbnail needs decoded pixels.
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        guard let source = imageSource(for: data) else { return nil }
+        return thumbnail(from: source, maxPixel: maxPixel)
+    }
+
+    static func thumbnail(from source: CGImageSource, maxPixel: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -416,7 +423,7 @@ struct DroppedAttachment: Transferable {
             guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
             return Self(data: bytes, contents: .pdf(try Documents.pageSizes(Documents.document(bytes))))
         }
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+        guard let source = Documents.imageSource(for: bytes),
               let identifier = CGImageSourceGetType(source),
               let actual = UTType(identifier as String), actual.conforms(to: .image),
               let ext = actual.preferredFilenameExtension,
@@ -425,7 +432,7 @@ struct DroppedAttachment: Transferable {
               let h = properties[kCGImagePropertyPixelHeight] as? NSNumber,
               (1...65536).contains(w.int64Value), (1...65536).contains(h.int64Value),
               w.int64Value * h.int64Value <= 120_000_000,
-              let preview = Documents.thumbnail(bytes, maxPixel: 1800)
+              let preview = Documents.thumbnail(from: source, maxPixel: 1800)
         else { throw DocumentError.invalid }
         return Self(data: bytes, contents: .image(preview.size, ext))
     }
