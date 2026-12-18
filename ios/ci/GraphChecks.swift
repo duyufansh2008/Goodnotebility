@@ -150,6 +150,23 @@ import CoreGraphics
         }
         precondition(TutorIntent("右移两个单位",continuing:true).route == .graph)
         precondition(TutorIntent("解释画布里的供需曲线",continuing:false).route == .auto)
+        for q in ["只給提示，怎麼畫圓？", "Only give me hints on how to draw it.", "Hints only, please."] {
+            let hint = TutorIntent(q, continuing: true)
+            precondition(hint.style == .hint && hint.route == .explain && !hint.interactive)
+        }
+        let stepped = TutorIntent("请为这题逐步板书", continuing: false)
+        precondition(stepped.style == .boardSteps && stepped.route == .plan)
+        let later = TutorIntent("帮我复习这章", continuing: false)
+        precondition(later.style == .revision && later.interactive && later.route == .auto)
+        precondition(TutorIntent("No hints, please. Plot y=x.", continuing: false).route == .graph)
+        precondition(TutorIntent("Please grade my solution", continuing: false).style == .grade)
+        precondition(TutorIntent("详细讲解这个概念", continuing: false).style == .detailed)
+        precondition(TutorIntent("What is a quiz?", continuing: false).style == .automatic)
+        precondition(TutorIntent.Route.auto.permits("plot_graph") && TutorIntent.Route.auto.permits("canvas_plan"))
+        for route in [TutorIntent.Route.explain, .plan, .graph] {
+            precondition(route.permits("inspect") && !route.permits("edit"))
+        }
+        precondition(!TutorIntent.Route.explain.permits("canvas_plan") && !TutorIntent.Route.explain.permits("sheet"))
         var step = TutorStep(action:.highlight,target:"pdf:12:4",box:[125,250,500,250])
         precondition(step.valid && step.rect(in:CGRect(x:1,y:2,width:800,height:200)) == CGRect(x:101,y:52,width:400,height:50))
         step.box = [881,0,120,30]
