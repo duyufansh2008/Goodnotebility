@@ -27,6 +27,16 @@ struct TutorIntent {
     let style: Style
     let subject: String?
 
+    /// A public-only web request cannot execute native tutoring/canvas tools. Keep directed
+    /// teaching, graph continuations, annotations and practice on their regular routes.
+    var permitsPublicOnlyRoute: Bool {
+        guard !interactive, route != .graph, route != .plan else { return false }
+        switch style {
+        case .automatic, .quick, .detailed: return true
+        default: return false
+        }
+    }
+
     init(_ question: String, continuing: Bool) {
         let q = question.lowercased().folding(options: .widthInsensitive, locale: nil)
             .replacingOccurrences(of: "画布", with: "纸面").replacingOccurrences(of: "畫布", with: "紙面")

@@ -20,8 +20,9 @@ struct TutorModelSettings: View {
     @State private var discovery: Task<Void, Never>?
     @State private var webCheck: Task<Void, Never>?
     @State private var webCheckID: UUID?
-    @State private var relayWebEnabled = false
-    @State private var appleWebEnabled = false
+    @State private var relayWebEnabled = true
+    @State private var shareOriginal = false
+    @State private var appleWebEnabled = true
     @State private var managedWebEnabled = false
     @State private var pendingRelayReceiver: String?
     @State private var pendingRelayEpoch: String?
@@ -69,6 +70,7 @@ struct TutorModelSettings: View {
                         provider = next
                         next.save(scope)
                         if next == .custom { loadCustomProfile() }
+                        refreshWebConsent()
                     })) {
                         Text("Apple 本机模型").tag(TutorModelChoice.apple)
                         Text("自定义模型").tag(TutorModelChoice.custom)
@@ -86,23 +88,27 @@ struct TutorModelSettings: View {
                             guard currentScope == scope, !account.workspaceLocked else { return }
                             appleWebEnabled = enabled
                             TutorRelayWeb.setAppleEnabled(enabled, scope: scope)
-                            TutorPermissions.shared.setWeb(enabled, scope: scope, receiver: TutorPermissions.appleWebReceiver)
+                            TutorPermissions.shared.setWeb(enabled, scope: scope, receiver: TutorPermissions.appleWebReceiver, originalAuthorized: false)
+                            shareOriginal = false
                         })).accessibilityIdentifier("tutor-apple-web")
+                        if appleWebEnabled { originalSwitch }
                     } footer: {
-                        Text("仅把当次问题发给 miles.bar 及其使用的公开搜索服务，不发送画板、附件或对话历史。关闭后包括手动公开查询在内均不联网。")
+                        Text("默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。")
                     }
                 }
                 if provider == .custom && admin {
                     Section {
                         Label("管理员默认模型", systemImage: "checkmark.shield")
                         Text("管理员登录后，助教和画板命名自动使用服务器现有模型。密钥不会发送到设备。")
-                        Toggle("允许单次公开查询", isOn: Binding(get: { managedWebEnabled }, set: { enabled in
+                        Toggle("按需查找公开资料", isOn: Binding(get: { managedWebEnabled }, set: { enabled in
                             guard currentScope == scope, !account.workspaceLocked, admin else { return }
                             managedWebEnabled = enabled
-                            TutorPermissions.shared.setWeb(enabled, scope: scope, receiver: TutorPermissions.managedWebReceiver)
+                            TutorPermissions.shared.setWeb(enabled, scope: scope, receiver: TutorPermissions.managedWebReceiver, originalAuthorized: false)
+                            shareOriginal = false
                         }))
+                        if managedWebEnabled { originalSwitch }
                     } footer: {
-                        Text("主动选择公开查询时才把问题发给 miles.bar 及其公开搜索服务，不发送画板、附件或对话历史。")
+                        Text("默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。")
                     }
                 } else if provider == .custom {
                     connection
@@ -132,6 +138,7 @@ struct TutorModelSettings: View {
                         Toggle("按需查找公开资料", isOn: Binding(get: { relayWebEnabled }, set: setRelayWeb))
                             .accessibilityIdentifier("tutor-relay-web")
                         if relayWebEnabled {
+                            if saved && endpoint == originalAddress { originalSwitch }
                             if webCheck != nil { Label("正在验证网页搜索", systemImage: "hourglass") }
                             else {
                                 Text(relayStatus()).font(.callout)
@@ -143,7 +150,7 @@ struct TutorModelSettings: View {
                             }
                         }
                     } footer: {
-                        Text("保存时会向此接口发一条固定公开测试，可能产生少量费用。成功后，单独输入的文字问题可按需查网页。不会附带画板、附件、笔记或历史。随时可关闭。")
+                        Text("首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。")
                     }.disabled(currentScope != scope || account.workspaceLocked)
                     if !errorText.isEmpty {
                         Text(errorText).foregroundStyle(.red).accessibilityIdentifier("model-error")
@@ -193,6 +200,7 @@ struct TutorModelSettings: View {
             provider = TutorModelChoice.read(scope)
             refreshWebConsent()
             loadCustomProfile()
+            refreshWebConsent()
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorPermissions.revoked)) { change in
             guard (change.object as? String) == scope, scope == currentScope else { return }
@@ -223,7 +231,7 @@ struct TutorModelSettings: View {
                 models = Array(Set([profile.assistant, profile.naming, brief].filter { !$0.isEmpty })).sorted()
                 selectedAssistant = profile.assistant
                 selectedNaming = profile.naming
-                relayWebEnabled = profile.searchAccess?.enabled == true && webPermit(profile.base) != nil
+                relayWebEnabled = profile.searchAccess?.enabled != false && webPermit(profile.base) != nil
                 verifiedAddress = profile.base.absoluteString
                 verifiedAssistant = profile.assistant
                 webVerification = profile.searchAccess?.verification ?? .unverified
@@ -232,6 +240,23 @@ struct TutorModelSettings: View {
                 initialBrief = brief
             }
         } catch { errorText = error.localizedDescription }
+    }
+
+    private var settingsReceiver: String? {
+        if provider == .apple { return TutorPermissions.appleWebReceiver }
+        if admin { return TutorPermissions.managedWebReceiver }
+        guard saved, endpoint == originalAddress, let base = try? TutorProvider.endpoint(endpoint) else { return nil }
+        return TutorPermissions.relayWebReceiver(base)
+    }
+
+    private var originalSwitch: some View {
+        Toggle("允许搜索服务使用本次问题原文", isOn: Binding(get: { shareOriginal }, set: { allowed in
+            guard currentScope == scope, !account.workspaceLocked, let receiver = settingsReceiver else { return }
+            TutorPermissions.shared.setWeb(true, scope: scope, receiver: receiver, originalAuthorized: allowed)
+            shareOriginal = allowed
+        }))
+        .accessibilityHint("开启后，你输入的问题可能原样发给上述服务；不会附带笔记或附件。")
+        .accessibilityIdentifier("tutor-web-share-question")
     }
 
     private var connection: some View {
@@ -394,8 +419,9 @@ struct TutorModelSettings: View {
             permissions.webPermit(scope: scope, receiver: TutorPermissions.appleWebReceiver, existingConsent: true) != nil
         managedWebEnabled = permissions.webPermit(scope: scope, receiver: TutorPermissions.managedWebReceiver, existingConsent: true) != nil
         if let profile = try? TutorVault.read(scope) {
-            relayWebEnabled = profile.searchAccess?.enabled == true && webPermit(profile.base) != nil
-        } else { relayWebEnabled = false }
+            relayWebEnabled = profile.searchAccess?.enabled != false && webPermit(profile.base) != nil
+        } else { relayWebEnabled = permissions.epoch(scope) == nil }
+        shareOriginal = settingsReceiver.flatMap { permissions.webPermit(scope: scope, receiver: $0, existingConsent: false) }?.originalAuthorized == true
     }
 
     private func setRelayWeb(_ enabled: Bool) {
@@ -412,6 +438,7 @@ struct TutorModelSettings: View {
             pendingRelayReceiver = nil
             pendingRelayEpoch = nil
             relayWebEnabled = false
+            shareOriginal = false
             stopWebCheck()
             do {
                 if var profile = try TutorVault.read(scope) {
@@ -430,7 +457,7 @@ struct TutorModelSettings: View {
     private func retryWebCheck() {
         guard currentScope == scope, !account.workspaceLocked, provider == .custom, !admin,
               relayWebEnabled, webCheck == nil, secret.isEmpty,
-              let previous = try? TutorVault.read(scope), previous.searchAccess?.enabled == true,
+              let previous = try? TutorVault.read(scope), previous.searchAccess?.enabled != false,
               endpoint == previous.base.absoluteString, selectedAssistant == previous.assistant else { return }
         verifyWeb(previous)
     }
@@ -457,8 +484,7 @@ struct TutorModelSettings: View {
                 result = .unverified
             }
             guard (try? validate()) != nil else { return }
-            var updated = profile
-            updated.searchAccess?.verification = result
+            let updated = TutorRelayWeb.recordingVerification(result, for: profile)
             do {
                 try TutorVault.save(updated, scope: workspace)
                 webVerification = result
@@ -483,11 +509,13 @@ struct TutorModelSettings: View {
             let permissions = TutorPermissions.shared, receiver = TutorPermissions.relayWebReceiver(base)
             let newlyAuthorized = relayWebEnabled && pendingRelayReceiver == receiver && pendingRelayEpoch == permissions.epoch(scope)
             let alreadyAuthorized = previous?.base == base && previousAccess?.enabled == true && webPermit(base) != nil
-            let canSearch = relayWebEnabled && (newlyAuthorized || alreadyAuthorized)
+            let automatic = previous?.base != base || previousAccess == nil
+            let canSearch = relayWebEnabled && (newlyAuthorized || alreadyAuthorized ||
+                (automatic && (try? TutorRelayWeb.endpoint(base)) != nil && webPermit(base) != nil))
             let revision = id != nil && previousAccess?.enabled == canSearch ? previousAccess?.revision : UUID()
             profile.searchAccess = .init(enabled: canSearch, verification: cached, revision: revision)
             try TutorVault.save(profile, scope: scope)
-            if newlyAuthorized { permissions.setWeb(true, scope: scope, receiver: receiver) }
+            if newlyAuthorized { permissions.setWeb(true, scope: scope, receiver: receiver, originalAuthorized: false) }
             pendingRelayReceiver = nil
             pendingRelayEpoch = nil
             relayWebEnabled = canSearch
@@ -501,6 +529,7 @@ struct TutorModelSettings: View {
             verifiedAssistant = selectedAssistant
             webVerification = cached
             saved = true
+            refreshWebConsent()
             secret = ""
             errorText = ""
             NotificationCenter.default.post(name: TutorRelayWeb.changed, object: scope)

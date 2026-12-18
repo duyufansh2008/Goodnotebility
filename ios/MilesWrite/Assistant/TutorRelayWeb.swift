@@ -33,7 +33,7 @@ enum TutorRelayWeb {
     static let unavailable = TutorError("无法核对网页来源，请稍后重试。未改用其他搜索服务。")
     static let appleChanged = Notification.Name("bar.miles.write.tutor.appleWebChanged")
     static func appleEnabled(_ scope: String, defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: "tutor.appleWeb.v1." + scope)
+        (defaults.object(forKey: "tutor.appleWeb.v1." + scope) as? Bool) ?? true
     }
     static func appleRevision(_ scope: String, defaults: UserDefaults = .standard) -> String? {
         defaults.string(forKey: "tutor.appleWeb.v1." + scope + ".revision")
@@ -170,6 +170,27 @@ enum TutorRelayWeb {
         }
         if refusesTool(alternate) { return .unsupported }
         throw unavailable
+    }
+
+    /// Validate against a synthetic input only; callers must revalidate the original scope
+    /// before caching a capability or dispatching the separate student query.
+    static func verifiedForSearch(_ profile: TutorProfile, validate: TutorWeb.DispatchCheck?,
+                                  exchange: Exchange? = nil) async throws -> TutorProfile {
+        try await validate?()
+        try Task.checkCancellation()
+        guard profile.searchAccess?.enabled != false else { throw unavailable }
+        if let saved = profile.searchAccess, saved.verification != .unverified { return profile }
+        let result = try await verify(profile, validate: validate, exchange: exchange)
+        try await validate?()
+        try Task.checkCancellation()
+        return recordingVerification(result, for: profile)
+    }
+
+    static func recordingVerification(_ result: Verification, for profile: TutorProfile) -> TutorProfile {
+        var updated = profile
+        updated.searchAccess = .init(enabled: profile.searchAccess?.enabled ?? true, verification: result,
+                                     revision: profile.searchAccess?.revision)
+        return updated
     }
 
     static func answer(_ profile: TutorProfile, question: String, forced: Bool,

@@ -139,6 +139,12 @@ import CoreGraphics
     }
 
     static func main() throws {
+        precondition(TutorIntent("今天几号？香港什么天气？", continuing: false).permitsPublicOnlyRoute)
+        for (text, continuing) in [("画出 y=x 的图像", false), ("只给提示：香港什么天气？", false),
+                                   ("quiz me about the latest JUPAS deadline", false),
+                                   ("把曲线平移到右边", true), ("在原文圈出最新截止日期", false)] {
+            precondition(!TutorIntent(text, continuing: continuing).permitsPublicOnlyRoute, text)
+        }
         for text in ["画供需曲线","按草稿画一个椭圆","plot y=x²","帮我把手绘的线拉直","draw a circle"] {
             precondition(TutorIntent(text,continuing:false).route == .graph)
         }
