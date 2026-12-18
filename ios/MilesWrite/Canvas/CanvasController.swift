@@ -2905,29 +2905,62 @@ extension CanvasController {
         updateHistory()
     }
 
-    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) {
+    var canInsertPendingPDFPages: Bool { canEditPages && !typingOnCanvas && !committingNotebookEdit }
+
+    // The unmaterialized last sheet means “after the last real sheet”.
+    var pdfInsertionPage: UUID? {
+        guard let sheets = pages?.sheets, !sheets.isEmpty else { return nil }
+        return sheets[min(max(0, currentPage), sheets.count - 1)].id
+    }
+
+    func containsPDFInsertionPage(_ id: UUID) -> Bool {
+        pages?.sheets.contains(where: { $0.id == id }) == true
+    }
+
+    @discardableResult
+    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) -> Bool {
         finishCanvasText()
-        guard canEditPages, let pages else { return }
+        guard canEditPages, let pages else { return false }
+        return commitPages(updated, focus: index, additions: additions, replacing: pages)
+    }
+
+    private func commitPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock],
+                             replacing pages: NotePages) -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
             issue = String(localized: "页数或对象数量超过上限。")
-            return
+            return false
         }
         captureNativeChanges()
-        guard pages == self.pages else { return }
+        // Native capture can materialize an additional sheet after the plan
+        // was made. The caller must retry instead of overwriting live work.
+        guard pages == self.pages, canEditPages, !hasUnreportedInk else { return false }
         let before = scene
         var next = pages.reordered(before, into: updated)
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
         installPages(next, replacing: before)
         showPage(index)
+        return true
     }
 
-    func insertPages(_ files: [BoardBlock]) throws {
-        guard let pages, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+    @discardableResult
+    func insertPages(_ files: [BoardBlock], after destination: UUID? = nil) throws -> Bool {
+        guard pages != nil, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+        // Inline text can materialize the virtual trailing sheet. Plan insertions
+        // only after that final edit so a newly created sheet cannot be lost.
+        finishCanvasText()
+        guard canEditPages, let pages else { return false }
+        let previousIndex: Int
+        if let destination {
+            guard let index = pages.sheets.firstIndex(where: { $0.id == destination }) else { return false }
+            previousIndex = index
+        } else {
+            previousIndex = currentPage
+        }
         var sheets = pages.sheets
         if sheets.count == 1, blocks.isEmpty, drawing.strokes.isEmpty { sheets.removeAll() }
-        let position = min(currentPage + 1, sheets.count)
+        let position = min(previousIndex + 1, sheets.count)
         guard sheets.count + files.count <= NotePages.limit, blocks.count + files.count <= 10_000 else {
             throw DocumentError.large
         }
@@ -2937,8 +2970,9 @@ extension CanvasController {
             let box = pages.frame(position + i)
             placed[i].center(at: CGPoint(x: box.midX, y: box.midY))
         }
-        editPages(sheets, focus: position, additions: placed)
+        guard commitPages(sheets, focus: position, additions: placed, replacing: pages) else { return false }
         instrument = .pen
+        return true
     }
 }
 
@@ -2963,6 +2997,38 @@ private struct CanvasTextPromotion {
     let sheet: NotePages.Sheet
 }
 
+/// A newly mounted empty field may lose native focus before the input
+/// system establishes its first keyboard layout. Only one unclaimed
+/// handoff is recoverable; deliberate exits do not use this permit.
+struct CanvasTextFocusStartup {
+    private var deadline: ContinuousClock.Instant?
+
+    mutating func begin(at now: ContinuousClock.Instant = ContinuousClock.now) {
+        // Hardware input can start without a keyboard-frame notification.
+        // Bound the startup permit, not the speed of the normal first focus.
+        deadline = now.advanced(by: .seconds(1))
+    }
+
+    mutating func settle() { deadline = nil }
+
+    mutating func consumeEarlyLoss(empty: Bool, at now: ContinuousClock.Instant = ContinuousClock.now)
+        -> ContinuousClock.Instant? {
+        defer { settle() }
+        guard empty, let deadline, now < deadline else { return nil }
+        return deadline
+    }
+}
+
+@MainActor fileprivate final class CanvasTextResponderProbe: NSObject {
+    weak var responder: UIResponder?
+}
+
+extension UIResponder {
+    @objc fileprivate func milesWriteCanvasCurrentResponder(_ probe: CanvasTextResponderProbe) {
+        probe.responder = self
+    }
+}
+
 @MainActor private final class CanvasTextSession {
     let seed: BoardBlock
     let original: BoardBlock?
@@ -2973,6 +3039,8 @@ private struct CanvasTextPromotion {
     var styledSize: CGFloat?
     var editorInk = UIColor.black
     var keyboardPadding: CGFloat = 0
+    var focusStartup = CanvasTextFocusStartup()
+    weak var startupWindow: UIWindow?
     var revealPending = false
     var lastSelection: NSRange?
     var seedSourceOverflows = false
@@ -3065,6 +3133,10 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
+            self.canvasTextFocusEnded(s)
+        }
+        s.rich.dismissCanvasEditor = { [weak self, weak s] in
+            guard let self, let s, self.inlineText === s else { return }
             self.finishCanvasText()
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
@@ -3080,11 +3152,11 @@ extension CanvasController {
             // transaction attach the field before asking UIKit for focus.
             DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
                 guard let self, let s, self.inlineText === s else { return }
-                guard let window, window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
-                      self.viewIfLoaded?.window === window, s.editor.window === window else {
+                guard let window, self.isCanvasTextWindow(window, session: s) else {
                     self.finishCanvasText(cancel: true)
                     return
                 }
+                if s.original == nil, self.instrument == .text { s.startupWindow = window }
                 self.activateCanvasText(s, caretAt: point)
             }
         } else {
@@ -3092,9 +3164,52 @@ extension CanvasController {
         }
     }
 
+    private func isCanvasTextWindow(_ window: UIWindow, session: CanvasTextSession) -> Bool {
+        window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive &&
+            viewIfLoaded?.window === window && viewIfLoaded?.isHidden == false &&
+            session.editor.window === window && !session.editor.isHidden
+    }
+
+    private func canvasTextFocusEnded(_ s: CanvasTextSession) {
+        // UIKit's delegate also reports an aborted initial keyboard attachment
+        // as ordinary editing end. Keep just that empty draft through one
+        // handoff, and never take focus from another control.
+        let empty = s.draft.text.isEmpty && (s.editor.text ?? "").isEmpty && s.editor.markedTextRange == nil
+        guard let window = s.startupWindow, let deadline = s.focusStartup.consumeEarlyLoss(empty: empty) else {
+            finishCanvasText()
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak s, weak window] in
+            guard let self, let s, self.inlineText === s else { return }
+            guard let window, ContinuousClock.now < deadline, self.instrument == .text,
+                  self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
+                  s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
+                self.finishCanvasText()
+                return
+            }
+            guard self.inlineText === s else { return }
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .layoutChanged, argument: s.editor)
+            }
+            self.revealCanvasCaret()
+        }
+    }
+
+    private static func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
+        // A nil action target follows UIKit's real responder chain, including
+        // controllers that are not in the window's UIView descendants.
+        let probe = CanvasTextResponderProbe()
+        UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
+                                        to: nil, from: probe, for: nil)
+        guard let current = probe.responder else { return false }
+        return current !== editor && current.isFirstResponder
+    }
+
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
         let input = s.editor
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
+        guard inlineText === s else { return }
+        if s.startupWindow != nil { s.focusStartup.begin() }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
             if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
@@ -3137,6 +3252,7 @@ extension CanvasController {
         guard input.markedTextRange == nil else { return }
         let value = input.text ?? ""
         guard value != s.draft.text else { return }
+        s.focusStartup.settle()
         let base = s.seed
         // A legacy imported source may exceed the interactive limit. Allow it
         // to be shortened without ever slicing its Unicode text on entry.
@@ -3361,6 +3477,11 @@ extension CanvasController {
 
     @objc private func typingKeyboardChanged(_ note: Notification) {
         guard let s = inlineText, s.editor.isFirstResponder else { return }
+        if let screen = s.editor.window?.windowScene?.screen,
+           let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
+            let keyboard = view.convert(frame.cgRectValue, from: screen.coordinateSpace).intersection(view.bounds)
+            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 { s.focusStartup.settle() }
+        }
         queueCanvasCaretReveal(s)
     }
 

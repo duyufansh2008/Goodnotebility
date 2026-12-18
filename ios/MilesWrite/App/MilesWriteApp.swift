@@ -309,6 +309,7 @@ struct WritingDesk: View {
     @State var fileImportSelection: DeskFileImportSelection?
     @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
     @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
+    @State var pendingPDFPages: DeskPDFPageInsertion?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -341,9 +342,16 @@ struct WritingDesk: View {
             store: book.store, offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account)))
     }
 
+    var acceptsPDFPageInsertion: Bool {
+        phase == .active && panel == nil && !reading && !showSettings && !showQuestions && !pickingPhoto &&
+            !filesOpen && !tutorVisible && graphLaunch == nil && sheetInPlace == nil &&
+            !rename && sharing == nil && !board.palette && board.pencilMenu == nil
+    }
+
     var editorBusy: Bool {
         showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
+        graphLaunch != nil || staged != nil || importedPDFChoice != nil || pendingPDFPages != nil ||
+        sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
     }
 
@@ -411,7 +419,17 @@ struct WritingDesk: View {
     private var deskWithSheets: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
-            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
+            .task(id: pendingPDFPages?.selection.id) {
+                guard let nonce = pendingPDFPages?.selection.id, let deadline = pendingPDFPages?.expiresAt else { return }
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+                guard !Task.isCancelled else { return }
+                expirePDFPageInsertion(nonce)
+            }
+            .onChange(of: account.generation) { _, _ in
+                cancelFileBackup()
+                discardPendingPDFPages()
+            }
+            .onChange(of: library.canvasID) { _, _ in discardPendingPDFPages() }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onReceive(library.$current) { current in
                 if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
@@ -675,7 +693,7 @@ struct WritingDesk: View {
         } }
         .statusBarHidden(true)
         .overlay {
-            if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
+            if busy && pendingPDFPages == nil { ProgressView("正在处理…").padding(20).deskMaterial() }
         }
         .tint(accent)
     }
