@@ -332,6 +332,42 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try BoardStore.readBackup(bytes).drawing.strokes.count, 2) // never overwrite the saved version
     }
 
+    private func requireSupportedPagedFixture(_ bytes: Data, file: StaticString = #filePath, line: UInt = #line) throws {
+        switch try BoardStore.portablePagePreflight(bytes) {
+        case .success: return
+        case .failure(let rejection):
+            // These two tests create their archives above; never record raw
+            // archive data, text, UUIDs, or PKDrawing payloads in XCTest logs.
+            let read = try BoardStore.readBackup(bytes)
+            let normalized = try BoardStore.encode(read)
+            func plist(_ value: Data) throws -> [String: Any] {
+                try XCTUnwrap(PropertyListSerialization.propertyList(from: value, options: [], format: nil)
+                    as? [String: Any])
+            }
+            let raw = try plist(bytes), roundTrip = try plist(normalized)
+            let before = raw["strokes"] as? Data, after = roundTrip["strokes"] as? Data
+            let updated = Set(raw.keys).union(roundTrip.keys).sorted().filter { key in
+                guard key != "strokes" else { return false }
+                return !NSDictionary(dictionary: ["d": raw[key] ?? NSNull()])
+                    .isEqual(NSDictionary(dictionary: ["d": roundTrip[key] ?? NSNull()]))
+            }
+            let again = read.drawing.dataRepresentation()
+            let firstDiff = zip(before ?? Data(), after ?? Data()).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset
+            let possible = read.pages.map { pages in
+                read.drawing.strokes.enumerated().compactMap { offset, stroke in
+                    pages.ownedSheetIndex(for: stroke.renderBounds) == nil ? offset : nil
+                }
+            } ?? []
+            XCTFail("Synthetic v4 paging refused: \(rejection.rawValue); version \(raw["version"] as? Int ?? -1); "
+                + "sheets \(read.pages?.sheets.count ?? 0); "
+                + "strokes \(read.drawing.strokes.count); unowned strokes \(possible); "
+                + "metadata keys changed \(updated); native bytes \(before?.count ?? -1) / \(after?.count ?? -1); "
+                + "first difference \(firstDiff ?? -1); repeat encoder same bytes \(after == again)",
+                file: file, line: line)
+            throw rejection
+        }
+    }
+
     @MainActor
     func testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt() async throws {
         let fm = FileManager.default
@@ -344,6 +380,7 @@ final class BoardTests: XCTestCase {
         let cold = BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(6).minY + 36, width: 180, height: 48),
                               text: "still required when not visible")
         let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
+        try requireSupportedPagedFixture(seed)
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
         let staged = try await stage.stage(complete: seed, over: nil)
         _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
@@ -413,6 +450,7 @@ final class BoardTests: XCTestCase {
         let initial = Board(drawing: PKDrawing(strokes: [stroke(x: 30, page: 6), stroke(x: 60, page: 1)]),
                             center: CGPoint(x: 384, y: pages.frame(1).midY), blocks: [cold], pages: pages)
         let original = try BoardStore.encode(initial)
+        try requireSupportedPagedFixture(original)
         let canonical = scratch.appendingPathComponent("Original.mwpk")
         try original.write(to: canonical, options: .atomic)
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
