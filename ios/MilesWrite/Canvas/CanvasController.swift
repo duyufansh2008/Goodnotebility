@@ -371,6 +371,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var instrument = Instrument.pen {
         didSet {
             if oldValue != instrument {
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                if inlineText != nil { QAInteractionTrace.emit(.canvasTextExitTool) }
+                #endif
                 finishCanvasText()
                 inkSelection = nil
                 if instrument != .move { stopSurface() }
@@ -811,17 +814,30 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let editing = instrument == .move || instrument == .text
         let canSelect = instrument != .text && (editing || !enabled || voice.itemID != nil || voice.capturing)
         let canType = instrument == .text
-        if typeTap.isEnabled != canType { typeTap.isEnabled = canType }
+        if typeTap.isEnabled != canType {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasToolChanged, canType)
+            #endif
+            typeTap.isEnabled = canType
+        }
         let canDrag = instrument == .move || !enabled
         if drag.isEnabled != canDrag { drag.isEnabled = canDrag }
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
         if double.isEnabled != canOpen { double.isEnabled = canOpen }
         let policy: PKCanvasViewDrawingPolicy = enabled ? .anyInput : .pencilOnly
-        if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
+        if canvas.drawingPolicy != policy {
+            canvas.drawingPolicy = policy
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.brushPolicyChanged, enabled)
+            #endif
+        }
         let minimum = enabled && instrument != .move && instrument != .text ? 2 : 1
         if canvas.panGestureRecognizer.minimumNumberOfTouches != minimum {
             canvas.panGestureRecognizer.minimumNumberOfTouches = minimum
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.brushTouchMinimumChanged, minimum == 2)
+            #endif
         }
     }
 
@@ -1910,16 +1926,31 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                   item.recording?.locked != true, questionCards[item.id]?.locked != true else { return false }
             return instrument == .move || (item.kind == .recording && !fingerDrawing)
         }
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        if gestureRecognizer === typeTap { QAInteractionTrace.emit(.canvasTapShouldBegin) }
+        #endif
         return true
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let editor = inlineText?.editor, let v = touch.view, v === editor || v.isDescendant(of: editor) {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            if gestureRecognizer === typeTap { QAInteractionTrace.emit(.canvasTapTouch, false, true) }
+            #endif
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
         if gestureRecognizer === typeTap {
-            guard instrument == .text, let hit = touch.view else { return false }
-            return hit === canvas || hit.isDescendant(of: canvas)
+            guard instrument == .text, let hit = touch.view else {
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                QAInteractionTrace.emit(.canvasTapTouch, false, false, false)
+                #endif
+                return false
+            }
+            let belongsToCanvas = hit === canvas || hit.isDescendant(of: canvas)
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasTapTouch, belongsToCanvas, false, true)
+            #endif
+            return belongsToCanvas
         }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
@@ -1952,6 +1983,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        if gesture === typeTap { QAInteractionTrace.emit(.canvasTapRecognized) }
+        if inlineText != nil { QAInteractionTrace.emit(.canvasTextExitTap) }
+        #endif
         finishCanvasText()
         let position = point(gesture)
         let touched = hit(position)
@@ -1982,7 +2017,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if gesture === typeTap { textPoint = position; return }
+        if gesture === typeTap {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasPointPublished)
+            #endif
+            textPoint = position
+            return
+        }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -3030,13 +3071,20 @@ extension CanvasController {
     }
 
     func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasTextAtPoint, ready, afterViewUpdate)
+        #endif
         guard ready else { return }
         if let item = hit(point), item.kind == .text {
             beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
             return
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
-        guard page?.contains(point) != false else { return }
+        let withinPage = page?.contains(point) != false
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasTextPageValid, withinPage, page != nil)
+        #endif
+        guard withinPage else { return }
         guard blocks.count < 10_000 else { issue = String(localized: "页数或对象数量超过上限。"); return }
         let width = min(page?.width ?? 544, max(96, min(544, (page?.maxX ?? visible.maxX) - point.x)))
         let size = tools.textSize ?? 20
@@ -3053,6 +3101,9 @@ extension CanvasController {
 
     func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
                          afterViewUpdate: Bool = false) {
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasTextCandidate, ready, inkBusy, existing)
+        #endif
         guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
@@ -3103,12 +3154,23 @@ extension CanvasController {
         }
         s.rich.dismissCanvasEditor = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasTextExitAccessory)
+            #endif
             self.finishCanvasText()
         }
-        input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
+        input.escape = { [weak self] in
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            if self?.inlineText != nil { QAInteractionTrace.emit(.canvasTextExitEscape) }
+            #endif
+            self?.finishCanvasText(cancel: true)
+        }
         inlineText = s
         typingOnCanvas = true
         view.addSubview(input)
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasEditorMounted, afterViewUpdate, existing, input.window != nil)
+        #endif
         positionObjects()
         view.keyboardLayoutGuide.followsUndockedKeyboard = true
         NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
@@ -3117,11 +3179,22 @@ extension CanvasController {
             // A SwiftUI tap arrives during an onChange update. Let that
             // transaction attach the field before asking UIKit for focus.
             DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
-                guard let self, let s, self.inlineText === s else { return }
+                guard let self, let s, self.inlineText === s else {
+                    #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                    QAInteractionTrace.emit(.canvasEditorWindow, false, false)
+                    #endif
+                    return
+                }
                 guard let window, self.isCanvasTextWindow(window, session: s) else {
+                    #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                    QAInteractionTrace.emit(.canvasEditorWindow, false, true, window != nil)
+                    #endif
                     self.finishCanvasText(cancel: true)
                     return
                 }
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                QAInteractionTrace.emit(.canvasEditorWindow, true, true, true)
+                #endif
                 if s.original == nil, self.instrument == .text { s.startupWindow = window }
                 self.activateCanvasText(s, caretAt: point)
             }
@@ -3141,18 +3214,41 @@ extension CanvasController {
         // as ordinary editing end. Keep just that empty draft through one
         // handoff, and never take focus from another control.
         let empty = s.draft.text.isEmpty && (s.editor.text ?? "").isEmpty && s.editor.markedTextRange == nil
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusDelegateEnd, empty, s.editor.isFirstResponder, canvas.isFirstResponder)
+        #endif
         guard let window = s.startupWindow, let deadline = s.focusStartup.consumeEarlyLoss(empty: empty) else {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusPermitResult, false, empty, s.startupWindow != nil)
+            #endif
             finishCanvasText()
             return
         }
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusPermitResult, true, empty, true)
+        #endif
         DispatchQueue.main.async { [weak self, weak s, weak window] in
-            guard let self, let s, self.inlineText === s else { return }
+            guard let self, let s, self.inlineText === s else {
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                QAInteractionTrace.emit(.canvasFocusRecovery, false)
+                #endif
+                return
+            }
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusRecovery, true, window != nil, self.instrument == .text)
+            #endif
             guard let window, ContinuousClock.now < deadline, self.instrument == .text,
                   self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
                   s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                QAInteractionTrace.emit(.canvasFocusRecoveryReturned, false)
+                #endif
                 self.finishCanvasText()
                 return
             }
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusRecoveryReturned, true, self.inlineText === s)
+            #endif
             guard self.inlineText === s else { return }
             if UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .layoutChanged, argument: s.editor)
@@ -3167,15 +3263,41 @@ extension CanvasController {
         let probe = CanvasTextResponderProbe()
         UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
                                         to: nil, from: probe, for: nil)
-        guard let current = probe.responder else { return false }
-        return current !== editor && current.isFirstResponder
+        guard let current = probe.responder else {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusCompetingResponder, false, false)
+            #endif
+            return false
+        }
+        let competing = current !== editor && current.isFirstResponder
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusCompetingResponder, competing, true, current === editor)
+        #endif
+        return competing
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
         let input = s.editor
-        guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusAttempt, s.startupWindow != nil, input.window != nil)
+        #endif
+        guard input.becomeFirstResponder() else {
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusReturned, false)
+            #endif
+            finishCanvasText(cancel: true)
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusReturned, true, inlineText === s, input.isFirstResponder)
+        #endif
         guard inlineText === s else { return }
-        if s.startupWindow != nil { s.focusStartup.begin() }
+        if s.startupWindow != nil {
+            s.focusStartup.begin()
+            #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            QAInteractionTrace.emit(.canvasFocusPermitArmed)
+            #endif
+        }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
             if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
@@ -3219,6 +3341,9 @@ extension CanvasController {
         let value = input.text ?? ""
         guard value != s.draft.text else { return }
         s.focusStartup.settle()
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasFocusSettledByInput)
+        #endif
         let base = s.seed
         // A legacy imported source may exceed the interactive limit. Allow it
         // to be shortened without ever slicing its Unicode text on entry.
@@ -3309,6 +3434,9 @@ extension CanvasController {
 
     func finishCanvasText(cancel: Bool = false) {
         guard let s = inlineText else { return }
+        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        QAInteractionTrace.emit(.canvasTextFinish, cancel, s.editor.isFirstResponder, canvas.isFirstResponder)
+        #endif
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
             updateCanvasText(s)
@@ -3446,7 +3574,12 @@ extension CanvasController {
         if let screen = s.editor.window?.windowScene?.screen,
            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
             let keyboard = view.convert(frame.cgRectValue, from: screen.coordinateSpace).intersection(view.bounds)
-            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 { s.focusStartup.settle() }
+            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 {
+                s.focusStartup.settle()
+                #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+                QAInteractionTrace.emit(.canvasFocusSettledByKeyboard)
+                #endif
+            }
         }
         queueCanvasCaretReveal(s)
     }
