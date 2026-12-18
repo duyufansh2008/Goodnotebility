@@ -261,11 +261,11 @@ final class NativeServicesTests: XCTestCase {
                                        key: "test-secret", assistant: "tutor-test", naming: "names-test")
         let reject = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
         var sent: [URLRequest] = []
-        let verification = try await TutorRelayWeb.verify(profile) { request in
+        let verification = try await TutorRelayWeb.verify(profile, exchange: { request in
             sent.append(request)
             return .init(status: sent.count == 1 ? 400 : 200,
                          content: sent.count == 1 ? reject : self.relayFixture(search: true, annotations: true))
-        }
+        })
         XCTAssertEqual(verification, .preview)
         XCTAssertEqual(sent.map { $0.url?.absoluteString ?? "" }, Array(repeating: "https://api.example.com:8443/custom/v1/responses", count: 2))
         let first = try relayRequestBody(sent[0]), second = try relayRequestBody(sent[1])
@@ -283,19 +283,19 @@ final class NativeServicesTests: XCTestCase {
         for status in [200, 302, 401, 403, 429, 503] {
             var count = 0
             do {
-                _ = try await TutorRelayWeb.verify(profile) { _ in
+                _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                     count += 1
                     return .init(status: status, content: self.relayFixture(search: false, annotations: true))
-                }
+                })
                 XCTFail("Expected a failed verification for \(status)")
             } catch { XCTAssertEqual(count, 1) }
         }
         var count = 0
         do {
-            _ = try await TutorRelayWeb.verify(profile) { _ in
+            _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                 count += 1
                 throw URLError(.timedOut)
-            }
+            })
             XCTFail("Expected timeout")
         } catch { XCTAssertEqual(count, 1) }
     }
@@ -305,22 +305,22 @@ final class NativeServicesTests: XCTestCase {
         for access in [TutorRelayWeb.Access(enabled: false, verification: .responses), .init(enabled: true, verification: .unverified)] {
             profile.searchAccess = access
             do {
-                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false) { _ in
+                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false, exchange: { _ in
                     XCTFail("Unverified or disabled preference sent a request")
                     return .init(status: 200, content: Data())
-                }
+                })
                 XCTFail("Expected route refusal")
             } catch {}
         }
         profile.searchAccess = .init(enabled: true, verification: .responses)
         for (question, searched) in [("今天香港天文台有哪些公告？", true), ("2 + 2 = ?", false)] {
-            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false) { request in
+            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false, exchange: { request in
                 let body = try self.relayRequestBody(request)
                 XCTAssertEqual(body["tool_choice"] as? String, "auto")
                 XCTAssertEqual(body["input"] as? String, question)
                 self.assertRelayOmitsPrivateFields(body)
                 return .init(status: 200, content: self.relayFixture(search: searched, annotations: searched))
-            }
+            })
             XCTAssertEqual(reply.evidence != nil, searched)
         }
     }
@@ -350,11 +350,12 @@ final class NativeServicesTests: XCTestCase {
 
     func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
         let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        let response = relayFixture(search: true, annotations: true)
         let task = Task {
-            try await TutorRelayWeb.verify(profile) { _ in
+            try await TutorRelayWeb.verify(profile, exchange: { _ in
                 try await Task.sleep(for: .seconds(2))
-                return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
-            }
+                return .init(status: 200, content: response)
+            })
         }
         task.cancel()
         do {
