@@ -29627,6 +29627,193 @@
         }
       }
     },
+    "先保存模型设置，再开启网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the model settings before enabling web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先儲存模型設定，再開啟網頁搜尋。"
+          }
+        }
+      }
+    },
+    "未能验证搜索，开关仍关闭。请检查网络、密钥或额度后重试。普通问答不受影响。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search could not be verified and remains off. Check the connection, API key or quota and try again. You can still chat."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能驗證搜尋，開關仍關閉。請檢查網絡、密鑰或額度後重試。一般問答不受影響。"
+          }
+        }
+      }
+    },
+    "这次没有可核实的网页来源，不能确认实时信息。普通问答仍可使用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No verifiable web sources were available for this question. Live information could not be confirmed. You can still ask other questions."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有可核實的網頁來源，不能確認即時資訊。一般問答仍可使用。"
+          }
+        }
+      }
+    },
+    "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web sources are available for this turn. Answer the parts that do not require the web. Clearly state that live facts could not be verified. Do not guess or invent citations."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次沒有網頁來源。請回答無需聯網的部分，並明確說明不能核實即時資訊；不要猜測或編造引用。"
+          }
+        }
+      }
+    },
+    "本次不搜索网页，实时信息无法核实。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web search for this question; live information cannot be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次不搜尋網頁，即時資訊無法核實。"
+          }
+        }
+      }
+    },
+    "搜索验证未获授权。请检查密钥或模型权限后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider did not authorize the search check. Check your API key or model permissions and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋驗證未獲授權。請檢查密鑰或模型權限後重試。"
+          }
+        }
+      }
+    },
+    "搜索服务当前限流或额度不足，未开启。请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search remains off: the service reported a rate or quota limit. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋服務目前限流或額度不足，未開啟。請稍後重試。"
+          }
+        }
+      }
+    },
+    "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web query was sent. You can ask an ordinary question, or enable and verify web search in Settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有傳送聯網查詢。可以直接一般提問；若要搜尋，請在設定中開啟並驗證網頁搜尋。"
+          }
+        }
+      }
+    },
+    "已确认能够搜索网页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已確認能夠搜尋網頁。"
+          }
+        }
+      }
+    },
+    "此模型接口明确不支持兼容网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint explicitly does not support compatible web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此模型介面明確不支援相容的網頁搜尋。"
+          }
+        }
+      }
+    },
+    "正在验证网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying web search"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在驗證網頁搜尋"
+          }
+        }
+      }
+    },
     "按需查找公开资料": {
       "extractionState": "manual",
       "localizations": {

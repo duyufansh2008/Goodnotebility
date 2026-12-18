@@ -304,10 +304,22 @@ final class TutorPermissions {
         return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil, originalAuthorized: false)
     }
 
-    func setWeb(_ allowed: Bool, scope: String, receiver: String, originalAuthorized: Bool = false) {
-        defaults.set(["allowed": allowed ? "1" : "0", "original": originalAuthorized ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
+    /// The switch represents a successful capability check, not a legacy default or raw-text permission.
+    func confirmedWeb(scope: String, receiver: String) -> WebPermit? {
+        guard let record = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String],
+              record["verified"] == "1" else { return nil }
+        return webPermit(scope: scope, receiver: receiver, existingConsent: false)
+    }
+
+    func webRevision(scope: String, receiver: String) -> String? {
+        (defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String])?["revision"]
+    }
+
+    func setWeb(_ allowed: Bool, scope: String, receiver: String, originalAuthorized: Bool = false, afterVerification: Bool = false) {
+        let verified = allowed && (afterVerification || confirmedWeb(scope: scope, receiver: receiver) != nil)
+        defaults.set(["verified": verified ? "1" : "0", "allowed": allowed ? "1" : "0", "original": originalAuthorized ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
                      forKey: webKey(scope, receiver))
-        if !allowed { NotificationCenter.default.post(name: Self.revoked, object: scope) }
+        NotificationCenter.default.post(name: TutorRelayWeb.searchGrantChanged, object: scope)
     }
 
     func checkWeb(_ permit: WebPermit) throws {
@@ -716,7 +728,12 @@ struct TutorRoute {
     @MainActor func check(_ account: CloudAccount) throws {
         try Task.checkCancellation()
         guard isCurrent(account) else { throw CloudFailure.identity }
-        if let personal, try TutorVault.read(scope) != personal { throw CloudFailure.identity }
+        if let personal {
+            guard var current = try TutorVault.read(scope) else { throw CloudFailure.identity }
+            // Search-only grants have independent per-request validation. They do not revoke ordinary chat.
+            current.searchAccess = personal.searchAccess
+            guard current == personal else { throw CloudFailure.identity }
+        }
     }
 }
 
@@ -868,6 +885,14 @@ enum TutorProvider {
 extension TutorProvider {
     static func payload(_ profile: TutorProfile, naming: Bool, body: TutorJSON) throws -> TutorJSON {
         let language = body["language"] as? String
+        if !naming, body["offlineSourceFallback"] as? Bool == true, let query = body["question"] as? String {
+            // Construct from an allowlist, not from the normal composer. No tools, history or private attachments.
+            let messages: [TutorJSON] = [
+                ["role": "system", "content": String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。")],
+                ["role": "user", "content": query.tutorLimit(2000)]
+            ]
+            return ["model": profile.assistant, "stream": true, "messages": messages]
+        }
         let answerFromReads = !naming && body["answerFromReads"] as? Bool == true
         let instructions: String
         var keys: [String] = []

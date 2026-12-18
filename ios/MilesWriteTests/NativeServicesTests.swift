@@ -392,14 +392,16 @@ final class NativeServicesTests: XCTestCase {
         }
     }
 
-    func testAppleWebDefaultsToPublicTopicsAndKeepsExplicitOffAcrossScopes() throws {
+    func testAppleWebDefaultsOffAndExplicitOptInIsScoped() throws {
         let suite = "Goodnotebility.AppleWeb.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        TutorRelayWeb.setAppleEnabled(true, scope: "workspace1", defaults: defaults)
         XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
         TutorRelayWeb.setAppleEnabled(false, scope: "workspace1", defaults: defaults)
         XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
-        XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
     }
 
     func testApplePublicTurnDiscardsUngroundedCurrentAnswer() throws {
@@ -416,7 +418,7 @@ final class NativeServicesTests: XCTestCase {
     }
 
     @MainActor
-    func testFirstSearchVerifiesWithSyntheticInputThenSendsOnlyPublicTopic() async throws {
+    func testOnlySettingsVerifiesWithSyntheticInputAndSearchNeedsConfirmedMethod() async throws {
         var profile = try TutorProfile(endpoint: "https://relay.example.com/v1", key: "test-secret", assistant: "demo", naming: "demo")
         let draft = "今天几号？香港什么天气？ alice@example.invalid"
         let query = try XCTUnwrap(TutorPublicTopic.query(draft, forced: false, originalAuthorized: false))
@@ -427,7 +429,13 @@ final class NativeServicesTests: XCTestCase {
             self.assertRelayOmitsPrivateFields(body)
             return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
         }
-        let verified = try await TutorRelayWeb.verifiedForSearch(profile, validate: {}, exchange: exchange)
+        XCTAssertFalse(TutorRelayWeb.ready(profile))
+        do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Unverified send must not probe") }
+        catch { XCTAssertTrue(inputs.isEmpty) }
+        let method = try await TutorRelayWeb.verify(profile, validate: {}, exchange: exchange)
+        let verified = TutorRelayWeb.recordingVerification(method, for: profile)
+        XCTAssertTrue(TutorRelayWeb.ready(verified))
+        XCTAssertFalse(TutorRelayWeb.ready(TutorRelayWeb.recordingVerification(.unsupported, for: profile)))
         XCTAssertNil(profile.searchAccess)
         XCTAssertEqual(verified.searchAccess?.verification, .responses)
         XCTAssertTrue(verified.searchAccess?.enabled == true)
@@ -437,8 +445,46 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertNotNil(result.evidence)
         XCTAssertEqual(inputs, [TutorRelayWeb.sample, "Hong Kong current date and weather forecast today"])
         profile.searchAccess = .init(enabled: false, verification: .responses)
-        do { _ = try await TutorRelayWeb.verifiedForSearch(profile, validate: {}, exchange: exchange); XCTFail("Off must stay off") }
+        do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Off must stay off") }
         catch { XCTAssertEqual(inputs.count, 2) }
+    }
+
+    @MainActor
+    func testLegacyOrRevokedWebGrantsCannotEnableSearch() throws {
+        let suite = "TutorVerifiedWeb." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults), receiver = "public-web:relay:https://relay.example/v1"
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, originalAuthorized: true)
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, afterVerification: true)
+        let granted = try XCTUnwrap(p.confirmedWeb(scope: "guest", receiver: receiver))
+        XCTAssertFalse(granted.originalAuthorized)
+        XCTAssertNil(p.confirmedWeb(scope: "other", receiver: receiver))
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: "other"))
+        p.setWeb(false, scope: "guest", receiver: receiver)
+        XCTAssertThrowsError(try p.checkWeb(granted))
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, afterVerification: true)
+        p.revoke("guest")
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+    }
+
+    func testOrdinaryAnswerRemainsIndependentOfWebAndNarrowFallbackCannotAttachPrivateContent() throws {
+        XCTAssertEqual(TutorWeb.offlinePrompt("给我答案"), "给我答案")
+        XCTAssertNotEqual(TutorWeb.offlinePrompt("香港今天天气？"), "香港今天天气？")
+        var profile = try TutorProfile(endpoint: "https://relay.example/v1", key: "fixture", assistant: "selected", naming: "name")
+        profile.briefModel = "not-selected-for-fallback"
+        let body: TutorJSON = ["offlineSourceFallback":true, "question":"public fixture", "image":"PRIVATE_FIXTURE",
+                               "history":[["role":"user","content":"PRIVATE_FIXTURE"]], "pages":["PRIVATE_FIXTURE"]]
+        let payload = try TutorProvider.payload(profile, naming: false, body: body)
+        XCTAssertEqual(payload["model"] as? String, "selected")
+        XCTAssertNil(payload["tools"])
+        let turns = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns.last?["content"] as? String, "public fixture")
+        XCTAssertFalse(String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self).contains("PRIVATE_FIXTURE"))
     }
 
     @MainActor

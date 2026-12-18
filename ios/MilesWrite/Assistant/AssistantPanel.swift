@@ -101,8 +101,6 @@ struct AssistantPanel: View {
     @State private var attachmentNumbers = [Int]()
     @State private var textOnly = false
     @State private var relayEnabled = false
-    @State private var relayReady = false
-    @State private var relayUnsupported = false
     @State private var publicPreviewPermit: TutorPermissions.WebPermit?
     @State private var explicitWeb = false
     @State private var contextRequested = false
@@ -291,9 +289,16 @@ struct AssistantPanel: View {
             }
             refreshDestination()
         }
+        .onReceive(NotificationCenter.default.publisher(for: TutorRelayWeb.searchGrantChanged)) { change in
+            guard (change.object as? String) == providerScope else { return }
+            if let outgoing = delivery.pending, outgoing.publicLookup != nil,
+               (try? outgoing.checkedLookup(lookupIntent)) == nil { cancel() }
+            refreshDestination()
+        }
         .onReceive(NotificationCenter.default.publisher(for: TutorRelayWeb.appleChanged)) { change in
             guard (change.object as? String) == providerScope else { return }
-            cancel()
+            if delivery.pending?.publicLookup != nil { cancel() }
+            refreshDestination()
         }
         .onChange(of: library.canvasID) { _, _ in studySession = nil }
         .onChange(of: library.workspace) { _, _ in studySession = nil }
@@ -525,28 +530,23 @@ struct AssistantPanel: View {
     private func refreshDestination() {
         appleSelected = provider == .apple
         relayEnabled = false
-        relayReady = false
-        relayUnsupported = false
         publicPreviewPermit = nil
         if appleSelected {
             if TutorRelayWeb.appleEnabled(providerScope) {
-                publicPreviewPermit = TutorPermissions.shared.webPermit(scope: providerScope, receiver: TutorPermissions.appleWebReceiver, existingConsent: true)
+                publicPreviewPermit = TutorPermissions.shared.confirmedWeb(scope: providerScope, receiver: TutorPermissions.appleWebReceiver)
             }
             preview = nil
             canvasDescription = ""
             destination = ""
         } else if account.inAccountWorkspace && account.isAdmin {
-            publicPreviewPermit = TutorPermissions.shared.webPermit(scope: providerScope, receiver: TutorPermissions.managedWebReceiver, existingConsent: true)
+            publicPreviewPermit = TutorPermissions.shared.confirmedWeb(scope: providerScope, receiver: TutorPermissions.managedWebReceiver)
             destination = String(localized: "App 的助教服务")
         } else if let profile = try? TutorVault.read(providerScope), let host = profile.base.host {
             destination = host
-            if profile.searchAccess?.enabled != false, (try? TutorRelayWeb.endpoint(profile.base)) != nil {
-                publicPreviewPermit = TutorPermissions.shared.webPermit(scope: providerScope,
-                    receiver: TutorPermissions.relayWebReceiver(profile.base), existingConsent: true)
+            if TutorRelayWeb.ready(profile), (try? TutorRelayWeb.endpoint(profile.base)) != nil {
+                publicPreviewPermit = TutorPermissions.shared.confirmedWeb(scope: providerScope, receiver: TutorPermissions.relayWebReceiver(profile.base))
             }
             relayEnabled = publicPreviewPermit != nil
-            relayReady = relayEnabled && profile.searchAccess?.verification.method != nil
-            relayUnsupported = relayEnabled && profile.searchAccess?.verification == .unsupported
         } else { destination = "" }
     }
 
@@ -1059,11 +1059,13 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
+            if publicPreviewPermit == nil && !contextRequested && TutorPublicTopic.asksForSources(message) &&
+                TutorWeb.forcedQuery(message, button: explicitWeb) == nil {
+                Text("本次不搜索网页，实时信息无法核实。").font(.caption).foregroundStyle(.secondary)
+            }
             if !contextRequested && (TutorWeb.forcedQuery(message, button: explicitWeb) != nil || autoSearchPreview) {
                 VStack(alignment: .leading, spacing: 2) {
-                    if relayUnsupported {
-                        Text("此接口不支持网页搜索；不会转用其他服务。")
-                    } else if let permit = publicPreviewPermit {
+                    if let permit = publicPreviewPermit {
                         let typed = TutorWeb.command(message) ?? message
                         if !permit.originalAuthorized {
                             if let words = TutorPublicTopic.canonical(typed), !TutorPublicTopic.forbidsSearch(typed.lowercased()) {
@@ -1073,9 +1075,6 @@ struct AssistantPanel: View {
                             }
                         } else {
                             Text("只使用本次问题原文搜索，不附带画面、附件或历史。")
-                        }
-                        if relayEnabled && !relayReady {
-                            Text("首次搜索先用固定公开问题检查接口；不会用你的问题做测试。")
                         }
                     } else {
                         Text("当前未启用网页搜索。")
@@ -1245,11 +1244,11 @@ struct AssistantPanel: View {
             receiver = TutorPermissions.managedWebReceiver
         } else {
             guard let route = try? TutorRoute(account: account), let profile = route.personal,
-                  profile.searchAccess?.enabled != false, (try? TutorRelayWeb.endpoint(profile.base)) != nil else { return nil }
+                  TutorRelayWeb.ready(profile), (try? TutorRelayWeb.endpoint(profile.base)) != nil else { return nil }
             destination = .relay(profile: profile.id, protocolVersion: profile.searchAccess?.verification.method, consent: profile.searchAccess?.revision)
             receiver = TutorPermissions.relayWebReceiver(profile.base)
         }
-        guard let permit = TutorPermissions.shared.webPermit(scope: scope, receiver: receiver, existingConsent: true),
+        guard let permit = TutorPermissions.shared.confirmedWeb(scope: scope, receiver: receiver),
               let search = TutorPublicTopic.query(query, forced: forced, originalAuthorized: permit.originalAuthorized) else { return nil }
         return TutorLookupIntent(query: search, forced: forced, destination: destination, scope: scope,
                                  generation: account.generation, providerRevision: TutorModelChoice.revision(scope), permit: permit)
@@ -1284,7 +1283,7 @@ struct AssistantPanel: View {
                 return
             }
             guard let intent = lookupIntent(query: explicit, forced: true) else {
-                errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。")
+                errorText = String(localized: "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。")
                 return
             }
             sendLookup(outgoing, intent: intent, fromComposer: input == nil)
@@ -1328,7 +1327,7 @@ struct AssistantPanel: View {
             return
         }
         guard let route = try? TutorRoute(account: account), let profile = route.personal,
-              profile.searchAccess?.enabled != false else {
+              TutorRelayWeb.ready(profile) else {
             errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。")
             return
         }
@@ -1345,24 +1344,27 @@ struct AssistantPanel: View {
             try checkLookup(sent, book: book, threadID: tid)
         }
         start("正在回答，必要时查找公开资料") {
-            // Never probe with the student's question. A fresh profile receives only a fixed public
-            // diagnostic until its tool call AND a valid source prove search support.
-            let verified = try await TutorRelayWeb.verifiedForSearch(profile, validate: validate)
-            try validate()
-            guard verified.searchAccess?.verification.method != nil else {
-                if verified != profile { try? TutorVault.save(verified, scope: intent.scope); refreshDestination() }
-                throw TutorError("此接口不支持网页搜索。这次没有发送问题，也没有改用其他服务。")
+            let response: TutorRelayWeb.Reply
+            do {
+                response = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: validate)
+            } catch {
+                // Cancellation, account switches and revocations must not persist a late result.
+                try validate()
+                // Only the isolated search term may go to the same model. Never retry a failed search
+                // with canvas, history, the student's unapproved raw text, or another provider.
+                let body: TutorJSON = ["question": query, "offlineSourceFallback": true, "language": Tutor.language]
+                if !intent.forced && TutorPublicTopic.canonical(query) == nil &&
+                    TutorPermissions.shared.permits(TutorDisclosure.content(body, naming: false), scope: route.scope, receiver: route.disclosureReceiver) {
+                    let reply = try await Tutor.stream(account: account, route: route, body: body, webDispatch: validate) { _ in }
+                    guard !reply.answer.tutorTrim.isEmpty else { throw TutorError() }
+                    response = .init(answer: TutorWeb.noLiveEvidence + "\n\n" + reply.answer, evidence: nil)
+                } else {
+                    response = .init(answer: TutorWeb.noLiveEvidence, evidence: nil)
+                }
             }
-            let response = try await TutorRelayWeb.answer(verified, question: query, forced: true, validate: validate)
             try validate()
             let turn = TutorTurn(id: sent.id, question: sent.question, answer: response.answer, sources: [], output: nil,
                                  providerID: "relay-web-v1", excludeFromPractice: true, publicEvidence: response.evidence)
-            // Dispatch and post-response checks still compared against the original Keychain
-            // profile. Only cache the capability after the complete turn, never grant raw sharing.
-            if verified != profile {
-                try? TutorVault.save(verified, scope: intent.scope)
-                refreshDestination()
-            }
             delivery.complete(sent.id)
             thread.turns.append(turn)
             thread.updated = Date()
@@ -1389,9 +1391,14 @@ struct AssistantPanel: View {
         explicitWeb = false
         partial = ""; interrupted = ""; edit = nil
         start("正在查找公开资料") {
-            let result = try await TutorWeb.lookup(req, session: account.session, validate: validate)
+            let result: TutorWeb.Result
+            do { result = try await TutorWeb.lookup(req, session: account.session, validate: validate) }
+            catch {
+                try validate()
+                result = .init(scope: .web, sources: [])
+            }
             try validate()
-            var answer = String(localized: "没有找到可核对的公开摘录。请换个关键词。")
+            var answer = TutorWeb.noLiveEvidence
             if !result.sources.isEmpty {
                 status = "正在整理公开资料"
                 do { answer = try await TutorWeb.summarize(query: query, result: result, choice: choice, account: account, validate: validate) }
@@ -1404,7 +1411,7 @@ struct AssistantPanel: View {
             }
             try validate()
             let turn = TutorTurn(id: outgoing.id, question: outgoing.question, answer: answer, sources: [], output: nil,
-                                 providerID: "public-research-v1", excludeFromPractice: true, publicEvidence: result)
+                                 providerID: "public-research-v1", excludeFromPractice: true, publicEvidence: result.sources.isEmpty ? nil : result)
             delivery.complete(outgoing.id)
             thread.turns.append(turn)
             thread.updated = Date()
@@ -1451,7 +1458,7 @@ struct AssistantPanel: View {
                     try checkLookup(outgoing, book: book, threadID: threadID)
                 }
             } else {
-                answer = try await OnDeviceTutor.askScoped(outgoing.text) {
+                answer = try await OnDeviceTutor.askScoped(TutorWeb.offlinePrompt(outgoing.text)) {
                     guard !account.workspaceLocked, generation == account.generation, scope == providerScope,
                           provider == .apple, TutorModelChoice.revision(scope) == choiceRevision,
                           book == library.current.id, thread.id == threadID, draftID == boardID,
@@ -1637,7 +1644,7 @@ struct AssistantPanel: View {
                 var first: Int?
                 let summarize = collect && (QuestionIntake.problem(question) || selection != nil ||
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
-                var body: TutorJSON = ["question": outgoing.prompt, "language": Tutor.language,
+                var body: TutorJSON = ["question": TutorWeb.offlinePrompt(outgoing.prompt), "language": Tutor.language,
                     "nativeTutor":2, "intent":chosen.rawValue,"interactive":intent.interactive,"collect":summarize,
                     "tutorMode":intent.style.rawValue, "retryTools":retryTools,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
