@@ -1,6 +1,6 @@
 import copy
 import unittest
-from merge_candidate import evidence, identity, preview_ref
+from merge_candidate import CONFIRM, STEP, evidence, identity, preview_ref
 
 A, B, C = [x * 40 for x in "abc"]
 N, R = 42, "owner/project"
@@ -12,7 +12,7 @@ RUN = {"event": "push", "path": ".github/workflows/ios-merge-preview.yml",
        "repository": {"full_name": R}, "head_repository": {"full_name": R},
        "head_branch": REF, "head_sha": C, "status": "completed", "conclusion": "success"}
 JOBS = [{"name": "Combined iPad XCTest", "conclusion": "success",
-         "steps": [{"name": "Test exact combined commit", "conclusion": "success"}]}]
+         "steps": [{"name": STEP, "conclusion": "success"}, {"name": CONFIRM, "conclusion": "success"}]}]
 
 
 class ProofTests(unittest.TestCase):
@@ -40,6 +40,14 @@ class ProofTests(unittest.TestCase):
             changed[0]["steps"][0]["conclusion"] = val
             with self.subTest(val=val), self.assertRaises(ValueError):
                 evidence(RUN, REF, C, changed, R)
+        # A green test from an old attempt, or a skipped final ref check, is not promotable.
+        for remaining in ([JOBS[0]["steps"][0]], [JOBS[0]["steps"][1]], []):
+            with self.subTest(remaining=remaining), self.assertRaises(ValueError):
+                evidence(RUN, REF, C, [dict(JOBS[0], steps=remaining)], R)
+        changed = copy.deepcopy(JOBS)
+        changed[0]["steps"][1]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            evidence(RUN, REF, C, changed, R)
         with self.assertRaises(ValueError):
             evidence(RUN, REF, C, [], R)
 

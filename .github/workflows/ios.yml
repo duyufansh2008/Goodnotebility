@@ -21,8 +21,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}-${{ inputs.sign && 'adhoc' || inputs.unsigned_ipa && 'unsigned' || 'verify' }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.sign && !inputs.unsigned_ipa }}
+  # Only a newer revision of the same PR supersedes an in-flight run.
+  group: ios-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -88,6 +89,11 @@ jobs:
           retention-days: 7
 
   build:
+    # Ad Hoc signing uses a keychain. Queue concurrent sign requests, don't replace them.
+    # Other device builds have private slots (including individual PRs).
+    concurrency:
+      group: ios-device-${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' && 'sign-main' || github.run_id }}
+      queue: max
     # The Xcode runner only accepts PRs from branches in this repository.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27

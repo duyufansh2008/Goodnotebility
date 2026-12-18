@@ -10,6 +10,7 @@ import sys
 WF = "ios-merge-preview.yml"
 JOB = "Combined iPad XCTest"
 STEP = "Test exact combined commit"
+CONFIRM = "Confirm preview still matches main and the approved PR head"
 
 
 def require(ok, message):
@@ -62,9 +63,10 @@ def evidence(run, ref, sha, jobs, repo):
             and run["head_branch"] == ref and run["head_sha"] == sha and run["status"] == "completed"
             and run["conclusion"] == "success", "no successful workflow for this exact candidate")
     found = [j for j in jobs if j["name"] == JOB]
-    require(len(found) == 1 and found[0]["conclusion"] == "success" and any(
-        s["name"] == STEP and s["conclusion"] == "success" for s in found[0]["steps"]),
-        "missing actual successful simulator step in this run attempt")
+    require(len(found) == 1 and found[0]["conclusion"] == "success",
+            "missing successful combined job in this run attempt")
+    passed = {s["name"] for s in found[0]["steps"] if s["conclusion"] == "success"}
+    require({STEP, CONFIRM} <= passed, "missing simulator test or final identity check")
 
 
 def main():
