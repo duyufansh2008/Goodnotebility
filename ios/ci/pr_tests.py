@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 
+from native_membership import owns
 from pr_impact import SOURCES, WITNESSES
 
 UNIT = "MilesWriteTests"
@@ -77,19 +78,27 @@ def from_merge(root, expected_base, expected_head):
     if not all(re.fullmatch(r"[a-f0-9]{40}", value) for value in (expected_base, expected_head)):
         return None
     try:
-        parents = git(root, "show", "-s", "--format=%P", "HEAD").decode().split()
-        if parents != [expected_base, expected_head]:
+        commit = git(root, "show", "-s", "--format=%H %P", "HEAD").decode().split()
+        if len(commit) != 3 or commit[1:] != [expected_base, expected_head]:
             return None
-        raw = git(root, "diff", "--name-status", "--no-renames", "-z", expected_base, "HEAD", "--")
+        revision = commit[0]
+        if not re.fullmatch(r"[a-f0-9]{40}", revision):
+            return None
+        raw = git(root, "diff", "--name-status", "--no-renames", "-z", expected_base, revision, "--")
         if not raw.endswith(b"\0"):
             return None
         fields = raw[:-1].split(b"\0")
         if len(fields) % 2 or any(status != b"M" for status in fields[::2]):
             return None  # Added/removed/renamed/type-changed file: unknown dependency edges.
-        selected = select(os.fsdecode(p) for p in fields[1::2])
-        if selected is not None and any(not (root / "ios" / (s + ".swift")).is_file() for s in selected):
-            return None  # Moved/deleted test suite: let Xcode discover everything.
-        return selected
+        paths = [os.fsdecode(p) for p in fields[1::2]]
+        selected = select(paths)
+        if selected is None:
+            return None
+        # Names eligible for the hand-reviewed routing must also be actual
+        # members of their expected Xcode target at this tested merge revision.
+        membership = {p: p.split("/")[1] for p in paths if p not in DOCS}
+        membership.update({f"ios/{s}.swift": s.split("/")[0] for s in selected})
+        return selected if owns(root, git, revision, membership) else None
     except (OSError, subprocess.CalledProcessError):
         return None
 
