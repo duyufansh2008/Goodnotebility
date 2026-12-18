@@ -203,6 +203,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var worldAnchor = CGPoint.zero
     private let drag = UIPanGestureRecognizer()
     private let pick = UITapGestureRecognizer()
+    private let typeTap = UITapGestureRecognizer()
     private let double = UITapGestureRecognizer()
     private let rulerTap = UITapGestureRecognizer()
     let inkAssist = InkAssist()
@@ -597,6 +598,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         rulerTap.cancelsTouchesInView = false
         view.addGestureRecognizer(rulerTap)
         pick.addTarget(self, action: #selector(tap(_:)))
+        // Typing is a single tap, not a selection gesture waiting for a
+        // competing double tap on PencilKit's internal scroll view.
+        typeTap.addTarget(self, action: #selector(tap(_:)))
+        typeTap.delegate = self
+        view.addGestureRecognizer(typeTap)
         double.numberOfTapsRequired = 2
         double.addTarget(self, action: #selector(tap(_:)))
         drag.maximumNumberOfTouches = 1
@@ -774,7 +780,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         fingerDrawing = enabled
         trace.includeFinger = enabled && instrument != .move && instrument != .text
         let editing = instrument == .move || instrument == .text
-        let canSelect = editing || !enabled || voice.itemID != nil || voice.capturing
+        let canSelect = instrument != .text && (editing || !enabled || voice.itemID != nil || voice.capturing)
+        let canType = instrument == .text
+        if typeTap.isEnabled != canType { typeTap.isEnabled = canType }
         let canDrag = instrument == .move || !enabled
         if drag.isEnabled != canDrag { drag.isEnabled = canDrag }
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
@@ -1832,6 +1840,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if let editor = inlineText?.editor, let v = touch.view, v === editor || v.isDescendant(of: editor) {
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
+        if gestureRecognizer === typeTap {
+            guard instrument == .text, let hit = touch.view else { return false }
+            return hit === canvas || hit.isDescendant(of: canvas)
+        }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
             // Ignore palm and navigation touches *before* the recognizer starts.
@@ -1893,7 +1905,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if instrument == .text { textPoint = position; return }
+        if gesture === typeTap { textPoint = position; return }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -3235,10 +3247,18 @@ extension CanvasController {
             s.keyboardPadding = padding
             if pages != nil { constrainPages() }
         }
-        if s.editor.isScrollEnabled {
-            s.editor.scrollRangeToVisible(s.editor.selectedRange)
+        let input = s.editor
+        if input.isScrollEnabled {
+            // The editor may just have gained its document-sized bounds.
+            // Resolve the inner TextKit scroll before panning the outer canvas.
+            input.layoutIfNeeded()
+            UIView.performWithoutAnimation {
+                input.scrollRangeToVisible(input.selectedRange)
+                let insertion = input.caretRect(for: range.end)
+                if Self.canCapture(insertion) { input.scrollRectToVisible(insertion, animated: false) }
+            }
         }
-        let caret = s.editor.convert(s.editor.caretRect(for: range.end), to: view)
+        let caret = input.convert(input.caretRect(for: range.end), to: view)
         let viewport = view.bounds.inset(by: view.safeAreaInsets)
         let inset = canvas.adjustedContentInset
         let original = canvas.contentOffset

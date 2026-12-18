@@ -686,10 +686,11 @@ private struct PersonalShelf: View {
                     Menu {
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
                             do { try createWhiteboard() } catch { failure = error.localizedDescription }
-                        }
+                        }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
                         Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).deskMaterial()
                     }.accessibilityLabel("更多新建选项")
+                     .accessibilityIdentifier("library-create-more")
                 }
             }
             Button { settings(true) } label: {

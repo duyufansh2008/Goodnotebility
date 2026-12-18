@@ -27,7 +27,9 @@ extension String {
 
 // ChatKit forwards complete messages as well as streamed deltas. Append each item only once.
 struct TutorStream {
-    private var streamed = Set<String>()
+    private var openItems = Set<String>()
+    private var finishedItems = Set<String>()
+    private var answerUTF16Count = 0
     private var completed = false
     private var buffer = ""
     var requestBytes = 0
@@ -40,6 +42,7 @@ struct TutorStream {
         guard text.utf16.count <= 64_000, !text.tutorTrim.isEmpty || proposal != nil else { throw TutorError() }
         var stream = TutorStream()
         stream.answer = text
+        stream.answerUTF16Count = text.utf16.count
         stream.proposal = proposal
         stream.completed = true
         return stream
@@ -54,21 +57,23 @@ struct TutorStream {
         defer { buffer = "" }
         guard let event = try JSONSerialization.jsonObject(with: Data(buffer.utf8)) as? TutorJSON,
               let type = event["type"] as? String else { throw TutorError() }
-        let old = answer.count
+        var fragment = ""
         switch type {
         case "error": throw TutorError((event["message"] as? String)?.tutorLimit(200) ?? "回答已中断")
         case "thread.item.updated":
             if let update = event["update"] as? TutorJSON,
                update["type"] as? String == "assistant_message.content_part.text_delta",
                let delta = update["delta"] as? String, let id = event["item_id"] as? String {
-                streamed.insert(id)
-                answer += delta
+                guard !finishedItems.contains(id), !delta.isEmpty else { return nil }
+                openItems.insert(id)
+                fragment = delta
             }
         case "thread.item.done":
             if let item = event["item"] as? TutorJSON, item["type"] as? String == "assistant_message",
                let id = item["id"] as? String {
-                if streamed.insert(id).inserted, let parts = item["content"] as? [TutorJSON] {
-                    answer += parts.compactMap { $0["text"] as? String }.joined()
+                guard finishedItems.insert(id).inserted else { return nil }
+                if openItems.remove(id) == nil, let parts = item["content"] as? [TutorJSON] {
+                    fragment = parts.compactMap { $0["text"] as? String }.joined()
                 }
                 completed = true
             }
@@ -79,13 +84,18 @@ struct TutorStream {
             }
         default: break
         }
-        guard answer.utf16.count <= 64_000 else { throw TutorError() }
-        return old == answer.count ? nil : answer
+        guard !fragment.isEmpty else { return nil }
+        // Counts of UTF-16 units are additive even when a delta extends the last grapheme.
+        let units = fragment.utf16.count
+        guard units <= 64_000 - answerUTF16Count else { throw TutorError() }
+        answerUTF16Count += units
+        answer += fragment
+        return answer
     }
 
     mutating func finish() throws {
         _ = try feed("")
-        guard completed || proposal != nil else { throw TutorError("连接已中断，请重试") }
+        guard openItems.isEmpty, completed || proposal != nil else { throw TutorError("连接已中断，请重试") }
     }
 }
 

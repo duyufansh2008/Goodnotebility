@@ -78,6 +78,8 @@ jq -e --argjson count "$count" '
 
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
+elif [[ "$suite" == full ]]; then
+  python3 ci/full-test-evidence.py "$out"
 fi
 
 if [[ "$suite" == preview ]]; then
