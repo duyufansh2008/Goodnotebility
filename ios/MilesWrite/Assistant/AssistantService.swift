@@ -260,6 +260,7 @@ final class TutorPermissions {
         let receiver: String
         let epoch: String?
         let recipientRevision: String?
+        let originalAuthorized: Bool
     }
 
     // The settings below only identify data processors; they are not credentials or notes.
@@ -296,14 +297,15 @@ final class TutorPermissions {
         let saved = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String]
         if let saved {
             guard saved["allowed"] == "1", saved["epoch"] == (epoch ?? ""), let revision = saved["revision"] else { return nil }
-            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision)
+            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision,
+                         originalAuthorized: saved["original"] != "0")
         }
         guard existingConsent, epoch == nil else { return nil }
-        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil)
+        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil, originalAuthorized: false)
     }
 
-    func setWeb(_ allowed: Bool, scope: String, receiver: String) {
-        defaults.set(["allowed": allowed ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
+    func setWeb(_ allowed: Bool, scope: String, receiver: String, originalAuthorized: Bool = false) {
+        defaults.set(["allowed": allowed ? "1" : "0", "original": originalAuthorized ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
                      forKey: webKey(scope, receiver))
         if !allowed { NotificationCenter.default.post(name: Self.revoked, object: scope) }
     }

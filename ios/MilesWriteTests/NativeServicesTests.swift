@@ -392,14 +392,65 @@ final class NativeServicesTests: XCTestCase {
         }
     }
 
-    func testAppleWebIsOffByDefaultAndIsolatedByScope() throws {
+    func testAppleWebDefaultsToPublicTopicsAndKeepsExplicitOffAcrossScopes() throws {
         let suite = "Goodnotebility.AppleWeb.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
-        TutorRelayWeb.setAppleEnabled(true, scope: "workspace1", defaults: defaults)
         XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
-        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+        TutorRelayWeb.setAppleEnabled(false, scope: "workspace1", defaults: defaults)
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+    }
+
+    @MainActor
+    func testFirstSearchVerifiesWithSyntheticInputThenSendsOnlyPublicTopic() async throws {
+        var profile = try TutorProfile(endpoint: "https://relay.example.com/v1", key: "test-secret", assistant: "demo", naming: "demo")
+        let draft = "今天几号？香港什么天气？ alice@example.invalid"
+        let query = try XCTUnwrap(TutorPublicTopic.query(draft, forced: false, originalAuthorized: false))
+        var inputs = [String]()
+        let exchange: TutorRelayWeb.Exchange = { req in
+            let body = try self.relayRequestBody(req)
+            inputs.append(try XCTUnwrap(body["input"] as? String))
+            self.assertRelayOmitsPrivateFields(body)
+            return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
+        }
+        let verified = try await TutorRelayWeb.verifiedForSearch(profile, validate: {}, exchange: exchange)
+        XCTAssertEqual(inputs, [TutorRelayWeb.sample])
+        let result = try await TutorRelayWeb.answer(verified, question: query, forced: true, validate: {}, exchange: exchange)
+        XCTAssertNotNil(result.evidence)
+        XCTAssertEqual(inputs, [TutorRelayWeb.sample, "Hong Kong current date and weather forecast today"])
+        profile.searchAccess = .init(enabled: false, verification: .responses)
+        do { _ = try await TutorRelayWeb.verifiedForSearch(profile, validate: {}, exchange: exchange); XCTFail("Off must stay off") }
+        catch { XCTAssertEqual(inputs.count, 2) }
+    }
+
+    @MainActor
+    func testAutomaticTopicsContainNoPrivateProseAndRawPermissionIsScoped() throws {
+        let suite = UUID().uuidString
+        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: d), receiver = TutorPermissions.appleWebReceiver
+        let raw = "今天几号？香港什么天气？ 联系 alice@example.invalid"
+        let initial = try XCTUnwrap(p.webPermit(scope: "one", receiver: receiver, existingConsent: true))
+        XCTAssertFalse(initial.originalAuthorized)
+        let publicQuery = TutorPublicTopic.query(raw, forced: false, originalAuthorized: initial.originalAuthorized)
+        XCTAssertEqual(publicQuery, "Hong Kong current date and weather forecast today")
+        XCTAssertEqual(TutorPublicTopic.canonical("我在這份筆記寫了機密 A9。香港明日天氣如何？"), "Hong Kong weather forecast tomorrow")
+        XCTAssertEqual(TutorPublicTopic.canonical("What's the latest JUPAS deadline? My ID is 123456"), "JUPAS official deadlines")
+        XCTAssertNil(TutorPublicTopic.canonical("latest pineapple prices"))
+        XCTAssertEqual(publicQuery.flatMap { TutorPublicTopic.canonical($0) }, publicQuery)
+        XCTAssertNil(TutorPublicTopic.query("不要联网，香港什么天气？", forced: false, originalAuthorized: true))
+        XCTAssertNil(TutorPublicTopic.query("My student number is PRIVATE-123", forced: true, originalAuthorized: false))
+        XCTAssertNil(TutorPublicTopic.query("what is 2 + 2?", forced: false, originalAuthorized: true))
+        p.setWeb(true, scope: "one", receiver: receiver, originalAuthorized: true)
+        let expanded = try XCTUnwrap(p.webPermit(scope: "one", receiver: receiver, existingConsent: false))
+        XCTAssertTrue(expanded.originalAuthorized)
+        XCTAssertEqual(TutorPublicTopic.query(raw, forced: false, originalAuthorized: expanded.originalAuthorized), raw)
+        XCTAssertFalse(try XCTUnwrap(p.webPermit(scope: "two", receiver: receiver, existingConsent: true)).originalAuthorized)
+        p.setWeb(true, scope: "one", receiver: receiver, originalAuthorized: false)
+        XCTAssertThrowsError(try p.checkWeb(expanded))
+        p.setWeb(false, scope: "one", receiver: receiver)
+        XCTAssertNil(p.webPermit(scope: "one", receiver: receiver, existingConsent: true))
     }
 
     private func relayRequestBody(_ req: URLRequest) throws -> TutorJSON {

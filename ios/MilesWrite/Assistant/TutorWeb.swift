@@ -1,6 +1,75 @@
 import Foundation
 
-/// Only the explicit composer command enters this one-shot flow. No canvas or history argument exists here.
+/// The default never attempts to redact arbitrary prose. Its output consists only of public
+/// topic names from this table; no student text, names, URLs, coordinates or credentials are copied.
+/// Broader queries use a separate, explicit, revocable per-destination grant.
+enum TutorPublicTopic {
+    static let places: [(String, [String])] = [
+        ("Hong Kong", ["hong kong", "香港"]), ("Macao", ["macao","macau","澳门","澳門"]),
+        ("Taipei", ["taipei","台北","臺北"]), ("Beijing", ["beijing","北京"]),
+        ("Shanghai", ["shanghai","上海"]), ("Singapore", ["singapore","新加坡"]),
+        ("London", ["london","伦敦","倫敦"]), ("Tokyo", ["tokyo","东京","東京"]),
+        ("New York", ["new york","纽约","紐約"]), ("Sydney", ["sydney","悉尼","雪梨"])
+    ]
+    private static let topics: [(String, [String])] = [
+        ("HKDSE", ["hkdse","dse","文凭试","文憑試"]), ("JUPAS", ["jupas","大学联招","大學聯招"]),
+        ("Apple", ["apple","苹果","蘋果"]), ("NASA", ["nasa","美国太空总署","美國太空總署"]),
+        ("James Webb Space Telescope", ["james webb","韦布望远镜","韋布望遠鏡"]),
+        ("International Space Station", ["international space station","国际空间站","國際太空站"]),
+        ("Olympic Games", ["olympic","奥运","奧運"]), ("United Nations", ["united nations","联合国","聯合國"])
+    ]
+    static func explicitRequest(_ text: String) -> Bool {
+        let q = text.lowercased()
+        return !forbidsSearch(q) && ["联网查","聯網查","上网查","上網查","搜索网页","搜尋網頁","查网","查網","search the web","look up online"].contains { q.contains($0) }
+    }
+    static func forbidsSearch(_ q: String) -> Bool {
+        ["不要联网","不要聯網","不要搜索","不要搜尋","不要上网","不要上網","离线回答","離線回答","without searching","do not search","don’t search","don't search","without web","offline only"].contains { q.contains($0) }
+    }
+    static func asksForSources(_ text: String) -> Bool {
+        let q = text.lowercased()
+        return ["最新","公告","日期","截止","时间表","時間表","天气","天氣","预报","預報","官方","查网","查網","上网查","上網查",
+                "联网","聯網","来源","來源","出处","出處","新闻","新聞","weather","forecast","latest","announcement","deadline",
+                "official","sources","look up","search the web","current","news","timetable","release date"].contains { q.contains($0) }
+    }
+    // Canonical strings also round-trip through retry/revocation checks without accessing the composer.
+    static func canonical(_ text: String) -> String? {
+        let q = text.lowercased()
+        func has(_ words: [String]) -> Bool { words.contains { word in
+            guard word.unicodeScalars.allSatisfy({ $0.isASCII }) else { return q.contains(word) }
+            // Match public names as words (e.g. not “pineapple” / “Apple”).
+            let expression = "(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: word) + "(?![a-z0-9])"
+            return q.range(of: expression, options: .regularExpression) != nil
+        } }
+        let found = places.filter { has($0.1) }
+        if has(["weather","forecast","天气","天氣","预报","預報","气温","氣溫","会下雨","會下雨"]), found.count == 1 {
+            let withDate = has(["current date", "what date", "today’s date", "today's date", "几号", "幾號", "日期"])
+            let when: String
+            if has(["tomorrow","明天","明日"]) { when = "tomorrow" }
+            else if has(["next seven days","next week","未来一周","未來一週","下周","下週"]) { when = "next seven days" }
+            else if has(["yesterday","last week","昨天","昨日","上周","上週"]) { return nil }
+            else { when = "today" }
+            return found[0].0 + (withDate ? " current date and " : " ") + "weather forecast " + when
+        }
+        let matched = topics.filter { has($0.1) }
+        guard matched.count == 1, asksForSources(q) else { return nil }
+        let kind: String
+        if has(["deadline","截止"]) { kind = "official deadlines" }
+        else if has(["timetable","schedule","时间表","時間表","日程"]) { kind = "official timetable" }
+        else { kind = "latest official announcements" }
+        return matched[0].0 + " " + kind
+    }
+    static func query(_ text: String, forced: Bool, originalAuthorized: Bool) -> String? {
+        let q = text.lowercased()
+        if forbidsSearch(q) { return nil }
+        if originalAuthorized, forced || asksForSources(text) || canonical(text) != nil {
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        }
+        return canonical(text)
+    }
+}
+
+/// Single-use public retrieval, shared by automatic and deliberate searches. No canvas or history argument exists here.
 enum TutorWeb {
     struct Source: Codable, Equatable, Sendable {
         let title: String
@@ -67,6 +136,11 @@ enum TutorWeb {
         try validate()
         let result = try JSONDecoder().decode(Result.self, from: data)
         guard result.sources.count <= 3, result.sources.allSatisfy(\.verified) else { throw TutorError() }
+        if result.scope == .wikipedia, let body = req.httpBody,
+           let fields = try? JSONDecoder().decode([String: String].self, from: body),
+           let query = fields["query"], TutorPublicTopic.canonical(query)?.contains("weather forecast ") == true {
+            throw TutorError("当前搜索只提供百科资料，无法核实实时天气。")
+        }
         return result
     }
 

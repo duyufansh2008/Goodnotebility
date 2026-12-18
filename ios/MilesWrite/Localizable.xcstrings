@@ -29626,6 +29626,176 @@
           }
         }
       }
+    },
+    "按需查找公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search public sources when useful"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需查找公開資料"
+          }
+        }
+      }
+    },
+    "默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, send only a public topic to miles.bar and its search service (Wikipedia or Tavily), without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設只從問題提取公開主題，交給 miles.bar 及其搜尋服務（Wikipedia 或 Tavily）。不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, only public topics go to miles.bar and its search service (Wikipedia or Tavily), without canvas content, attachments, or history. Switch off to stop web searches."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設只把公開主題交給 miles.bar 及其搜尋服務（Wikipedia 或 Tavily），不附帶畫面、附件或紀錄。關閉後不做網頁搜尋。"
+          }
+        }
+      }
+    },
+    "首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification uses a fixed public question and may incur charges. Once verified, this endpoint can search public topics without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次驗證只向此介面發送固定公開測試，可能產生費用。驗證成功後，預設只用提取的公開主題搜尋，不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "允许搜索服务使用本次问题原文": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow search services to use my exact question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許搜尋服務使用本次問題原文"
+          }
+        }
+      }
+    },
+    "开启后，你输入的问题可能原样发给上述服务；不会附带笔记或附件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, your typed question may be sent verbatim to the listed service. Notes and attachments are not included."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後，你輸入的問題可能原樣傳送給上述服務；不附帶筆記或附件。"
+          }
+        }
+      }
+    },
+    "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was sent. Check that search is on; to search using your exact wording, enable it in AI Model settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有傳送。請檢查搜尋開關；若需要使用問題原文搜尋，請在 AI 模型設定中允許。"
+          }
+        }
+      }
+    },
+    "首次搜索先用固定公开问题检查接口；不会用你的问题做测试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before the first search, the endpoint is checked using a fixed public question, not yours."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次搜尋先用固定公開問題檢查介面，不會用你的問題做測試。"
+          }
+        }
+      }
+    },
+    "此接口不支持网页搜索。这次没有发送问题，也没有改用其他服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint does not support web search. Your question was not sent to it or to another service."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此介面不支援網頁搜尋。這次沒有傳送問題，也沒有改用其他服務。"
+          }
+        }
+      }
+    },
+    "当前搜索只提供百科资料，无法核实实时天气。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The available source is encyclopedic and cannot verify a live weather forecast."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的搜尋只提供百科資料，無法核實即時天氣。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
