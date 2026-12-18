@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ICloudBackupPanel: View {
     @ObservedObject var backup: ICloudAutoBackup
+    let book: Notebook
     @Environment(\.scenePhase) private var phase
     @State private var requested: ICloudBackupOwner?
     @State private var showRestores = false
@@ -27,9 +28,17 @@ struct ICloudBackupPanel: View {
                 } else if backup.working || backup.queued {
                     Text(backup.working ? "正在备份到 iCloud…" : "有已保存的修改等待备份").font(.footnote)
                 }
-                if let date = backup.lastConfirmed {
-                    LabeledContent("最近一次获 iCloud 确认") {
+                if backup.owner != nil, backup.accountFailure == nil {
+                    ICloudNotebookReceipt(backup: backup, book: book)
+                        .id(ReceiptRead(book: book, identity: backup.identityVersion,
+                                        revision: backup.receiptRevision, working: backup.working,
+                                        latest: backup.lastConfirmed))
+                }
+                if backup.owner != nil, backup.accountFailure == nil, let date = backup.lastConfirmed {
+                    LabeledContent {
                         Text(date, format: .dateTime.month().day().hour().minute())
+                    } label: {
+                        Text("整个空间最近获确认的时间", tableName: "Settings")
                     }.font(.footnote)
                 }
                 if backup.oversized > 0 {
@@ -62,6 +71,43 @@ struct ICloudBackupPanel: View {
         .sheet(isPresented: $showRestores) {
             ICloudBackupHistory(backup: backup, identity: backup.identityVersion)
         }
+    }
+}
+
+// Only the visible settings row reads the tiny metadata stamp, once per relevant change.
+private struct ReceiptRead: Hashable {
+    let book: Notebook
+    let identity: UUID
+    let revision: UUID
+    let working: Bool
+    let latest: Date?
+}
+
+private struct ICloudNotebookReceipt: View {
+    let backup: ICloudAutoBackup
+    let book: Notebook
+    @State private var receipt: ICloudAutoBackup.LocalReceipt?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("《\(book.name)》的 iCloud 备份", tableName: "Settings")
+                .fontWeight(.medium)
+            switch receipt {
+            case .confirmed(let date)?:
+                Text("这个本机版本已于 \(date, format: .dateTime.year().month().day().hour().minute()) 获 iCloud 确认。", tableName: "Settings")
+            case .unconfirmed?:
+                Text("已保存到本机；iCloud 尚未确认这个版本。", tableName: "Settings")
+            case .unavailable?:
+                Text("暂时无法核对这本笔记的已保存版本。", tableName: "Settings")
+            case nil:
+                EmptyView()
+            }
+        }
+        .font(.footnote)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .privacySensitive()
+        .onAppear { receipt = backup.localReceipt(for: book) }
     }
 }
 

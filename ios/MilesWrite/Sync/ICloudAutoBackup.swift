@@ -232,6 +232,27 @@ final class ICloudAutoBackup: ObservableObject {
         }
     }
 
+    enum LocalReceipt: Equatable {
+        case confirmed(Date), unconfirmed, unavailable
+    }
+
+    // The settings panel observes existing backup publications. This token also
+    // changes for a second save while the same upload is still in progress.
+    var receiptRevision: UUID { revision }
+
+    /// Compare only local file metadata with the persisted, scoped CloudKit receipt.
+    /// A workspace-wide success date (or an empty upload queue) is not proof for a book.
+    func localReceipt(for book: Notebook) -> LocalReceipt {
+        guard enabled, let context, current == context, let owner, accountFailure == nil,
+              preferences.consent(context.scope) == owner.fingerprint,
+              let library, library.workspaceIsReadable, library.current == book,
+              !book.archived, library.books.contains(book),
+              let stamp = try? ICloudBackupSnapshot.stamp(book) else { return .unavailable }
+        guard let receipt = preferences.receipt(owner, scope: context.scope, book: book.id),
+              receipt.stamp == stamp else { return .unconfirmed }
+        return .confirmed(receipt.date)
+    }
+
     func retry() {
         if enabled {
             // CloudKit Retry-After applies even to manual retries.

@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "整个空间最近获确认的时间": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest confirmation in this workspace"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整個空間最近獲確認的時間"
+          }
+        }
+      }
+    },
+    "《%@》的 iCloud 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud backup for “%@”"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "《%@》的 iCloud 備份"
+          }
+        }
+      }
+    },
+    "这个本机版本已于 %@ 获 iCloud 确认。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud confirmed this locally saved version on %@."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 已於 %@ 確認此本機版本。"
+          }
+        }
+      }
+    },
+    "已保存到本机；iCloud 尚未确认这个版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved on this device. This version has no iCloud confirmation yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已儲存到本機；iCloud 尚未確認此版本。"
+          }
+        }
+      }
+    },
+    "暂时无法核对这本笔记的已保存版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved version of this notebook couldn’t be checked."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法核對這本筆記的已儲存版本。"
+          }
+        }
+      }
+    },
     "版本更新": {
       "extractionState": "manual",
       "localizations": {
