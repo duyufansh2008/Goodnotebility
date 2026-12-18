@@ -213,6 +213,32 @@ actor SemanticSearch {
         return result
     }
 
+    /// Only the first 24 semantic IDs feed rank fusion. Keep a short run of
+    /// challengers rather than retaining every qualifying score until the end.
+    struct SemanticLeaders {
+        private static let limit = 24
+        private var candidates = [(id: Int, score: Double)]()
+        private var cutoff: Double?
+
+        mutating func consider(id: Int, score: Double) {
+            guard score >= 0.52 else { return }
+            // A later tie cannot displace the 24 already ahead of it.
+            if let cutoff, score <= cutoff { return }
+            candidates.append((id, score))
+            if candidates.count == 2 * Self.limit {
+                // Stable sort preserves encounter order both within each run
+                // and across runs (the survivors always precede challengers).
+                candidates.sort { $0.score > $1.score }
+                candidates.removeLast(Self.limit)
+                cutoff = candidates[Self.limit - 1].score
+            }
+        }
+
+        var ids: [Int] {
+            candidates.sorted { $0.score > $1.score }.prefix(Self.limit).map(\.id)
+        }
+    }
+
     static func fusion(lexical: [Int], semantic: [Int]) -> [(Int, Double)] {
         var scores = [Int: Double]()
         for list in [lexical, semantic] {
@@ -271,7 +297,7 @@ actor SemanticSearch {
         // Callers without an explicit notebook partition retain their original session isolation.
         let embeddingScope = notebookScope?.vectors ?? scope
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .english
-        var scores = [(Int, Double)]()
+        var leaders = SemanticLeaders()
         if let model = try await model(for: language),
            let target = try await vectorsFor([query], scope: embeddingScope, language: language, model: model)[0] {
             for start in stride(from: 0, to: corpus.count, by: 8) {
@@ -282,11 +308,10 @@ actor SemanticSearch {
                 for (index, value) in zip(ids, batch) {
                     guard let value else { continue }
                     let score = Self.dot(value, target)
-                    if score >= 0.52 { scores.append((index, score)) }
+                    leaders.consider(id: index, score: score)
                 }
             }
         }
-        let semantic = scores.sorted { $0.1 > $1.1 }.prefix(24).map { $0.0 }
-        return Self.fusion(lexical: words, semantic: semantic).prefix(12).map { (corpus[$0.0], $0.1) }
+        return Self.fusion(lexical: words, semantic: leaders.ids).prefix(12).map { (corpus[$0.0], $0.1) }
     }
 }

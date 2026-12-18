@@ -631,6 +631,25 @@ extension SearchTests {
 }
 
 extension SearchTests {
+    func testSemanticLeadersMatchFullStableRankingAcrossBatches() {
+        func check(_ scores: [Double], file: StaticString = #filePath, line: UInt = #line) {
+            var leaders = SemanticSearch.SemanticLeaders()
+            let rows = scores.enumerated().map { (id: scores.count - $0.offset, score: $0.element) }
+            for row in rows { leaders.consider(id: row.id, score: row.score) }
+            let expected = rows.filter { $0.score >= 0.52 }
+                .sorted { $0.score > $1.score }.prefix(24).map(\.id)
+            XCTAssertEqual(leaders.ids, expected, file: file, line: line)
+        }
+        for n in [0, 1, 23, 24, 25, 47, 48, 49, 72, 96, 1_120] {
+            check(Array(repeating: 0.52, count: n))
+            let increasing = (0..<n).map { 0.52 + Double($0) / 10_000 }
+            check(increasing)
+            check(Array(increasing.reversed()))
+        }
+        let bands: [Double] = [.nan, -.infinity, 0.52.nextDown, 0.52, 0.8, .infinity, 0.52, 0.8]
+        check((0..<1_120).map { bands[$0 % bands.count] })
+    }
+
     func testRelatedFusionRewardsAgreementAndKeepsExactFirst() {
         let merged = SemanticSearch.fusion(lexical: [1, 2], semantic: [3, 2])
         XCTAssertEqual(merged.first?.0, 2)
