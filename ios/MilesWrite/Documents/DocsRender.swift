@@ -669,6 +669,31 @@ struct PDFRasterCache {
     }
 }
 
+/// One worker per cache lifetime. Access moves the monotonic deadline; only an
+/// explicit trim or actual expiry ends the lifetime and permits a new worker.
+struct PDFRasterIdleWindow {
+    enum Wake: Equatable { case stale, wait(ContinuousClock.Instant), release }
+
+    private var generation: UInt64 = 0
+    private var deadline: ContinuousClock.Instant?
+
+    mutating func touch(at now: ContinuousClock.Instant) -> (ticket: UInt64, first: ContinuousClock.Instant)? {
+        let start = deadline == nil
+        let next = now + .seconds(20)
+        deadline = next
+        guard start else { return nil }
+        generation &+= 1
+        return (generation, next)
+    }
+
+    func wake(_ ticket: UInt64, at now: ContinuousClock.Instant) -> Wake {
+        guard generation == ticket, let deadline else { return .stale }
+        return now < deadline ? .wait(deadline) : .release
+    }
+
+    mutating func clear() { deadline = nil }
+}
+
 /// Avoid keeping a detached rasterization task alive for every off-screen file on a fast pan.
 /// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
 actor DocumentRasterizer {
@@ -681,22 +706,38 @@ actor DocumentRasterizer {
     }
     private var documents = [OpenFile]()
     private var expiry: Task<Void, Never>?
+    private var idle = PDFRasterIdleWindow()
 
     private var pages = PDFRasterCache()
 
+    deinit { expiry?.cancel() }
+
     func releasePDF() {
-        documents.removeAll()
-        pages = PDFRasterCache()
+        idle.clear()
         expiry?.cancel()
         expiry = nil
+        documents.removeAll()
+        pages = PDFRasterCache()
     }
 
     private func extendLifetime() {
-        expiry?.cancel()
+        guard let start = idle.touch(at: .now) else { return }
         expiry = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(20)) } catch { return }
-            guard !Task.isCancelled else { return }
-            await self?.releasePDF()
+            var next = start.first
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
+                // Do not hold the actor or its PDF resources across the sleep.
+                guard let later = await self?.expireOrReschedule(start.ticket) else { return }
+                next = later
+            }
+        }
+    }
+
+    private func expireOrReschedule(_ ticket: UInt64) -> ContinuousClock.Instant? {
+        switch idle.wake(ticket, at: .now) {
+        case .stale: return nil
+        case .wait(let deadline): return deadline
+        case .release: releasePDF(); return nil
         }
     }
 
