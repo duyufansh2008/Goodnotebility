@@ -191,6 +191,35 @@ extension TutorCatalog {
     }
 }
 
+// Local to one search of one extraction-approved, immutable PDF. Do not keep PDFKit
+// objects or share text between searches. Nil/over-budget entries re-read the whole page.
+struct TutorPDFScanPlan {
+    struct Page {
+        let index: Int
+        fileprivate let embedded: String?
+        func embeddedText(orRead read: (Int) -> String?) -> String {
+            embedded ?? read(index) ?? ""
+        }
+    }
+
+    private(set) var pages = [Page]()
+    private var remainingBytes = 64 * 1024
+
+    mutating func append(_ index: Int, embedded: String?) {
+        var saved: String?
+        if let embedded {
+            // Check only a bounded prefix; never retain or compare a truncated string.
+            let limit = min(2 * 1024, remainingBytes)
+            let bytes = embedded.utf8.prefix(limit + 1).count
+            if bytes <= limit {
+                saved = embedded
+                remainingBytes -= bytes
+            }
+        }
+        pages.append(Page(index: index, embedded: saved))
+    }
+}
+
 private actor TutorPageSearch {
     static let shared = TutorPageSearch()
     private struct Hit {
@@ -240,10 +269,12 @@ private actor TutorPageSearch {
 
     // PDFKit pages and thumbnails stay inside each synchronous borrow; only
     // text and flags leave it. The async scan still yields and checks power.
-    private static func pageText(_ pdf: PDFDocument, index: Int, recognize: Bool) -> (text: String, needsOCR: Bool)? {
+    private static func pageText(_ pdf: PDFDocument, index: Int, recognize: Bool) -> (text: String, embedded: String?, needsOCR: Bool)? {
         autoreleasepool {
             guard let page = pdf.page(at: index) else { return nil }
-            return (page.string?.tutorTrim ?? "", recognize && Documents.needsPDFPageOCR(page))
+            let embedded = page.string
+            let needsOCR = recognize && Documents.needsPDFPageOCR(page)
+            return (embedded?.tutorTrim ?? "", needsOCR ? embedded : nil, needsOCR)
         }
     }
 
@@ -264,25 +295,26 @@ private actor TutorPageSearch {
         switch file.kind {
         case .pdf:
             let pdf = try Documents.extractionPDF(file.data)
-            var scans = [Int]()
+            var scans = TutorPDFScanPlan()
             for i in 0..<pdf.pageCount {
                 if i.isMultiple(of: 16) { try await yieldToInput() }
                 try Task.checkCancellation()
                 guard let page = Self.pageText(pdf, index: i, recognize: recognize) else { continue }
                 if !page.text.isEmpty { candidates.consider(page.text, page: i + 1) }
-                if page.needsOCR { scans.append(i) }
+                if page.needsOCR { scans.append(i, embedded: page.embedded) }
                 else if page.text.isEmpty { scanned = true }
             }
             // Native scanned pages have no text layer. Use installed Vision only with explicit
             // recognition permission, and stop early once there are enough matching pages.
-            scanned = scanned || !scans.isEmpty
+            scanned = scanned || !scans.pages.isEmpty
             if recognize && !candidates.matches.contains(where: { $0.score >= 100 }) {
-                for i in scans {
+                for scan in scans.pages {
+                    let i = scan.index
                     do { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
                     catch { try Task.checkCancellation(); break }
                     guard (try? SearchModel.checkPower()) != nil else { break }
                     if let text = Self.recognizedText(pdf, index: i) {
-                        let embedded = BoardSearchIndex.fold(pdf.page(at: i)?.string ?? "")
+                        let embedded = BoardSearchIndex.fold(scan.embeddedText { pdf.page(at: $0)?.string })
                         let novel = text.components(separatedBy: .newlines).filter {
                             let line = BoardSearchIndex.fold($0)
                             return !line.isEmpty && !embedded.contains(line)
