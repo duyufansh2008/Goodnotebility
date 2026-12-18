@@ -771,11 +771,13 @@ extension WritingDesk {
                         y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
         let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
         return ZStack {
-            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
+            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }
+                .accessibilityHidden(true)
             ZStack {
                 Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
                 ForEach(Array(items.enumerated()), id: \.element) { i, tool in
                     let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    let selected = tool == board.instrument
                     Button {
                         board.pencilMenu = nil
                         if tool == board.instrument { board.palette = tool != .move && tool != .lasso }
@@ -783,14 +785,34 @@ extension WritingDesk {
                         board.cursor.confirmShape(at: point)
                     } label: {
                         DeskIcon(tool.web).frame(width: 50, height: 50)
-                            .background(board.instrument == tool ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                            .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                            .overlay(alignment: .topTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .background(Color(uiColor: .systemBackground), in: Circle())
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .contentShape(Rectangle())
                     }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                         .offset(x: 69 * cos(angle), y: 69 * sin(angle))
                 }
                 Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
                     .accessibilityLabel("撤销").modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
+                Button { board.pencilMenu = nil } label: { icon("xmark").deskMaterial() }
+                    .accessibilityLabel("关闭").accessibilityIdentifier("pencil-wheel-close")
+                    .keyboardShortcut(.cancelAction)
+                    // Keep the 44pt target outside the tool slots, within the 110pt edge clearance.
+                    .offset(x: 84, y: 84)
             }.buttonStyle(.plain).position(p)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { board.pencilMenu = nil }
     }
 
     private func placement(_ item: BoardBlock, size: CGSize) -> some View {
@@ -812,11 +834,13 @@ extension WritingDesk {
                     .keyboardShortcut(key(tool), modifiers: [])
             }
             Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
-            Button("取消选择") {
-                if staged != nil { staged = nil }
-                else if filesOpen || board.palette { closePopups() }
-                else { board.selected = nil; board.instrument = .pen }
-            }.keyboardShortcut(.escape, modifiers: [])
+            if board.pencilMenu == nil {
+                Button("取消选择") {
+                    if staged != nil { staged = nil }
+                    else if filesOpen || board.palette { closePopups() }
+                    else { board.selected = nil; board.instrument = .pen }
+                }.keyboardShortcut(.escape, modifiers: [])
+            }
             if board.instrument == .move {
                 Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
