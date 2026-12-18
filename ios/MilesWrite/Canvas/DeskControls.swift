@@ -537,14 +537,7 @@ extension WritingDesk {
                                                 y: board.visible.minY + p.y / board.canvas.zoomScale))
                     }
                     if copy.kind == .pdf, !canPlaceImportedPDF(copy.id) { return }
-                    board.apply(copy, centerNew: placementPoint == nil)
-                    if copy.kind == .pdf && !board.blocks.contains(where: { $0.id == copy.id }) {
-                        // apply can decline while PencilKit is settling. Keep the ready-to-place PDF.
-                        if board.issue == nil {
-                            board.issue = String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
-                        }
-                        return
-                    }
+                    guard board.placeStagedBlock(copy, centerNew: placementPoint == nil) else { return }
                     if copy.kind == .pdf { clearPDFImportOffer(copy.id) }
                     else { self.staged = nil }
                 }.frame(minHeight: 44)
