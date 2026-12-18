@@ -330,7 +330,7 @@ struct WritingDesk: View {
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
     }
 
-    var body: some View {
+    private var deskWithOverlays: some View {
         systemActions(mountedContent, busy: editorBusy)
             .onChange(of: wantsDesk, initial: true) { _, wantsDesk in
                 if wantsDesk { mountedDesk = true }
@@ -379,6 +379,10 @@ struct WritingDesk: View {
                     LocalRecoveryButton(account: account, library: library).padding()
                 }
             }
+    }
+
+    private var deskWithSheets: some View {
+        deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.generation) { _, _ in cancelFileBackup() }
             .onChange(of: account.workspaceLocked) { _, locked in
@@ -445,6 +449,14 @@ struct WritingDesk: View {
                     else { openingFile = url }
                 }
             }
+    }
+
+    private var issuePresented: Binding<Bool> {
+        Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })
+    }
+
+    private var deskWithDialogs: some View {
+        deskWithSheets
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
                 get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
             ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
@@ -468,9 +480,13 @@ struct WritingDesk: View {
             } message: {
                 Text("画板名称最多 100 个字符")
             }
-            .alert("未能完成操作", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
+            .alert("未能完成操作", isPresented: issuePresented) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
+    }
+
+    var body: some View {
+        deskWithDialogs
             .onChange(of: phase) { _, next in
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
