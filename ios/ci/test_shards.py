@@ -15,7 +15,7 @@ CI = Path(__file__).resolve().parent
 ROOT = CI.parents[1]
 # The same checked partition used by MilesWriteFocused; do not maintain a second map.
 partition = runpy.run_path(str(CI / "check-test-plans.py"))["partitions"]
-CASE = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.(\w+) (test\w+)\]' passed \(\d+(?:\.\d+)? seconds?\)\.")
+SELECTOR = re.compile(r"([A-Za-z_]\w*)/(test\w+)\(\)")
 SHA = re.compile(r"[a-f0-9]{40}")
 
 
@@ -88,41 +88,49 @@ def expected_receipt(plan, shard):
                 distinctPasses=len(expected), passedCaseSetSHA256=digest(expected))
 
 
-def receipt(plan, shard, lines, summary):
-    observed = Counter()
-    for line in lines:
-        match = CASE.fullmatch(line.rstrip("\r\n"))
-        if match:
-            observed["/".join(match.groups())] += 1
-    return attest(plan, shard, observed, summary)
-
-
-def core_receipt(plan, shard, tree, summary):
-    # Check bundle ownership independently of the leaf selector. Reject retries,
-    # empty groups, and new/unknown shapes instead of claiming coverage.
-    require(shard == "core" and plan["mode"] == "full", "unexpected parallel evidence scope")
+def structured_receipt(plan, shard, tree, summary):
+    """Use the same xcresult for method evidence and summary, never console text."""
+    require(isinstance(tree, dict), "missing xcresult records")
+    roots = tree.get("testNodes")
+    require(isinstance(roots, list) and len(roots) == 1, "expected one xcresult test plan")
+    target = "MilesWriteUITests" if shard == "ui" else "MilesWriteTests"
+    target_type = "UI test bundle" if shard == "ui" else "Unit test bundle"
     observed = Counter()
 
-    def visit(nodes, parent):
-        require(isinstance(nodes, list) and nodes, "missing Core result records")
-        for node in nodes:
-            kind, name = node["nodeType"], node["name"]
-            children = node.get("children", [])
-            require(node.get("result") == "Passed", "non-passing Core result node")
-            if kind == "Test Plan" and parent is None:
-                visit(children, kind)
-            elif kind == "Unit test bundle" and name == "MilesWriteTests" and parent == "Test Plan":
-                visit(children, kind)
-            elif kind == "Test Suite" and parent in ("Unit test bundle", "Test Suite"):
-                visit(children, kind)
-            elif kind == "Test Case" and parent == "Test Suite" and children == []:
-                selector = node["nodeIdentifier"]
-                require(re.fullmatch(r"[A-Za-z_]\w*/test\w+\(\)", selector), "bad Core test identifier")
-                observed["MilesWriteTests/" + selector[:-2]] += 1
-            else:
-                raise ValueError(f"unexpected Core result node: {kind}")
+    def children(node, kind):
+        require(isinstance(node, dict) and node.get("nodeType") == kind
+                and node.get("result") == "Passed", f"unexpected or non-passing xcresult {kind}")
+        nodes = node.get("children")
+        require(isinstance(nodes, list) and nodes, f"missing xcresult {kind} children")
+        return nodes
 
-    visit(tree["testNodes"], None)
+    def visit_suite(suite):
+        for node in children(suite, "Test Suite"):
+            require(isinstance(node, dict), "invalid xcresult suite member")
+            if node.get("nodeType") == "Test Suite":
+                visit_suite(node)
+                continue
+            require(node.get("nodeType") == "Test Case" and node.get("result") == "Passed",
+                    "unexpected or non-passing xcresult case")
+            identifier = node.get("nodeIdentifier")
+            m = SELECTOR.fullmatch(identifier) if isinstance(identifier, str) else None
+            require(m and m[1] == suite.get("name") and m[2] + "()" == node.get("name"),
+                    "wrong xcresult method identity")
+            # A passed UI case may have an informational runtime warning. No
+            # other child (including a retry or another result) is allowed.
+            notices = node.get("children", [])
+            require(isinstance(notices, list) and all(isinstance(n, dict)
+                    and set(n) == {"nodeType", "name"} and n["nodeType"] == "Runtime Warning"
+                    and isinstance(n["name"], str) and n["name"] for n in notices),
+                    "unexpected xcresult case children (e.g. repeated attempt)")
+            observed[f"{target}/{m[1]}/{m[2]}"] += 1
+
+    bundles = children(roots[0], "Test Plan")
+    require(len(bundles) == 1, "expected exactly one xcresult test bundle")
+    suites = children(bundles[0], target_type)
+    require(bundles[0].get("name") == target, "wrong xcresult test bundle")
+    for suite in suites:
+        visit_suite(suite)
     return attest(plan, shard, observed, summary)
 
 
@@ -161,9 +169,7 @@ def main():
     one = sub.add_parser("receipt")
     one.add_argument("--plan", type=Path, required=True)
     one.add_argument("--shard", required=True)
-    evidence = one.add_mutually_exclusive_group(required=True)
-    evidence.add_argument("--log", type=Path)
-    evidence.add_argument("--core-tree", type=Path)
+    one.add_argument("--tests", type=Path, required=True)
     one.add_argument("--summary", type=Path, required=True)
     all_shards = sub.add_parser("verify")
     all_shards.add_argument("--plan", type=Path, required=True)
@@ -174,12 +180,7 @@ def main():
     else:
         plan = checked_plan(args.plan)
         if args.command == "receipt":
-            summary = read_json(args.summary)
-            if args.core_tree:
-                result = core_receipt(plan, args.shard, read_json(args.core_tree), summary)
-            else:
-                with args.log.open(errors="replace") as log:
-                    result = receipt(plan, args.shard, log, summary)
+            result = structured_receipt(plan, args.shard, read_json(args.tests), read_json(args.summary))
         else:
             result = verify(plan, args.receipts)
     print(canonical(result))
