@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: 验证合并请求模板与检查规则
+        run: python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
       - name: Check native test-plan coverage without an SDK
         run: python3 ios/ci/check-test-plans.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

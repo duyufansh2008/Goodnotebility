@@ -2,10 +2,12 @@
 import copy
 import json
 import os
+import re
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -150,30 +152,86 @@ class PilotTests(unittest.TestCase):
                                                           "--receipts", root / "checked"]))
             self.assertEqual(verified["distinctPasses"], sum(len(p["expected"]) for p in plan["shards"].values()))
 
-    def test_real_workflow_guard_and_gate(self):
+    def test_manual_workflow_dependency_graph(self):
+        # Inspect the checked-in job headers without a runtime YAML dependency.
+        workflow = WORKFLOW.read_text()
+        headers = re.split(r"(?m)^  ([a-z][a-z0-9_-]*): *\n", workflow.split("jobs:\n", 1)[1])
+        jobs = dict(zip(headers[1::2], headers[2::2]))
+        expected = {"authorize": set(), "plan": {"authorize"}, "static": {"authorize"},
+                    "products": {"authorize"}, "shard": {"products", "plan"},
+                    "verdict": {"authorize", "static", "plan", "products", "shard"}}
+        self.assertEqual(set(jobs), set(expected))
+        for job, deps in expected.items():
+            with self.subTest(job=job):
+                header = jobs[job].split("    steps:", 1)[0]
+                line = re.search(r"(?m)^    needs: (.+)$", header)
+                actual = set(line.group(1).strip("[]").split(", ")) if line else set()
+                self.assertEqual(actual, deps)
+                if deps == {"authorize"}:
+                    self.assertIn("if: needs.authorize.outputs.attempt == github.run_attempt", header)
+        self.assertNotIn("uses:", jobs["authorize"])  # do not execute checkout code before trust
+        for job in expected.keys() - {"authorize"}:
+            self.assertIn("ref: ${{ github.sha }}", jobs[job])
+            self.assertIn("persist-credentials: false", jobs[job])
+        self.assertIn("if: always()", jobs["verdict"])
+        self.assertIn("artifact-ids: ${{ needs.products.outputs.id }}", jobs["shard"])
+        self.assertIn('"$GITHUB_RUN_ATTEMPT" == "$PRODUCT_ATTEMPT"', jobs["shard"])
+        self.assertIn('"$GITHUB_RUN_ATTEMPT" == "$PLAN_ATTEMPT"', jobs["shard"])
+        events = workflow.split("on:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", events), ["workflow_dispatch"])
+        for forbidden in ("pull_request_target", "continue-on-error", "secrets."):
+            self.assertNotIn(forbidden, workflow)
+
+    def test_real_workflow_authorizes_only_exact_current_main_and_this_attempt(self):
         text = WORKFLOW.read_text()
-        guard = next(line.strip() for line in text.splitlines() if '[[ "$GITHUB_EVENT_NAME"' in line)
-        grep = next(line.strip() for line in text.splitlines() if line.strip().startswith("jq -e 'keys =="))
-        for event, repo, ref, ok in (
-            ("workflow_dispatch", "duyufansh2008/Goodnotebility", "refs/heads/main", True),
-            ("workflow_dispatch", "other/fork", "refs/heads/main", False),
-            ("pull_request", "duyufansh2008/Goodnotebility", "refs/heads/main", False),
-            ("workflow_dispatch", "duyufansh2008/Goodnotebility", "refs/heads/topic", False),
-            ("push", "duyufansh2008/Goodnotebility", "refs/tags/ios-v1", False)):
-            env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=repo, GITHUB_REF=ref)
-            self.assertIs(subprocess.run(["bash", "-c", guard], env=env).returncode == 0, ok)
-        for state in ("success", "failure", "skipped", "cancelled", "missing"):
-            results = {k: {"result": "success"} for k in ("products", "plan", "static", "shard")}
-            if state == "missing":
-                del results["shard"]
-            else:
-                results["shard"]["result"] = state
+        auth = text.split("  authorize:\n", 1)[1].split("\n  plan:", 1)[0]
+        guard = textwrap.dedent(auth.split("        run: |\n", 1)[1])
+        mock = """gh() {
+          [[ "$#" == 4 && "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/git/ref/heads/main" &&
+             "$3" == --jq && "$4" == .object.sha ]] || return 42
+          printf '%s\\n' "$MOCK_SHA"
+          return "$MOCK_GH_RC"
+        }
+        """
+        sha = "a" * 40
+        valid = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REPOSITORY="duyufansh2008/Goodnotebility",
+                     GITHUB_REF="refs/heads/main", GITHUB_SHA=sha, GITHUB_RUN_ATTEMPT="3",
+                     MOCK_SHA=sha, MOCK_GH_RC="0")
+        for change in ({}, {"GITHUB_REPOSITORY": "other/fork"}, {"GITHUB_EVENT_NAME": "pull_request"},
+                       {"GITHUB_REF": "refs/heads/topic"}, {"GITHUB_REF": "refs/tags/ios-v1"},
+                       {"MOCK_SHA": "b" * 40}, {"GITHUB_SHA": "short", "MOCK_SHA": "short"},
+                       {"GITHUB_RUN_ATTEMPT": "0"}, {"MOCK_GH_RC": "1"}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(os.environ, **valid, GITHUB_OUTPUT=str(output))
+                env.update(change)
+                code = subprocess.run(["bash", "-c", mock + guard], env=env).returncode
+                self.assertEqual(code == 0, not change)
+                if change:
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(output.read_text(), "attempt=3\n")
+
+    def test_real_verdict_rejects_each_missing_or_unsuccessful_dependency(self):
+        text = WORKFLOW.read_text()
+        gate = next(line.strip() for line in text.splitlines() if line.strip().startswith("jq -e 'keys =="))
+        baseline = dict.fromkeys(("authorize", "plan", "products", "shard", "static"), {"result": "success"})
+
+        def accepts(results):
             env = dict(os.environ, RESULTS=json.dumps(results))
-            self.assertIs(subprocess.run(["bash", "-c", grep], env=env).returncode == 0, state == "success")
-        self.assertIn("on:\n  workflow_dispatch:\npermissions:", text)
-        self.assertNotIn("pull_request_target", text)
-        self.assertNotIn("continue-on-error", text)
-        self.assertNotIn("secrets.", text)
+            return subprocess.run(["bash", "-c", gate], env=env).returncode == 0
+
+        self.assertTrue(accepts(baseline))
+        self.assertFalse(accepts(dict(baseline, unexpected={"result": "success"})))
+        for job in baseline:
+            for state in ("failure", "skipped", "cancelled", "missing"):
+                with self.subTest(job=job, state=state):
+                    results = dict(baseline)
+                    if state == "missing":
+                        del results[job]
+                    else:
+                        results[job] = {"result": state}
+                    self.assertFalse(accepts(results))
 
 
 if __name__ == "__main__":
