@@ -1,0 +1,45 @@
+name: Temporary StudyWidget Swift 6 source check
+on:
+  push:
+    branches: ['ci/apple-sdk-check/widget-8547b17ddff63bb08df2b3273ca7ef6ffaa51556']
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: github.event.created && !github.event.deleted
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      EXPECTED_WIDGET_SOURCE: '8547b17ddff63bb08df2b3273ca7ef6ffaa51556'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind dedicated source check to the reviewed Widget head
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$EXPECTED_WIDGET_SOURCE"
+          [[ "$GITHUB_REF" == "refs/heads/ci/apple-sdk-check/widget-$expected" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$expected" ]]
+          [[ "$(git diff --name-status "$expected" HEAD)" == $'A\t.github/workflows/ios-widget-swift6-source.yml' ]]
+          [[ "$(git ls-remote --exit-code origin refs/pull/149/head)" == "$expected"$'\trefs/pull/149/head' ]]
+          git checkout --detach "$expected"
+          [[ "$(git rev-parse HEAD)" == "$expected" ]]
+          printf 'StudyWidget SDK source SHA: %s\n' "$expected"
+      - name: Swift 6 StudyWidget source typecheck (no app build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_WIDGET_SOURCE" ]]
+          sdk=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-path)
+          /usr/bin/xcrun swiftc --version
+          /usr/bin/xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 6 \
+            -strict-concurrency=complete -warnings-as-errors -sdk "$sdk" \
+            -target arm64-apple-ios17.0 -module-name StudyWidget ios/StudyWidget/StudyWidget.swift
