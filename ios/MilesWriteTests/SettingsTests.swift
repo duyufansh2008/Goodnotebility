@@ -635,12 +635,19 @@ extension SettingsTests {
         publish(Array(rows.prefix(3)) + [StudyAccess.Item(id: UUID(), title: "Changed fourth")])
         XCTAssertEqual(reloads, 1)
         XCTAssertEqual(try Data(contentsOf: file), unchanged)
-        publish(rows, "another-workspace")
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                              ofItemAtPath: file.path)
+        publish(rows) // readable but downgraded protection must be repaired
         XCTAssertEqual(reloads, 2)
-        publish(rows, "another-workspace", reuse: false) // initial delivery from another scene
+        let repaired = try FileManager.default.attributesOfItem(atPath: file.path)[.protectionKey]
+        XCTAssertTrue(repaired as? FileProtectionType == .complete ||
+                      repaired as? String == FileProtectionType.complete.rawValue)
+        publish(rows, "another-workspace")
         XCTAssertEqual(reloads, 3)
-        publish([rows[1], rows[0], rows[2]], "another-workspace")
+        publish(rows, "another-workspace", reuse: false) // initial delivery from another scene
         XCTAssertEqual(reloads, 4)
+        publish([rows[1], rows[0], rows[2]], "another-workspace")
+        XCTAssertEqual(reloads, 5)
         XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)),
                        [rows[1], rows[0], rows[2]])
     }

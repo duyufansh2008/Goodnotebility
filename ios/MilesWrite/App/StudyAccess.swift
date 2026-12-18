@@ -137,13 +137,17 @@ final class StudyAccess: ObservableObject {
             var info = stat()
             guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
                   info.st_size == Int64(data.count),
-                  let bytes = try? handle.read(upToCount: data.count + 1), bytes == data,
                   let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
-                  (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(info.st_ino)
+                  (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(info.st_ino),
+                  (attributes[.protectionKey] as? FileProtectionType) == .complete ||
+                    (attributes[.protectionKey] as? String) == FileProtectionType.complete.rawValue,
+                  let bytes = try? handle.read(upToCount: data.count + 1), bytes == data
             else { return false }
-            return (attributes[.protectionKey] as? FileProtectionType) == .complete ||
-                (attributes[.protectionKey] as? String) == FileProtectionType.complete.rawValue
+            // Check the pathname still denotes the protected inode we just read.
+            var current = stat()
+            return lstat(file.path, &current) == 0 && current.st_dev == info.st_dev &&
+                current.st_ino == info.st_ino && current.st_size == info.st_size
         }
     }
     private var recentReceipt: RecentReceipt?
