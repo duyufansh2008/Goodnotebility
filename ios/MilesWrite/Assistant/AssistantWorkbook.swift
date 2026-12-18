@@ -2,16 +2,56 @@ import Foundation
 import ZIPFoundation
 
 enum TutorWorkbook {
-    // Never let model- or file-supplied strings turn into formulas when opened externally.
-    static func csv(_ rows: [[String]]) -> String {
-        let lines = rows.map { row in
-            row.map { cell -> String in
-                let numeric = Double(cell)?.isFinite == true
-                let value = !numeric && cell.tutorTrim.first.map({ "=+-@".contains($0) }) == true ? "'" + cell : cell
-                return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-            }.joined(separator: ",")
+    /// Stream the existing CSV dialect into an unpublished sibling. Quotes can split
+    /// across chunks: the output is UTF-8 bytes, not independently decoded strings.
+    static func writeCSV(_ rows: [[String]], to url: URL) throws {
+        let fm = FileManager.default
+        let stage = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".partial")
+        try Task.checkCancellation()
+        try Data().write(to: stage, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+        defer { try? fm.removeItem(at: stage) }
+        let handle = try FileHandle(forWritingTo: stage)
+        do {
+            let capacity = 64 * 1024
+            var buffer: [UInt8] = [0xef, 0xbb, 0xbf] // UTF-8 BOM
+            buffer.reserveCapacity(capacity + 8)
+            func flush() throws {
+                try Task.checkCancellation()
+                if !buffer.isEmpty {
+                    try handle.write(contentsOf: Data(buffer))
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            for (r, row) in rows.enumerated() {
+                try Task.checkCancellation()
+                if r != 0 { buffer.append(contentsOf: [13, 10]) }
+                for (c, cell) in row.enumerated() {
+                    if c != 0 { buffer.append(44) }
+                    buffer.append(34)
+                    // Preserve the existing finite-number exception and injection guard.
+                    if Double(cell)?.isFinite != true && cell.tutorTrim.first.map({ "=+-@".contains($0) }) == true {
+                        buffer.append(39)
+                    }
+                    // Preserve Foundation's quote-replacement semantics (including Unicode).
+                    // Plain cells use the original string; only one escaped cell is live at once.
+                    let escaped = cell.utf8.contains(34) ? cell.replacingOccurrences(of: "\"", with: "\"\"") : cell
+                    for byte in escaped.utf8 {
+                        buffer.append(byte)
+                        if buffer.count >= capacity { try flush() }
+                    }
+                    buffer.append(34)
+                    if buffer.count >= capacity { try flush() }
+                }
+            }
+            try flush()
+            try handle.synchronize()
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
         }
-        return "\u{feff}" + lines.joined(separator: "\r\n")
+        try Task.checkCancellation()
+        try fm.moveItem(at: stage, to: url)
     }
 
     static func xml(_ text: String) -> String {
@@ -26,12 +66,18 @@ enum TutorWorkbook {
         var block = block
         SheetFormula.recalculate(&block)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The UUID directory must be newly owned before error cleanup can remove it.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         let stem = (block.title as NSString).deletingPathExtension.replacingOccurrences(of: #"[/\\:*?"<>|\x00-\x1f]"#, with: "_", options: .regularExpression)
         let safe = stem.isEmpty ? "Goodnotebility" : stem.tutorLimit(56)
         let url = directory.appendingPathComponent(safe + (excel ? ".xlsx" : ".csv"))
         guard excel else {
-            try csv(block.rows).write(to: url, atomically: true, encoding: .utf8)
+            do {
+                try writeCSV(block.rows, to: url)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
             return url
         }
         let archive = try Archive(url: url, accessMode: .create)

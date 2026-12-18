@@ -161,9 +161,27 @@ final class AssistantTests: XCTestCase {
         XCTAssertThrowsError(try Tutor.cell(true))
     }
 
+    func testCSVSharePreservesBytesAcrossChunks() throws {
+        let long = String(repeating: "繁💡\"", count: 12_000)
+        let block = BoardBlock(kind: .sheet, title: "导出", rows: [
+            ["", "a,b", "x\"y", "一\r\n二", "e\u{301}"],
+            [" \t=1+2", "+cmd", "-cmd", "@cmd", "-2.5", "+7", "001", long]
+        ])
+        let file = try TutorWorkbook.write(block, excel: false)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let expected = "\u{feff}\"\",\"a,b\",\"x\"\"y\",\"一\r\n二\",\"e\u{301}\"\r\n" +
+            "\"' \t=1+2\",\"'+cmd\",\"'-cmd\",\"'@cmd\",\"-2.5\",\"+7\",\"001\",\"" +
+            String(repeating: "繁💡\"\"", count: 12_000) + "\""
+        XCTAssertEqual(try Data(contentsOf: file), Data(expected.utf8))
+        // Failed publication must neither overwrite the old bytes nor strand a staging file.
+        XCTAssertThrowsError(try TutorWorkbook.writeCSV([["replacement"]], to: file))
+        XCTAssertEqual(try Data(contentsOf: file), Data(expected.utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path),
+                       [file.lastPathComponent])
+    }
+
     func testWorkbookEscapesUntrustedCells() throws {
         let sheet = BoardBlock(kind: .sheet, title: "../../book", rows: [["=1+2", "a&b", "001", "7"]])
-        XCTAssertTrue(TutorWorkbook.csv(sheet.rows).contains("'=1+2"))
         let url = try TutorWorkbook.write(sheet, excel: true)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let archive = try Archive(url: url, accessMode: .read)
