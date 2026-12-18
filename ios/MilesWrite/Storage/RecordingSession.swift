@@ -78,6 +78,21 @@ struct RecordingWorkSlot: Sendable {
     mutating func invalidate() { current = nil }
 }
 
+/// Foundation permits synchronous observer removal from any thread. The
+/// opaque token is never exposed or examined; its sole owner removes it once.
+private final class RecordingInterruptionObservation: @unchecked Sendable {
+    private let center: NotificationCenter
+    private let token: NSObjectProtocol
+
+    init(center: NotificationCenter = .default, name: Notification.Name,
+         receive: @escaping @Sendable (Notification) -> Void) {
+        self.center = center
+        token = center.addObserver(forName: name, object: nil, queue: .main, using: receive)
+    }
+
+    deinit { center.removeObserver(token) }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -163,7 +178,8 @@ final class RecordingSession: ObservableObject {
         let firstClip: Int
         let previousPartial: Bool
     }
-    private var interruption: NSObjectProtocol?
+    private var interruption: RecordingInterruptionObservation?
+    private var interruptionWork = RecordingWorkSlot()
     var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
     var note: Recording? { item?.recording }
     func isCapturing(_ id: String) -> Bool { capturing && id == (appendID ?? targetID) }
@@ -205,15 +221,18 @@ final class RecordingSession: ObservableObject {
         LocalWorkScheduler.shared.register(self)
         anchor = store.url.appendingPathExtension("voice")
         transcriptionURL = store.url.appendingPathExtension("audio").appending(path: "transcription.plist")
-        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
-            object: nil, queue: .main) { [weak self] event in
-                guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-                Task { @MainActor in self?.interrupt() }
+        let ticket = interruptionWork.begin()
+        interruption = RecordingInterruptionObservation(name: AVAudioSession.interruptionNotification) { [weak self] event in
+            guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in
+                guard let self, self.interruptionWork.owns(ticket) else { return }
+                self.interrupt()
             }
+        }
     }
 
     deinit {
-        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        interruption = nil
         timer?.cancel(); speech?.cancel(); download?.cancel()
         audio?.stop()
     }

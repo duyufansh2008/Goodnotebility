@@ -577,7 +577,7 @@ enum Tutor {
             guard let line = String(data: bytes, encoding: .utf8) else { throw TutorError() }
             bytes.removeAll(keepingCapacity: true)
             if let text = try stream.feed(line), Date() >= next {
-                await update(text)
+                update(text)
                 next = Date().addingTimeInterval(0.045)
             }
         }
