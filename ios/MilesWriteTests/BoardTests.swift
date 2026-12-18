@@ -1481,6 +1481,51 @@ extension BoardTests {
         XCTAssertEqual(try XCTUnwrap(changed.path.first).location.applying(changed.transform).x, 4105, accuracy: 0.01)
     }
 
+    @MainActor
+    func testViewportReusesExactCommittedInkAndRejectsStaleArchive() throws {
+        let base = try store.save(Board())
+        var brush = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        brush.update([InkSample(point: .zero, time: 0, force: 0.5, altitude: .pi / 2, azimuth: 0, roll: 0)],
+                     ending: true)
+        let solid = try XCTUnwrap(brush.stroke(color: .blue))
+        XCTAssertTrue(solid.hasMilesFootprint)
+        let suffix = BoardStore.InkSuffix(sample().strokes + [solid])
+        let first = try store.saveInkSuffix(suffix, zoom: 1, center: .zero, base: base,
+                                            expected: store.journalFiles())
+        let journal = store.url.appendingPathExtension("ink")
+        func envelope() throws -> [String: Any] {
+            let raw = try Data(contentsOf: journal)
+            let header = Data(base.uuidString.utf8)
+            XCTAssertTrue(raw.starts(with: header))
+            let plist = try PropertyListSerialization.propertyList(from: Data(raw.dropFirst(header.count)),
+                                                                    options: [], format: nil)
+            return try XCTUnwrap(plist as? [String: Any])
+        }
+        let before = try envelope()
+        let center = CGPoint(x: 75, y: 132)
+        let moved = try store.saveInkSuffix(first.suffix, zoom: 2, center: center, base: base, expected: first.files)
+        let after = try envelope()
+        XCTAssertEqual(try XCTUnwrap(before["strokes"] as? Data), try XCTUnwrap(after["strokes"] as? Data))
+        XCTAssertEqual(before["solidIndices"] as? [Int], [1])
+        XCTAssertEqual(after["solidIndices"] as? [Int], [1])
+        let board = try store.load()
+        XCTAssertEqual(board.center, center)
+        XCTAssertEqual(board.zoom, 2)
+        XCTAssertEqual(board.drawing.strokes.count, suffix.strokes.count)
+        // Neither the old receipt nor pairing an old ticket with a newer receipt may overwrite the new journal.
+        for receipt in [first.files, moved.files] {
+            XCTAssertThrowsError(try store.saveInkSuffix(first.suffix, zoom: 3, center: .zero, base: base,
+                                                         expected: receipt)) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+        }
+        XCTAssertThrowsError(try store.saveInkSuffix(moved.suffix, zoom: 3, center: .zero, base: UUID(),
+                                                     expected: moved.files))
+        var otherBook = try XCTUnwrap(store)
+        otherBook.bookID = UUID()
+        XCTAssertThrowsError(try otherBook.saveInkSuffix(moved.suffix, zoom: 3, center: .zero, base: base,
+                                                         expected: moved.files))
+        XCTAssertEqual(try store.journalFiles(), moved.files)
+    }
+
     func testJournalLimitIncludesExistingTailAndRejectsOldTicket() throws {
         let ink = sample()
         let base = try store.save(Board(drawing: ink))

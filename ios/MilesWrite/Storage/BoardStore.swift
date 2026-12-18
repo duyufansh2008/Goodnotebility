@@ -41,11 +41,11 @@ struct BoardStore {
     var practiceLayout = false
     var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
-    private struct File: Codable {
+    fileprivate struct File: Codable, Sendable {
         let version: Int
         let strokes: Data
-        let zoom: CGFloat
-        let center: CGPoint
+        var zoom: CGFloat
+        var center: CGPoint
         var blocks: [BoardBlock]?
         var paper: Paper?
         var pages: NotePages?
@@ -342,7 +342,12 @@ struct BoardStore {
     }
 
     private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil,
-                               shared: URL? = nil, validateInk: Bool = false) throws -> Data {
+                               shared: URL? = nil) throws -> Data {
+        let file = try makeFile(board, baseline: baseline, shared: shared, validateInk: baseline != nil)
+        return try encode(file, audioFolder: audioFolder)
+    }
+
+    private static func makeFile(_ board: Board, baseline: UUID?, shared: URL?, validateInk: Bool) throws -> File {
         guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         var blocks = board.blocks
@@ -358,7 +363,7 @@ struct BoardStore {
         let inkData = board.drawing.dataRepresentation()
         // Never replace a good checkpoint with an unreadable or incomplete
         // PencilKit payload. Do this on the writer queue, before committing.
-        if baseline != nil || validateInk {
+        if validateInk {
             let decoded = try PKDrawing(data: inkData)
             guard decoded.strokes.count == board.drawing.strokes.count,
                   zip(decoded.strokes, board.drawing.strokes).allSatisfy({ saved, source in
@@ -367,9 +372,12 @@ struct BoardStore {
         }
         // Older apps must fail closed instead of silently flattening pagination.
         let version = (board.pages == nil ? 2 : 4) + (refs.isEmpty ? 0 : 1)
-        let file = File(version: version, strokes: inkData, zoom: board.zoom,
+        return File(version: version, strokes: inkData, zoom: board.zoom,
                         center: board.center, blocks: blocks, paper: board.paper, pages: board.pages, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
                         solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs)
+    }
+
+    private static func encode(_ file: File, audioFolder: URL?) throws -> Data {
         let encoder = PropertyListEncoder()
         if let audioFolder { encoder.userInfo[Recording.Clip.folderKey] = audioFolder }
         encoder.outputFormat = .binary
@@ -422,7 +430,7 @@ struct BoardStore {
 
     /// The exact checkpoint and redo log seen by the single board writer.
     /// Do not acknowledge writes to a replaced base or discard a newer suffix.
-    struct JournalFiles: Equatable {
+    struct JournalFiles: Equatable, Sendable {
         let base: BoardFileVersion.File?
         let suffix: BoardFileVersion.File?
     }
@@ -465,19 +473,55 @@ struct BoardStore {
         return suffix + tail
     }
 
+    // The editor carries this value only within its current journal generation.
+    // New or corrected ink cannot acquire a previously committed envelope.
+    struct InkSuffix: Sendable {
+        let strokes: [PKStroke]
+        fileprivate var archive: SuffixArchive?
+        init(_ strokes: [PKStroke]) { self.strokes = strokes }
+    }
+
+    fileprivate struct SuffixArchive: Sendable {
+        let url: URL
+        let bookID: UUID?
+        let base: UUID
+        let files: JournalFiles
+        let file: File
+    }
+
     @discardableResult
     func saveSuffix(_ strokes: [PKStroke], zoom: CGFloat, center: CGPoint, base: UUID,
                     expected: JournalFiles? = nil) throws -> JournalFiles {
-        guard strokes.count <= 128, Board.magnification.contains(zoom),
+        try saveInkSuffix(InkSuffix(strokes), zoom: zoom, center: center, base: base, expected: expected).files
+    }
+
+    func saveInkSuffix(_ suffix: InkSuffix, zoom: CGFloat, center: CGPoint, base: UUID,
+                       expected: JournalFiles?) throws -> (files: JournalFiles, suffix: InkSuffix) {
+        guard suffix.strokes.count <= 128, Board.magnification.contains(zoom),
               abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
-        let delta = Board(drawing: PKDrawing(strokes: strokes), zoom: zoom, center: center)
-        let data = try Self.encode(delta, audioFolder: nil, validateInk: true)
-        let bytes = Data(base.uuidString.utf8) + data
-        return try withWriter {
+        var file: File
+        if let archive = suffix.archive {
+            // A stale receipt is a conflict, never a reason to overwrite the new tail.
+            guard archive.url == url, archive.bookID == bookID, archive.base == base,
+                  let expected, archive.files == expected else { throw SaveConflict() }
+            file = archive.file
+            file.zoom = zoom
+            file.center = center
+        } else {
+            let delta = Board(drawing: PKDrawing(strokes: suffix.strokes), zoom: zoom, center: center)
+            file = try Self.makeFile(delta, baseline: nil, shared: nil, validateInk: true)
+        }
+        let bytes = try Data(base.uuidString.utf8) + Self.encode(file, audioFolder: nil)
+        let after = try withWriter {
             try requireJournalFiles(expected)
             try bytes.write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
             return try journalFiles()
         }
+        var committed = suffix
+        // At most one bounded archive per editor. Large tails still use the original encoder.
+        committed.archive = file.strokes.count <= 1_048_576 && after.base != nil && after.suffix != nil
+            ? SuffixArchive(url: url, bookID: bookID, base: base, files: after, file: file) : nil
+        return (after, committed)
     }
 
     var journalStamp: String {
