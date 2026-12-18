@@ -671,7 +671,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        if ready { canvas.becomeFirstResponder() }
+        // An inline editor can already be active when this appearance finishes.
+        // Leave its native text session in charge instead of stealing its responder.
+        if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
