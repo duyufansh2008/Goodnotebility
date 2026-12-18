@@ -112,7 +112,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var notability = false
     @Published private(set) var drive = false
     @Published private(set) var isAdmin = false
-    @Published private(set) var working = false
+    @Published private(set) var working = false {
+        didSet { if oldValue && !working { wakeReloadIfUnblocked() } }
+    }
     @Published var message = ""
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
@@ -569,10 +571,37 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } else { _ = try await request("session", method: "DELETE") }
     }
 
-    var editingSuspended = false
+    var editingSuspended = false {
+        didSet { if oldValue && !editingSuspended { wakeReloadIfUnblocked() } }
+    }
     // The shelf presents AccountPanel independently of WritingDesk.panel.
     // Refreshing the controller while it is visible would drop its dialogs.
-    var accountPanelVisible = false
+    var accountPanelVisible = false {
+        didSet { if oldValue && !accountPanelVisible { wakeReloadIfUnblocked() } }
+    }
+
+    // These blockers have MainActor setters. Native canvas gestures exposed only
+    // through Source.mayReload still use the existing bounded retry interval.
+    private var reloadBlocked: Bool { editingSuspended || accountPanelVisible || working }
+    private var reloadWaiters = [UUID: AsyncStream<Void>.Continuation]()
+
+    private func wakeReloadIfUnblocked() {
+        guard !reloadWaiters.isEmpty, !reloadBlocked else { return }
+        for wake in reloadWaiters.values { wake.finish() }
+    }
+
+    private func waitForReloadSignal() async throws {
+        try Task.checkCancellation()
+        // No suspension between the predicate and registration. A release before
+        // the iterator starts is recorded by finish(), and cancellation wakes it.
+        guard reloadBlocked else { return }
+        let id = UUID()
+        let (stream, wake) = AsyncStream<Void>.makeStream()
+        reloadWaiters[id] = wake
+        defer { reloadWaiters[id] = nil }
+        for await _ in stream {}
+        try Task.checkCancellation()
+    }
 
     private struct Source {
         let id: UUID
@@ -1351,13 +1380,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         return
                     }
                     if !changes.received.isEmpty {
-                        if self.editingSuspended || self.accountPanelVisible || !source.mayReload() || self.working {
+                        if self.reloadBlocked || !source.mayReload() {
                             // Never retain a stale snapshot across a drag, pencil
                             // gesture, open editor, account switch or modal.
                             self.syncing = false
                             self.backupMessage = String(localized: "有远端更改，结束编辑后合并")
-                            while self.editingSuspended || self.accountPanelVisible || self.working || !source.mayReload() {
-                                try await Task.sleep(for: self.retryInterval)
+                            while self.reloadBlocked || !source.mayReload() {
+                                if self.reloadBlocked { try await self.waitForReloadSignal() }
+                                else { try await Task.sleep(for: self.retryInterval) }
                                 try Task.checkCancellation()
                                 if self.checkpointURL != url { return }
                             }

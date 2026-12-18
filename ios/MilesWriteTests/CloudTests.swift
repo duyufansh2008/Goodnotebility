@@ -604,7 +604,12 @@ extension CloudTests {
         let original = library.current
         defer { UserDefaults.standard.removeObject(forKey: "Drive.bidirectional." + original.id.uuidString) }
         try original.store.save(scene)
-        account.configureSync(id: original.id, title: original.name, library: library, save: { true }, mayReload: { true }) {
+        var canvasAllowsReload = true
+        var reloadChecks = 0
+        account.configureSync(id: original.id, title: original.name, library: library, save: { true }, mayReload: {
+            reloadChecks += 1
+            return canvasAllowsReload
+        }) {
             try WebBoard.export(scene, visible: .zero)
         }
 
@@ -626,13 +631,23 @@ extension CloudTests {
         try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
         // An unsaved edit was made while the request was offline.
         scene.blocks[0].text = "offline"
+        account.editingSuspended = true
         account.accountPanelVisible = true
         DriveSessionStub.update(incoming, offline: false)
-        try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
+        try await eventually { account.backupMessage == String(localized: "有远端更改，结束编辑后合并") }
+        let readsWhileBlocked = DriveSessionStub.reads
+        let checksWhileBlocked = reloadChecks
         XCTAssertEqual(try stored().cursor, "initial")
         XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
+        canvasAllowsReload = false
         account.accountPanelVisible = false
-        try await eventually { DriveSessionStub.reads >= 2 && !account.syncing }
+        account.editingSuspended = false
+        // Closing the last known blocker must re-check the native canvas. It
+        // can later become ready without any CloudAccount property changing.
+        try await eventually { reloadChecks > checksWhileBlocked }
+        XCTAssertEqual(DriveSessionStub.reads, readsWhileBlocked)
+        canvasAllowsReload = true
+        try await eventually { DriveSessionStub.reads > readsWhileBlocked && !account.syncing }
         XCTAssertEqual(try stored().cursor, "initial")
         XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
         XCTAssertTrue(try library.revisions().isEmpty)
