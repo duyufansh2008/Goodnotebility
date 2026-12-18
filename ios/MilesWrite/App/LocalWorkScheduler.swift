@@ -22,6 +22,12 @@ enum BoardSignposts {
 @MainActor
 final class LocalWorkScheduler: ObservableObject {
     static let shared = LocalWorkScheduler()
+    /// Request a base priority for best-effort indexing, not a ceiling on runtime
+    /// priority donation. Do not raise work that is already running at background.
+    nonisolated static func automaticIndexPriority(inheriting caller: TaskPriority = Task.currentPriority) -> TaskPriority {
+        min(caller, .utility)
+    }
+
     enum Job: Sendable, Hashable {
         case indexing, recognition, recordedSpeech, summary, thumbnail, shelf, practice
         // Tasks with no visible result yet: PDF neighbour warming and automatic OCR preparation.
@@ -335,7 +341,7 @@ enum OfflineMaintenance {
 
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            let job = Task { @MainActor in
+            let job = Task(priority: LocalWorkScheduler.automaticIndexPriority()) { @MainActor in
                 let ok = await process()
                 task.setTaskCompleted(success: ok && !Task.isCancelled)
                 active = nil
@@ -378,7 +384,9 @@ enum OfflineMaintenance {
         let directory = workspace.isEmpty ? root : root.appending(path: "Workspaces").appending(path: workspace)
         do {
             try SearchModel.checkPower()
-            let books = try await Task.detached(priority: .utility) { try Library.index(at: directory) }.value
+            let books = try await Task.detached(priority: LocalWorkScheduler.automaticIndexPriority()) {
+                try Library.index(at: directory)
+            }.value
             let worker = BoardSearchIndex.shared
             for book in books where !book.archived {
                 guard eligible() else { return false }

@@ -316,6 +316,13 @@ extension SettingsTests {
         XCTAssertTrue(monitor.inputSamples.isEmpty)
     }
 
+    func testAutomaticIndexPriorityCapsInteractiveWorkWithoutRaisingBackgroundWork() {
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .userInitiated), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .medium), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .utility), .utility)
+        XCTAssertEqual(LocalWorkScheduler.automaticIndexPriority(inheriting: .background), .background)
+    }
+
     @MainActor
     func testSpeculativeWorkYieldsWithoutDisablingVisibleRefinement() {
         typealias Load = LocalWorkScheduler.Load
