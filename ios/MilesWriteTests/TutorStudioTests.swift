@@ -118,11 +118,29 @@ final class TutorStudioTests: XCTestCase {
     }
 
     func testRecordingCheckpointsAreProviderAndAccountScoped() async {
-        let cache = HighlightCache.shared
-        let a = await cache.key(["a", "local", "1"], text: "chapter")
-        let b = await cache.key(["b", "local", "1"], text: "chapter")
-        let c = await cache.key(["a", "other", "1"], text: "chapter")
-        let d = await cache.key(["a", "local", "1"], text: "edited")
-        XCTAssertEqual(Set([a, b, c, d]).count, 4)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let cache = HighlightCache(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let scope = ["account-a", "provider-a", "zh-Hans", "recording-a", "0"]
+        let miss = await cache.lookup(scope, text: "chapter", reuseReply: true)
+        XCTAssertNil(miss.reply)
+        await cache.save("[1] answer", at: miss.key)
+        let hit = await cache.lookup(scope, text: "chapter", reuseReply: true)
+        let refresh = await cache.lookup(scope, text: "chapter", reuseReply: false)
+        XCTAssertEqual(hit.reply, "[1] answer")
+        XCTAssertEqual(hit.key, miss.key)
+        XCTAssertEqual(refresh.key, hit.key)
+        XCTAssertNil(refresh.reply)
+
+        for i in scope.indices {
+            var different = scope
+            different[i] += "-other"
+            let other = await cache.lookup(different, text: "chapter", reuseReply: true)
+            XCTAssertNotEqual(other.key, hit.key)
+            XCTAssertNil(other.reply)
+        }
+        let edited = await cache.lookup(scope, text: "edited", reuseReply: true)
+        XCTAssertNotEqual(edited.key, hit.key)
+        XCTAssertNil(edited.reply)
     }
 }
