@@ -104,15 +104,40 @@ final class SearchStore {
         return result
     }
 
-    private func discard(_ key: String) throws { try run("DELETE FROM books WHERE k=?", [key]) }
-
     func prune(scope: String, keeping keys: Set<String>) throws {
         var removals = [String]()
-        try run("SELECT k FROM books WHERE k GLOB ?", [scope + ":*"]) {
+        var version: Int64 = 0
+        // Capture the connection's data_version inside the read snapshot. It changes
+        // for commits from another connection, but not for our own bounded deletes.
+        try run("SELECT k,(SELECT data_version FROM pragma_data_version) FROM books WHERE k GLOB ?", [scope + ":*"]) {
             let key = String(cString: sqlite3_column_text($0, 0))
-            if !keys.contains(key) { removals.append(key) }
+            if !keys.contains(key) {
+                removals.append(key)
+                version = sqlite3_column_int64($0, 1)
+            }
         }
-        for key in removals { try discard(key) }
+        func remove(_ batch: [String]) throws {
+            let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            // The version guard and DELETE use the same write transaction: never
+            // remove a replacement inserted under a selected key by another writer.
+            try run("DELETE FROM books WHERE k IN (\(placeholders)) AND (SELECT data_version FROM pragma_data_version)=CAST(? AS INTEGER)",
+                    batch + [String(version)])
+            guard Int(sqlite3_changes(db)) == batch.count else { throw SearchModelError.changed }
+        }
+        // Keep each journal/lock bounded. The existing foreign-key cascades erase
+        // both payloads and grams; no change to journal mode or secure_delete.
+        let limit = 8
+        for start in stride(from: 0, to: removals.count, by: limit) {
+            let batch = Array(removals[start..<min(start + limit, removals.count)])
+            let standalone = sqlite3_get_autocommit(db) != 0
+            do { try remove(batch) }
+            catch let error as StorageIssue {
+                // If a batch fails, preserve the old ordered per-key progress and
+                // propagate persistent errors. Never interfere with an outer transaction.
+                guard standalone, batch.count > 1, sqlite3_get_autocommit(db) != 0 else { throw error }
+                for key in batch { try remove([key]) }
+            }
+        }
     }
 
     // Only write changed parts. A blank recognition also gets a fingerprint.

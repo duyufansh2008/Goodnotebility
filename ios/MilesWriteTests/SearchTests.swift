@@ -471,6 +471,29 @@ final class SearchTests: XCTestCase {
         XCTAssertThrowsError(try index.commit("a:1", revision: "4", center: .zero, keep: ["one"], changes: [:]))
     }
 
+    func testPruneBatchesOnlyStaleIndexKeysAndReopensIntact() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let all = (0..<19).map { "one:\($0):ink" } + ["one:kept:text", "two:0:ink"]
+        let keeping: Set<String> = ["one:kept:text", "one:3:ink"]
+        let row = BoardSearchIndex.Entry(text: "atom", label: "fixture", point: .zero)
+        do {
+            let index = try SearchStore(folder: folder)
+            for key in all { try index.commit(key, revision: "r", center: .zero, keep: [], changes: ["f": [row]]) }
+            try index.prune(scope: "one", keeping: keeping)
+            try index.prune(scope: "one", keeping: keeping)
+        }
+        let opened = try SearchStore(folder: folder)
+        for key in all {
+            let expected = keeping.contains(key) || key == "two:0:ink"
+            XCTAssertEqual(try opened.center(key, revision: "r") != nil, expected)
+            XCTAssertEqual(try opened.fingerprints(key).contains("f"), expected)
+            var hits = 0
+            try opened.candidates(key, query: "atom", fuzzy: false) { hits += $0.count; return true }
+            XCTAssertEqual(hits, expected ? 1 : 0)
+        }
+    }
+
     private func readSample(_ text: String, using model: SearchModel) async throws -> String {
         try await SearchAsset.download(model) { _ in }
         let engine = try PaddleSearch(model)
