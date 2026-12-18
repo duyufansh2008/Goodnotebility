@@ -1,5 +1,6 @@
 import SwiftUI
 import PencilKit
+import Observation
 
 extension WritingDesk {
     var webHome: some View {
@@ -558,6 +559,79 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     }
 }
 
+// Ephemeral and owned by one editor scene, not by a particular canvas or notebook.
+// The desk observes neither the selected category nor scrolling in its body.
+@MainActor @Observable
+final class ShelfNavigation {
+    struct Scope: Equatable {
+        let workspace: String
+        let generation: UInt64
+    }
+
+    private var owner: Scope?
+    private var category: String?
+    private var notebook: UUID?
+    private(set) var epoch: UInt64 = 0
+
+    func transition(to scope: Scope?) {
+        guard owner != scope else { return }
+        category = nil
+        notebook = nil
+        epoch &+= 1
+        owner = scope
+    }
+
+    func filter(in scope: Scope?) -> String? {
+        guard scope != nil, owner == scope else { return nil }
+        return category
+    }
+
+    func select(_ value: String?, in scope: Scope?) {
+        guard let scope else { return }
+        transition(to: scope)
+        guard category != value else { return }
+        category = value
+        notebook = nil
+    }
+
+    func anchor(in scope: Scope?, visible ids: Set<UUID>) -> UUID? {
+        guard scope != nil, owner == scope, let notebook, ids.contains(notebook) else { return nil }
+        return notebook
+    }
+
+    func scrolled(to id: UUID?, first: UUID?, visible ids: Set<UUID>, filter: String?, in scope: Scope?, epoch: UInt64) {
+        // A nil callback while a grid is being removed is not a user navigation.
+        guard epoch == self.epoch, let scope, let id, ids.contains(id),
+              self.filter(in: scope) == filter else { return }
+        transition(to: scope)
+        // The top includes the existing heading/actions, not just the first tile.
+        let next = id == first ? nil : id
+        if notebook != next { notebook = next }
+    }
+}
+
+struct ShelfNavigationHost: ViewModifier {
+    let workspace: String
+    let generation: UInt64
+    let locked: Bool
+    @State private var navigation = ShelfNavigation()
+
+    init(workspace: String, generation: UInt64, locked: Bool) {
+        self.workspace = workspace
+        self.generation = generation
+        self.locked = locked
+    }
+
+    func body(content: Content) -> some View {
+        let scope = locked ? nil : ShelfNavigation.Scope(workspace: workspace, generation: generation)
+        content.environment(navigation)
+            .onChange(of: scope, initial: true) { _, next in navigation.transition(to: next) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                navigation.transition(to: nil)
+            }
+    }
+}
+
 private struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -571,7 +645,14 @@ private struct PersonalShelf: View {
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
-    @State private var filter: String?
+    @Environment(ShelfNavigation.self) private var navigation
+    private var navigationScope: ShelfNavigation.Scope? {
+        account.workspaceLocked ? nil : .init(workspace: library.workspace, generation: account.generation)
+    }
+    private var filter: String? {
+        get { navigation.filter(in: navigationScope) }
+        nonmutating set { navigation.select(newValue, in: navigationScope) }
+    }
     @State private var removing: Notebook?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
@@ -594,6 +675,9 @@ private struct PersonalShelf: View {
         GeometryReader { frame in
             let width = frame.size.width
             let categories = library.categories
+            let selected = filter
+            let visible = library.books.filter { !$0.archived && (selected == nil || selected == ($0.category ?? "")) }
+            let ids = Set(visible.map(\.id))
             // Long labels and narrow iPad windows use the same single-pane
             // navigation as iPhone. Selection is shared across both layouts.
             let showsSidebar = width >= 800 && !typeSize.isAccessibilitySize
@@ -611,7 +695,7 @@ private struct PersonalShelf: View {
                             questionButton
                             if !categories.isEmpty { filters(categories) }
                         }
-                        shelf(categories: categories, compact: width <= 570,
+                        shelf(visible: visible, categories: categories, compact: width <= 570,
                               singleColumn: width < 320 || typeSize.isAccessibilitySize)
                     }
                     .padding(.horizontal, width <= 570 ? 16 : 24)
@@ -619,6 +703,7 @@ private struct PersonalShelf: View {
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .scrollPosition(id: scrollTarget(ids: ids, first: visible.first?.id), anchor: .top)
             }
         }
         .buttonStyle(.plain)
@@ -627,7 +712,7 @@ private struct PersonalShelf: View {
         .task(id: library.workspace) {
             localNotesAvailable = account.inAccountWorkspace && (try? library.guestCandidates().isEmpty) == false
         }
-        .onChange(of: library.books) { _, books in
+        .onChange(of: library.books, initial: true) { _, books in
             if let filter, library.categories.isEmpty || !books.contains(where: { !$0.archived && ($0.category ?? "") == filter }) {
                 self.filter = nil
             }
@@ -882,11 +967,26 @@ private struct PersonalShelf: View {
         let enabled: Bool
     }
 
-    private func shelf(categories: [String], compact: Bool, singleColumn: Bool) -> some View {
+    // Capture the slice for this layout. Old callbacks cannot record a position
+    // into another category/account, or resurrect it after the device locks.
+    private func scrollTarget(ids: Set<UUID>, first: UUID?) -> Binding<UUID?> {
+        let scope = navigationScope
+        let category = filter
+        let epoch = navigation.epoch
+        return Binding {
+            guard scope == navigationScope, epoch == navigation.epoch else { return nil }
+            return navigation.anchor(in: scope, visible: ids)
+        } set: { id in
+            guard scope == navigationScope, shelfPhase == .active,
+                  UIApplication.shared.isProtectedDataAvailable else { return }
+            navigation.scrolled(to: id, first: first, visible: ids, filter: category, in: scope, epoch: epoch)
+        }
+    }
+
+    private func shelf(visible: [Notebook], categories: [String], compact: Bool, singleColumn: Bool) -> some View {
         let columns = singleColumn ? [GridItem(.flexible())] : compact
             ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: 192), spacing: 18)]
-        let visible = library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }
         let scope = PreviewScope(workspace: library.workspace, directory: library.current.directory,
                                  generation: account.generation, enabled: !account.workspaceLocked && shelfPhase == .active)
         return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
@@ -896,6 +996,7 @@ private struct PersonalShelf: View {
                               worker: worker, revision: revision, scope: scope)
                 }
             }
+            .scrollTargetLayout()
         }.id(scope)
     }
 

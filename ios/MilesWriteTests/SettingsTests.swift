@@ -3,6 +3,39 @@ import SwiftUI
 @testable import MilesWrite
 
 final class SettingsTests: XCTestCase {
+    @MainActor
+    func testShelfReturnUsesNotebookIdentityAndNeverCrossesWorkspaceOrLock() {
+        let place = ShelfNavigation()
+        let guest = ShelfNavigation.Scope(workspace: "local", generation: 1)
+        let other = ShelfNavigation.Scope(workspace: "account", generation: 2)
+        let first = UUID(), saved = UUID()
+        let visible: Set<UUID> = [first, saved]
+        place.select("Science", in: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        place.scrolled(to: nil, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        XCTAssertEqual(place.filter(in: guest), "Science")
+        XCTAssertEqual(place.anchor(in: guest, visible: visible), saved)
+        XCTAssertNil(place.anchor(in: guest, visible: [first])) // archived/moved while closed
+        XCTAssertNil(place.filter(in: other))
+        XCTAssertNil(place.anchor(in: nil, visible: visible))
+        place.select("", in: guest) // Unfiled is distinct from All.
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible))
+        place.scrolled(to: saved, first: first, visible: visible, filter: "", in: guest, epoch: place.epoch)
+        place.scrolled(to: first, first: first, visible: visible, filter: "", in: guest, epoch: place.epoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible)) // preserve header at top
+        let staleEpoch = place.epoch
+        place.transition(to: nil)
+        place.transition(to: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: nil, in: guest, epoch: staleEpoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible))
+        XCTAssertNil(place.filter(in: guest))
+        place.select("Science", in: guest)
+        place.transition(to: other)
+        XCTAssertNil(place.filter(in: guest))
+        XCTAssertNil(place.filter(in: other))
+    }
+
     func testLegacyPapersAndAllPatternToneCombinations() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
