@@ -772,7 +772,6 @@ extension WritingDesk {
         let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
         return ZStack {
             Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }
-                .keyboardShortcut(.cancelAction)
                 .accessibilityHidden(true)
             ZStack {
                 Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
@@ -804,6 +803,11 @@ extension WritingDesk {
                 }
                 Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
                     .accessibilityLabel("撤销").modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
+                Button { board.pencilMenu = nil } label: { icon("xmark").deskMaterial() }
+                    .accessibilityLabel("关闭").accessibilityIdentifier("pencil-wheel-close")
+                    .keyboardShortcut(.cancelAction)
+                    // Keep the 44pt target outside the tool slots, within the 110pt edge clearance.
+                    .offset(x: 84, y: 84)
             }.buttonStyle(.plain).position(p)
         }
         .accessibilityElement(children: .contain)
