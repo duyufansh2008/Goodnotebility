@@ -590,6 +590,7 @@ final class ShelfNavigation {
         guard let scope else { return }
         transition(to: scope)
         guard category != value else { return }
+        epoch &+= 1
         category = value
         notebook = nil
     }

@@ -18,7 +18,13 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(place.anchor(in: guest, visible: [first])) // archived/moved while closed
         XCTAssertNil(place.filter(in: other))
         XCTAssertNil(place.anchor(in: nil, visible: visible))
+        let scienceEpoch = place.epoch
         place.select("", in: guest) // Unfiled is distinct from All.
+        XCTAssertEqual(place.filter(in: guest), "")
+        place.select("Science", in: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: scienceEpoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible)) // old layout after A → B → A
+        place.select("", in: guest)
         place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
         XCTAssertNil(place.anchor(in: guest, visible: visible))
         place.scrolled(to: saved, first: first, visible: visible, filter: "", in: guest, epoch: place.epoch)
