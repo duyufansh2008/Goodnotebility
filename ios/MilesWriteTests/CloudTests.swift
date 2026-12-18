@@ -4,13 +4,18 @@ import XCTest
 @testable import MilesWrite
 
 final class CloudTests: XCTestCase {
+    // Only a Bool crosses back to the main actor, not XCTestCase or XCTWaiter.Result.
+    private static func didFulfill(_ signal: XCTestExpectation) async -> Bool {
+        await XCTWaiter.fulfillment(of: [signal], timeout: 2) == .completed
+    }
+
     @MainActor
     func testCancelledBrowserWaitClosesOnlyThatSessionAndIgnoresItsLateReply() async throws {
         let first = CloudBrowserAuthorization()
         let obsolete = URL(fileURLWithPath: "/obsolete")
         var stops = 0
-        let waiting = expectation(description: "browser started")
-        let cancelled = expectation(description: "caller resumed on cancellation")
+        let waiting = XCTestExpectation(description: "browser started")
+        let cancelled = XCTestExpectation(description: "caller resumed on cancellation")
         let worker = Task { @MainActor in
             defer { cancelled.fulfill() }
             do {
@@ -21,9 +26,11 @@ final class CloudTests: XCTestCase {
                 XCTFail("Cancelled authorization must not return a URL")
             } catch is CancellationError {} catch { XCTFail("Unexpected failure: \(error)") }
         }
-        await fulfillment(of: [waiting], timeout: 2)
+        let waitingInTime = await Self.didFulfill(waiting)
+        XCTAssertTrue(waitingInTime)
         worker.cancel()
-        await fulfillment(of: [cancelled], timeout: 2)
+        let cancelledInTime = await Self.didFulfill(cancelled)
+        XCTAssertTrue(cancelledInTime)
         XCTAssertEqual(stops, 1)
         first.cancel()
         XCTAssertEqual(stops, 1)
@@ -413,71 +420,65 @@ extension CloudTests {
     }
 }
 
+// Both URLProtocol fixtures are driven synchronously by URL loading on arbitrary threads.
+// The reference is shareable, but the value is only accessible inside this one lock.
+// The type constraints keep each stored value, capture and returned snapshot Sendable.
+final class LockedDriveFixtureState<State: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: State
+
+    init(_ value: State) { self.value = value }
+
+    func withLock<Result: Sendable>(_ operation: @Sendable (inout State) -> Result) -> Result {
+        lock.withLock { operation(&value) }
+    }
+}
+
 // No OAuth request or Google API call leaves this test's ephemeral session.
 // Every URL, including unexpected ones, is intercepted and fails closed.
 private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    private static var payload: Data?
-    private static var recoveryBatches: [String: Data] = [:]
-    private static var offline = false
-    private static var attempts = 0
+    private struct Configuration: Sendable {
+        var payload: Data?
+        var offline = false
+        var hold: String?
+        var tokenStatus = 200
+        var partial = false
+        var listedChecksum: String?
+        var recoveryBatches: [String: Data] = [:]
+    }
 
-    private static var hold: String?
-    private static var tokenStatus = 200
-    private static var stopped = 0
-    private static var waiting = 0
-    private static var uploadMethods: [String] = []
-    private static var mediaCount = 0
-    private static var listedChecksum: String?
-    private static var partial = false
+    private struct State: Sendable {
+        var config = Configuration()
+        var attempts = 0, stopped = 0, waiting = 0, mediaCount = 0
+        var uploadMethods: [String] = []
+    }
+
+    private static let fixture = LockedDriveFixtureState(State())
 
     static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false, checksum: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        Self.offline = offline
-        Self.hold = hold
-        Self.tokenStatus = tokenStatus
-        Self.partial = partial
-        Self.listedChecksum = checksum
-        Self.mediaCount = 0
-        stopped = 0
-        waiting = 0
-        uploadMethods = []
-        payload = data
-        recoveryBatches = [:]
-        attempts = 0
+        let config = Configuration(payload: data, offline: offline, hold: hold, tokenStatus: tokenStatus,
+                                   partial: partial, listedChecksum: checksum)
+        fixture.withLock { $0 = State(config: config) }
     }
 
     static func configureRecovery(_ batches: [Data]) {
-        lock.lock()
-        defer { lock.unlock() }
-        recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
+        fixture.withLock {
+            $0.config.recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
+        }
     }
 
-    static var mediaReads: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return mediaCount
-    }
-
-    static var reads: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return attempts
+    static var mediaReads: Int { fixture.withLock { $0.mediaCount } }
+    static var reads: Int { fixture.withLock { $0.attempts } }
+    static var transfers: (held: Int, cancelled: Int, methods: [String]) {
+        fixture.withLock { ($0.waiting, $0.stopped, $0.uploadMethods) }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    static var transfers: (held: Int, cancelled: Int, methods: [String]) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (waiting, stopped, uploadMethods)
-    }
 
     override func stopLoading() {
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        if request.url?.path == Self.hold { Self.stopped += 1 }
+        guard let path = request.url?.path else { return }
+        Self.fixture.withLock { if path == $0.config.hold { $0.stopped += 1 } }
     }
 
     override func startLoading() {
@@ -485,22 +486,15 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        Self.lock.lock()
-        let data = Self.payload
-        let fail = Self.offline
-        let status = Self.tokenStatus
-        let partial = Self.partial
-        let recovery = Self.recoveryBatches
-        let checksum = Self.listedChecksum
-        if url.path == "/drive/v3/files/mock" { Self.mediaCount += 1 }
-        if url.path == "/drive/v3/changes" { Self.attempts += 1 }
-        if url.path == "/upload/drive/v3/files" {
-            Self.uploadMethods.append(request.value(forHTTPHeaderField: "Content-Range") ?? url.query ?? "")
+        let range = request.value(forHTTPHeaderField: "Content-Range")
+        let config = Self.fixture.withLock { state in
+            if url.path == "/drive/v3/files/mock" { state.mediaCount += 1 }
+            if url.path == "/drive/v3/changes" { state.attempts += 1 }
+            if url.path == "/upload/drive/v3/files" { state.uploadMethods.append(range ?? url.query ?? "") }
+            if url.path == state.config.hold { state.waiting += 1 }
+            return state.config
         }
-        let hold = url.path == Self.hold
-        if hold { Self.waiting += 1 }
-        Self.lock.unlock()
-        if hold { return } // A connection which never delivers its response.
+        if url.path == config.hold { return } // A connection which never delivers its response.
         var responseCode = 200
         let fixture = "drive-unittest"
         var headers = ["Content-Type": "application/json"]
@@ -515,29 +509,29 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
                 return
             }
-            responseCode = status
+            responseCode = config.tokenStatus
             json = ["subject": fixture, "token": "mock", "expires": 4_000_000_000_000]
         case "/drive/v3/changes/startPageToken":
             json = ["startPageToken": "initial"]
         case "/drive/v3/changes":
-            if fail {
+            if config.offline {
                 client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
                 return
             }
             var list: [[String: Any]] = []
-            if let data {
+            if let data = config.payload {
                 var file = ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]
-                file["sha256Checksum"] = checksum
+                file["sha256Checksum"] = config.listedChecksum
                 list.append(["file": file])
             }
             json = ["newStartPageToken": "incremental", "changes": list]
         case "/drive/v3/files":
-            json = ["files": recovery.map { id, bytes in
+            json = ["files": config.recoveryBatches.map { id, bytes in
                 ["id": id, "name": "miles-write-v1-\(id).json", "size": String(bytes.count)]
             }]
         case "/drive/v3/files/mock":
             json = [:]
-        case _ where recovery[url.lastPathComponent] != nil:
+        case _ where config.recoveryBatches[url.lastPathComponent] != nil:
             json = [:]
         case "/upload/drive/v3/files":
             if request.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes */") == true {
@@ -551,7 +545,7 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 }
                 if end + 1 < size {
                     responseCode = 308
-                    headers["Range"] = "bytes=0-\(partial ? end - 1 : end)"
+                    headers["Range"] = "bytes=0-\(config.partial ? end - 1 : end)"
                 }
             } else if url.query?.contains("uploadType=multipart") == true {
                 let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
@@ -569,8 +563,8 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        let body = recovery[url.lastPathComponent] ??
-            (url.path == "/drive/v3/files/mock" ? data : (try? JSONSerialization.data(withJSONObject: json)))
+        let body = config.recoveryBatches[url.lastPathComponent] ??
+            (url.path == "/drive/v3/files/mock" ? config.payload : (try? JSONSerialization.data(withJSONObject: json)))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)

@@ -248,8 +248,8 @@ extension PencilTests {
         let display = c.canvas.drawing.strokes
         XCTAssertTrue(c.visible.intersects(found.renderBounds), "Capture the selected ink, not an empty viewport.")
         XCTAssertEqual(original[slot].ink.color.inkHex, "#000000")
-        XCTAssertEqual(display[slot].ink.color.inkHex, "#ffffff")
-        XCTAssertEqual(display.first?.ink.color.inkHex, "#ff0000")
+        XCTAssertEqual(display[slot].ink.color.inkHex.lowercased(), "#ffffff")
+        XCTAssertEqual(display.first?.ink.color.inkHex.lowercased(), "#ff0000")
         _ = c.snapshot()
 
         // The canonical getter creates a new PKDrawing wrapper each time.

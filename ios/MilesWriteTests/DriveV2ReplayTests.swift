@@ -232,34 +232,40 @@ extension DriveV2ReplayTests {
 }
 
 private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
-    private struct Object { let headers: [String: Any]; let bytes: Data; let created: Int }
-    private static let owner = "drive-v2-fixture"
-    private static let lock = NSLock()
-    private static var objects: [String: Object] = [:]
-    private static var next = 0, parts = 0
-    private static var interrupt = false, conflict = false, damage = false
-    private static var failCommit = false, wrongTitle = false
+    private struct Object: Sendable {
+        let name: String
+        // Freeze untyped Foundation JSON at ingestion; no mutable objects cross the lock.
+        let headerJSON: Data
+        let bytes: Data
+        let created: Int
+    }
 
-    private static func withLock<T>(_ f: () -> T) -> T {
-        lock.lock(); defer { lock.unlock() }; return f()
+    private struct State: Sendable {
+        var objects: [String: Object] = [:]
+        var next = 0, parts = 0
+        var interrupt = false, conflict = false, damage = false
+        var failCommit = false, wrongTitle = false
     }
-    static func reset() {
-        withLock { objects = [:]; next = 0; parts = 0; interrupt = false; conflict = false; damage = false; failCommit = false; wrongTitle = false }
-    }
-    static func interruptSecondPart() { withLock { interrupt = true } }
-    static func interruptNextCommit() { withLock { failCommit = true } }
-    static func wrongTitleOnNextCommit() { withLock { wrongTitle = true } }
-    static func removeInjectedConflict(_ id: String) { withLock { objects[id] = nil } }
-    static func conflictOnNextCommit() { withLock { conflict = true } }
-    static func damagePartDownload() { withLock { damage = true } }
-    static func createdParts() -> Int { withLock { parts } }
+
+    private static let owner = "drive-v2-fixture"
+    private static let fixture = LockedDriveFixtureState(State())
+
+    static func reset() { fixture.withLock { $0 = State() } }
+    static func interruptSecondPart() { fixture.withLock { $0.interrupt = true } }
+    static func interruptNextCommit() { fixture.withLock { $0.failCommit = true } }
+    static func wrongTitleOnNextCommit() { fixture.withLock { $0.wrongTitle = true } }
+    static func removeInjectedConflict(_ id: String) { fixture.withLock { $0.objects[id] = nil } }
+    static func conflictOnNextCommit() { fixture.withLock { $0.conflict = true } }
+    static func damagePartDownload() { fixture.withLock { $0.damage = true } }
+    static func createdParts() -> Int { fixture.withLock { $0.parts } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
-        let answer = Self.withLock { Self.reply(request) }
+        let request = self.request
+        let answer = Self.fixture.withLock { Self.reply(request, state: &$0) }
         guard let url = request.url, let (status, bytes) = answer,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                              headerFields: ["Content-Length": String(bytes.count)])
@@ -273,7 +279,7 @@ private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
         guard let bytes = try? JSONSerialization.data(withJSONObject: map) else { return nil }
         return (status, bytes)
     }
-    private static func reply(_ request: URLRequest) -> (Int, Data)? {
+    private static func reply(_ request: URLRequest, state: inout State) -> (Int, Data)? {
         guard let url = request.url else { return nil }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func arg(_ key: String) -> String? { query.first(where: { $0.name == key })?.value }
@@ -290,60 +296,66 @@ private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
         switch (request.httpMethod ?? "", url.path) {
         case ("GET", "/drive/v3/files/generateIds"):
             guard arg("space") == "appDataFolder", let n = Int(arg("count") ?? ""), (1...65).contains(n) else { return nil }
-            let start = next; next += n
-            return json(["space": "appDataFolder", "ids": (start..<next).map { "test\($0)" }])
+            let start = state.next; state.next += n
+            return json(["space": "appDataFolder", "ids": (start..<state.next).map { "test\($0)" }])
         case ("GET", "/drive/v3/files"):
             guard arg("spaces") == "appDataFolder", let q = arg("q"), q.contains("mw-v2-commit") else { return nil }
-            let values = objects.values.filter { $0.headers["name"] as? String == "mw-v2-commit" }.sorted {
+            let values = state.objects.values.filter { $0.name == "mw-v2-commit" }.sorted {
                 $0.created > $1.created
             }
-            return json(["files": Array(values.prefix(Int(arg("pageSize") ?? "") ?? 30)).map(\.headers)])
+            let page = values.prefix(Int(arg("pageSize") ?? "") ?? 30)
+            guard let files = try? page.map({ try JSONSerialization.jsonObject(with: $0.headerJSON) }) else { return nil }
+            return json(["files": files])
         case ("POST", "/upload/drive/v3/files"):
             guard arg("uploadType") == "multipart", let type = request.value(forHTTPHeaderField: "Content-Type"),
                   let boundary = type.components(separatedBy: "boundary=").last,
                   let (meta, bytes) = multipart(request, boundary: boundary),
                   let id = meta["id"] as? String, let name = meta["name"] as? String,
                   meta["parents"] as? [String] == ["appDataFolder"] else { return nil }
-            if objects[id] != nil { return json([:], status: 409) }
-            if name == "mw-v2-part", interrupt, parts == 1 {
-                interrupt = false; return json([:], status: 503)
+            if state.objects[id] != nil { return json([:], status: 409) }
+            if name == "mw-v2-part", state.interrupt, state.parts == 1 {
+                state.interrupt = false; return json([:], status: 503)
             }
             var headers = meta
             headers["sha256Checksum"] = DriveV2Lab.digest(bytes).map { String(format: "%02x", $0) }.joined()
             headers["spaces"] = ["appDataFolder"]; headers["trashed"] = false
             headers["size"] = String(bytes.count); headers["createdTime"] = "2026-01-01T00:00:00.000Z"
-            if failCommit && name == "mw-v2-commit" {
-                failCommit = false; return json([:], status: 503)
+            if state.failCommit && name == "mw-v2-commit" {
+                state.failCommit = false; return json([:], status: 503)
             }
-            if wrongTitle && name == "mw-v2-commit" {
-                wrongTitle = false
+            if state.wrongTitle && name == "mw-v2-commit" {
+                state.wrongTitle = false
                 var props = meta["appProperties"] as? [String: String] ?? [:]
                 props["mwV2Title"] = "Different title"
                 headers["appProperties"] = props
-                objects[id] = Object(headers: headers, bytes: bytes, created: objects.count)
-                return json([:], status: 409)
+                return store(id: id, name: name, headers: headers, bytes: bytes, status: 409, in: &state)
             }
-            if conflict && name == "mw-v2-commit" {
-                conflict = false
+            if state.conflict && name == "mw-v2-commit" {
+                state.conflict = false
                 // The reserved slot was occupied between the caller's GET and POST.
                 headers["sha256Checksum"] = String(repeating: "0", count: 64)
-                objects[id] = Object(headers: headers, bytes: Data([0]), created: objects.count)
-                return json([:], status: 409)
+                return store(id: id, name: name, headers: headers, bytes: Data([0]), status: 409, in: &state)
             }
-            if name == "mw-v2-part" { parts += 1 }
-            objects[id] = Object(headers: headers, bytes: bytes, created: objects.count)
-            return json(["id": id], status: 201)
+            return store(id: id, name: name, headers: headers, bytes: bytes, status: 201, in: &state)
         case ("GET", _) where url.path.hasPrefix("/drive/v3/files/"):
-            guard let object = objects[url.lastPathComponent] else { return json([:], status: 404) }
+            guard let object = state.objects[url.lastPathComponent] else { return json([:], status: 404) }
             if arg("alt") == "media" {
-                if damage && object.headers["name"] as? String == "mw-v2-part" {
+                if state.damage && object.name == "mw-v2-part" {
                     return (200, Data(repeating: 0, count: object.bytes.count))
                 }
                 return (200, object.bytes)
             }
-            return json(object.headers)
+            return (200, object.headerJSON)
         default: return nil
         }
+    }
+
+    private static func store(id: String, name: String, headers: [String: Any], bytes: Data,
+                              status: Int, in state: inout State) -> (Int, Data)? {
+        guard let headerJSON = try? JSONSerialization.data(withJSONObject: headers) else { return nil }
+        state.objects[id] = Object(name: name, headerJSON: headerJSON, bytes: bytes, created: state.objects.count)
+        if status == 201, name == "mw-v2-part" { state.parts += 1 }
+        return json(status == 201 ? ["id": id] : [:], status: status)
     }
 
     private static func multipart(_ request: URLRequest, boundary: String) -> ([String: Any], Data)? {
