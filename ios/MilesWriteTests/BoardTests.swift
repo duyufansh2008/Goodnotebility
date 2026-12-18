@@ -827,6 +827,24 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
+        var startup = CanvasTextFocusStartup()
+        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+
+        startup.begin()
+        XCTAssertTrue(startup.consumeEarlyLoss(empty: true))
+        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+
+        startup.begin()
+        startup.settle() // a keyboard frame or a change reached the active editor
+        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+
+        startup.begin()
+        XCTAssertFalse(startup.consumeEarlyLoss(empty: false))
+        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+    }
+
+    @MainActor
     func testCanvasTextFocusWaitsForTheViewUpdateAndCannotReopenAnEndedDraft() async throws {
         try store.save(Board.notebook())
         let board = openBoard()
@@ -867,6 +885,36 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(board.typingOnCanvas)
         XCTAssertTrue(board.blocks.isEmpty)
         XCTAssertFalse(board.undoManager?.canUndo ?? true)
+
+        // A native control in the same window may intentionally take focus.
+        // The canvas must not regain it or save an empty object.
+        board.instrument = .text
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let relinquished = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(relinquished.isFirstResponder)
+        let field = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 44))
+        board.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        await afterViewUpdate()
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertNil(relinquished.superview)
+        XCTAssertTrue(board.blocks.isEmpty)
+        field.resignFirstResponder()
+        field.removeFromSuperview()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let written = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(written.isFirstResponder)
+        written.text = "保留这段"
+        written.delegate?.textViewDidChange?(written)
+        XCTAssertTrue(written.resignFirstResponder())
+        await afterViewUpdate()
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertFalse(written.isFirstResponder)
+        XCTAssertEqual(board.blocks.map(\.text), ["保留这段"])
     }
 
     @MainActor
