@@ -787,6 +787,26 @@ extension DocsTests {
         let other = try redCounts(XCTUnwrap(pdf.page(at: 1)))
         XCTAssertEqual(other.left + other.right, 0) // No board-level duplicate on the next sheet.
 
+        // A source PDF need not paint a background. The reference reader must
+        // preserve white paper underneath an annotated leaf even on a dark sheet.
+        let dark = NoteRenderer(Board(blocks: [file], paper: .dark, pages: pages), pages: pages)
+        let reference = try XCTUnwrap(dark.referencePage(0).cgImage)
+        let scale = CGFloat(reference.width) / NotePages.size.width
+        func luminance(x: CGFloat, y: CGFloat) throws -> UInt8 {
+            let region = CGRect(x: floor(x * scale), y: floor(y * scale), width: 1, height: 1)
+            let sample = try XCTUnwrap(reference.cropping(to: region))
+            var gray = [UInt8](repeating: 0, count: 1)
+            try gray.withUnsafeMutableBytes { bytes in
+                let ctx = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                  bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return gray[0]
+        }
+        XCTAssertLessThan(try luminance(x: 30, y: 145), 100) // notebook paper
+        XCTAssertGreaterThan(try luminance(x: 400, y: 145), 235) // inside marked right leaf
+
         file.pageInk = [1: Data([0])]
         let damaged = NoteRenderer(Board(blocks: [file], pages: pages), pages: pages)
         let badURL = url.deletingLastPathComponent().appending(path: UUID().uuidString + ".pdf")

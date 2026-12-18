@@ -299,6 +299,12 @@ struct NoteRenderer {
                     let natural = Documents.pageSize(page)
                     g.saveGState()
                     g.clip(to: leaf.rect)
+                    // Annotated reference pages previously used Documents.preview,
+                    // which gives transparent PDF content a white reading surface.
+                    if reading, item.pageInk?[leaf.index] != nil {
+                        g.setFillColor(UIColor.white.cgColor)
+                        g.fill(leaf.rect)
+                    }
                     g.translateBy(x: leaf.rect.minX, y: leaf.rect.maxY)
                     g.scaleBy(x: leaf.rect.width / max(0.01, natural.width),
                               y: -leaf.rect.height / max(0.01, natural.height))
