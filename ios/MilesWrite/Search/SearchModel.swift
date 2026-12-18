@@ -220,6 +220,33 @@ struct SearchAsset: Sendable {
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
     }
 
+    /// Only the sequential public-file loop owns these sessions; each installation starts empty.
+    struct DownloadSessions {
+        private var originSession: URLSession?
+        private var mirrorSession: URLSession?
+
+        mutating func session(upstream: Bool) -> URLSession {
+            if let existing = upstream ? originSession : mirrorSession { return existing }
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForResource = 300
+            config.timeoutIntervalForRequest = upstream ? 15 : 45
+            config.httpCookieStorage = nil
+            config.httpShouldSetCookies = false
+            config.urlCredentialStorage = nil
+            config.urlCache = nil
+            // File-specific redirect decisions and download callbacks are bound to each task below.
+            // The session-level fallback declines redirects; it has no credentials or file state.
+            let result = URLSession(configuration: config, delegate: CloudTransport(), delegateQueue: nil)
+            if upstream { originSession = result } else { mirrorSession = result }
+            return result
+        }
+
+        func invalidate() {
+            originSession?.invalidateAndCancel()
+            mirrorSession?.invalidateAndCancel()
+        }
+    }
+
     static func download(_ model: SearchModel, recognitionOnly: Bool = false, source: OCRAssetSource = .automatic,
                          progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard model != .vision else { return }
@@ -238,13 +265,15 @@ struct SearchAsset: Sendable {
             throw SearchModelError.chooseSource(appleAvailable: available)
         case .automatic, .existing: break
         }
+        var sessions = DownloadSessions()
+        defer { sessions.invalidate() }
         var total = files.reduce(0) { $0 + ($1.upstream?.bytes ?? $1.bytes) }
         var base = 0
         for file in files {
             try SearchModel.checkPower()
             if let origin = file.upstream {
                 do {
-                    try await file.fetch(origin: origin, base: base, total: total, progress: progress)
+                    try await file.fetch(session: sessions.session(upstream: true), origin: origin, base: base, total: total, progress: progress)
                     base += origin.bytes
                     continue
                 } catch is CancellationError { throw CancellationError() }
@@ -256,7 +285,7 @@ struct SearchAsset: Sendable {
                     total += file.bytes - origin.bytes
                 }
             }
-            try await file.fetch(origin: nil, base: base, total: total, progress: progress)
+            try await file.fetch(session: sessions.session(upstream: false), origin: nil, base: base, total: total, progress: progress)
             base += file.bytes
         }
     }
@@ -272,7 +301,7 @@ struct SearchAsset: Sendable {
         }
     }
 
-    private func fetch(origin: Origin?, base: Int, total: Int,
+    private func fetch(session: URLSession, origin: Origin?, base: Int, total: Int,
                        progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard let remote = origin?.url ?? URL(string: "https://miles.bar/write/search-v1/" + name) else {
             throw SearchModelError.invalid
@@ -280,20 +309,13 @@ struct SearchAsset: Sendable {
         let expected = origin?.bytes ?? bytes
         let part = Self.directory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: part) }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForResource = 300
-        config.timeoutIntervalForRequest = origin == nil ? 45 : 15
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
         let (events, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
         let handler = ModelDownload(target: part, expected: expected, upstream: origin != nil, progress: { count, rate in
             progress(SearchTransfer(phase: .downloading, received: base + count, total: total, bytesPerSecond: rate))
         }, continuation: continuation)
-        let session = URLSession(configuration: config, delegate: handler, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
         let task = session.downloadTask(with: remote)
+        task.delegate = handler
+        defer { task.cancel() }
         continuation.onTermination = { _ in task.cancel() }
         progress(SearchTransfer(phase: .downloading, received: base, total: total))
         task.resume()
