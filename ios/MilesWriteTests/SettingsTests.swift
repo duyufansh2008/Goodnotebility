@@ -212,10 +212,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(FilePanelLayout.selected([image], preferred: image.id))
         XCTAssertEqual(FilePanelLayout.selected(documents, preferred: pdf.id)?.id, pdf.id)
         XCTAssertEqual(FilePanelLayout.selected(documents, preferred: image.id)?.id, second.id)
-        XCTAssertEqual(FilePanelLayout.scale(item: pdf, viewport: CGSize(width: 412, height: 464)), 0.5, accuracy: 0.001)
+        let viewport = CGSize(width: 412, height: 464)
+        let target = FilePanelLayout.destination(item: pdf, viewport: viewport)
+        XCTAssertEqual(target.scale, 0.5, accuracy: 0.001)
+        XCTAssertEqual(target.center, CGPoint(x: 300, y: 400))
         var rotated = pdf
         rotated.rotation = .pi / 2
-        XCTAssertEqual(FilePanelLayout.scale(item: rotated, viewport: CGSize(width: 412, height: 464)), 0.375, accuracy: 0.001)
+        let turned = FilePanelLayout.destination(item: rotated, viewport: viewport)
+        XCTAssertEqual(turned.scale, 0.375, accuracy: 0.001)
+        XCTAssertEqual(turned.center, target.center)
     }
 
     func testSettingsLanguageBundles() throws {

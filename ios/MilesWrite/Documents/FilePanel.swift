@@ -12,11 +12,13 @@ enum FilePanelLayout {
         items.first { $0.id == preferred && $0.kind == .pdf } ?? items.last { $0.kind == .pdf }
     }
 
-    static func scale(item: BoardBlock, viewport: CGSize) -> CGFloat {
-        let box = item.focusFrame.applying(CGAffineTransform(rotationAngle: item.rotation)).standardized
-        guard min(box.width, box.height) > 0 else { return 1 }
+    static func destination(item: BoardBlock, viewport: CGSize) -> (scale: CGFloat, center: CGPoint) {
+        let frame = item.focusFrame
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let box = frame.applying(CGAffineTransform(rotationAngle: item.rotation)).standardized
+        guard min(box.width, box.height) > 0 else { return (1, center) }
         let fit = min((viewport.width - 112) / box.width, (viewport.height - 64) / box.height)
-        return max(Board.magnification.lowerBound, min(1, fit))
+        return (max(Board.magnification.lowerBound, min(1, fit)), center)
     }
 }
 
@@ -329,8 +331,9 @@ extension WritingDesk {
         if item.kind == .pdf { board.tools.selectedPDF = item.id }
         board.instrument = .move
         board.selected = item.id
-        board.setZoom(FilePanelLayout.scale(item: item, viewport: board.canvas.bounds.size))
-        board.go(to: item.focusCenter, animated: false)
+        let destination = FilePanelLayout.destination(item: item, viewport: board.canvas.bounds.size)
+        board.setZoom(destination.scale)
+        board.go(to: destination.center, animated: false)
     }
 }
 

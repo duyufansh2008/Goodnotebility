@@ -111,23 +111,39 @@ struct PDFPageStrip {
     private let columns: Int
 
     init(_ item: BoardBlock) {
+        self.init(item, currentRowOnly: false)
+    }
+
+    /// A known-page jump needs its own leaf and the surrounding spread, not every
+    /// later leaf. Keep the same row geometry and floating-point accumulation as
+    /// the full strip, but retain only this row. No cross-document state is cached.
+    static func currentPlacement(in item: BoardBlock) -> (page: CGRect, row: CGRect)? {
+        let strip = Self(item, currentRowOnly: true)
+        guard let leaf = strip.pages.first(where: { $0.index == item.page }),
+              let row = strip.row(at: item.page) else { return nil }
+        return (leaf.rect, row)
+    }
+
+    private init(_ item: BoardBlock, currentRowOnly: Bool) {
         columns = item.mode == "single" ? 1 : 2
         guard item.kind == .pdf, let sizes = item.pdfSizes, sizes.indices.contains(item.page)
         else { pages = []; return }
         let flip = item.mode == "flip"
-        let start = flip ? item.page - item.page % 2 : 0
-        let end = flip ? min(sizes.count, start + 2) : sizes.count
+        let targetRow = item.page - item.page % columns
+        let start = flip ? targetRow : 0
+        let retainFrom = currentRowOnly ? targetRow : start
+        let end = flip || currentRowOnly ? min(sizes.count, targetRow + columns) : sizes.count
         var result = [Page]()
-        result.reserveCapacity(end - start)
+        result.reserveCapacity(end - retainFrom)
         var y = item.frame.minY
         for index in stride(from: start, to: end, by: columns) {
             let left = CGRect(origin: CGPoint(x: item.frame.minX, y: y), size: sizes[index])
-            result.append((index, left))
+            if index >= retainFrom { result.append((index, left)) }
             var height = left.height
             if columns == 2, index + 1 < end {
                 let origin = CGPoint(x: left.maxX + (flip ? 2 : 12), y: y)
                 let right = CGRect(origin: origin, size: sizes[index + 1])
-                result.append((index + 1, right))
+                if index >= retainFrom { result.append((index + 1, right)) }
                 height = max(height, right.height)
             }
             y += height + 16
@@ -186,7 +202,7 @@ struct PDFPageStrip {
 
 extension BoardBlock {
     var continuousPDF: Bool { kind == .pdf && pdfSizes != nil && mode != "flip" }
-    var focusFrame: CGRect { PDFPageStrip(self).row(at: page) ?? frame }
+    var focusFrame: CGRect { PDFPageStrip.currentPlacement(in: self)?.row ?? frame }
     var focusCenter: CGPoint {
         let box = focusFrame
         return CGPoint(x: box.midX, y: box.midY)
