@@ -22,6 +22,7 @@ class Github:
         self.run = dict(RUN, id=17, run_attempt=2)
         self.listing = {"total_count": 0, "workflow_runs": []}
         self.jobs = {"total_count": 1, "jobs": copy.deepcopy(JOBS)}
+        self.jobs["jobs"][0].update(run_id=17, run_attempt=2, head_branch=REF, head_sha=C, status="completed")
         self.ref = C
         self.final = self.run
         self.on_info = None
@@ -120,6 +121,31 @@ class LookaheadTests(unittest.TestCase):
             change(self.gh)
             with self.assertRaises(ValueError):
                 self.inspect()
+
+    def test_job_identity_and_status_must_match_the_exact_successful_attempt(self):
+        wrong = dict(run_id=99, run_attempt=1, head_branch="main", head_sha=A, status="queued")
+        for field, value in wrong.items():
+            for missing in (False, True):
+                with self.subTest(field=field, missing=missing):
+                    self.gh = Github().with_run()
+                    job = self.gh.jobs["jobs"][0]
+                    if missing:
+                        del job[field]
+                    else:
+                        job[field] = value
+                    with self.assertRaises(ValueError):
+                        self.inspect()
+
+    def test_last_run_read_cannot_change_repository_workflow_or_head(self):
+        wrong = dict(event="workflow_dispatch", path=".github/workflows/ios.yml",
+                     head_branch="main", head_sha=A,
+                     head_repository={"full_name": "unrelated/repository"})
+        for field, value in wrong.items():
+            with self.subTest(field=field):
+                self.gh = Github().with_run()
+                self.gh.final = dict(self.gh.run, **{field: value})
+                with self.assertRaises(ValueError):
+                    self.inspect()
 
     def test_live_refresh_between_reads_is_not_a_usable_plan(self):
         self.gh.on_info = lambda: self.gh.git.update(tree={"sha": A})
