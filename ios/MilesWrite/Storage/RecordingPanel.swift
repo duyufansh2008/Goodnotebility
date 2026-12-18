@@ -60,7 +60,7 @@ struct RecordingBlock: View {
                             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                     }
                     HStack(spacing: 0) {
-                        Text(Recording.clock(voice.elapsed)).monospacedDigit()
+                        Text(Recording.clock(voice.displayElapsed)).monospacedDigit()
                         Spacer()
                         Image(systemName: "bookmark.fill").frame(width: 60)
                         Image(systemName: voice.paused ? "play.fill" : "pause.fill").frame(width: 60)
@@ -68,7 +68,7 @@ struct RecordingBlock: View {
                     }.font(.title3).frame(height: 38)
                 } else if let note = item.recording {
                     let active = voice.itemID == item.id
-                    let elapsed = active ? voice.elapsed : 0
+                    let elapsed = active ? voice.displayElapsed : 0
                     HStack {
                         Image(systemName: "waveform.circle.fill").foregroundStyle(Color.accentColor)
                         Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -200,20 +200,20 @@ private struct RecordingDocument: View {
 
     private func playback(_ note: Recording) -> some View {
         VStack(spacing: 3) {
-            AudioWave(peaks: note.peaks, fraction: voice.elapsed/note.duration, marks: note.marks, duration: note.duration)
+            AudioWave(peaks: note.peaks, fraction: voice.displayElapsed/note.duration, marks: note.marks, duration: note.duration)
                 .frame(height: 38).overlay {
                     GeometryReader { proxy in
                         let width = max(1, proxy.size.width)
-                        Capsule().fill(Color.accentColor).frame(width: 2).offset(x: width*voice.elapsed/note.duration)
+                        Capsule().fill(Color.accentColor).frame(width: 2).offset(x: width*voice.displayElapsed/note.duration)
                         Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onEnded {
                             voice.seek($0.location.x / width * note.duration)
                         })
                     }
                 }.accessibilityElement().accessibilityLabel("播放进度")
-                .accessibilityValue(Recording.clock(voice.elapsed))
+                .accessibilityValue(Recording.clock(voice.displayElapsed))
                 .accessibilityAdjustableAction { voice.seek(voice.elapsed + ($0 == .increment ? 5 : -5)) }
             HStack {
-                Text(Recording.clock(voice.elapsed)); Spacer(); Text(Recording.clock(note.duration))
+                Text(Recording.clock(voice.displayElapsed)); Spacer(); Text(Recording.clock(note.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             HStack(spacing: 0) {
                 Menu {
@@ -358,7 +358,8 @@ private struct RecordingDocument: View {
     private func transcript(_ rows: [Recording.Cue]) -> some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = term.isEmpty ? rows : matches
-        let active = rows.last { $0.time <= voice.elapsed }?.id
+        let position = voice.displayElapsed
+        let active = rows.last { $0.time <= position }?.id
         let target = follow && term.isEmpty ? active : nil
         return ScrollViewReader { proxy in
             ScrollView {
@@ -508,10 +509,10 @@ private struct InkReplay: View {
                     ContentUnavailableView("当前时段暂无笔迹", systemImage: "pencil.line")
                 }
                 if let row = voice.currentRow { Text(row.display).font(.body).lineLimit(4) }
-                Slider(value: Binding(get: { voice.elapsed }, set: { voice.seek($0) }), in: 0...note.duration)
-                    .accessibilityLabel("播放进度").accessibilityValue(Recording.clock(voice.elapsed))
+                Slider(value: Binding(get: { voice.displayElapsed }, set: { voice.seek($0) }), in: 0...note.duration)
+                    .accessibilityLabel("播放进度").accessibilityValue(Recording.clock(voice.displayElapsed))
                 HStack(spacing: 12) {
-                    Text(Recording.clock(voice.elapsed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Text(Recording.clock(voice.displayElapsed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44) }
                         .accessibilityLabel("快退 15 秒")
                     Button(action: voice.togglePlay) { Image(systemName: voice.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44) }
@@ -527,7 +528,7 @@ private struct InkReplay: View {
                 .sorted { $0.0 < $1.0 }
             render()
         }
-        .onChange(of: voice.elapsed) { _, _ in render() }
+        .onChange(of: voice.displayElapsed) { _, _ in render() }
     }
     private func render() {
         var lo = 0, hi = strokes.count
