@@ -17,6 +17,25 @@ GitHub's [native merge queue](https://docs.github.com/en/repositories/configurin
 
 This process is procedural, not protection against another writer or a changed workflow. The exact-commit check is additional to approvals and any repository rules; it does not attest to App Store/device packaging or to real-user behavior.
 
+### Read-only lookahead for the next single PR
+
+While the integrator waits for one PR, another maintainer can inspect a **different** reviewed PR against **current main**, without checking out that PR, creating a ref, using a runner or dispatching a workflow. Run the trusted copy of the tool from main with a GitHub CLI login that can read repository contents, PRs and Actions. Do not run scripts from an untrusted PR or put credentials in the plan.
+
+```sh
+python3 ios/ci/preview_lookahead.py inspect --repo OWNER/REPO --pr NUMBER > candidate.json
+python3 ios/ci/preview_lookahead.py recheck --repo OWNER/REPO --pr NUMBER < candidate.json
+```
+
+This opt-in command only reads GitHub metadata and prints JSON. Its identity pins the repository, PR number, current main, PR head, synthetic two-parent commit **and tree**. An edit, retarget, closed/draft PR, conflict, different repository, changed main (even with the same tree), missing information or inconsistent responses invalidates the plan. Once the preceding PR lands, inspect again against the new main. This is not a prediction of future main or a group validation.
+
+| Preview observation | What to do |
+| --- | --- |
+| `already-in-flight` | Wait on the reported exact run rather than request another one. |
+| `review-exact-proof` | The exact attempt contained successful tests and its final identity step. Recheck all normal reviews/checks and run the existing **proof** command immediately before promotion. |
+| `no-run-observed`, `no-successful-preview` or `ambiguous-runs` | No usable recommendation. Inspect the preview ref and run history; a missing listing alone is **not** permission to create a preview. |
+
+Recheck ignores the saved run observation and queries it anew. Exit zero means an observation was made, **not** that merging is permitted. No result creates a check, launches code, cancels work, merges, or replaces branch protection. The plan does not attest to an unreviewed workflow or to future commits. GitHub API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) and [jobs for one attempt](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt).
+
 ### Organization repository
 
 The same file handles native `merge_group: checks_requested` for main. It checks out and verifies the event's synthetic head SHA and runs `ios/ci/test.sh full`. For native queues the hosting organization must configure the queue and applicable required checks in GitHub; merging this file does not turn them on. Other required PR workflows must also report on merge groups. Do not require this queue-only context as a pre-enqueue PR check unless a matching PR-stage check is configured; a missing required check will wait rather than prove anything.
