@@ -3,6 +3,32 @@ import XCTest
 
 final class TutorStudioTests: XCTestCase {
     @MainActor
+    func testRecordingCueSeekUsesDisplayOrderOnTiesAndRechecksReplacements() {
+        let lookup = RecordingCueLookup()
+        var rows = (0..<128).map { Recording.Cue(time: Double($0 / 2), text: String($0)) }
+        func compare(_ rows: [Recording.Cue], file: StaticString = #filePath, line: UInt = #line) {
+            for t: Double in [.nan, -.infinity, -1, 0, 0.5, 30, 63, 62, .infinity, 1, Double(30).nextDown, Double(30).nextUp] {
+                XCTAssertEqual(lookup.row(in: rows, at: t)?.id, rows.last { $0.time <= t }?.id,
+                               file: file, line: line)
+            }
+        }
+        compare(rows)
+        XCTAssertEqual(lookup.row(in: rows, at: 30)?.id, rows[61].id)
+        rows[61].edited = "修订"
+        XCTAssertEqual(lookup.row(in: rows, at: 30)?.display, "修订")
+        rows.swapAt(1, 120)
+        compare(rows)
+        rows[127].time = .nan
+        compare(rows)
+        rows.append(.init(time: 3, text: "迟追加"))
+        compare(rows)
+        compare(Array(rows.prefix(20)))
+        compare([])
+        lookup.reset()
+        compare(rows)
+    }
+
+    @MainActor
     func testHandoutSectionsBecomeIndependentEditableObjects() throws {
         let source = """
         # Distance

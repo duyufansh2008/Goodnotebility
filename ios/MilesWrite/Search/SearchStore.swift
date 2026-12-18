@@ -161,16 +161,26 @@ final class SearchStore {
             try run("SELECT owner FROM books WHERE k=?", [key]) { owner = sqlite3_column_int64($0, 0) }
             let insert = try statement("INSERT INTO grams(gram, part, owner) VALUES(?,?,?)", [])
             defer { sqlite3_finalize(insert) }
+            // Reuse only for this commit, never across connections or notebooks.
+            var partInsert: OpaquePointer?
+            defer { sqlite3_finalize(partInsert) }
             for (id, entries) in changes {
                 try Task.checkCancellation()
                 let bytes = try PropertyListEncoder().encode(entries)
-                let stmt = try statement("INSERT INTO parts(book,fingerprint,payload) VALUES(?,?,?)", [key,id])
-                defer { sqlite3_finalize(stmt) }
+                if partInsert == nil {
+                    partInsert = try statement("INSERT INTO parts(book,fingerprint,payload) VALUES(?,?,?)", [])
+                }
+                guard let stmt = partInsert,
+                      sqlite3_bind_text(stmt, 1, key, -1, transient) == SQLITE_OK,
+                      sqlite3_bind_text(stmt, 2, id, -1, transient) == SQLITE_OK else { throw StorageIssue.database }
                 let code = bytes.withUnsafeBytes {
                     sqlite3_bind_blob(stmt, 3, $0.baseAddress, Int32($0.count), transient)
                 }
                 guard code == SQLITE_OK, sqlite3_step(stmt) == SQLITE_DONE else { throw StorageIssue.database }
                 let part = sqlite3_last_insert_rowid(db)
+                // Reset leaves bindings intact; release the copied payload before indexing its grams.
+                guard sqlite3_reset(stmt) == SQLITE_OK,
+                      sqlite3_clear_bindings(stmt) == SQLITE_OK else { throw StorageIssue.database }
                 var grams = Set<String>()
                 for entry in entries {
                     for text in [entry.text] + entry.alternatives {

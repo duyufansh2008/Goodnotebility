@@ -208,7 +208,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         positionObjects()
     }
 
-    private var moving: BoardBlock?
+    private var moving: BoardBlock? {
+        didSet { if moving == nil { movingSlot = nil } }
+    }
+    // A drag resolves the first committed ID both for the preview and for the
+    // viewport's moving exception. Keep a slot only, never a stale block or array.
+    private var movingSlot: (id: String, index: Int?)?
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
     private var transformSource: BoardBlock?
@@ -328,7 +333,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var zoomPercent = 100
     var canUndo: Bool { inkControls.canUndo }
     var canRedo: Bool { inkControls.canRedo }
-    @Published private(set) var blocks = [BoardBlock]()
+    @Published private(set) var blocks = [BoardBlock]() {
+        didSet { movingSlot = nil } // Covers removal, reorder, restore and in-place replacements.
+    }
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
     private var inlineText: CanvasTextSession?
@@ -1681,15 +1688,34 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         blockIndex = nil
     }
 
+    private static let blockIndexThreshold = 32
+
+    private func movingIndex(for id: String) -> Int? {
+        guard blocks.count >= Self.blockIndexThreshold else { return blocks.firstIndex { $0.id == id } }
+        if let slot = movingSlot, slot.id == id {
+            guard let i = slot.index else { return nil }
+            if blocks.indices.contains(i), blocks[i].id == id { return i }
+        }
+        let i = blocks.firstIndex { $0.id == id }
+        movingSlot = (id, i)
+        return i
+    }
+
+    // Match displayedBlocks.first without copying all blocks to append a live draft.
+    func dragOriginal(for id: String) -> BoardBlock? {
+        if let i = movingIndex(for: id) { return blocks[i] }
+        return recordingDraft?.id == id ? recordingDraft : nil
+    }
+
     private func candidates(in rect: CGRect, includeMoving: Bool = false) -> [(Int, BoardBlock)] {
         // Keep a linear fast path for the typical small board. A drag changes
         // only its preview, never the index of committed world coordinates.
-        if blockIndex == nil, blocks.count >= 32 {
+        if blockIndex == nil, blocks.count >= Self.blockIndexThreshold {
             blockIndex = CanvasSpatialIndex(blocks.map(\.canvasBounds))
         }
         var indices = blockIndex?.candidates(in: rect) ?? Array(blocks.indices)
-        if includeMoving, let moving, moving.id != recordingDraft?.id,
-           let index = blocks.firstIndex(where: { $0.id == moving.id }), !indices.contains(index) {
+        if includeMoving, blockIndex != nil, let moving, moving.id != recordingDraft?.id,
+           let index = movingIndex(for: moving.id), !indices.contains(index) {
             indices.append(index)
         }
         if let questionMatches {
@@ -1987,7 +2013,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             // The first finger of a staggered pinch must not select it early.
             if moving?.kind != .image { selected = moving?.id }
         case .changed:
-            guard let original = displayedBlocks.first(where: { $0.id == moving?.id }) else { return }
+            guard let id = moving?.id, let original = dragOriginal(for: id) else { return }
             let delta = gesture.translation(in: view)
             moving?.frame = original.frame.offsetBy(dx: delta.x / canvas.zoomScale, dy: delta.y / canvas.zoomScale)
             meter.tick(lowPower: lowPower, action: .pan)
