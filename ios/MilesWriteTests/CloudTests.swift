@@ -806,6 +806,26 @@ extension CloudTests {
         }
     }
 
+    func testDriveBatchMetadataPreservesBoundsAndOptionalChecksum() throws {
+        for size in [1, CloudArchive.limit] {
+            let item = try CloudDrive.BatchFile(id: "A_-19", reportedSize: String(size), sha256Checksum: nil)
+            XCTAssertEqual(item.size, size)
+            XCTAssertNil(item.sha256Checksum)
+        }
+        let item = try CloudDrive.BatchFile(id: "B", reportedSize: "0003", sha256Checksum: "as-listed")
+        XCTAssertEqual(item.id, "B")
+        XCTAssertEqual(item.size, 3)
+        XCTAssertEqual(item.sha256Checksum, "as-listed")
+        let rejected: [(String, String?)] = [("", "1"), ("x/y", "1"), ("空", "1"), ("x", nil),
+                                             ("x", "-1"), ("x", "0"), ("x", "1.5"),
+                                             ("x", String(CloudArchive.limit + 1))]
+        for (id, size) in rejected {
+            XCTAssertThrowsError(try CloudDrive.BatchFile(id: id, reportedSize: size, sha256Checksum: nil)) {
+                guard case CloudFailure.exceeded = $0 else { return XCTFail("unexpected error: \($0)") }
+            }
+        }
+    }
+
     @MainActor
     func testColdDriveDiscoveryRestoresEachNotebookWithinOwnBudget() async throws {
         try await withDriveFixture { account, _, _ in

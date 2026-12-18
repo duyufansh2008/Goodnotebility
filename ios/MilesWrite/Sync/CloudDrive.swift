@@ -138,25 +138,33 @@ struct CloudDrive {
         try await archive().copies()
     }
 
-    struct BatchFile: Decodable {
+    /// Immutable metadata, not proof of payload integrity or current account access.
+    struct BatchFile {
         let id: String
-        let name: String
-        let size: String?
+        let size: Int
         let sha256Checksum: String?
 
-        func validatedSize() throws -> Int {
-            guard id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil,
-                  let size = Int(size ?? ""), size > 0, size <= CloudArchive.limit else {
+        init(id: String, reportedSize: String?, sha256Checksum: String?) throws {
+            guard let size = Int(reportedSize ?? ""), size > 0, size <= CloudArchive.limit,
+                  id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
                 throw CloudFailure.exceeded
             }
-            return size
+            self.id = id
+            self.size = size
+            self.sha256Checksum = sha256Checksum
         }
     }
 
     /// Bounds the metadata index; payloads are fetched one at a time.
     private func batchFiles() async throws -> [BatchFile] {
         struct Page: Decodable {
-            let files: [BatchFile]
+            struct File: Decodable {
+                let id: String
+                let name: String
+                let size: String?
+                let sha256Checksum: String?
+            }
+            let files: [File]
             let nextPageToken: String?
             let incompleteSearch: Bool?
         }
@@ -176,8 +184,7 @@ struct CloudDrive {
             guard page.incompleteSearch != true else { throw CloudFailure.invalid }
             for file in page.files where file.name.hasPrefix("miles-write-v1-") {
                 guard files.count < 100_000 else { throw CloudFailure.exceeded }
-                _ = try file.validatedSize()
-                files.append(file)
+                files.append(try BatchFile(id: file.id, reportedSize: file.size, sha256Checksum: file.sha256Checksum))
             }
             token = page.nextPageToken
             if let token, !seen.insert(token).inserted { throw CloudFailure.invalid }
@@ -185,9 +192,9 @@ struct CloudDrive {
         return files
     }
 
-    private func read(_ file: BatchFile, size: Int) async throws -> Data {
+    private func read(_ file: BatchFile) async throws -> Data {
         let url = root.appending(path: file.id).appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
-        return try await media(url, size: size, hash: file.sha256Checksum)
+        return try await media(url, size: file.size, hash: file.sha256Checksum)
     }
 
     @MainActor private func checkRouteAccess() throws {
@@ -209,11 +216,11 @@ struct CloudDrive {
     /// Use only membership established by a prior authenticated, checksum-
     /// verified read and successful apply. Never infer a receipt or cursor from
     /// membership. Files without checksums follow the original download path.
-    private func applyFile(_ file: BatchFile, size: Int, only board: String?,
+    private func applyFile(_ file: BatchFile, only board: String?,
                            to archive: inout CloudArchive) async throws -> Bool {
-        let key = DriveBatchRoutes.Key(id: file.id, bytes: size, digest: file.sha256Checksum)
+        let key = DriveBatchRoutes.Key(id: file.id, bytes: file.size, digest: file.sha256Checksum)
         if let key, let board, let ids = try await knownBoards(key), !ids.contains(board) { return false }
-        let batch = try await read(file, size: size)
+        let batch = try await read(file)
         try Task.checkCancellation()
         let ids = try archive.applyAndIndex(batch, only: board)
         if let key { try await rememberBoards(ids, for: key) }
@@ -235,14 +242,14 @@ struct CloudDrive {
         var remaining: Int64 = 4 * 1024 * 1024 * 1024
         for file in files {
             try Task.checkCancellation()
-            let size = try file.validatedSize()
+            let size = file.size
             guard Int64(size) <= remaining else { throw CloudFailure.exceeded }
             remaining -= Int64(size)
-            let key = DriveBatchRoutes.Key(id: file.id, bytes: size, digest: file.sha256Checksum)
+            let key = DriveBatchRoutes.Key(id: file.id, bytes: file.size, digest: file.sha256Checksum)
             let ids: Set<String>
             if let key, let known = try await knownBoards(key) { ids = known }
             else {
-                let bytes = try await read(file, size: size)
+                let bytes = try await read(file)
                 // This lightweight discovery decoder is not a validation proof.
                 // Do not seed the routing cache from recovery-only metadata.
                 ids = try CloudArchive.boardIDs(inBatch: bytes)
@@ -265,11 +272,11 @@ struct CloudDrive {
         var remaining = limit
         for file in files {
             try Task.checkCancellation()
-            let size = try file.validatedSize()
+            let size = file.size
             if board == nil || indexed {
                 guard size <= remaining else { throw CloudFailure.exceeded }
             }
-            if try await applyFile(file, size: size, only: board, to: &result) {
+            if try await applyFile(file, only: board, to: &result) {
                 guard size <= remaining else { throw CloudFailure.exceeded }
                 remaining -= size
             } else if indexed {
@@ -479,16 +486,12 @@ extension CloudDrive {
                 if file.name == Self.preferencesName { archive.preferencesChanged = true; continue }
                 guard file.name.hasPrefix("miles-write-v1-") else { continue }
                 guard file.trashed != true else { throw CloudFailure.conflict }
-                guard let size = Int(file.size ?? ""), size > 0, size <= CloudArchive.limit,
-                      file.id.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else {
-                    throw CloudFailure.exceeded
-                }
-                let batch = BatchFile(id: file.id, name: file.name, size: file.size, sha256Checksum: file.sha256Checksum)
+                let batch = try BatchFile(id: file.id, reportedSize: file.size, sha256Checksum: file.sha256Checksum)
                 // A shared changes feed includes every notebook. Do not
                 // accumulate other boards or charge them to this board's cap.
-                if try await applyFile(batch, size: size, only: board, to: &archive) {
-                    guard size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
-                    bytes += size
+                if try await applyFile(batch, only: board, to: &archive) {
+                    guard batch.size <= CloudArchive.limit - bytes else { throw CloudFailure.exceeded }
+                    bytes += batch.size
                 }
             }
             if let next = page.nextPageToken { token = next }
