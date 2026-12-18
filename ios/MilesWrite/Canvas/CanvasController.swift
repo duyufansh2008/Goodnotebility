@@ -671,7 +671,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        if ready { canvas.becomeFirstResponder() }
+        // An inline editor can already be active when this appearance finishes.
+        // Leave its native text session in charge instead of stealing its responder.
+        if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2046,6 +2048,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         } else {
             apply(result, centerNew: false)
         }
+    }
+
+    /// For a new placement, membership (not the selected ID) acknowledges that the canvas accepted it.
+    /// A rejected edit must never consume the caller's ready-to-place preview.
+    func placeStagedBlock(_ block: BoardBlock, centerNew: Bool) -> Bool {
+        apply(block, centerNew: centerNew)
+        // New objects are normally appended. Keep the general membership check for other layouts.
+        guard blocks.last?.id == block.id || blocks.contains(where: { $0.id == block.id }) else {
+            if issue == nil {
+                issue = block.kind == .pdf
+                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
+                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。")
+            }
+            return false
+        }
+        return true
     }
 
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
