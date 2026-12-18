@@ -6,20 +6,34 @@ permissions:
   contents: read
 
 jobs:
+  # No checkout: release independent jobs only after validating the dispatch itself.
+  authorize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      attempt: ${{ steps.trust.outputs.attempt }}
+    steps:
+      - name: Refuse anything except a current manual main checkout
+        id: trust
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == duyufansh2008/Goodnotebility && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$current" == "$GITHUB_SHA" ]]
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
   plan:
+    needs: authorize
+    if: needs.authorize.outputs.attempt == github.run_attempt
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       attempt: ${{ steps.plan.outputs.attempt }}
     steps:
-      - name: Refuse anything except a current manual main checkout
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == duyufansh2008/Goodnotebility && "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
@@ -31,7 +45,8 @@ jobs:
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   static:
-    needs: plan
+    needs: authorize
+    if: needs.authorize.outputs.attempt == github.run_attempt
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -48,7 +63,8 @@ jobs:
           python3 ios/ci/test_split_pilot.py
 
   products:
-    needs: plan
+    needs: authorize
+    if: needs.authorize.outputs.attempt == github.run_attempt
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -156,7 +172,7 @@ jobs:
 
   verdict:
     if: always()
-    needs: [plan, static, products, shard]
+    needs: [authorize, plan, static, products, shard]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -164,7 +180,7 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'keys == ["plan","products","shard","static"] and all(.[]; .result == "success")' <<< "$RESULTS" >/dev/null
+          jq -e 'keys == ["authorize","plan","products","shard","static"] and all(.[]; .result == "success")' <<< "$RESULTS" >/dev/null
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
