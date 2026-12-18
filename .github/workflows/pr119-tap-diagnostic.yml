@@ -41,20 +41,39 @@ jobs:
                   print("GN119", stage)
               }''')
           instrument('if typeTap.isEnabled != canType { typeTap.isEnabled = canType }','if canType && inputStages.isEmpty { signal("enabled") }')
-          instrument('func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {','if gestureRecognizer === typeTap { signal("received") }')
+          instrument('func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {','if gestureRecognizer === typeTap { signal("received_\(String(describing: type(of: touch.view)))") }')
           instrument('func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {','if gestureRecognizer === typeTap { signal("begin") }')
           instrument('@objc private func tap(_ gesture: UITapGestureRecognizer) {','if gesture === typeTap { signal("tapped") }')
-          instrument('func beginCanvasText(at point: CGPoint) {','signal("point")')
+          instrument('func beginCanvasText(at point: CGPoint) {','signal("point_\(Int(point.x))_\(Int(point.y))")')
           instrument('func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {','signal(inkBusy ? "busy" : "create")')
           instrument('view.addSubview(input)','signal("mounted")')
           instrument('guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }','signal("focused")')
           instrument('s.rich.canvasEnd = { [weak self, weak s] in','self?.signal("focusLost")')
           instrument('func finishCanvasText(cancel: Bool = false) {','if inlineText != nil { signal(cancel ? "cancel" : "finished") }')
+          instrument('guard ready, instrument == .text, let hit = touch.view else { return false }','signal("hit_\(type(of: hit))")')
+          instrument('if gesture === typeTap {\n            guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }','signal("gated")')
+          s=s.replace('func finishCanvasText(cancel: Bool = false) {','func finishCanvasText(cancel: Bool = false, caller: String = #function) {').replace('signal(cancel ? "cancel" : "finished")','signal(cancel ? "cancel" : "finished_\(caller)")')
           p.write_text(s)
           p=Path('MilesWriteUITests/SettingsNavigationTests.swift')
           s=p.read_text().replace('let editor = app.textViews["canvas-editor"].firstMatch','''let editor = app.textViews["canvas-editor"].firstMatch
-                  print("GN119", paper.debugDescription)''')
+                  print("GN119", paper.value as? String ?? "nil")''')
           p.write_text(s)
           PY
           device=$(xcrun simctl list devices available --json | jq -er '[.devices|to_entries[]|select(.key|contains(".iOS-"))|.key as $runtime | .value[]|select(.name|startswith("iPad"))|{udid,runtime: ($runtime|split(".iOS-")[1]|split("-")|map(tonumber))}] | sort_by(.runtime,.udid)|last|.udid')
-          xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -configuration Debug -derivedDataPath "$RUNNER_TEMP/qa119" -only-testing:MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "GN119|TRACE-|writing-surface.*value:|Test Case|: error:|TEST FAILED|TEST SUCCEEDED"
+          run_test() {
+            xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -configuration Debug -derivedDataPath "$RUNNER_TEMP/qa119" -only-testing:MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "GN119|TRACE-|writing-surface.*value:|Test Case|: error:|TEST FAILED|TEST SUCCEEDED"
+
+          }
+          run_test || true
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('MilesWrite/Canvas/CanvasController.swift')
+          s=p.read_text().replace('private let typeTap = UITapGestureRecognizer()', '''private final class TextTap: UITapGestureRecognizer {
+                  override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+                  override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+              }
+              private let typeTap = TextTap()''')
+          s=s.replace('for tap in [pick, double, typeTap]', 'for tap in [pick, double]').replace('else { beginCanvasText(at: position) }', 'else { DispatchQueue.main.async { [weak self] in self?.beginCanvasText(at: position) } }')
+          p.write_text(s)
+          PY
+          run_test
