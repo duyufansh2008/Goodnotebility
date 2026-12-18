@@ -324,7 +324,7 @@ private struct MainPRBrowser: View {
                             Text(verbatim: "\(settingText("本安装包未包含")) · \(count.formatted())")
                         } else { Text(settingText("上次核实的 PR")) }
                     }
-                } else if model.checking {
+                } else if model.checkingMain {
                     Label { Text(settingText("正在核实主分支差异")) } icon: { ProgressView() }
                 }
                 if (!model.hasSource || model.mainUnconfirmed || model.mainGap == nil), let url = model.repositoryComparison {
@@ -375,7 +375,7 @@ private struct MainPRBrowser: View {
         case .partial: return "没有取得完整的比较记录，不显示新的数量。"
         case .unavailable: return "暂时无法核实主分支差异，不显示估算值。"
         case nil:
-            return model.mainGap == nil && !model.checking ? "尚未核实" : nil
+            return model.mainGap == nil && !model.checkingMain ? "尚未核实" : nil
         }
     }
 }
