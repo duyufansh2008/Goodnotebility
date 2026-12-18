@@ -829,19 +829,23 @@ final class BoardTests: XCTestCase {
     @MainActor
     func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
         var startup = CanvasTextFocusStartup()
-        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+        let now = ContinuousClock.now
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin()
-        XCTAssertTrue(startup.consumeEarlyLoss(empty: true))
-        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+        startup.begin(at: now)
+        XCTAssertNotNil(startup.consumeEarlyLoss(empty: true, at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin()
-        startup.settle() // a keyboard frame or a change reached the active editor
-        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+        startup.begin(at: now)
+        startup.settle() // a visible keyboard or a change reached the active editor
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin()
-        XCTAssertFalse(startup.consumeEarlyLoss(empty: false))
-        XCTAssertFalse(startup.consumeEarlyLoss(empty: true))
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: false, at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(2))))
     }
 
     @MainActor
@@ -915,6 +919,66 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(board.typingOnCanvas)
         XCTAssertFalse(written.isFirstResponder)
         XCTAssertEqual(board.blocks.map(\.text), ["保留这段"])
+    }
+
+    @MainActor
+    func testCanvasTextRetriesOneEarlyUIKitFocusLossButHonorsItsOwnDismissButton() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+
+        func nextViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        func beginWithoutSoftwareKeyboard() throws -> (UITextView, UIButton) {
+            board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY), afterViewUpdate: true)
+            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let accessory = try XCTUnwrap(input.inputAccessoryView)
+            let button = try XCTUnwrap(accessory.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+                .first { $0.accessibilityIdentifier == "rich-keyboard.chevron.compact.down" })
+            // Model hardware input without a docked keyboard or suggestions.
+            // UIKit still owns the actual responder session and delegate.
+            input.inputView = UIView(frame: .zero)
+            input.inputAccessoryView = nil
+            input.inputAssistantItem.leadingBarButtonGroups = []
+            input.inputAssistantItem.trailingBarButtonGroups = []
+            return (input, button)
+        }
+
+        let (lost, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertFalse(lost.isFirstResponder)
+        XCTAssertNil(lost.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+
+        let (dismissed, button) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(dismissed.isFirstResponder)
+        button.sendActions(for: .touchUpInside)
+        await nextViewUpdate()
+        XCTAssertFalse(dismissed.isFirstResponder)
+        XCTAssertNil(dismissed.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
     }
 
     @MainActor
