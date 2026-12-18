@@ -544,16 +544,18 @@ actor PagedRevisionStage {
         receiptOwner = NotebookChunkLab.digest(Data(("MWPagedStageReceipt/1/" + location.path).utf8))
     }
     private func open(_ access: ChunkDatabase.Access = .writable) throws -> ChunkDatabase {
-        let fm = FileManager.default
         // Recheck the scratch parent on every access, including a reopen after suspension.
         let parent = directory.deletingLastPathComponent()
         let parentInfo = try parent.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         guard parentInfo.isDirectory == true, parentInfo.isSymbolicLink == false,
               parent.resolvingSymlinksInPath().standardizedFileURL.path == parent.standardizedFileURL.path
         else { throw NotebookChunkLab.Failure.invalid }
-        if access == .writable && !fm.fileExists(atPath: directory.path) {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: false,
-                                   attributes: [.protectionKey: FileProtectionType.complete])
+        if access == .writable {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: directory.path) {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                                       attributes: [.protectionKey: FileProtectionType.complete])
+            }
         }
         let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         guard info.isDirectory == true, info.isSymbolicLink == false else { throw NotebookChunkLab.Failure.invalid }
