@@ -1,3 +1,6 @@
+import Combine
+import Observation
+import os
 import XCTest
 import PencilKit
 import UIKit
@@ -1116,6 +1119,56 @@ extension BoardTests {
 }
 
 extension BoardTests {
+    @MainActor
+    func testRecordingClockRetainsExactSamplesWithoutNotifyingUnrelatedReaders() {
+        let clock = RecordingClock()
+        let displayed = OSAllocatedUnfairLock(initialState: 0)
+        let precise = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = clock.displayed } onChange: { displayed.withLock { $0 += 1 } }
+        withObservationTracking { _ = clock.precise } onChange: { precise.withLock { $0 += 1 } }
+
+        clock.update(0.125, capturing: true)
+        XCTAssertEqual(clock.precise, 0.125)
+        XCTAssertEqual(clock.displayed, 0.125)
+        XCTAssertEqual(displayed.withLock { $0 }, 0)
+        clock.update(0.201, capturing: true)
+        XCTAssertEqual(displayed.withLock { $0 }, 1)
+        XCTAssertEqual(precise.withLock { $0 }, 0)
+
+        withObservationTracking { _ = clock.displayed } onChange: { displayed.withLock { $0 += 1 } }
+        clock.update(0.205, capturing: false)
+        XCTAssertEqual(displayed.withLock { $0 }, 2)
+        XCTAssertEqual(clock.displayed, 0.205)
+    }
+
+    @MainActor
+    func testSeekingOnlyNotifiesTheSelectedCardsClockReaders() {
+        let voice = RecordingSession()
+        var audio = Recording()
+        audio.clips = [.init(duration: 10, audio: Data())]
+        let card = BoardBlock(kind: .recording, recording: audio)
+        let other = BoardBlock(kind: .recording, recording: audio)
+        voice.open(card)
+        let active = OSAllocatedUnfairLock(initialState: 0)
+        let idle = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = voice.itemID == card.id ? voice.displayElapsed : 0
+        } onChange: { active.withLock { $0 += 1 } }
+        withObservationTracking {
+            _ = voice.itemID == other.id ? voice.displayElapsed : 0
+        } onChange: { idle.withLock { $0 += 1 } }
+        var broadcasts = 0
+        let token = voice.objectWillChange.sink { _ in broadcasts += 1 }
+        defer { token.cancel() }
+
+        voice.open(card, at: 0.125)
+        XCTAssertEqual(voice.elapsed, 0.125)
+        XCTAssertEqual(voice.displayElapsed, 0.125)
+        XCTAssertEqual(active.withLock { $0 }, 1)
+        XCTAssertEqual(idle.withLock { $0 }, 0)
+        XCTAssertEqual(broadcasts, 0)
+    }
+
     @MainActor
     func testRecordingReviewPreservesPositionAndBlocksSwitchWhileTranscribing() {
         let voice = RecordingSession()

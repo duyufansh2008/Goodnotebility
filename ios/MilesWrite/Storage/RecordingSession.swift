@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import Observation
 import AVFoundation
 import PencilKit
 
@@ -93,6 +94,25 @@ private final class RecordingInterruptionObservation: @unchecked Sendable {
     deinit { center.removeObserver(token) }
 }
 
+/// Keep every reported audio time for bookmarks and ink. Only views that render the
+/// playhead or waveform subscribe to its display cadence.
+@MainActor @Observable
+final class RecordingClock {
+    @ObservationIgnored private(set) var precise = 0.0
+    private var displayRevision = 0
+
+    var displayed: Double {
+        _ = displayRevision
+        return precise
+    }
+
+    func update(_ seconds: Double, capturing: Bool) {
+        let refresh = !capturing || Int(seconds * 5) != Int(precise * 5)
+        precise = seconds
+        if refresh { displayRevision &+= 1 }
+    }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -102,13 +122,12 @@ final class RecordingSession: ObservableObject {
     }
     @Published var paused = false
     @Published var playing = false
-    // Preserve every meter timestamp for marks and stroke anchors. Refresh
-    // the live wave at most five times per second, independent of input rate.
-    private(set) var elapsed = 0.0 {
-        willSet {
-            if !capturing || Int(newValue * 5) != Int(elapsed * 5) { objectWillChange.send() }
-        }
+    private let clock = RecordingClock()
+    private(set) var elapsed: Double {
+        get { clock.precise }
+        set { clock.update(newValue, capturing: capturing) }
     }
+    var displayElapsed: Double { clock.displayed }
     private var peaks = [UInt8]()
     var livePeaks: [UInt8] { Array(peaks.suffix(240)) }
     @Published var marks = [Double]()
@@ -214,7 +233,10 @@ final class RecordingSession: ObservableObject {
     }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
-    var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }
+    var currentRow: Recording.Cue? {
+        let position = displayElapsed
+        return note?.transcript.last { $0.time <= position }
+    }
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
