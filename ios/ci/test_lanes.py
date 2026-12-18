@@ -18,6 +18,7 @@ class TestLanes(unittest.TestCase):
         ci = self.root / "ios/ci"
         ci.mkdir(parents=True)
         shutil.copy2(CI / "test.sh", ci)
+        shutil.copy2(CI / "smoke-tests.txt", ci)
         shutil.copy2(CI / "full-test-evidence.py", ci)
         self.trace = self.root / "args"
         self.output = self.root / "outputs"
